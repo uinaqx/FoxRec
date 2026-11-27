@@ -1,0 +1,79 @@
+#pragma once
+#define NOMINMAX
+#include <windows.h>
+#include <dwmapi.h>
+#include <d3d11.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <winrt/base.h>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
+#include <atomic>
+#include <thread>
+#include <mutex>
+#include <vector>
+#include <iostream>
+#include <algorithm>
+
+namespace fs = std::filesystem;
+using winrt::com_ptr;
+using winrt::check_hresult;
+using namespace std::chrono_literals;
+inline long long clock100() {
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now); QueryPerformanceFrequency(&freq);
+    return now.QuadPart / freq.QuadPart * 10000000 + (now.QuadPart % freq.QuadPart) * 10000000 / freq.QuadPart;
+}
+inline std::atomic_bool stopping{false};
+inline std::atomic_bool paused{false};
+inline std::atomic<long long> pausedTotal100{0};
+inline fs::path folder;
+inline std::mutex logMutex;
+inline void report(std::string line) {
+    std::lock_guard guard(logMutex);
+    std::ofstream(folder / L"capture.log",std::ios::app) << line << "\n";
+}
+struct Movie {
+    com_ptr<IMFSinkWriter> sink;
+    DWORD stream{};
+    int width,height,rate;
+    Movie(fs::path path,int w,int h,int fps,GUID input=MFVideoFormat_RGB32):width(w),height(h),rate(fps) {
+        com_ptr<IMFAttributes> attr;
+        check_hresult(MFCreateAttributes(attr.put(),3));
+        check_hresult(attr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4));
+        attr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,TRUE);
+        attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE);
+        check_hresult(MFCreateSinkWriterFromURL(path.c_str(),nullptr,attr.get(),sink.put()));
+        com_ptr<IMFMediaType> type;
+        check_hresult(MFCreateMediaType(type.put()));
+        type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+        MFSetAttributeSize(type.get(),MF_MT_FRAME_SIZE,w,h);
+        MFSetAttributeRatio(type.get(),MF_MT_FRAME_RATE,fps,1);
+        MFSetAttributeRatio(type.get(),MF_MT_PIXEL_ASPECT_RATIO,1,1);
+        type->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive);
+        type->SetUINT32(MF_MT_AVG_BITRATE,std::clamp<long long>((long long)w*h*fps/5,1200000,70000000));
+        check_hresult(sink->AddStream(type.get(),&stream));
+        com_ptr<IMFMediaType> sourceType;
+        check_hresult(MFCreateMediaType(sourceType.put()));
+        check_hresult(type->CopyAllItems(sourceType.get()));
+        type=std::move(sourceType);
+        type->SetGUID(MF_MT_SUBTYPE,input);
+        if(input==MFVideoFormat_RGB32) type->SetUINT32(MF_MT_DEFAULT_STRIDE,w*4);
+        check_hresult(sink->SetInputMediaType(stream,type.get(),nullptr));
+        check_hresult(sink->BeginWriting());
+    }
+    void write(IMFSample* sample,long long pts,long long duration) {
+        sample->SetSampleTime(pts); sample->SetSampleDuration(duration);
+        check_hresult(sink->WriteSample(stream,sample));
+    }
+    void close(bool finalize = true){ if(sink){ auto s=std::move(sink); if(finalize) check_hresult(s->Finalize()); } }
+    ~Movie(){ if(sink) sink->Finalize(); }
+};
+
+void audioTrack(bool loopback,long long epoch);
+void cameraTrack(long long epoch);

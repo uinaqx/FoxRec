@@ -1,0 +1,547 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using static DogSC.L;
+namespace DogSC;
+
+public enum EffectKind { Canvas, Motion, Pointer, Camera }
+
+public sealed record EffectSpan
+{
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public EffectKind Kind { get; init; }
+    public double Start { get; set; }
+    public double End { get; set; }
+    public Scene Scene { get; set; } = new();
+    public Scene Apply(Scene basis)
+    {
+        var s = Scene;
+        return Kind switch
+        {
+            EffectKind.Canvas => basis with { Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop, BorderWidth = s.BorderWidth, BorderColor = s.BorderColor, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength, Frame = s.Frame, MockupStyle = s.MockupStyle, Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
+            EffectKind.Motion => basis with { Zoom = s.Zoom, EnterDuration = s.EnterDuration, ExitDuration = s.ExitDuration, FocusX = s.FocusX, FocusY = s.FocusY, AutoZoom = s.AutoZoom, MotionMode = s.MotionMode, Tilt = s.Tilt, TiltY = s.TiltY, FocusBlur = s.FocusBlur, Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
+            EffectKind.Pointer => basis with { Cursor = s.Cursor, CursorScale = s.CursorScale, CursorOffset = s.CursorOffset, HideIdle = s.HideIdle, Clicks = s.Clicks, ClickColor = s.ClickColor },
+            EffectKind.Camera => basis with { CameraHidden = s.CameraHidden, CameraSize = s.CameraSize, CameraCorner = s.CameraCorner, CameraShape = s.CameraShape, CameraRoundness = s.CameraRoundness, CameraMirror = s.CameraMirror, CameraIntro = s.CameraIntro },
+            _ => basis
+        };
+    }
+}
+
+internal sealed partial class Editor
+{
+    readonly StackPanel effectLanes = new();
+    readonly List<(Canvas Lane, List<(Border Pill, double Begin, double End)> Bars)> laneLayouts = [];
+    Guid? selectedEffect;
+    EffectSpan? copiedEffect;
+    EffectSpan? ActiveEffect => doc?.Effects.FirstOrDefault(e => e.Id == selectedEffect);
+    static string TabFor(EffectKind kind) => kind switch { EffectKind.Canvas => "画面", EffectKind.Motion => "运镜", EffectKind.Pointer => "光标", _ => "摄像头" };
+    static string TrackName(EffectKind kind) => kind switch
+    {
+        EffectKind.Canvas => Text("画面", "Canvas"),
+        EffectKind.Motion => Text("运镜", "Motion"),
+        EffectKind.Pointer => Text("光标", "Cursor"),
+        _ => Text("摄像头", "Camera")
+    };
+    static string TrackIcon(EffectKind kind) => kind switch
+    {
+        EffectKind.Canvas => "layers",
+        EffectKind.Motion => "search",
+        EffectKind.Pointer => "cursor",
+        _ => "camera"
+    };
+    static (Brush Fill, Brush Border, Brush Ink) TrackColors(EffectKind kind, Scene? scene = null) => kind switch
+    {
+        EffectKind.Motion when scene?.MotionMode == "screen3D" => (DS.AmberFill, DS.AmberBorder, DS.AmberInk),
+        EffectKind.Motion => (DS.LimeFill, DS.LimeBorder, DS.LimeInk),
+        EffectKind.Canvas => (DS.TealFill, DS.TealBorder, DS.TealInk),
+        EffectKind.Camera => (DS.CoralFill, DS.CoralBorder, DS.CoralInk),
+        _ => (SwiftViews.ColorBrush("#DCEBF8"), SwiftViews.ColorBrush("#3B82C4"), SwiftViews.ColorBrush("#102A43"))
+    };
+    static string SpanTitle(EffectSpan span)
+    {
+        var s = span.Scene;
+        if (span.Kind == EffectKind.Motion)
+        {
+            if (s.MotionMode == "screen3D") return Text($"屏幕 3D · {s.Tilt:0}°", $"3D · {s.Tilt:0}°");
+            string mode = s.AutoZoom ? Text("自动", "Auto") : Text("手动", "Manual");
+            double z = s.Zoom > 1.01 ? s.Zoom : 1.4;
+            return Text($"缩放 {z:0.##}× · {mode}", $"Zoom {z:0.##}× · {mode}");
+        }
+        return TrackName(span.Kind);
+    }
+
+    void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null)
+    {
+        if (doc == null || Index < 0) return;
+        double outT = atOutputTime ?? seek.Value;
+        var (clipIdx, t) = doc.Map(outT);
+        var c = doc.Clips[clipIdx];
+        if (c.End - t < .08) t = Math.Max(c.Start, c.End - .6);
+        var baseScene = (copy?.Scene ?? doc.SceneAt(c, t)) with { };
+        if (kind == EffectKind.Motion && copy == null && baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+        var span = new EffectSpan { Kind = kind, Start = t, End = Math.Min(c.End, t + (copy == null ? 2.5 : copy.End - copy.Start)), Scene = baseScene };
+        CommitScene(() => { doc.Effects.Add(span); selectedEffect = span.Id; tabKey = TabFor(kind); }, rebuildInspector: true);
+        RefreshClipSelectionVisuals();
+        DrawLanes();
+    }
+
+    void EffectControls()
+    {
+        if (doc == null || tabKey is "声音" or "开场") return;
+        var active = ActiveEffect;
+        var kind = tabKey switch { "画面" => EffectKind.Canvas, "运镜" => EffectKind.Motion, "光标" => EffectKind.Pointer, _ => EffectKind.Camera };
+        if (active == null)
+        {
+            string addLabel = "+ " + TrackName(kind) + Text("效果片段", " effect clip");
+            var addBtn = DS.PillButton(addLabel, () => AddEffect(kind), icon: "plus", variant: kind == EffectKind.Motion ? "primary" : "quiet", id: "effect.add." + kind);
+            addBtn.Margin = new Thickness(0, 2, 0, 10);
+            inspector.Children.Add(addBtn);
+            return;
+        }
+        string detail = Text($"开始 {active.Start:0.#}s · 范围 {Math.Max(0, active.End - active.Start):0.#}s", $"Start {active.Start:0.#}s · Span {Math.Max(0, active.End - active.Start):0.#}s");
+        inspector.Children.Add(DS.Disclosure(Text("片段时间", "Clip timing"), detail, () =>
+        {
+            var stack = new StackPanel();
+            void TrimEffect(bool start)
+            {
+                var src = doc.Map(seek.Value).Source;
+                if (start && src < active.End - .05) CommitScene(() => active.Start = src, rebuildInspector: true);
+                if (!start && src > active.Start + .05) CommitScene(() => active.End = src, rebuildInspector: true);
+                DrawLanes();
+            }
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(8) });
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            var bStart = DS.PillButton(Text("设起点", "Set start"), () => TrimEffect(true));
+            var bEnd = DS.PillButton(Text("设终点", "Set end"), () => TrimEffect(false));
+            Grid.SetColumn(bStart, 0); Grid.SetColumn(bEnd, 2);
+            row.Children.Add(bStart); row.Children.Add(bEnd);
+            stack.Children.Add(row);
+
+            var back = DS.PillButton(Text("返回片段", "Back to clip"), () => { selectedEffect = null; RefreshClipSelectionVisuals(); Inspect(); DrawLanes(); }, icon: "chevronLeft");
+            back.Margin = new Thickness(0, 8, 0, 0);
+            stack.Children.Add(back);
+            return stack;
+        }));
+        var del = DS.PillButton(Text("删除片段", "Delete clip"), () =>
+        {
+            CommitScene(() => { doc.Effects.Remove(active); selectedEffect = null; }, rebuildInspector: true);
+            RefreshClipSelectionVisuals(); DrawLanes();
+        }, icon: "trash", variant: "destructive");
+        del.Margin = new Thickness(0, 0, 0, 8);
+        inspector.Children.Add(del);
+    }
+
+    void LayoutEffectLanes()
+    {
+        if (doc == null || doc.Length <= 0) return;
+        double lw = TrackWidth();
+        double duration = Math.Max(0.001, doc.Length);
+        foreach (var (lane, bars) in laneLayouts)
+        {
+            lane.Width = lw;
+            foreach (var bar in bars)
+            {
+                Canvas.SetLeft(bar.Pill, bar.Begin / duration * lw);
+                bar.Pill.Width = Math.Max(22, (bar.End - bar.Begin) / duration * lw);
+            }
+        }
+    }
+
+    void DrawLanes()
+    {
+        effectLanes.Children.Clear();
+        effectGutter.Children.Clear();
+        laneLayouts.Clear();
+        if (doc == null) return;
+        double duration = Math.Max(0.001, doc.Length);
+        double trackW = TrackWidth();
+
+        var kindsToShow = new List<EffectKind>();
+        foreach (var kind in Enum.GetValues<EffectKind>())
+        {
+            if (doc.Effects.Any(e => e.Kind == kind) || (kind == EffectKind.Motion && (tabKey == "运镜" || doc.Effects.Count == 0)))
+                kindsToShow.Add(kind);
+        }
+        foreach (var kind in kindsToShow)
+        {
+            var spans = doc.Effects.Where(e => e.Kind == kind).ToArray();
+            var (gFill, _, gInk) = TrackColors(kind);
+            var gutterBadge = new Border
+            {
+                Width = 22, Height = 22, CornerRadius = new CornerRadius(6),
+                Background = gFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = TrackName(kind) + " · " + Text("双击轨道空白处添加", "Double-click lane to add"),
+                Child = SwiftViews.Shared.Icon(TrackIcon(kind), 12, gInk)
+            };
+            effectGutter.Children.Add(new Border { Height = 32, Child = gutterBadge });
+
+            var lane = new Canvas { Height = 32, Width = trackW, ClipToBounds = false, Background = SwiftViews.ColorBrush("#05000000") };
+            bool creating = false;
+            double createStartX = 0;
+            Border? createPreview = null;
+            TextBlock? createLabel = null;
+            var (laneFill, laneBorder, laneInk) = TrackColors(kind);
+
+            lane.MouseLeftButtonDown += (_, e) =>
+            {
+                double lw = Math.Max(1, TrackWidth());
+                double clickX = e.GetPosition(lane).X;
+                double t = Math.Clamp(clickX / lw, 0, 1) * duration;
+                if (e.ClickCount >= 2)
+                {
+                    AddEffect(kind, atOutputTime: t);
+                    e.Handled = true;
+                    return;
+                }
+                PausePlayer();
+                creating = true;
+                createStartX = Math.Clamp(clickX, 0, lw);
+                createPreview = null;
+                createLabel = null;
+                lane.CaptureMouse();
+                e.Handled = true;
+            };
+            lane.MouseMove += (_, e) =>
+            {
+                if (!creating || doc == null) return;
+                double lw = Math.Max(1, TrackWidth());
+                double curX = Math.Clamp(e.GetPosition(lane).X, 0, lw);
+                double spanPx = Math.Abs(curX - createStartX);
+                if (spanPx < 8) return;
+                isTimelineDragging = true;
+                hoverGuide.Visibility = Visibility.Collapsed;
+                if (createPreview == null)
+                {
+                    createLabel = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = laneInk, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false };
+                    createPreview = new Border
+                    {
+                        Height = 26, CornerRadius = new CornerRadius(7.5), Background = laneFill,
+                        BorderBrush = laneBorder, BorderThickness = new Thickness(1.6), Opacity = 0.82,
+                        IsHitTestVisible = false, Child = createLabel, Effect = DS.SoftShadow(10, 3, .16)
+                    };
+                    Canvas.SetTop(createPreview, 3);
+                    Panel.SetZIndex(createPreview, 90);
+                    lane.Children.Add(createPreview);
+                }
+                double x0 = Math.Min(createStartX, curX), x1 = Math.Max(createStartX, curX);
+                Canvas.SetLeft(createPreview, x0);
+                createPreview.Width = Math.Max(16, x1 - x0);
+                double t0 = x0 / lw * duration, t1 = x1 / lw * duration;
+                createLabel!.Text = $"{TrackName(kind)} · {t1 - t0:0.0}s";
+                ShowDragHud((x0 + x1) / 2, 2, $"{TimeSpan.FromSeconds(t0):mm\\:ss\\.ff} – {TimeSpan.FromSeconds(t1):mm\\:ss\\.ff}");
+            };
+            lane.MouseLeftButtonUp += (_, e) =>
+            {
+                if (!creating || doc == null) return;
+                creating = false;
+                isTimelineDragging = false;
+                lane.ReleaseMouseCapture();
+                HideDragHud();
+                double lw = Math.Max(1, TrackWidth());
+                double endX = Math.Clamp(e.GetPosition(lane).X, 0, lw);
+                if (createPreview != null) { lane.Children.Remove(createPreview); createPreview = null; }
+
+                if (Math.Abs(endX - createStartX) >= 8)
+                {
+                    double t0 = Math.Min(createStartX, endX) / lw * duration;
+                    double t1 = Math.Max(createStartX, endX) / lw * duration;
+                    var (ci0, s0) = doc.Map(t0);
+                    var clip = doc.Clips[ci0];
+                    double s1 = Math.Clamp(clip.Start + (t1 - doc.Begin(ci0)) * clip.Speed, s0 + 0.12, clip.End);
+                    if (s1 - s0 >= 0.12)
+                    {
+                        var baseScene = doc.SceneAt(clip, s0) with { };
+                        if (kind == EffectKind.Motion && baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+                        var span = new EffectSpan { Kind = kind, Start = s0, End = s1, Scene = baseScene };
+                        CommitScene(() => { doc.Effects.Add(span); selectedEffect = span.Id; tabKey = TabFor(kind); }, rebuildInspector: true);
+                        SetTime(t0 + Math.Min(0.25, (t1 - t0) * 0.25), false);
+                        RefreshClipSelectionVisuals();
+                        DrawLanes();
+                        QueueStill(immediate: true);
+                    }
+                }
+                else
+                {
+                    double t = Math.Clamp(endX / lw, 0, 1) * duration;
+                    if (selectedEffect != null) { selectedEffect = null; RefreshClipSelectionVisuals(); DrawLanes(); Inspect(preserveScroll: true); }
+                    SetTime(t, true);
+                    QueueStill(immediate: true);
+                }
+                e.Handled = true;
+            };
+
+            var bars = new List<(Border Pill, double Begin, double End)>();
+            for (int i = 0; i < doc.Clips.Count; i++)
+            {
+                var c = doc.Clips[i]; var begin = doc.Begin(i);
+                foreach (var span in spans)
+                {
+                    double lo = Math.Max(c.Start, span.Start), hi = Math.Min(c.End, span.End); if (hi <= lo) continue;
+                    double start = begin + (lo - c.Start) / c.Speed, end = begin + (hi - c.Start) / c.Speed;
+                    bool isSel = selectedEffect == span.Id;
+                    var (fill, border, ink) = TrackColors(kind, span.Scene);
+                    var label = new TextBlock
+                    {
+                        Text = SpanTitle(span), FontSize = 11, FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Medium,
+                        Foreground = ink, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(10, 0, 10, 0), IsHitTestVisible = false
+                    };
+                    var lg = new Border { Width = 3, Height = 12, CornerRadius = new CornerRadius(1.5), Background = border, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0), IsHitTestVisible = false, Visibility = isSel ? Visibility.Visible : Visibility.Collapsed };
+                    var rg = new Border { Width = 3, Height = 12, CornerRadius = new CornerRadius(1.5), Background = border, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0), IsHitTestVisible = false, Visibility = isSel ? Visibility.Visible : Visibility.Collapsed };
+                    var inner = new Grid();
+                    inner.Children.Add(label); inner.Children.Add(lg); inner.Children.Add(rg);
+
+                    var shift = new TranslateTransform();
+                    var scale = new ScaleTransform(1, 1);
+                    var tg = new TransformGroup();
+                    tg.Children.Add(scale);
+                    tg.Children.Add(shift);
+
+                    double pxLeft = start / duration * trackW;
+                    double pxWidth = Math.Max(22, (end - start) / duration * trackW);
+                    var pill = new Border
+                    {
+                        Height = 26, Width = pxWidth, CornerRadius = new CornerRadius(7.5), Background = fill,
+                        BorderBrush = border, BorderThickness = new Thickness(isSel ? 2.0 : 0.9),
+                        Cursor = Cursors.Hand, ToolTip = $"{SpanTitle(span)}  ({start:0.00} – {end:0.00} s)",
+                        Child = inner, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
+                    };
+                    AutomationProperties.SetName(pill, SpanTitle(span));
+                    Canvas.SetLeft(pill, pxLeft);
+                    Canvas.SetTop(pill, 3);
+
+                    int dragMode = 0; // 0=none, 1=move, 2=left, 3=right
+                    double dragStartX = 0, origStart = span.Start, origEnd = span.End;
+                    bool moved = false, lifted = false;
+                    var capturedClip = c; var capturedSpan = span;
+
+                    pill.MouseEnter += (_, _) =>
+                    {
+                        if (dragMode != 0 || isTimelineDragging) return;
+                        if (selectedEffect != capturedSpan.Id)
+                        {
+                            pill.BorderThickness = new Thickness(1.4);
+                            lg.Opacity = rg.Opacity = 0.72;
+                            lg.Visibility = rg.Visibility = Visibility.Visible;
+                        }
+                    };
+                    pill.MouseLeave += (_, _) =>
+                    {
+                        if (dragMode != 0) return;
+                        bool curSel = selectedEffect == capturedSpan.Id;
+                        pill.BorderThickness = new Thickness(curSel ? 2.0 : 0.9);
+                        lg.Opacity = rg.Opacity = 1.0;
+                        lg.Visibility = rg.Visibility = curSel ? Visibility.Visible : Visibility.Collapsed;
+                    };
+
+                    double TrySnapSrc(double src, double tolSrc, out double snappedOutX, out bool snapped)
+                    {
+                        snapped = false; snappedOutX = 0;
+                        if (!snapEnabled || doc == null) return src;
+                        var targets = new List<double> { doc.Map(seek.Value).Source, capturedClip.Start, capturedClip.End };
+                        foreach (var other in spans)
+                        {
+                            if (other.Id == capturedSpan.Id) continue;
+                            targets.Add(other.Start);
+                            targets.Add(other.End);
+                        }
+                        double best = src;
+                        double bestDist = tolSrc;
+                        foreach (var tgt in targets)
+                        {
+                            double dist = Math.Abs(tgt - src);
+                            if (dist < bestDist) { bestDist = dist; best = tgt; snapped = true; }
+                        }
+                        if (snapped)
+                        {
+                            double outT = begin + (best - capturedClip.Start) / capturedClip.Speed;
+                            snappedOutX = outT / duration * Math.Max(1, TrackWidth());
+                        }
+                        return best;
+                    }
+
+                    pill.MouseMove += (_, e) =>
+                    {
+                        if (dragMode == 0)
+                        {
+                            double lx = e.GetPosition(pill).X;
+                            double edge = Math.Min(9, pill.ActualWidth * 0.25);
+                            pill.Cursor = (lx <= edge || lx >= pill.ActualWidth - edge) ? Cursors.SizeWE : Cursors.Hand;
+                            return;
+                        }
+                        double dx = e.GetPosition(lane).X - dragStartX;
+                        if (Math.Abs(dx) > 4) moved = true;
+                        if (!moved) return;
+                        if (!lifted)
+                        {
+                            lifted = true;
+                            isTimelineDragging = true;
+                            hoverGuide.Visibility = Visibility.Collapsed;
+                            Panel.SetZIndex(pill, 100);
+                            pill.Effect = DS.SoftShadow(14, 4, 0.24);
+                            pill.BorderThickness = new Thickness(2.0);
+                            if (dragMode == 1)
+                            {
+                                AnimateDouble(scale, ScaleTransform.ScaleXProperty, 1.035, 100);
+                                AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.035, 100);
+                                AnimateDouble(shift, TranslateTransform.YProperty, -2.5, 100);
+                            }
+                        }
+
+                        double lw = Math.Max(1, TrackWidth());
+                        double dtSrc = (dx / lw) * duration * capturedClip.Speed;
+                        double tolSrc = (duration * 8 / Math.Max(100, lw)) * capturedClip.Speed;
+                        bool snapped = false;
+                        double snapX = 0;
+
+                        if (dragMode == 1)
+                        {
+                            double len = origEnd - origStart;
+                            double ns = Math.Clamp(origStart + dtSrc, capturedClip.Start, Math.Max(capturedClip.Start, capturedClip.End - len));
+                            double sStart = TrySnapSrc(ns, tolSrc, out double sx1, out bool hit1);
+                            double sEnd = TrySnapSrc(ns + len, tolSrc, out double sx2, out bool hit2);
+                            if (hit1 && (!hit2 || Math.Abs(sStart - ns) <= Math.Abs(sEnd - (ns + len))))
+                            {
+                                ns = Math.Clamp(sStart, capturedClip.Start, Math.Max(capturedClip.Start, capturedClip.End - len));
+                                snapped = true; snapX = sx1;
+                            }
+                            else if (hit2)
+                            {
+                                ns = Math.Clamp(sEnd - len, capturedClip.Start, Math.Max(capturedClip.Start, capturedClip.End - len));
+                                snapped = true; snapX = sx2;
+                            }
+                            capturedSpan.Start = ns; capturedSpan.End = ns + len;
+                        }
+                        else if (dragMode == 2)
+                        {
+                            double ns = Math.Clamp(origStart + dtSrc, capturedClip.Start, origEnd - .12);
+                            double sStart = TrySnapSrc(ns, tolSrc, out snapX, out snapped);
+                            if (snapped) ns = Math.Clamp(sStart, capturedClip.Start, origEnd - .12);
+                            capturedSpan.Start = ns;
+                        }
+                        else if (dragMode == 3)
+                        {
+                            double ne = Math.Clamp(origEnd + dtSrc, origStart + .12, capturedClip.End);
+                            double sEnd = TrySnapSrc(ne, tolSrc, out snapX, out snapped);
+                            if (snapped) ne = Math.Clamp(sEnd, origStart + .12, capturedClip.End);
+                            capturedSpan.End = ne;
+                        }
+
+                        if (snapped) ShowSnapGuide(snapX); else HideSnapGuide();
+
+                        double nb = begin + (Math.Max(capturedClip.Start, capturedSpan.Start) - capturedClip.Start) / capturedClip.Speed;
+                        double neOut = begin + (Math.Min(capturedClip.End, capturedSpan.End) - capturedClip.Start) / capturedClip.Speed;
+                        double newLeftPx = nb / duration * lw;
+                        double newWidthPx = Math.Max(22, (neOut - nb) / duration * lw);
+
+                        if (dragMode == 1)
+                        {
+                            // Pure GPU horizontal translation while moving (zero layout pass!)
+                            shift.BeginAnimation(TranslateTransform.XProperty, null);
+                            shift.X = newLeftPx - pxLeft;
+                        }
+                        else
+                        {
+                            Canvas.SetLeft(pill, newLeftPx);
+                            pill.Width = newWidthPx;
+                        }
+                        ShowDragHud(newLeftPx + newWidthPx / 2, 2, $"{TimeSpan.FromSeconds(nb):mm\\:ss\\.ff} – {TimeSpan.FromSeconds(neOut):mm\\:ss\\.ff} · {neOut - nb:0.00}s");
+                        RenderScrubPreview();
+                    };
+
+                    pill.MouseLeftButtonDown += (_, e) =>
+                    {
+                        double lx = e.GetPosition(pill).X;
+                        double edge = Math.Min(9, pill.ActualWidth * 0.25);
+                        dragMode = lx <= edge ? 2 : lx >= pill.ActualWidth - edge ? 3 : 1;
+                        dragStartX = e.GetPosition(lane).X; origStart = capturedSpan.Start; origEnd = capturedSpan.End;
+                        moved = false; lifted = false;
+                        pill.CaptureMouse(); e.Handled = true;
+                    };
+
+                    pill.MouseLeftButtonUp += (_, e) =>
+                    {
+                        if (dragMode == 0) return;
+                        dragMode = 0; isTimelineDragging = false;
+                        pill.ReleaseMouseCapture();
+                        pill.Effect = null;
+                        Panel.SetZIndex(pill, 0);
+                        HideDragHud(); HideSnapGuide();
+                        e.Handled = true;
+                        if (moved)
+                        {
+                            double fs = capturedSpan.Start, fe = capturedSpan.End;
+                            capturedSpan.Start = origStart; capturedSpan.End = origEnd;
+                            CommitScene(() => { capturedSpan.Start = fs; capturedSpan.End = fe; selectedEffect = capturedSpan.Id; tabKey = TabFor(kind); }, rebuildInspector: true);
+                            RefreshClipSelectionVisuals(); DrawLanes();
+                            QueueStill(immediate: true);
+                        }
+                        else
+                        {
+                            PausePlayer();
+                            selectedEffect = capturedSpan.Id;
+                            tabKey = TabFor(kind);
+                            // Reveal span only if playhead is outside it
+                            if (seek.Value < start || seek.Value > end) SetTime(start + Math.Min(0.25, (end - start) * 0.25), false);
+                            RefreshClipSelectionVisuals();
+                            Inspect();
+                            DrawLanes();
+                            QueueStill(immediate: true);
+                        }
+                    };
+
+                    pill.MouseRightButtonUp += (_, e) =>
+                    {
+                        selectedEffect = capturedSpan.Id; tabKey = TabFor(kind); RefreshClipSelectionVisuals(); DrawLanes(); Inspect();
+                        var menu = new ContextMenu();
+                        void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
+                        AddM(Text("设起点到播放头", "Set start to playhead"), () =>
+                        {
+                            var src = doc.Map(seek.Value).Source;
+                            if (src < capturedSpan.End - .05) { CommitScene(() => capturedSpan.Start = src, rebuildInspector: true); DrawLanes(); }
+                        });
+                        AddM(Text("设终点到播放头", "Set end to playhead"), () =>
+                        {
+                            var src = doc.Map(seek.Value).Source;
+                            if (src > capturedSpan.Start + .05) { CommitScene(() => capturedSpan.End = src, rebuildInspector: true); DrawLanes(); }
+                        });
+                        AddM(Text("复制效果", "Copy effect"), CopyEffects);
+                        AddM(Text("删除效果片段", "Delete effect"), () =>
+                        {
+                            CommitScene(() => { doc.Effects.Remove(capturedSpan); selectedEffect = null; }, rebuildInspector: true);
+                            RefreshClipSelectionVisuals(); DrawLanes();
+                        });
+                        menu.IsOpen = true;
+                        e.Handled = true;
+                    };
+
+                    lane.Children.Add(pill); bars.Add((pill, start, end));
+                }
+            }
+            laneLayouts.Add((lane, bars));
+            effectLanes.Children.Add(lane);
+        }
+    }
+
+    void CopyEffects()
+    {
+        if (doc == null || Index < 0) return;
+        var effect = ActiveEffect; copiedEffect = effect == null ? null : effect with { Scene = effect.Scene with { } };
+        copied = (effect?.Scene ?? doc.Clips[Index].Scene) with { };
+        ShowToast(Text("已复制效果", "Effects copied"));
+    }
+    void PasteEffects(bool propertiesOnly)
+    {
+        if (doc == null || Index < 0 || copied == null) return;
+        if (copiedEffect != null && !propertiesOnly) { AddEffect(copiedEffect.Kind, copiedEffect); return; }
+        CommitScene(() => { if (ActiveEffect is { } e) e.Scene = copied with { }; else doc.Clips[Index] = doc.Clips[Index] with { Scene = copied with { } }; }, rebuildInspector: true);
+        ShowToast(Text("已粘贴效果", "Effects pasted"));
+    }
+}

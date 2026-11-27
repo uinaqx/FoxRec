@@ -1,0 +1,678 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor : Window
+{
+    Project? doc;
+    readonly StackPanel inspector = new() { Margin = new Thickness(14, 4, 14, 18), Background = Brushes.Transparent };
+    readonly Grid stage = new();
+    readonly Image still = new() { Stretch = Stretch.Uniform, Margin = new Thickness(24, 18, 24, 12) };
+    readonly Slider seek = new() { Minimum = 0 };
+    readonly Canvas primaryTrack = new() { Height = 54, ClipToBounds = false, Background = Brushes.Transparent };
+    TextBlock time = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly Stack<string> undo = new();
+    string? pendingUndo;
+    Scene? copied; bool syncing, playing, wave, recording;
+    int selectedClipIndex = -1;
+    CancellationTokenSource? stillTask, operation, thumbs;
+    CancellationTokenSource? playback;
+    readonly List<MediaPlayer> soundPlayers = [];
+    readonly List<(Border Card, Image Thumb, TextBlock Badge, Border LeftGrip, Border RightGrip, TranslateTransform Shift, ScaleTransform Scale)> clipViews = [];
+    long lastScrubMs, lastFastPreviewMs;
+    static string Root => SettingsStore.ProjectsFolder;
+    static BitmapImage Bitmap(byte[] bytes) { using var ms = new MemoryStream(bytes); var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = ms; image.EndInit(); image.Freeze(); return image; }
+
+    public Editor(string? file)
+    {
+        Title = "FoxRec";
+        Width = Math.Min(1260, SystemParameters.WorkArea.Width - 24);
+        Height = Math.Min(800, SystemParameters.WorkArea.Height - 24);
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Icon.png"));
+        PrepareWorkspace();
+        seek.ValueChanged += (_, _) =>
+        {
+            if (syncing || doc == null) return;
+            PausePlayer();
+            SelectAt(seek.Value);
+            QueueStill(immediate: true);
+        };
+        KeyDown += Keys;
+        Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; return; } if (recording) { e.Cancel = true; return; } stillTask?.Cancel(); thumbs?.Cancel(); PausePlayer(); };
+        Chrome(); Empty();
+        Loaded += (_, _) => { if (file != null && File.Exists(file)) Open(file); };
+    }
+
+    int Index => doc == null || doc.Clips.Count == 0 ? -1 : Math.Clamp(selectedClipIndex < 0 ? 0 : selectedClipIndex, 0, doc.Clips.Count - 1);
+
+    void Empty()
+    {
+        inspector.Children.Clear();
+        inspector.Children.Add(DS.InspectorHeader(Text("最近项目", "Recent projects"), null));
+        var list = new StackPanel();
+        if (Directory.Exists(Root))
+        {
+            foreach (var dir in Directory.EnumerateDirectories(Root).OrderDescending().Take(12))
+            {
+                var p = File.Exists(Path.Combine(dir, "project.foxrec")) ? Path.Combine(dir, "project.foxrec") : Path.Combine(dir, "project.dogscwin");
+                if (File.Exists(p))
+                {
+                    var btn = DS.PillButton(Path.GetFileName(dir), () => Open(p), icon: "film");
+                    btn.Margin = new Thickness(0, 0, 0, 6); list.Children.Add(btn);
+                }
+                else if (File.Exists(Path.Combine(dir, "screen.mp4")))
+                {
+                    var btn = DS.PillButton(Text("恢复录制", "Recover") + " · " + Path.GetFileName(dir), () => { try { Load(Project.Create(dir)); } catch (Exception ex) { Error(ex); } }, icon: "refresh");
+                    btn.Margin = new Thickness(0, 0, 0, 6); list.Children.Add(btn);
+                }
+            }
+        }
+        if (list.Children.Count == 0)
+            list.Children.Add(DS.InfoNote("folder", Text("暂无最近项目，点击「开始录制」或「打开项目」。", "No recent projects yet. Start a recording or open a project.")));
+        inspector.Children.Add(list);
+        if (stage.Children.Count == 2)
+        {
+            var welcome = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            welcome.Children.Add(new Image { Source = Icon, Width = 72, Height = 72, Margin = new Thickness(0, 0, 0, 14) });
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            var startBtn = DS.PillButton(Text("开始录制", "Start recording"), Record, icon: "record", variant: "primary");
+            var openBtn = DS.PillButton(Text("打开项目…", "Open project…"), Pick, icon: "folder");
+            openBtn.Margin = new Thickness(8, 0, 0, 0);
+            btnRow.Children.Add(startBtn); btnRow.Children.Add(openBtn);
+            welcome.Children.Add(btnRow);
+            stage.Children.Add(welcome);
+        }
+        UpdateChromeState();
+    }
+
+    void Pick() { var d = new OpenFileDialog { Filter = "FoxRec (*.foxrec;*.dogscwin)|*.foxrec;*.dogscwin" }; if (d.ShowDialog() == true) Open(d.FileName); }
+    internal void Open(string path) { try { Load(Project.Open(path)); } catch (Exception e) { Error(e); } }
+
+    void Load(Project p)
+    {
+        PausePlayer(); Media.ClearCache();
+        undo.Clear(); redo.Clear(); pendingUndo = null;
+        selectedEffect = null; copied = null; copiedEffect = null;
+        doc = p; selectedClipIndex = 0; timelineZoom = 1.0;
+        tabKey = "画面"; frameKey = "背景";
+        pointerAvailable = File.Exists(Path.Combine(p.Folder, "pointer.csv")) && File.ReadLines(Path.Combine(p.Folder, "pointer.csv")).Skip(1).Any();
+        sourceFps = Tools.Probe(p.Media).Fps;
+        Title = p.DisplayTitle + " · FoxRec";
+        while (stage.Children.Count > 2) stage.Children.RemoveAt(stage.Children.Count - 1);
+        SetTime(0);
+        Refresh(structural: true);
+    }
+
+    void Error(Exception e) { ShowToast(e.Message); MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    void SetTime(double t, bool select = false) { syncing = true; seek.Value = Math.Clamp(t, 0, seek.Maximum); syncing = false; if (select) SelectAt(t); Clock(); }
+    void Clock() { time.Text = TimeSpan.FromSeconds(seek.Value).ToString(@"mm\:ss\.ff"); PositionHead(); }
+
+    void SelectAt(double t)
+    {
+        if (doc == null) return;
+        int i = doc.Map(t).Index;
+        bool changed = selectedClipIndex != i;
+        selectedClipIndex = i;
+        if (changed) { RefreshClipSelectionVisuals(); Inspect(preserveScroll: true); }
+        Clock();
+    }
+
+    IEnumerable<double> MarkerTimes() { if (doc == null) yield break; for (int i = 0; i < doc.Clips.Count; i++) { var c = doc.Clips[i]; foreach (var m in doc.Markers.Where(m => m >= c.Start && m < c.End)) yield return doc.Begin(i) + (m - c.Start) / c.Speed; } }
+
+    void RefreshClipSelectionVisuals()
+    {
+        for (int i = 0; i < clipViews.Count; i++)
+        {
+            var (card, _, _, lg, rg, _, _) = clipViews[i];
+            bool sel = i == Index && selectedEffect == null;
+            card.BorderBrush = sel ? DS.Accent : DS.Hairline;
+            card.BorderThickness = new Thickness(sel ? 2.0 : 0.9);
+            lg.Opacity = rg.Opacity = sel ? 1.0 : 0.7;
+            lg.Visibility = rg.Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    void RebuildPrimaryTrack()
+    {
+        primaryTrack.Children.Clear();
+        clipViews.Clear();
+        if (doc == null || doc.Clips.Count == 0) return;
+
+        var cache = Analysis.CacheFor(doc);
+        bool hasCached = cache.HasFrames;
+        double trackW = TrackWidth();
+        double totalLen = Math.Max(0.001, doc.Length);
+
+        var dropLine = new Border
+        {
+            Width = 3, Height = 50, CornerRadius = new CornerRadius(1.5), Background = SwiftViews.ColorBrush("#E02F80ED"),
+            Visibility = Visibility.Collapsed, IsHitTestVisible = false, Effect = DS.SoftShadow(6, 0, .25)
+        };
+        Canvas.SetTop(dropLine, 2);
+        Panel.SetZIndex(dropLine, 120);
+
+        for (int idx = 0; idx < doc.Clips.Count; idx++)
+        {
+            int clipIdx = idx;
+            var c = doc.Clips[idx];
+            double leftX = doc.Begin(idx) / totalLen * trackW;
+            double clipW = Math.Max(14, c.Length / totalLen * trackW - 2);
+
+            var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false };
+            if (hasCached)
+            {
+                img.Source = Bitmap(cache.RenderClipStrip(c, wave, (int)Math.Clamp(clipW, 96, 640)));
+            }
+            string badgeTxt = c.Speed != 1 ? $"{c.Length:0.0}s · {c.Speed:0.##}×" : $"{c.Length:0.0}s";
+            var badge = new TextBlock { Text = badgeTxt, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
+            var badgePill = new Border
+            {
+                Background = SwiftViews.ColorBrush("#B8141518"), CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(4),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false, Child = badge
+            };
+            var leftGrip = new Border
+            {
+                Width = 5, Height = 20, CornerRadius = new CornerRadius(2.5),
+                Background = SwiftViews.ColorBrush("#EEFFFFFF"), BorderBrush = DS.Accent, BorderThickness = new Thickness(0.7),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(3, 0, 0, 0), IsHitTestVisible = false, Visibility = Visibility.Collapsed
+            };
+            var rightGrip = new Border
+            {
+                Width = 5, Height = 20, CornerRadius = new CornerRadius(2.5),
+                Background = SwiftViews.ColorBrush("#EEFFFFFF"), BorderBrush = DS.Accent, BorderThickness = new Thickness(0.7),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 3, 0), IsHitTestVisible = false, Visibility = Visibility.Collapsed
+            };
+
+            var grid = new Grid { ClipToBounds = true };
+            grid.Children.Add(img);
+            grid.Children.Add(badgePill);
+            grid.Children.Add(leftGrip);
+            grid.Children.Add(rightGrip);
+
+            var shift = new TranslateTransform();
+            var scale = new ScaleTransform(1, 1);
+            var tg = new TransformGroup();
+            tg.Children.Add(scale);
+            tg.Children.Add(shift);
+
+            var inner = new Border { CornerRadius = new CornerRadius(6.5), ClipToBounds = true, Child = grid };
+            var card = new Border
+            {
+                Width = clipW, Height = 48, CornerRadius = new CornerRadius(7.5),
+                Background = SwiftViews.ColorBrush("#EEF0F3"), BorderBrush = DS.Hairline, BorderThickness = new Thickness(0.9),
+                Cursor = Cursors.Hand, ToolTip = c.ToString(), Child = inner,
+                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
+            };
+            Canvas.SetLeft(card, leftX + 1);
+            Canvas.SetTop(card, 3);
+
+            // Direct manipulation: click to select & scrub, edge-drag to trim Start/End, middle-drag to reorder with lift + sibling parting!
+            int dragMode = 0; // 0=none, 1=reorder, 2=trimLeft, 3=trimRight
+            double startMouseX = 0, origStart = 0, origEnd = 0;
+            bool dragged = false, lifted = false;
+            int targetInsert = -1, lastTargetInsert = -1;
+
+            card.MouseEnter += (_, _) =>
+            {
+                if (dragMode != 0 || isTimelineDragging) return;
+                bool sel = clipIdx == Index && selectedEffect == null;
+                if (!sel)
+                {
+                    card.BorderBrush = SwiftViews.ColorBrush("#9CA3AF");
+                    leftGrip.Opacity = rightGrip.Opacity = 0.65;
+                    leftGrip.Visibility = rightGrip.Visibility = Visibility.Visible;
+                }
+            };
+            card.MouseLeave += (_, _) =>
+            {
+                if (dragMode != 0) return;
+                RefreshClipSelectionVisuals();
+            };
+
+            card.MouseMove += (_, e) =>
+            {
+                if (doc == null || clipIdx >= doc.Clips.Count) return;
+                if (dragMode == 0)
+                {
+                    double lx = e.GetPosition(card).X;
+                    double edge = Math.Min(9, card.ActualWidth * 0.25);
+                    card.Cursor = (lx <= edge || lx >= card.ActualWidth - edge) ? Cursors.SizeWE : Cursors.Hand;
+                    return;
+                }
+                double curX = e.GetPosition(primaryTrack).X;
+                double dx = curX - startMouseX;
+                if (Math.Abs(dx) > 5) dragged = true;
+                if (!dragged) return;
+                double w = Math.Max(1, TrackWidth());
+                var curClip = doc.Clips[clipIdx];
+
+                if (dragMode is 2 or 3)
+                {
+                    if (!lifted)
+                    {
+                        lifted = true;
+                        isTimelineDragging = true;
+                        hoverGuide.Visibility = Visibility.Collapsed;
+                        card.BorderBrush = DS.Accent;
+                        card.BorderThickness = new Thickness(2.0);
+                        card.Effect = DS.SoftShadow(10, 3, 0.16);
+                    }
+                    double dtSrc = (dx / w) * totalLen * curClip.Speed;
+                    double snapTol = totalLen * 8 / Math.Max(100, w);
+                    bool snapped = false;
+                    double snapPx = 0;
+
+                    if (dragMode == 2)
+                    {
+                        double ns = Math.Clamp(origStart + dtSrc, 0, origEnd - 0.12);
+                        if (snapEnabled)
+                        {
+                            double outEdge = doc.Begin(clipIdx) + (ns - origStart) / curClip.Speed;
+                            var targets = MarkerTimes().Append(seek.Value);
+                            double best = targets.MinBy(t => Math.Abs(t - outEdge));
+                            if (Math.Abs(best - outEdge) < snapTol)
+                            {
+                                ns = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, 0, origEnd - 0.12);
+                                snapped = true; snapPx = best / totalLen * w;
+                            }
+                        }
+                        if (snapped) ShowSnapGuide(snapPx); else HideSnapGuide();
+                        doc.Clips[clipIdx] = curClip with { Start = ns };
+                        double newW = Math.Max(14, doc.Clips[clipIdx].Length / totalLen * w - 2);
+                        double deltaW = clipW - newW;
+                        double newLeft = leftX + 1 + deltaW;
+                        Canvas.SetLeft(card, newLeft);
+                        card.Width = newW;
+                        badge.Text = curClip.Speed != 1 ? $"{doc.Clips[clipIdx].Length:0.0}s · {curClip.Speed:0.##}×" : $"{doc.Clips[clipIdx].Length:0.0}s";
+                        double outT = doc.Begin(clipIdx);
+                        SetTime(outT, false);
+                        ShowDragHud(newLeft, 2, $"{TimeSpan.FromSeconds(ns):mm\\:ss\\.ff} · {doc.Clips[clipIdx].Length:0.00}s");
+                        RenderScrubPreview();
+                    }
+                    else
+                    {
+                        double ne = Math.Clamp(origEnd + dtSrc, origStart + 0.12, doc.Duration);
+                        if (snapEnabled)
+                        {
+                            double outEdge = doc.Begin(clipIdx) + (ne - origStart) / curClip.Speed;
+                            var targets = MarkerTimes().Append(seek.Value);
+                            double best = targets.MinBy(t => Math.Abs(t - outEdge));
+                            if (Math.Abs(best - outEdge) < snapTol)
+                            {
+                                ne = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, origStart + 0.12, doc.Duration);
+                                snapped = true; snapPx = best / totalLen * w;
+                            }
+                        }
+                        if (snapped) ShowSnapGuide(snapPx); else HideSnapGuide();
+                        doc.Clips[clipIdx] = curClip with { End = ne };
+                        double newW = Math.Max(14, doc.Clips[clipIdx].Length / totalLen * w - 2);
+                        card.Width = newW;
+                        badge.Text = curClip.Speed != 1 ? $"{doc.Clips[clipIdx].Length:0.0}s · {curClip.Speed:0.##}×" : $"{doc.Clips[clipIdx].Length:0.0}s";
+                        double outT = Math.Max(0, doc.Begin(clipIdx) + doc.Clips[clipIdx].Length - 0.02);
+                        SetTime(outT, false);
+                        ShowDragHud(leftX + 1 + newW, 2, $"{TimeSpan.FromSeconds(ne):mm\\:ss\\.ff} · {doc.Clips[clipIdx].Length:0.00}s");
+                        RenderScrubPreview();
+                    }
+                }
+                else if (dragMode == 1 && doc.Clips.Count > 1)
+                {
+                    if (!lifted)
+                    {
+                        lifted = true;
+                        isTimelineDragging = true;
+                        hoverGuide.Visibility = Visibility.Collapsed;
+                        Panel.SetZIndex(card, 100);
+                        card.Effect = DS.SoftShadow(18, 6, 0.28);
+                        card.Opacity = 0.94;
+                        card.BorderBrush = DS.Accent;
+                        card.BorderThickness = new Thickness(2.0);
+                        AnimateDouble(scale, ScaleTransform.ScaleXProperty, 1.035, 110);
+                        AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.035, 110);
+                        AnimateDouble(shift, TranslateTransform.YProperty, -3.5, 110);
+                    }
+                    double clampedDx = Math.Clamp(dx, -(leftX + 1), w - (leftX + clipW) + 8);
+                    shift.BeginAnimation(TranslateTransform.XProperty, null);
+                    shift.X = clampedDx;
+
+                    double dragCenter = leftX + clipW / 2 + clampedDx;
+                    targetInsert = doc.Clips.Count;
+                    double dropX = w - 2;
+                    for (int k = 0; k < doc.Clips.Count; k++)
+                    {
+                        double b = doc.Begin(k) / totalLen * w;
+                        double mid = b + (doc.Clips[k].Length / totalLen * w) / 2;
+                        if (dragCenter < mid) { targetInsert = k; dropX = b; break; }
+                    }
+                    int dest = targetInsert > clipIdx ? targetInsert - 1 : targetInsert;
+                    if (targetInsert != lastTargetInsert)
+                    {
+                        lastTargetInsert = targetInsert;
+                        double slotSpan = clipW + 2;
+                        for (int k = 0; k < clipViews.Count; k++)
+                        {
+                            if (k == clipIdx) continue;
+                            double siblingShift = 0;
+                            if (dest > clipIdx && k > clipIdx && k <= dest) siblingShift = -slotSpan;
+                            else if (dest < clipIdx && k >= dest && k < clipIdx) siblingShift = slotSpan;
+                            AnimateDouble(clipViews[k].Shift, TranslateTransform.XProperty, siblingShift, 160);
+                        }
+                        if (dest != clipIdx)
+                        {
+                            Canvas.SetLeft(dropLine, Math.Clamp(dropX - 1.5, 0, w - 3));
+                            dropLine.Visibility = Visibility.Visible;
+                        }
+                        else
+                        {
+                            dropLine.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                    ShowDragHud(Math.Clamp(dragCenter, 36, w - 36), 2, Text($"移动到 #{dest + 1}", $"Move to #{dest + 1}"));
+                }
+            };
+
+            card.MouseLeftButtonDown += (_, e) =>
+            {
+                if (doc == null || clipIdx >= doc.Clips.Count) return;
+                PausePlayer();
+                double lx = e.GetPosition(card).X;
+                double edge = Math.Min(9, card.ActualWidth * 0.25);
+                dragMode = lx <= edge ? 2 : lx >= card.ActualWidth - edge ? 3 : 1;
+                startMouseX = e.GetPosition(primaryTrack).X;
+                origStart = doc.Clips[clipIdx].Start;
+                origEnd = doc.Clips[clipIdx].End;
+                dragged = false; lifted = false; targetInsert = -1; lastTargetInsert = -1;
+                card.CaptureMouse();
+                e.Handled = true;
+            };
+
+            card.MouseLeftButtonUp += (_, e) =>
+            {
+                if (dragMode == 0 || doc == null || clipIdx >= doc.Clips.Count) return;
+                int mode = dragMode;
+                dragMode = 0; isTimelineDragging = false;
+                card.ReleaseMouseCapture();
+                dropLine.Visibility = Visibility.Collapsed;
+                HideDragHud(); HideSnapGuide();
+                e.Handled = true;
+
+                if (dragged && mode is 2 or 3)
+                {
+                    card.Effect = null;
+                    var trimmed = doc.Clips[clipIdx];
+                    doc.Clips[clipIdx] = trimmed with { Start = origStart, End = origEnd };
+                    Change(() => doc.Clips[clipIdx] = trimmed, clipIdx);
+                }
+                else if (dragged && mode == 1 && targetInsert >= 0 && doc.Clips.Count > 1)
+                {
+                    int dest = targetInsert > clipIdx ? targetInsert - 1 : targetInsert;
+                    card.Effect = null;
+                    card.Opacity = 1;
+                    Panel.SetZIndex(card, 0);
+                    if (dest != clipIdx)
+                    {
+                        Change(() =>
+                        {
+                            var item = doc.Clips[clipIdx];
+                            doc.Clips.RemoveAt(clipIdx);
+                            doc.Clips.Insert(Math.Clamp(dest, 0, doc.Clips.Count), item);
+                        }, Math.Clamp(dest, 0, doc.Clips.Count - 1));
+                    }
+                    else
+                    {
+                        AnimateDouble(scale, ScaleTransform.ScaleXProperty, 1.0, 140);
+                        AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.0, 140);
+                        AnimateDouble(shift, TranslateTransform.XProperty, 0, 150);
+                        AnimateDouble(shift, TranslateTransform.YProperty, 0, 140);
+                        for (int k = 0; k < clipViews.Count; k++)
+                            if (k != clipIdx) AnimateDouble(clipViews[k].Shift, TranslateTransform.XProperty, 0, 150);
+                        RefreshClipSelectionVisuals();
+                    }
+                }
+                else
+                {
+                    card.Effect = null; card.Opacity = 1; Panel.SetZIndex(card, 0);
+                    // Reliable single click: select clip, clear effect selection, and jump playhead to clicked spot!
+                    selectedClipIndex = clipIdx;
+                    selectedEffect = null;
+                    double clickT = Math.Clamp(e.GetPosition(primaryTrack).X / Math.Max(1, TrackWidth()), 0, 1) * doc.Length;
+                    SetTime(clickT, false);
+                    RefreshClipSelectionVisuals();
+                    DrawLanes();
+                    Inspect(preserveScroll: true);
+                    QueueStill(immediate: true);
+                }
+            };
+
+            card.MouseRightButtonUp += (_, e) =>
+            {
+                if (doc == null || clipIdx >= doc.Clips.Count) return;
+                selectedClipIndex = clipIdx; selectedEffect = null; RefreshClipSelectionVisuals(); DrawLanes();
+                var menu = new ContextMenu();
+                void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
+                AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), () => Change(() => doc.Split(seek.Value)));
+                var spd = new MenuItem { Header = Text("播放速度", "Playback speed") };
+                foreach (var v in new[] { .25, .5, .75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0 })
+                {
+                    var si = new MenuItem { Header = Tools.N(v) + "×" };
+                    si.Click += (_, _) => Change(() => doc.Clips[clipIdx] = doc.Clips[clipIdx] with { Speed = v }, clipIdx);
+                    spd.Items.Add(si);
+                }
+                menu.Items.Add(spd);
+                AddM(Text("复制效果", "Copy effects"), CopyEffects);
+                if (copied != null) AddM(Text("粘贴效果", "Paste effects"), () => PasteEffects(false));
+                if (doc.Clips.Count > 1) AddM(Text("删除片段", "Delete clip"), Delete);
+                menu.IsOpen = true;
+                e.Handled = true;
+            };
+
+            primaryTrack.Children.Add(card);
+            clipViews.Add((card, img, badge, leftGrip, rightGrip, shift, scale));
+        }
+        primaryTrack.Children.Add(dropLine);
+        RefreshClipSelectionVisuals();
+    }
+
+    void LayoutPrimaryTrack()
+    {
+        if (doc == null || doc.Length <= 0) return;
+        double w = TrackWidth();
+        double total = Math.Max(0.001, doc.Length);
+        for (int i = 0; i < clipViews.Count && i < doc.Clips.Count; i++)
+        {
+            double x = doc.Begin(i) / total * w;
+            double cw = Math.Max(14, doc.Clips[i].Length / total * w - 2);
+            Canvas.SetLeft(clipViews[i].Card, x + 1);
+            clipViews[i].Card.Width = cw;
+        }
+    }
+
+    // Structural timeline refresh: NEVER tears down the window chrome, and paints from cached filmstrip immediately!
+    void Refresh(int? selected = null, bool structural = true)
+    {
+        if (doc == null) return;
+        syncing = true;
+        seek.Maximum = doc.Length; seek.IsMoveToPointEnabled = true;
+        int i = selected.HasValue ? Math.Clamp(selected.Value, 0, doc.Clips.Count - 1) : doc.Map(seek.Value).Index;
+        selectedClipIndex = i;
+        if (selected.HasValue) seek.Value = Math.Clamp(doc.Begin(i), 0, doc.Length);
+        syncing = false;
+
+        if (structural)
+        {
+            RebuildPrimaryTrack();
+            ResizeFilm();
+            LoadThumbsIfNeeded();
+        }
+        else
+        {
+            RefreshClipSelectionVisuals();
+        }
+        UpdateChromeState();
+        Inspect(preserveScroll: !structural);
+        DrawLanes();
+        Clock();
+        QueueStill(immediate: true);
+    }
+
+    // Fast scene edit: NEVER touches primary video clips, NEVER clears thumbnails, NEVER rebuilds window chrome!
+    void PreviewScene(Action edit)
+    {
+        if (doc == null || Index < 0 || operation != null) return;
+        pendingUndo ??= JsonSerializer.Serialize(doc, Project.Json);
+        edit();
+        long now = Environment.TickCount64;
+        if (now - lastFastPreviewMs < 16) return;
+        lastFastPreviewMs = now;
+        RenderPreviewFast();
+    }
+
+    void CommitScene(Action edit, bool rebuildInspector = false)
+    {
+        if (doc == null || Index < 0 || operation != null) return;
+        try
+        {
+            var before = pendingUndo ?? JsonSerializer.Serialize(doc, Project.Json);
+            pendingUndo = null;
+            edit();
+            doc.Save();
+            undo.Push(before); redo.Clear();
+            PausePlayer();
+            UpdateChromeState();
+            if (ActiveEffect != null) DrawLanes();
+            if (rebuildInspector) Inspect(preserveScroll: true);
+            RenderPreviewFast();
+        }
+        catch (Exception e) { pendingUndo = null; Error(e); }
+    }
+
+    // Structural edit (split, trim, delete, reorder, speed, effect add/move/trim/delete)
+    void Change(Action edit, int? selected = null)
+    {
+        if (doc == null || Index < 0 || operation != null) return;
+        try
+        {
+            var before = pendingUndo ?? JsonSerializer.Serialize(doc, Project.Json);
+            pendingUndo = null;
+            edit(); doc.Save();
+            undo.Push(before); redo.Clear();
+            PausePlayer();
+            Refresh(selected, structural: true);
+        }
+        catch (Exception e) { pendingUndo = null; Error(e); }
+    }
+
+    void Undo() { if (RestoreHistory(undo, redo)) ShowToast(Text("已撤销", "Undone")); }
+    void Redo() { if (RestoreHistory(redo, undo)) ShowToast(Text("已重做", "Redone")); }
+    bool RestoreHistory(Stack<string> from, Stack<string> to)
+    {
+        if (doc == null || from.Count == 0 || operation != null) return false;
+        pendingUndo = null;
+        var old = JsonSerializer.Deserialize<Project>(from.Peek())!;
+        to.Push(JsonSerializer.Serialize(doc, Project.Json)); from.Pop();
+        doc.Clips = old.Clips; doc.Effects = old.Effects; doc.Ratio = old.Ratio; doc.AudioLead = old.AudioLead; doc.Title = old.Title; selectedEffect = null;
+        doc.Save(); PausePlayer(); Refresh(structural: true); return true;
+    }
+
+    void Trim(bool start) { if (doc == null || Index < 0) return; var c = doc.Clips[Index]; var s = doc.Map(seek.Value).Source; if (s - c.Start < .034 || c.End - s < .034) return; Change(() => doc.Clips[Index] = start ? c with { Start = s } : c with { End = s }, Index); }
+    void Move(int d) { if (doc == null || Index + d < 0 || Index + d >= doc.Clips.Count) return; int i = Index; Change(() => { (doc.Clips[i], doc.Clips[i + d]) = (doc.Clips[i + d], doc.Clips[i]); }, i + d); }
+    void Delete() { if (doc != null && ActiveEffect is { } effect) { Change(() => { doc.Effects.Remove(effect); selectedEffect = null; }); return; } if (doc == null || Index < 0 || doc.Clips.Count <= 1) return; int i = Index; Change(() => doc.Clips.RemoveAt(i), Math.Min(i, doc.Clips.Count - 2)); }
+
+    void Keys(object sender, KeyEventArgs e)
+    {
+        if (operation != null || Keyboard.FocusedElement is TextBox) return;
+        bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        if (ctrl && e.Key == Key.O) Pick();
+        else if (ctrl && e.Key == Key.S) { doc?.Save(); ShowToast(Text("项目已保存", "Saved")); }
+        else if (ctrl && e.Key == Key.E) ExportDialog();
+        else if (ctrl && e.Key == Key.OemComma) OpenSettings();
+        else if (ctrl && (e.Key == Key.Y || e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) Redo();
+        else if (ctrl && e.Key == Key.Z) Undo();
+        else if (ctrl && e.Key == Key.C && doc != null && Index >= 0) CopyEffects();
+        else if (ctrl && e.Key == Key.V && doc != null && copied != null) PasteEffects(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+        else if (e.Key == Key.Delete) Delete();
+        else if (e.Key == Key.S && !ctrl) Change(() => doc!.Split(seek.Value));
+        else if (e.Key == Key.Left && doc != null) { PausePlayer(); seek.Value = Math.Clamp(seek.Value - (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 5 : 1) / Math.Max(1, sourceFps), 0, doc.Length); }
+        else if (e.Key == Key.Right && doc != null) { PausePlayer(); seek.Value = Math.Clamp(seek.Value + (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 5 : 1) / Math.Max(1, sourceFps), 0, doc.Length); }
+        else if (e.Key == Key.Space) Play();
+        else return;
+        e.Handled = true;
+    }
+
+    // Zero-FFmpeg throttled scrub preview from in-RAM ProjectMediaCache (used while dragging timeline clips/effects/ruler!).
+    void RenderScrubPreview(bool force = false)
+    {
+        if (doc == null || playing || operation != null) return;
+        long now = Environment.TickCount64;
+        if (!force && now - lastScrubMs < 33) return;
+        lastScrubMs = now;
+        var bytes = Media.TryScrubStill(doc, seek.Value, SettingsStore.PreviewHeight);
+        if (bytes != null)
+        {
+            var bmp = Bitmap(bytes);
+            still.Source = bmp;
+            if (inspectorPreview != null) inspectorPreview.Source = bmp;
+        }
+    }
+
+    // Instant <4 ms composite from LRU cached source frame (used while dragging sliders/knobs!).
+    void RenderPreviewFast()
+    {
+        if (doc == null || playing || operation != null) return;
+        var fast = Media.TryFastStill(doc, seek.Value, SettingsStore.PreviewHeight);
+        if (fast != null)
+        {
+            var bmp = Bitmap(fast);
+            still.Source = bmp;
+            if (inspectorPreview != null) inspectorPreview.Source = bmp;
+        }
+        else QueueStill(immediate: true);
+    }
+
+    async void QueueStill(bool immediate = false)
+    {
+        stillTask?.Cancel(); if (doc == null || playing || operation != null) return;
+        var d = doc; double t = seek.Value; int h = SettingsStore.PreviewHeight;
+        // Fast path: if frame is already cached, render synchronously with zero delay!
+        var fast = Media.TryFastStill(d, t, h);
+        if (fast != null)
+        {
+            var bmp = Bitmap(fast);
+            still.Source = bmp;
+            if (inspectorPreview != null) inspectorPreview.Source = bmp;
+            return;
+        }
+        var src = new CancellationTokenSource(); stillTask = src;
+        try
+        {
+            if (!immediate) await Task.Delay(45, src.Token);
+            var bytes = await Task.Run(() => Media.Still(d, t, h, src.Token), src.Token);
+            if (!src.IsCancellationRequested)
+            {
+                var bmp = Bitmap(bytes);
+                still.Source = bmp;
+                if (inspectorPreview != null) inspectorPreview.Source = bmp;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { if (!src.IsCancellationRequested) ShowToast(e.Message); }
+        finally { if (stillTask == src) stillTask = null; src.Dispose(); }
+    }
+}

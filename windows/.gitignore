@@ -1,0 +1,6 @@
+app/bin/
+app/obj/
+native/out/
+vendor/
+dist/
+*.user
