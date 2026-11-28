@@ -25,7 +25,15 @@ internal sealed partial class Editor
     readonly Canvas ruler = new() { Height = 24, ClipToBounds = true, Background = Brushes.Transparent, Cursor = Cursors.Hand };
     readonly Grid filmTracks = new() { ClipToBounds = true };
     readonly StackPanel effectGutter = new();
-    readonly ScrollViewer timelineScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    readonly ScrollViewer timelineScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    readonly Canvas timelineScrollbarTrack = new() { Height = 12, ClipToBounds = true, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+    readonly Border timelineScrollbarThumb = new()
+    {
+        Height = 6, CornerRadius = new CornerRadius(3), Background = SwiftViews.ColorBrush("#4A000000"),
+        Cursor = Cursors.Hand
+    };
+    bool draggingScrollbar;
+    double scrollbarGrabOffset;
     readonly ScrollViewer inspectorScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     readonly Grid playheadOverlay = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Width = 10 };
     readonly Canvas timelineOverlay = new() { IsHitTestVisible = false, ClipToBounds = false };
@@ -222,7 +230,71 @@ internal sealed partial class Editor
         var trackArea = new DockPanel { Margin = new Thickness(4, 0, 10, 4) };
         DockPanel.SetDock(gutter, Dock.Left);
         trackArea.Children.Add(gutter);
-        trackArea.Children.Add(timelineScroll);
+
+        // Permanent slim rounded horizontal scrollbar always visible below the timeline tracks
+        var scrollRail = new Border
+        {
+            Height = 6, CornerRadius = new CornerRadius(3), Background = SwiftViews.ColorBrush("#14000000"),
+            IsHitTestVisible = false
+        };
+        Canvas.SetTop(scrollRail, 3);
+        Canvas.SetTop(timelineScrollbarThumb, 3);
+        timelineScrollbarTrack.Children.Add(scrollRail);
+        timelineScrollbarTrack.Children.Add(timelineScrollbarThumb);
+        timelineScrollbarTrack.SizeChanged += (_, _) => { scrollRail.Width = Math.Max(0, timelineScrollbarTrack.ActualWidth); UpdateTimelineScrollbar(); };
+        timelineScroll.ScrollChanged += (_, _) => UpdateTimelineScrollbar();
+
+        timelineScrollbarThumb.MouseEnter += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = SwiftViews.ColorBrush("#6E000000"); };
+        timelineScrollbarThumb.MouseLeave += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = SwiftViews.ColorBrush("#4A000000"); };
+        timelineScrollbarTrack.MouseLeftButtonDown += (_, e) =>
+        {
+            double tw = timelineScrollbarTrack.ActualWidth;
+            double extent = timelineScroll.ExtentWidth, vp = timelineScroll.ViewportWidth;
+            if (tw <= 1 || extent <= vp + 0.5) return;
+            double clickX = e.GetPosition(timelineScrollbarTrack).X;
+            double thumbLeft = Canvas.GetLeft(timelineScrollbarThumb);
+            if (double.IsNaN(thumbLeft)) thumbLeft = 0;
+            double thumbW = timelineScrollbarThumb.Width;
+            draggingScrollbar = true;
+            timelineScrollbarThumb.Background = SwiftViews.ColorBrush("#8C000000");
+            if (clickX >= thumbLeft && clickX <= thumbLeft + thumbW)
+            {
+                scrollbarGrabOffset = clickX - thumbLeft;
+            }
+            else
+            {
+                scrollbarGrabOffset = thumbW / 2;
+                double maxThumbLeft = Math.Max(1, tw - thumbW);
+                double ratio = Math.Clamp((clickX - scrollbarGrabOffset) / maxThumbLeft, 0, 1);
+                timelineScroll.ScrollToHorizontalOffset(ratio * timelineScroll.ScrollableWidth);
+            }
+            timelineScrollbarTrack.CaptureMouse();
+            e.Handled = true;
+        };
+        timelineScrollbarTrack.MouseMove += (_, e) =>
+        {
+            if (!draggingScrollbar) return;
+            double tw = timelineScrollbarTrack.ActualWidth;
+            double thumbW = timelineScrollbarThumb.Width;
+            double maxThumbLeft = Math.Max(1, tw - thumbW);
+            double curX = e.GetPosition(timelineScrollbarTrack).X;
+            double ratio = Math.Clamp((curX - scrollbarGrabOffset) / maxThumbLeft, 0, 1);
+            timelineScroll.ScrollToHorizontalOffset(ratio * timelineScroll.ScrollableWidth);
+        };
+        timelineScrollbarTrack.MouseLeftButtonUp += (_, _) =>
+        {
+            if (!draggingScrollbar) return;
+            draggingScrollbar = false;
+            timelineScrollbarTrack.ReleaseMouseCapture();
+            timelineScrollbarThumb.Background = timelineScrollbarThumb.IsMouseOver ? SwiftViews.ColorBrush("#6E000000") : SwiftViews.ColorBrush("#4A000000");
+        };
+
+        var scrollHost = new DockPanel();
+        var scrollBarWrap = new Border { Margin = new Thickness(0, 4, 0, 2), Child = timelineScrollbarTrack };
+        DockPanel.SetDock(scrollBarWrap, Dock.Bottom);
+        scrollHost.Children.Add(scrollBarWrap);
+        scrollHost.Children.Add(timelineScroll);
+        trackArea.Children.Add(scrollHost);
 
         timelineTopBar.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         timelineTopBar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -314,6 +386,30 @@ internal sealed partial class Editor
             Canvas.SetLeft(mark, x); Canvas.SetTop(mark, major ? 17 : 20); ruler.Children.Add(mark);
         }
         PositionHead();
+        UpdateTimelineScrollbar();
+    }
+
+    void UpdateTimelineScrollbar()
+    {
+        double tw = timelineScrollbarTrack.ActualWidth;
+        if (tw <= 4) return;
+        double vp = Math.Max(1, timelineScroll.ViewportWidth > 1 ? timelineScroll.ViewportWidth : tw);
+        double extent = Math.Max(vp, timelineScroll.ExtentWidth > 1 ? timelineScroll.ExtentWidth : TrackWidth());
+        if (extent <= vp + 0.5)
+        {
+            timelineScrollbarThumb.Width = tw;
+            Canvas.SetLeft(timelineScrollbarThumb, 0);
+            timelineScrollbarThumb.Opacity = 0.55;
+        }
+        else
+        {
+            double thumbW = Math.Clamp(tw * (vp / extent), 36, tw);
+            double maxScroll = Math.Max(1, extent - vp);
+            double ratio = Math.Clamp(timelineScroll.HorizontalOffset / maxScroll, 0, 1);
+            timelineScrollbarThumb.Width = thumbW;
+            Canvas.SetLeft(timelineScrollbarThumb, ratio * (tw - thumbW));
+            timelineScrollbarThumb.Opacity = 1.0;
+        }
     }
 
     void PositionHead()
@@ -500,7 +596,7 @@ internal sealed partial class Editor
             };
             var host = new Border { Child = element }; slotHosts.Add(host);
             if (node.Value == "inspector") { host.Width = node.N("width"); host.Background = DS.PanelSurface; }
-            if (node.Value == "timeline") { host.MinHeight = 152; host.Background = DS.PanelSurface; }
+            if (node.Value == "timeline") { host.MinHeight = 166; host.Background = DS.PanelSurface; }
             return host;
         }
         var workspace = views.Draw(views.Workspace, new() { Slot = Slot, Invoke = ToolbarCommand, Available = ToolbarEnabled });

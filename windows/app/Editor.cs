@@ -334,6 +334,18 @@ internal sealed partial class Editor : Window
                 }
                 else if (dragMode == 1 && doc.Clips.Count > 1)
                 {
+                    // Auto-scroll timeline viewport when dragging near left/right edges while zoomed in
+                    if (timelineScroll.ScrollableWidth > 0.5)
+                    {
+                        double vpX = e.GetPosition(timelineScroll).X;
+                        if (vpX < 42)
+                            timelineScroll.ScrollToHorizontalOffset(Math.Max(0, timelineScroll.HorizontalOffset - 18));
+                        else if (vpX > timelineScroll.ActualWidth - 42)
+                            timelineScroll.ScrollToHorizontalOffset(Math.Min(timelineScroll.ScrollableWidth, timelineScroll.HorizontalOffset + 18));
+                        curX = e.GetPosition(primaryTrack).X;
+                    }
+                    double clampedMouseX = Math.Clamp(curX, 0, w);
+
                     if (!lifted)
                     {
                         lifted = true;
@@ -341,38 +353,43 @@ internal sealed partial class Editor : Window
                         hoverGuide.Visibility = Visibility.Collapsed;
                         Panel.SetZIndex(card, 100);
                         card.Effect = DS.SoftShadow(18, 6, 0.28);
-                        card.Opacity = 0.94;
+                        card.Opacity = 0.88;
                         card.BorderBrush = DS.Accent;
                         card.BorderThickness = new Thickness(2.0);
-                        AnimateDouble(scale, ScaleTransform.ScaleXProperty, 1.035, 110);
-                        AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.035, 110);
-                        AnimateDouble(shift, TranslateTransform.YProperty, -3.5, 110);
+                        // Compact long clips into a sleek floating preview card centered on cursor so target slots stay visible
+                        double compactScaleX = clipW > 110 ? 110.0 / clipW : 1.035;
+                        AnimateDouble(scale, ScaleTransform.ScaleXProperty, compactScaleX, 130);
+                        AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.04, 130);
+                        AnimateDouble(shift, TranslateTransform.YProperty, -4.0, 130);
                     }
-                    double clampedDx = Math.Clamp(dx, -(leftX + 1), w - (leftX + clipW) + 8);
-                    shift.BeginAnimation(TranslateTransform.XProperty, null);
-                    shift.X = clampedDx;
 
-                    double dragCenter = leftX + clipW / 2 + clampedDx;
+                    // Keep the dragged preview card centered directly under the mouse cursor
+                    shift.BeginAnimation(TranslateTransform.XProperty, null);
+                    shift.X = clampedMouseX - (leftX + 1 + clipW / 2.0);
+
+                    // Determine insertion slot directly from mouse cursor X (effortless for both long and short clips!)
                     targetInsert = doc.Clips.Count;
                     double dropX = w - 2;
                     for (int k = 0; k < doc.Clips.Count; k++)
                     {
                         double b = doc.Begin(k) / totalLen * w;
                         double mid = b + (doc.Clips[k].Length / totalLen * w) / 2;
-                        if (dragCenter < mid) { targetInsert = k; dropX = b; break; }
+                        if (clampedMouseX < mid) { targetInsert = k; dropX = b; break; }
                     }
                     int dest = targetInsert > clipIdx ? targetInsert - 1 : targetInsert;
                     if (targetInsert != lastTargetInsert)
                     {
                         lastTargetInsert = targetInsert;
-                        double slotSpan = clipW + 2;
                         for (int k = 0; k < clipViews.Count; k++)
                         {
                             if (k == clipIdx) continue;
                             double siblingShift = 0;
-                            if (dest > clipIdx && k > clipIdx && k <= dest) siblingShift = -slotSpan;
-                            else if (dest < clipIdx && k >= dest && k < clipIdx) siblingShift = slotSpan;
-                            AnimateDouble(clipViews[k].Shift, TranslateTransform.XProperty, siblingShift, 160);
+                            if (dest != clipIdx)
+                            {
+                                if (k < targetInsert) siblingShift = -5;
+                                else siblingShift = 5;
+                            }
+                            AnimateDouble(clipViews[k].Shift, TranslateTransform.XProperty, siblingShift, 150);
                         }
                         if (dest != clipIdx)
                         {
@@ -384,7 +401,10 @@ internal sealed partial class Editor : Window
                             dropLine.Visibility = Visibility.Collapsed;
                         }
                     }
-                    ShowDragHud(Math.Clamp(dragCenter, 36, w - 36), 2, Text($"移动到 #{dest + 1}", $"Move to #{dest + 1}"));
+                    string hudLabel = dest != clipIdx
+                        ? Text($"插入到 #{dest + 1}", $"Insert at #{dest + 1}")
+                        : Text($"保持 #{clipIdx + 1}", $"Keep #{clipIdx + 1}");
+                    ShowDragHud(Math.Clamp(clampedMouseX, 42, w - 42), 2, hudLabel);
                 }
             };
 
