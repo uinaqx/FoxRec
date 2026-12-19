@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using SkiaSharp;
@@ -7,14 +9,104 @@ namespace DogSC;
 
 internal sealed class Composer : IDisposable
 {
+    static readonly object assetGate = new();
+    static readonly ConcurrentDictionary<string, (long Len, long Ticks, PointerTrack Track)> pointerCache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<(string Path, long Len, long Ticks), SKBitmap> rawImageCache = new();
+    static readonly Dictionary<(string Path, long Len, long Ticks, int W, int H), SKBitmap> scaledBgCache = new();
+    static readonly LinkedList<(string Path, long Len, long Ticks, int W, int H)> scaledBgOrder = new();
+
     readonly Project project;
     readonly PointerTrack pointer;
     readonly SKPaint paint = new() { IsAntialias = true, FilterQuality = SKFilterQuality.Medium };
-    SKBitmap? background;
-    string? backgroundFile;
-    SKBitmap? sticker;
-    string? stickerFile;
-    public Composer(Project p) { project = p; pointer = new(p.Folder); }
+
+    public Composer(Project p) { project = p; pointer = CachedPointer(p.Folder); }
+
+    static PointerTrack CachedPointer(string folder)
+    {
+        var csv = Path.Combine(folder, "pointer.csv");
+        long len = 0, ticks = 0;
+        if (File.Exists(csv))
+        {
+            var fi = new FileInfo(csv);
+            len = fi.Length; ticks = fi.LastWriteTimeUtc.Ticks;
+        }
+        if (pointerCache.TryGetValue(folder, out var hit) && hit.Len == len && hit.Ticks == ticks)
+            return hit.Track;
+        var track = new PointerTrack(folder);
+        pointerCache[folder] = (len, ticks, track);
+        return track;
+    }
+
+    static SKBitmap? CachedRawImage(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        var fi = new FileInfo(path);
+        var key = (path, fi.Length, fi.LastWriteTimeUtc.Ticks);
+        lock (assetGate)
+        {
+            if (rawImageCache.TryGetValue(key, out var hit)) return hit;
+        }
+        var bmp = SKBitmap.Decode(path);
+        if (bmp == null) return null;
+        bmp.SetImmutable();
+        lock (assetGate)
+        {
+            if (rawImageCache.TryGetValue(key, out var existing)) { bmp.Dispose(); return existing; }
+            if (rawImageCache.Count >= 16)
+            {
+                var firstKey = rawImageCache.Keys.First();
+                rawImageCache.Remove(firstKey); // let GC collect if unused; avoid mid-draw dispose
+            }
+            rawImageCache[key] = bmp;
+            return bmp;
+        }
+    }
+
+    static SKBitmap? CachedScaledWallpaper(string? path, int w, int h)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path) || w <= 0 || h <= 0) return null;
+        var fi = new FileInfo(path);
+        var key = (path, fi.Length, fi.LastWriteTimeUtc.Ticks, w, h);
+        lock (assetGate)
+        {
+            if (scaledBgCache.TryGetValue(key, out var hit)) return hit;
+        }
+        var raw = CachedRawImage(path);
+        if (raw == null) return null;
+        var scaled = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using (var c = new SKCanvas(scaled))
+        using (var p = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Medium })
+        {
+            float fill = Math.Max(w / (float)raw.Width, h / (float)raw.Height);
+            var dst = SKRect.Create((w - raw.Width * fill) / 2, (h - raw.Height * fill) / 2, raw.Width * fill, raw.Height * fill);
+            c.DrawBitmap(raw, dst, p);
+        }
+        scaled.SetImmutable();
+        lock (assetGate)
+        {
+            if (scaledBgCache.TryGetValue(key, out var existing)) { scaled.Dispose(); return existing; }
+            scaledBgCache[key] = scaled;
+            scaledBgOrder.AddLast(key);
+            while (scaledBgOrder.Count > 12)
+            {
+                var oldest = scaledBgOrder.First!.Value;
+                scaledBgOrder.RemoveFirst();
+                scaledBgCache.Remove(oldest);
+            }
+            return scaled;
+        }
+    }
+
+    internal static void ClearAssetCaches()
+    {
+        pointerCache.Clear();
+        lock (assetGate)
+        {
+            rawImageCache.Clear();
+            scaledBgCache.Clear();
+            scaledBgOrder.Clear();
+        }
+    }
 
     static double Smoothstep(double x) { x = Math.Clamp(x, 0, 1); return x * x * (3 - 2 * x); }
 
@@ -51,13 +143,15 @@ internal sealed class Composer : IDisposable
     {
         double zoom = Math.Clamp(pose.Zoom, 1, 6);
         double span = (1 - Math.Clamp(pose.Crop, 0, .4) * 2) / zoom;
-        double left = Math.Clamp(pose.FocusX - span / 2, 0, 1 - span);
-        double top = Math.Clamp(pose.FocusY - span / 2, 0, 1 - span);
+        double left = Math.Clamp(pose.FocusX - span / 2, 0, Math.Max(0, 1 - span));
+        double top = Math.Clamp(pose.FocusY - span / 2, 0, Math.Max(0, 1 - span));
         return (left, top, span);
     }
 
-    CameraPose PoseForScene(Scene s, double autoZoom, double autoFx, double autoFy)
+    CameraPose PoseForScene(Scene s, double autoZoom, double autoFx, double autoFy, double smoothX, double smoothY)
     {
+        if (s.FollowCursor)
+            return new(Math.Max(1.0, s.Zoom), Math.Clamp(smoothX, 0, 1), Math.Clamp(smoothY, 0, 1), s.Tilt, s.TiltY, s.Crop);
         double zoom = Math.Max(1, s.Zoom) * (1 + (s.AutoZoom ? .6 * autoZoom : 0));
         double fx = s.AutoZoom && autoZoom > 0 ? autoFx : s.FocusX;
         double fy = s.AutoZoom && autoZoom > 0 ? autoFy : s.FocusY;
@@ -69,7 +163,7 @@ internal sealed class Composer : IDisposable
     // 2. Standalone Motion effect spans (cubic-bezier enter, hold, exit)
     // 3. Adjacent Primary Clips with different manual zoom/focus/tilt (nonlinear glide across clip cuts!)
     (double Left, double Top, double Span, double Tilt, double TiltY) EvaluateCamera(
-        Clip clip, int clipIndex, double source, Scene effectiveScene, double autoZoom, double autoFx, double autoFy)
+        Clip clip, int clipIndex, double source, Scene effectiveScene, double autoZoom, double autoFx, double autoFy, double smoothX, double smoothY)
     {
         const double adjTol = 0.12;
         var motionSpans = project.Effects
@@ -87,8 +181,8 @@ internal sealed class Composer : IDisposable
         if (activeIdx >= 0)
         {
             var cur = motionSpans[activeIdx];
-            var curPose = PoseForScene(cur.Scene, autoZoom, autoFx, autoFy);
-            var basePose = PoseForScene(clip.Scene, autoZoom, autoFx, autoFy);
+            var curPose = PoseForScene(cur.Scene, autoZoom, autoFx, autoFy, smoothX, smoothY);
+            var basePose = PoseForScene(clip.Scene, autoZoom, autoFx, autoFy, smoothX, smoothY);
 
             EffectSpan? prevSpan = activeIdx > 0 && Math.Abs(motionSpans[activeIdx - 1].End - cur.Start) <= adjTol
                 ? motionSpans[activeIdx - 1] : null;
@@ -97,8 +191,11 @@ internal sealed class Composer : IDisposable
             double rel = (source - cur.Start) / clip.Speed;
             double dur = Math.Max(.05, (cur.End - cur.Start) / clip.Speed);
             double reqEnter = cur.Scene.EnterDuration > .01 ? cur.Scene.EnterDuration : (prevSpan != null ? .7 : 0);
-            double enter = Math.Clamp(reqEnter, 0, Math.Min(3, dur));
-            double exit = touchesNext ? 0 : Math.Clamp(cur.Scene.ExitDuration, 0, Math.Min(3, Math.Max(0, dur - enter * .5)));
+            double rawEnter = Math.Clamp(reqEnter, 0, 3);
+            double rawExit = touchesNext ? 0 : Math.Clamp(cur.Scene.ExitDuration, 0, 3);
+            double scale = rawEnter + rawExit > dur && rawEnter + rawExit > 0.001 ? dur / (rawEnter + rawExit) : 1.0;
+            double enter = rawEnter * scale;
+            double exit = rawExit * scale;
 
             // Entry transition (from adjacent previous motion span OR previous clip end pose OR base clip)
             if (enter > .001 && rel < enter)
@@ -107,7 +204,7 @@ internal sealed class Composer : IDisposable
                 CameraPose fromPose;
                 if (prevSpan != null)
                 {
-                    fromPose = PoseForScene(prevSpan.Scene, autoZoom, autoFx, autoFy);
+                    fromPose = PoseForScene(prevSpan.Scene, autoZoom, autoFx, autoFy, smoothX, smoothY);
                 }
                 else if (clipIndex > 0 && Math.Abs(cur.Start - clip.Start) <= adjTol)
                 {
@@ -115,7 +212,8 @@ internal sealed class Composer : IDisposable
                     double prevEndSample = Math.Max(prevClip.Start, prevClip.End - 0.005);
                     var prevScene = project.SceneAt(prevClip, prevEndSample);
                     var prevPtr = pointer.At(prevEndSample + prevScene.CursorOffset);
-                    fromPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY);
+                    var prevSmooth = pointer.SmoothCursorAt(prevEndSample + prevScene.CursorOffset);
+                    fromPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY, prevSmooth.X, prevSmooth.Y);
                 }
                 else
                 {
@@ -134,14 +232,15 @@ internal sealed class Composer : IDisposable
         }
 
         // Case 2: Base primary clip — check if previous clip (or a motion span at its end) had a different camera pose!
-        var curBasePose = PoseForScene(effectiveScene, autoZoom, autoFx, autoFy);
+        var curBasePose = PoseForScene(effectiveScene, autoZoom, autoFx, autoFy, smoothX, smoothY);
         if (clipIndex > 0)
         {
             var prevClip = project.Clips[clipIndex - 1];
             double prevEndSample = Math.Max(prevClip.Start, prevClip.End - 0.005);
             var prevScene = project.SceneAt(prevClip, prevEndSample);
             var prevPtr = pointer.At(prevEndSample + prevScene.CursorOffset);
-            var prevPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY);
+            var prevSmooth = pointer.SmoothCursorAt(prevEndSample + prevScene.CursorOffset);
+            var prevPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY, prevSmooth.X, prevSmooth.Y);
 
             bool differs =
                 Math.Abs(prevPose.Zoom - curBasePose.Zoom) > 0.01 ||
@@ -187,7 +286,8 @@ internal sealed class Composer : IDisposable
         var clip = project.Clips[clipIndex];
         var scene = project.SceneAt(clip, source);
         var ptr = pointer.At(source + scene.CursorOffset);
-        return EvaluateCamera(clip, clipIndex, source, scene, ptr.Zoom, ptr.FocusX, ptr.FocusY);
+        var smooth = pointer.SmoothCursorAt(source + scene.CursorOffset);
+        return EvaluateCamera(clip, clipIndex, source, scene, ptr.Zoom, ptr.FocusX, ptr.FocusY, smooth.X, smooth.Y);
     }
 
     static (double Left, double Top, double Span, double Tilt, double TiltY) InterpolatePoses(CameraPose from, CameraPose to, double ease)
@@ -200,37 +300,37 @@ internal sealed class Composer : IDisposable
         double span = Math.Exp(Lerp(Math.Log(Math.Max(0.05, a.Span)), Math.Log(Math.Max(0.05, b.Span)), ease));
         double cx = Lerp(aCx, bCx, ease);
         double cy = Lerp(aCy, bCy, ease);
-        double left = Math.Clamp(cx - span / 2, 0, 1 - span);
-        double top = Math.Clamp(cy - span / 2, 0, 1 - span);
+        double left = Math.Clamp(cx - span / 2, 0, Math.Max(0, 1 - span));
+        double top = Math.Clamp(cy - span / 2, 0, Math.Max(0, 1 - span));
         return (left, top, span, Lerp(from.Tilt, to.Tilt, ease), Lerp(from.TiltY, to.TiltY, ease));
     }
 
-    public void Draw(SKBitmap output, SKBitmap screen, SKBitmap? camera, Clip clip, double source, int clipIndex = -1)
+    public void Draw(SKBitmap output, SKBitmap screen, SKBitmap? camera, Clip clip, double source, int clipIndex = -1, bool fastQuality = false)
     {
         if (clipIndex < 0) clipIndex = project.Clips.IndexOf(clip);
         var s = project.SceneAt(clip, source);
+        paint.FilterQuality = fastQuality ? SKFilterQuality.Low : SKFilterQuality.Medium;
         float w = output.Width, h = output.Height, unit = Math.Min(w, h);
         using var canvas = new SKCanvas(output);
-        if (!SKColor.TryParse(s.Background, out var bg)) bg = new SKColor(23, 54, 87);
-        canvas.Clear(bg);
-        using (var shader = SKShader.CreateLinearGradient(new(0, 0), new(w, h), [bg.WithAlpha(0), new SKColor(0, 0, 0, 100)], null, SKShaderTileMode.Clamp))
-        {
-            using var gradient = new SKPaint { Shader = shader }; canvas.DrawRect(0, 0, w, h, gradient);
-        }
-        if (s.Material != null) Materials.Draw(canvas, w, h, s, source);
         var bgFile = project.Asset(s.BackgroundImage);
-        if (bgFile != backgroundFile)
+        var scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
+        if (scaledBg != null)
         {
-            background?.Dispose(); background = bgFile != null && File.Exists(bgFile) ? SKBitmap.Decode(bgFile) : null; backgroundFile = bgFile;
+            canvas.DrawBitmap(scaledBg, 0, 0);
         }
-        if (background != null)
+        else
         {
-            float fill = Math.Max(w / background.Width, h / background.Height);
-            var destination = SKRect.Create((w - background.Width * fill) / 2, (h - background.Height * fill) / 2, background.Width * fill, background.Height * fill);
-            canvas.DrawBitmap(background, destination, paint);
+            if (!SKColor.TryParse(s.Background, out var bg)) bg = new SKColor(23, 54, 87);
+            canvas.Clear(bg);
+            using (var shader = SKShader.CreateLinearGradient(new(0, 0), new(w, h), [bg.WithAlpha(0), new SKColor(0, 0, 0, 100)], null, SKShaderTileMode.Clamp))
+            {
+                using var gradient = new SKPaint { Shader = shader }; canvas.DrawRect(0, 0, w, h, gradient);
+            }
+            if (s.Material != null) Materials.Draw(canvas, w, h, s, source);
         }
         var (p, click, idle, auto, focusX, focusY) = pointer.At(source + s.CursorOffset);
-        var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY);
+        var smooth = pointer.SmoothCursorAt(source + s.CursorOffset);
+        var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY, smooth.X, smooth.Y);
 
         float pad = (float)Math.Clamp(s.Padding, 0, .35) * unit;
         double openingDur = Math.Clamp(s.OpeningDuration, .2, 4);
@@ -347,13 +447,12 @@ internal sealed class Composer : IDisposable
             canvas.DrawBitmap(camera, camDst, paint);
             canvas.Restore();
         }
-        var file = project.Asset(s.Sticker);
-        if (file != stickerFile) { sticker?.Dispose(); sticker = file != null && File.Exists(file) ? SKBitmap.Decode(file) : null; stickerFile = file; }
-        if (sticker != null)
+        var stickerImg = CachedRawImage(project.Asset(s.Sticker));
+        if (stickerImg != null)
         {
             float portion = (float)Math.Clamp(s.StickerSize, .02, 1);
-            float scale = Math.Min(w * portion / sticker.Width, h * portion / sticker.Height);
-            canvas.DrawBitmap(sticker, SKRect.Create((float)s.StickerX * (w - sticker.Width * scale), (float)s.StickerY * (h - sticker.Height * scale), sticker.Width * scale, sticker.Height * scale), paint);
+            float scale = Math.Min(w * portion / stickerImg.Width, h * portion / stickerImg.Height);
+            canvas.DrawBitmap(stickerImg, SKRect.Create((float)s.StickerX * (w - stickerImg.Width * scale), (float)s.StickerY * (h - stickerImg.Height * scale), stickerImg.Width * scale, stickerImg.Height * scale), paint);
         }
         canvas.Flush();
     }
@@ -376,5 +475,5 @@ internal sealed class Composer : IDisposable
         }
         c.Restore();
     }
-    public void Dispose() { paint.Dispose(); sticker?.Dispose(); background?.Dispose(); }
+    public void Dispose() { paint.Dispose(); }
 }

@@ -35,9 +35,12 @@ internal sealed partial class Editor
     bool draggingScrollbar;
     double scrollbarGrabOffset;
     readonly ScrollViewer inspectorScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    readonly TranslateTransform playheadShift = new();
+    readonly TranslateTransform hoverGuideShift = new();
     readonly Grid playheadOverlay = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Width = 10 };
     readonly Canvas timelineOverlay = new() { IsHitTestVisible = false, ClipToBounds = false };
     readonly Border hoverGuide = new() { Width = 1, Background = SwiftViews.ColorBrush("#2E000000"), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+    TextBlock? hudRatioText;
     readonly Border snapGuide = new() { Width = 1.6, Background = SwiftViews.ColorBrush("#E02F80ED"), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly TextBlock dragHudText = new() { Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold };
     readonly Border dragHudPill = new()
@@ -137,7 +140,6 @@ internal sealed partial class Editor
         stageHost = new Grid();
         stageHost.RowDefinitions.Add(new());
         stageHost.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        still.Effect = DS.SoftShadow(20, 8, .16);
         stage.Children.Add(still);
         stage.Children.Add(toastBorder);
         stageHost.Children.Add(stage);
@@ -174,6 +176,10 @@ internal sealed partial class Editor
         rows.Children.Add(rulerLayer);
         rows.Children.Add(primaryTrack);
         rows.Children.Add(effectLanes);
+        playheadOverlay.RenderTransform = playheadShift;
+        hoverGuide.RenderTransform = hoverGuideShift;
+        Canvas.SetLeft(hoverGuide, 0);
+        Canvas.SetTop(hoverGuide, 18);
         timelineOverlay.Children.Add(hoverGuide);
         timelineOverlay.Children.Add(snapGuide);
         timelineOverlay.Children.Add(dragHudPill);
@@ -192,8 +198,7 @@ internal sealed partial class Editor
             if (x >= 0 && x <= TrackWidth())
             {
                 hoverGuide.Height = Math.Max(60, filmTracks.ActualHeight);
-                Canvas.SetLeft(hoverGuide, x);
-                Canvas.SetTop(hoverGuide, 18);
+                hoverGuideShift.X = x;
                 hoverGuide.Visibility = Visibility.Visible;
             }
         };
@@ -403,7 +408,7 @@ internal sealed partial class Editor
         }
         else
         {
-            double thumbW = Math.Clamp(tw * (vp / extent), 36, tw);
+            double thumbW = Math.Clamp(tw * (vp / extent), Math.Min(36, tw), tw);
             double maxScroll = Math.Max(1, extent - vp);
             double ratio = Math.Clamp(timelineScroll.HorizontalOffset / maxScroll, 0, 1);
             timelineScrollbarThumb.Width = thumbW;
@@ -416,7 +421,7 @@ internal sealed partial class Editor
     {
         double w = TrackWidth();
         double x = doc == null || doc.Length <= 0 ? 0 : Math.Max(0, (w - 2) * seek.Value / doc.Length);
-        playheadOverlay.Margin = new Thickness(Math.Max(0, x - 5), 0, 0, 0);
+        playheadShift.X = Math.Max(0, x - 5);
     }
 
     string DurationText => TimeSpan.FromSeconds(doc?.Length ?? 0).ToString(@"mm\:ss\.ff");
@@ -424,11 +429,13 @@ internal sealed partial class Editor
     void RefreshTransport()
     {
         stageHudRow.Children.Clear();
+        hudRatioText = null;
         if (doc != null)
         {
             var ratioInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             ratioInner.Children.Add(views.Icon("aspect", 13.5, DS.SecondaryText));
             var rLbl = DS.Text(doc.Ratio == "Source" ? Text("原始", "Auto") : doc.Ratio, 12, DS.SecondaryText, FontWeights.Medium);
+            hudRatioText = rLbl;
             rLbl.Margin = new Thickness(5, 0, 3, 0); ratioInner.Children.Add(rLbl);
             ratioInner.Children.Add(views.Icon("chevronDown", 9, DS.TertiaryText));
             var ratioBtn = SwiftViews.Hit(Text("画布比例", "Aspect ratio"), "hud.ratio",
@@ -511,7 +518,7 @@ internal sealed partial class Editor
         };
         savedBadgeHost.Content = SwiftViews.Hit(Text("保存", "Save"), "editor.save", savedPill, _ =>
         {
-            if (doc != null) { doc.Save(); ShowToast(Text("项目已保存", "Project saved")); }
+            if (doc != null) { FlushSave(); ShowToast(Text("项目已保存", "Project saved")); }
         });
 
         var presetInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -551,11 +558,18 @@ internal sealed partial class Editor
         box.Focus(); box.SelectAll();
     }
 
-    // Lightweight in-place toolbar update (NO full window tree rebuild!)
-    void UpdateChromeState()
+    // Lightweight in-place toolbar update (NO full HUD/window tree rebuild during normal edits!)
+    void UpdateChromeState(bool rebuildHud = true)
     {
-        RefreshTitleBarWidgets();
-        RefreshTransport();
+        if (rebuildHud)
+        {
+            RefreshTitleBarWidgets();
+            RefreshTransport();
+        }
+        else if (doc != null && hudRatioText != null)
+        {
+            hudRatioText.Text = doc.Ratio == "Source" ? Text("原始", "Auto") : doc.Ratio;
+        }
         UpdateToolbarButtonStates(workspaceRoot);
     }
 

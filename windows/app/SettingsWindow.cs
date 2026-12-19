@@ -20,6 +20,9 @@ internal sealed class AppSettingsData
     public bool DefaultSystemAudio { get; set; } = true;
     public bool DefaultMicrophone { get; set; }
     public bool DefaultCamera { get; set; }
+    public bool ManualMotionMode { get; set; }
+    public string ManualFocusHotkey { get; set; } = "Up";
+    public double ManualFocusZoom { get; set; } = 1.6;
 }
 
 internal static class SettingsStore
@@ -66,6 +69,25 @@ internal static class SettingsStore
         get => (data.DefaultSystemAudio ? 1 : 0) | (data.DefaultMicrophone ? 2 : 0) | (data.DefaultCamera ? 4 : 0);
         set { data.DefaultSystemAudio = (value & 1) != 0; data.DefaultMicrophone = (value & 2) != 0; data.DefaultCamera = (value & 4) != 0; Save(); }
     }
+    public static bool ManualMotionMode { get => data.ManualMotionMode; set { data.ManualMotionMode = value; Save(); } }
+    public static string ManualFocusHotkey
+    {
+        get => string.IsNullOrWhiteSpace(data.ManualFocusHotkey) ? "Up" : data.ManualFocusHotkey;
+        set { data.ManualFocusHotkey = value; Save(); }
+    }
+    public static double ManualFocusZoom
+    {
+        get => Math.Clamp(data.ManualFocusZoom is >= 1.15 and <= 4.0 ? data.ManualFocusZoom : 1.6, 1.15, 4.0);
+        set { data.ManualFocusZoom = Math.Clamp(value, 1.15, 4.0); Save(); }
+    }
+    public static (uint Mod, uint Vk, string Label) ManualFocusHotkeySpec() => ManualFocusHotkey switch
+    {
+        "F8" => (0u, 0x77u, "F8"),
+        "F9" => (0u, 0x78u, "F9"),
+        "Alt+Up" => (1u, 0x26u, "Alt+↑"),
+        "Ctrl+Alt+Z" => (3u, 0x5Au, "Ctrl+Alt+Z"),
+        _ => (0u, 0x26u, "↑")
+    };
 }
 
 internal sealed class SettingsWindow : Window
@@ -182,6 +204,23 @@ internal sealed class SettingsWindow : Window
                 DS.ToggleRow(Text("录制麦克风", "Microphone"), (mask & 2) != 0, v => SetBit(2, v)),
                 DS.ToggleRow(Text("录制摄像头", "Camera"), (mask & 4) != 0, v => SetBit(4, v))
             ]));
+            var motionItems = new System.Collections.Generic.List<UIElement>
+            {
+                DS.Segmented([(false, Text("自动运镜", "Auto"), (string?)null), (true, Text("手动模式", "Manual"), (string?)null)],
+                    SettingsStore.ManualMotionMode, v => { SettingsStore.ManualMotionMode = v; onChanged(); Render(); }, insideTile: true)
+            };
+            if (SettingsStore.ManualMotionMode)
+            {
+                var spec = SettingsStore.ManualFocusHotkeySpec();
+                motionItems.Add(DS.Segmented<string>(
+                    [("Up", "↑", null), ("F8", "F8", null), ("F9", "F9", null), ("Alt+Up", "Alt+↑", null), ("Ctrl+Alt+Z", "Ctrl+Alt+Z", null)],
+                    SettingsStore.ManualFocusHotkey, v => { SettingsStore.ManualFocusHotkey = v; onChanged(); Render(); }, insideTile: true));
+                motionItems.Add(DS.BarSlider(Text("默认聚焦倍率", "Default focus zoom"), SettingsStore.ManualFocusZoom, 1.2, 3.0, 0.05,
+                    v => v.ToString("0.##") + "×", v => SettingsStore.ManualFocusZoom = v));
+                motionItems.Add(DS.InfoNote("target", Text($"手动模式下不自动缩放；录制时按 {spec.Label} 开启聚焦跟踪鼠标，再按一次取消聚焦。",
+                    $"No auto-zoom in manual mode; press {spec.Label} during recording to toggle cursor-follow focus.")));
+            }
+            page.Children.Add(DS.Section(Text("运镜录制模式", "Motion capture mode"), motionItems.ToArray()));
             page.Children.Add(DS.InfoNote("bookmark", Text("录制期间按 Ctrl+Alt+M 可随时添加时间标记，不会录入画面。", "Press Ctrl+Alt+M during recording to drop a timestamp marker.")));
         }
         else

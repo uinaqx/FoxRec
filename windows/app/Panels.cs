@@ -49,6 +49,7 @@ internal sealed partial class Editor
         {
             target.Children.Add(DS.PillButton(name, () =>
             {
+                if (doc == null) return;
                 var d = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp" }; if (d.ShowDialog() != true) return;
                 var asset = prefix + "-" + Guid.NewGuid().ToString("N") + Path.GetExtension(d.FileName);
                 try { File.Copy(d.FileName, Path.Combine(doc.Folder, asset)); Edit(() => set(asset)); } catch (Exception ex) { Error(ex); }
@@ -171,47 +172,82 @@ internal sealed partial class Editor
         }
         else if (tabKey == "运镜")
         {
+            void EditMotion(Action<Scene> fn, bool rebuild = true) => CommitScene(() => fn(EnsureMotionEffectForEdit().Scene), rebuildInspector: rebuild);
+            void LiveMotion(Action<Scene> fn) => PreviewScene(() => fn(EnsureMotionEffectForEdit().Scene));
+
             bool is3D = s.MotionMode == "screen3D";
             if (!is3D)
             {
-                var followSeg = DS.Segmented(
-                    [(true, Text("自动跟随", "Auto follow"), (string?)null), (false, Text("手动定位", "Manual"), (string?)null)],
-                    s.AutoZoom, v => Edit(() => s.AutoZoom = v));
-                followSeg.Margin = new Thickness(0, 0, 0, 10);
-                inspector.Children.Add(followSeg);
+                if (ActiveEffect != null)
+                {
+                    var followSeg = DS.Segmented(
+                        [(true, Text("跟随光标", "Follow cursor"), (string?)null), (false, Text("手动定位", "Manual focus"), (string?)null)],
+                        s.FollowCursor, v => EditMotion(ms => { ms.FollowCursor = v; ms.AutoZoom = false; }));
+                    followSeg.Margin = new Thickness(0, 0, 0, 10);
+                    inspector.Children.Add(followSeg);
+                }
+                else
+                {
+                    string modeKey = s.FollowCursor ? "follow" : (s.AutoZoom ? "auto" : "manual");
+                    var followSeg = DS.Segmented(
+                        [("auto", Text("自动点击", "Auto click"), (string?)null), ("follow", Text("跟随光标", "Follow"), (string?)null), ("manual", Text("手动/关", "Manual"), (string?)null)],
+                        modeKey, m =>
+                        {
+                            if (m == "auto") Edit(() => { s.AutoZoom = true; s.FollowCursor = false; });
+                            else if (m == "follow") EditMotion(ms => { ms.AutoZoom = false; ms.FollowCursor = true; if (ms.Zoom < 1.05) ms.Zoom = SettingsStore.ManualFocusZoom; });
+                            else Edit(() => { s.AutoZoom = false; s.FollowCursor = false; });
+                        });
+                    followSeg.Margin = new Thickness(0, 0, 0, 10);
+                    inspector.Children.Add(followSeg);
+                }
 
                 inspector.Children.Add(DS.ZoomFocusMap(still.Source, s.FocusX, s.FocusY,
-                    (fx, fy) => Edit(() => { s.FocusX = fx; s.FocusY = fy; s.AutoZoom = false; if (s.Zoom < 1.05) s.Zoom = 1.4; }), out inspectorPreview,
-                    (fx, fy) => Live(() => { s.FocusX = fx; s.FocusY = fy; s.AutoZoom = false; if (s.Zoom < 1.05) s.Zoom = 1.4; })));
+                    (fx, fy) => EditMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.AutoZoom = false; ms.FollowCursor = false; if (ms.Zoom < 1.05) ms.Zoom = 1.4; }), out inspectorPreview,
+                    (fx, fy) => LiveMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.AutoZoom = false; ms.FollowCursor = false; if (ms.Zoom < 1.05) ms.Zoom = 1.4; })));
 
-                if (s.AutoZoom)
+                if (s.FollowCursor)
+                    inspector.Children.Add(DS.InfoNote("cursorMotion", Text("缩放镜头平滑跟踪录制鼠标 · 拖动焦点可切换为手动定位", "Zoom smoothly follows recorded cursor · drag focus to lock manually")));
+                else if (s.AutoZoom)
                     inspector.Children.Add(DS.InfoNote("cursorMotion", Text("录制鼠标位置 · 调整焦点切换为手动定位", "Follows recorded cursor · drag focus to switch to manual")));
             }
 
             inspector.Children.Add(DS.Section(Text("运镜类型", "Motion type"), [
                 DS.Segmented(
                     [("zoom", Text("缩放", "Zoom"), "target"), ("screen3D", Text("屏幕 3D", "Screen 3D"), "cube")],
-                    s.MotionMode, v => Edit(() => s.MotionMode = v), insideTile: true)
+                    s.MotionMode, v =>
+                    {
+                        if (v == "screen3D" || ActiveEffect != null)
+                            EditMotion(ms => { ms.MotionMode = v; if (v == "screen3D" && Math.Abs(ms.Tilt) < 0.1 && Math.Abs(ms.TiltY) < 0.1) ms.Tilt = 10; });
+                        else
+                            Edit(() => s.MotionMode = v);
+                    }, insideTile: true)
             ]));
 
             if (!is3D)
             {
                 double spanDur = ActiveEffect != null ? Math.Max(.2, ActiveEffect.End - ActiveEffect.Start) : Math.Max(.2, c.Length);
                 double relTime = ActiveEffect != null ? doc.Map(seek.Value).Source - ActiveEffect.Start : seek.Value - doc.Begin(Index);
+                bool timingPromotes = ActiveEffect != null || s.Zoom > 1.02;
                 var curveItems = new List<UIElement>
                 {
                     DS.ZoomEnvelope(Math.Max(1.05, s.Zoom), s.EnterDuration, s.ExitDuration, spanDur, relTime,
-                        (z, en, ex) => Edit(() => { s.Zoom = z; s.EnterDuration = en; s.ExitDuration = ex; })),
+                        (z, en, ex) => EditMotion(ms => { ms.Zoom = z; ms.EnterDuration = en; ms.ExitDuration = ex; })),
                     DS.KnobRow(
-                        DS.DialKnob(Text("放大", "Zoom"), s.Zoom, 1, 6, .05, v => v.ToString("0.##") + "×", v => Edit(() => s.Zoom = v), onPreview: v => Live(() => s.Zoom = v)),
-                        DS.DialKnob(Text("进入", "Enter"), s.EnterDuration, 0, 3, .05, v => v.ToString("0.##") + "s", v => Edit(() => s.EnterDuration = v), onPreview: v => Live(() => s.EnterDuration = v)),
-                        DS.DialKnob(Text("退出", "Exit"), s.ExitDuration, 0, 3, .05, v => v.ToString("0.##") + "s", v => Edit(() => s.ExitDuration = v), onPreview: v => Live(() => s.ExitDuration = v))
+                        DS.DialKnob(Text("放大", "Zoom"), s.Zoom, 1, 6, .05, v => v.ToString("0.##") + "×",
+                            v => EditMotion(ms => ms.Zoom = v), onPreview: v => LiveMotion(ms => ms.Zoom = v)),
+                        DS.DialKnob(Text("进入", "Enter"), s.EnterDuration, 0, 3, .05, v => v.ToString("0.##") + "s",
+                            v => { if (timingPromotes) EditMotion(ms => ms.EnterDuration = v); else Edit(() => s.EnterDuration = v); },
+                            onPreview: v => { if (timingPromotes) LiveMotion(ms => ms.EnterDuration = v); else Live(() => s.EnterDuration = v); }),
+                        DS.DialKnob(Text("退出", "Exit"), s.ExitDuration, 0, 3, .05, v => v.ToString("0.##") + "s",
+                            v => { if (timingPromotes) EditMotion(ms => ms.ExitDuration = v); else Edit(() => s.ExitDuration = v); },
+                            onPreview: v => { if (timingPromotes) LiveMotion(ms => ms.ExitDuration = v); else Live(() => s.ExitDuration = v); })
                     )
                 };
                 var applyAll = DS.PillButton(Text("将倍率应用到全部缩放", "Apply zoom to all"), () => Edit(() =>
                 {
                     foreach (var ef in doc.Effects.Where(e => e.Kind == EffectKind.Motion)) ef.Scene.Zoom = s.Zoom;
-                    for (int i = 0; i < doc.Clips.Count; i++) doc.Clips[i].Scene.Zoom = s.Zoom;
+                    for (int i = 0; i < doc.Clips.Count; i++)
+                        if (doc.Clips[i].Scene.Zoom > 1.01) doc.Clips[i].Scene.Zoom = s.Zoom;
                 }), icon: "layers");
                 curveItems.Add(applyAll);
                 inspector.Children.Add(DS.Section(Text("缩放曲线", "Zoom curve"), curveItems.ToArray()));
@@ -219,9 +255,9 @@ internal sealed partial class Editor
             else
             {
                 inspector.Children.Add(DS.Section(Text("空间姿态", "3D attitude"), [
-                    DS.TiltPad(s.Tilt, s.TiltY, (tx, ty) => EditSoft(() => { s.Tilt = tx; s.TiltY = ty; }), (tx, ty) => Live(() => { s.Tilt = tx; s.TiltY = ty; })),
-                    DS.BarSlider(Text("目标大小", "Scale"), s.Zoom, 1, 4, .05, v => v.ToString("0.##") + "×", v => EditSoft(() => s.Zoom = v), onPreview: v => Live(() => s.Zoom = v)),
-                    DS.ToggleRow(Text("聚焦虚化", "Focus blur"), s.FocusBlur, v => EditSoft(() => s.FocusBlur = v))
+                    DS.TiltPad(s.Tilt, s.TiltY, (tx, ty) => EditMotion(ms => { ms.Tilt = tx; ms.TiltY = ty; }, rebuild: false), (tx, ty) => LiveMotion(ms => { ms.Tilt = tx; ms.TiltY = ty; })),
+                    DS.BarSlider(Text("目标大小", "Scale"), s.Zoom, 1, 4, .05, v => v.ToString("0.##") + "×", v => EditMotion(ms => ms.Zoom = v, rebuild: false), onPreview: v => LiveMotion(ms => ms.Zoom = v)),
+                    DS.ToggleRow(Text("聚焦虚化", "Focus blur"), s.FocusBlur, v => EditMotion(ms => ms.FocusBlur = v, rebuild: false))
                 ]));
             }
         }
@@ -334,7 +370,7 @@ internal sealed partial class Editor
 
     void ExportDialog()
     {
-        if (doc == null || operation != null) return; PausePlayer();
+        if (doc == null || operation != null) return; PausePlayer(); FlushSave();
         var d = doc;
         string outputKind = "video"; // "video" | "audio" | "source"
         int resolutionIndex = 1; // 0=Source, 1=1080p, 2=1440p, 3=4K
@@ -633,36 +669,36 @@ internal sealed partial class Editor
         var d = doc; bool waveform = wave;
         if (cache.HasFrames)
         {
-            // Instant in-memory strip rendering (<2 ms, zero FFmpeg spawns, zero white flashes!)
+            // Instant in-memory zero-PNG strip rendering (<0.5 ms per clip!)
             double w = TrackWidth();
             double total = Math.Max(0.001, d.Length);
             for (int i = 0; i < d.Clips.Count && i < clipViews.Count; i++)
             {
                 int px = (int)Math.Clamp(d.Clips[i].Length / total * w, 96, 640);
-                clipViews[i].Thumb.Source = Bitmap(cache.RenderClipStrip(d.Clips[i], waveform, px));
+                clipViews[i].Thumb.Source = cache.RenderClipStripBitmap(d.Clips[i], waveform, px);
             }
             return;
         }
-        var src = new CancellationTokenSource(); thumbs = src;
+        var src = new CancellationTokenSource(); var ct = src.Token; var snap = d.Snapshot(); thumbs = src;
         try
         {
             await Task.Run(() =>
             {
-                cache.EnsureAudio(d, src.Token);
-                cache.EnsureFrames(d, src.Token);
-            }, src.Token);
-            src.Token.ThrowIfCancellationRequested();
-            if (doc != d) return;
+                cache.EnsureAudio(snap, ct);
+                cache.EnsureFrames(snap, ct);
+            }, ct);
+            ct.ThrowIfCancellationRequested();
+            if (ct.IsCancellationRequested || !ReferenceEquals(doc, d)) return;
             double w = TrackWidth();
             double total = Math.Max(0.001, d.Length);
             for (int i = 0; i < d.Clips.Count && i < clipViews.Count; i++)
             {
                 int px = (int)Math.Clamp(d.Clips[i].Length / total * w, 96, 640);
-                clipViews[i].Thumb.Source = Bitmap(cache.RenderClipStrip(d.Clips[i], wave, px));
+                clipViews[i].Thumb.Source = cache.RenderClipStripBitmap(d.Clips[i], wave, px);
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { if (!src.IsCancellationRequested) ShowToast(e.Message); }
+        catch (Exception e) { if (!ct.IsCancellationRequested) ShowToast(e.Message); }
         finally { if (thumbs == src) thumbs = null; src.Dispose(); }
     }
 }

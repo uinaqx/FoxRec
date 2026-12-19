@@ -33,6 +33,7 @@ internal static class Desktop
     [DllImport("user32")] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
     [DllImport("user32")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mod, uint key);
     [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    [DllImport("user32")] public static extern short GetAsyncKeyState(int vKey);
     public sealed record Source(string Name, string Kind, IntPtr Handle, Rect Bounds) { public override string ToString() => Name; }
     public static List<Source> Sources()
     {
@@ -76,6 +77,15 @@ internal sealed class RecordingBar : Window
     readonly System.Windows.Shapes.Ellipse statusDot = new() { Fill = DS.Recording, Width = 8, Height = 8, Margin = new Thickness(0, 0, 9, 0) };
     readonly TextBlock markerBadge = new() { FontSize = 9, FontWeight = FontWeights.Bold, Foreground = DS.PrimaryText, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 4, 0), Visibility = Visibility.Collapsed };
     readonly Button pauseBtn;
+    readonly bool manualMotion = SettingsStore.ManualMotionMode;
+    readonly (uint Mod, uint Vk, string Label) focusKey = SettingsStore.ManualFocusHotkeySpec();
+    readonly List<(double Start, double End)> manualFocusSpans = [];
+    double? manualFocusStart;
+    bool focusHotkeyRegistered, focusKeyWasDown;
+    DispatcherTimer? focusPollTimer;
+    Border? focusPill;
+    TextBlock? focusPillText;
+    ContentControl? focusIconHost;
     Window? notes; bool finished, isPaused, stopPending;
     string exitAction = "complete"; // "complete" | "discard" | "restart"
     long epoch;
@@ -89,11 +99,43 @@ internal sealed class RecordingBar : Window
     public RecordingBar(string dir, Desktop.Source source, Desktop.Rect? crop, int fps, int mask)
     {
         folder = dir; Directory.CreateDirectory(dir);
+        if (manualMotion)
+        {
+            try { File.WriteAllText(Path.Combine(folder, "manual-focus.txt"), "# manual" + Environment.NewLine); } catch { }
+        }
         Title = "FoxRec"; RecorderIsland.Configure(this); Loaded += (_, _) => RecorderIsland.Locate(this);
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Height = 48, Margin = new Thickness(16, 0, 6, 0) };
         Content = RecorderIsland.Shell(panel);
         panel.Children.Add(statusDot);
         clock.MinWidth = 56; clock.FontSize = 15; clock.Margin = new Thickness(0, 0, 8, 0); panel.Children.Add(clock);
+
+        if (manualMotion)
+        {
+            focusIconHost = new ContentControl
+            {
+                Content = SwiftViews.Shared.Icon("target", 13, DS.SecondaryText),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsTabStop = false
+            };
+            focusPillText = new TextBlock
+            {
+                Text = focusKey.Label, FontSize = 11.5, FontWeight = FontWeights.SemiBold,
+                Foreground = DS.SecondaryText, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0)
+            };
+            var fRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            fRow.Children.Add(focusIconHost);
+            fRow.Children.Add(focusPillText);
+            focusPill = new Border
+            {
+                Background = DS.ControlWell, CornerRadius = new CornerRadius(13), Height = 26,
+                Padding = new Thickness(9, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center, Child = fRow
+            };
+            var focusBtn = SwiftViews.Hit(
+                L.Text($"手动聚焦跟踪 ({focusKey.Label})", $"Manual focus follow ({focusKey.Label})"),
+                "recorder.recording.manual-focus", focusPill, _ => ToggleManualFocus());
+            focusBtn.Height = 36; focusBtn.Margin = new Thickness(0, 0, 4, 0);
+            panel.Children.Add(focusBtn);
+        }
 
         var markerFace = new Grid { Width = 36, Height = 36 };
         markerFace.Children.Add(SwiftViews.Shared.Icon("bookmark", 15, DS.PrimaryText));
@@ -128,7 +170,23 @@ internal sealed class RecordingBar : Window
         var psi = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FoxRec.Capture.exe")) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var v in new[] { dir, source.Kind, source.Handle.ToInt64().ToString(), r.L.ToString(), r.T.ToString(), (r.R - r.L).ToString(), (r.B - r.T).ToString(), fps.ToString(), mask.ToString(), Environment.ProcessId.ToString() }) psi.ArgumentList.Add(v);
         capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable");
-        SourceInitialized += (_, _) => { var h = new WindowInteropHelper(this).Handle; Desktop.SetWindowDisplayAffinity(h, 0x11); Desktop.RegisterHotKey(h, 1, 3, 0x4D); HwndSource.FromHwnd(h)?.AddHook(Hook); };
+        SourceInitialized += (_, _) =>
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            Desktop.SetWindowDisplayAffinity(h, 0x11);
+            Desktop.RegisterHotKey(h, 1, 3, 0x4D);
+            if (manualMotion)
+            {
+                focusHotkeyRegistered = Desktop.RegisterHotKey(h, 2, focusKey.Mod | 0x4000u, focusKey.Vk);
+                if (!focusHotkeyRegistered)
+                {
+                    focusPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+                    focusPollTimer.Tick += (_, _) => PollManualFocusHotkey();
+                    focusPollTimer.Start();
+                }
+            }
+            HwndSource.FromHwnd(h)?.AddHook(Hook);
+        };
         Closing += (_, e) => { if (!finished) { e.Cancel = true; Stop("complete"); } };
         timer.Tick += (_, _) => Tick(); timer.Start(); clock.Text = L.Text("正在准备…", "Preparing…");
     }
@@ -187,7 +245,71 @@ internal sealed class RecordingBar : Window
         }
     }
 
-    IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) { if (msg == 0x312 && w.ToInt32() == 1) { Mark(); handled = true; } return IntPtr.Zero; }
+    IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
+    {
+        if (msg == 0x312)
+        {
+            int id = w.ToInt32();
+            if (id == 1) { Mark(); handled = true; }
+            else if (id == 2) { ToggleManualFocus(); handled = true; }
+        }
+        return IntPtr.Zero;
+    }
+    void PollManualFocusHotkey()
+    {
+        if (!manualMotion || isPaused || stopPending) { focusKeyWasDown = false; return; }
+        bool altRequired = (focusKey.Mod & 1) != 0;
+        bool ctrlRequired = (focusKey.Mod & 2) != 0;
+        bool altDown = (Desktop.GetAsyncKeyState(0x12) & 0x8000) != 0;
+        bool ctrlDown = (Desktop.GetAsyncKeyState(0x11) & 0x8000) != 0;
+        bool vkDown = (Desktop.GetAsyncKeyState((int)focusKey.Vk) & 0x8000) != 0;
+        bool down = vkDown && (!altRequired || altDown) && (!ctrlRequired || ctrlDown);
+        if (down && !focusKeyWasDown) ToggleManualFocus();
+        focusKeyWasDown = down;
+    }
+    void UpdateFocusPillVisual(bool active)
+    {
+        if (focusPill == null || focusPillText == null) return;
+        focusPill.Background = active ? SwiftViews.ColorBrush("#2F80ED") : DS.ControlWell;
+        focusPillText.Foreground = active ? Brushes.White : DS.SecondaryText;
+        focusPillText.Text = active ? L.Text("聚焦中", "Focused") : focusKey.Label;
+        if (focusIconHost != null)
+            focusIconHost.Content = SwiftViews.Shared.Icon("target", 13, active ? Brushes.White : DS.SecondaryText);
+    }
+    void ToggleManualFocus()
+    {
+        if (!manualMotion || epoch <= 0 || isPaused || stopPending) return;
+        if (manualFocusStart == null)
+        {
+            manualFocusStart = Elapsed();
+            UpdateFocusPillVisual(true);
+        }
+        else
+        {
+            FinishManualFocusSpan();
+        }
+    }
+    void FinishManualFocusSpan()
+    {
+        if (!manualMotion || manualFocusStart == null) return;
+        double s = manualFocusStart.Value;
+        double e = Elapsed();
+        manualFocusStart = null;
+        UpdateFocusPillVisual(false);
+        if (e - s >= 0.05)
+        {
+            manualFocusSpans.Add((s, e));
+            SaveManualFocusFile();
+        }
+    }
+    void SaveManualFocusFile()
+    {
+        if (!manualMotion) return;
+        var lines = new List<string> { "# manual" };
+        foreach (var (s, e) in manualFocusSpans)
+            lines.Add($"{Tools.N(s)},{Tools.N(e)}");
+        try { File.WriteAllLines(Path.Combine(folder, "manual-focus.txt"), lines); } catch { }
+    }
     void Mark()
     {
         if (epoch <= 0) return;
@@ -220,6 +342,7 @@ internal sealed class RecordingBar : Window
     }
     void Stop(string mode)
     {
+        FinishManualFocusSpan();
         exitAction = mode;
         string pFile = Path.Combine(folder, ".pause");
         try { if (File.Exists(pFile)) File.Delete(pFile); } catch { }
@@ -238,7 +361,13 @@ internal sealed class RecordingBar : Window
     {
         if (capture.HasExited)
         {
-            timer.Stop(); finished = true; Desktop.UnregisterHotKey(new WindowInteropHelper(this).Handle, 1); notes?.Close(); capture.Dispose(); Close();
+            FinishManualFocusSpan();
+            focusPollTimer?.Stop();
+            timer.Stop(); finished = true;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            Desktop.UnregisterHotKey(hwnd, 1);
+            if (focusHotkeyRegistered) { Desktop.UnregisterHotKey(hwnd, 2); focusHotkeyRegistered = false; }
+            notes?.Close(); capture.Dispose(); Close();
             if (exitAction is "discard" or "restart")
             {
                 try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(folder, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); }

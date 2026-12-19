@@ -115,8 +115,20 @@ internal sealed class RecorderIsland : Window
             {
                 Fps = v; Dismiss();
             });
-            fpsSeg.Margin = new Thickness(0, 0, 0, 10);
+            fpsSeg.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(fpsSeg);
+            var motionSeg = DS.Segmented([(false, Text("自动运镜", "Auto motion"), (string?)null), (true, Text("手动模式", "Manual"), (string?)null)], SettingsStore.ManualMotionMode, v =>
+            {
+                SettingsStore.ManualMotionMode = v; Dismiss();
+            });
+            motionSeg.Margin = new Thickness(0, 0, 0, SettingsStore.ManualMotionMode ? 4 : 10);
+            panel.Children.Add(motionSeg);
+            if (SettingsStore.ManualMotionMode)
+            {
+                var hk = DS.Text(Text($"手动聚焦快捷键：{SettingsStore.ManualFocusHotkeySpec().Label}", $"Manual focus hotkey: {SettingsStore.ManualFocusHotkeySpec().Label}"), 11, DS.TertiaryText);
+                hk.Margin = new Thickness(2, 0, 2, 8);
+                panel.Children.Add(hk);
+            }
             void AddItem(string icon, string name, Action action)
             {
                 var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };

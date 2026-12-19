@@ -26,15 +26,67 @@ internal sealed partial class Editor : Window
     TextBlock time = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly Stack<string> undo = new();
     string? pendingUndo;
-    Scene? copied; bool syncing, playing, wave, recording;
+    Scene? copied; bool syncing, playing, wave, recording, createdEffectInGesture;
     int selectedClipIndex = -1;
     CancellationTokenSource? stillTask, operation, thumbs;
     CancellationTokenSource? playback;
     readonly List<MediaPlayer> soundPlayers = [];
     readonly List<(Border Card, Image Thumb, TextBlock Badge, Border LeftGrip, Border RightGrip, TranslateTransform Shift, ScaleTransform Scale)> clipViews = [];
     long lastScrubMs, lastFastPreviewMs;
+    WriteableBitmap? previewBitmap;
+    SkiaSharp.SKBitmap? previewScratch;
+    CancellationTokenSource? saveCts;
+    readonly object saveGate = new();
+    static readonly JsonSerializerOptions FastUndoJson = new();
     static string Root => SettingsStore.ProjectsFolder;
     static BitmapImage Bitmap(byte[] bytes) { using var ms = new MemoryStream(bytes); var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = ms; image.EndInit(); image.Freeze(); return image; }
+
+    void PresentBitmap(SkiaSharp.SKBitmap src)
+    {
+        if (src.Width <= 0 || src.Height <= 0 || src.GetPixels() == IntPtr.Zero || src.ByteCount <= 0) return;
+        if (previewBitmap == null || previewBitmap.PixelWidth != src.Width || previewBitmap.PixelHeight != src.Height)
+        {
+            previewBitmap = new WriteableBitmap(src.Width, src.Height, 96, 96, PixelFormats.Bgra32, null);
+        }
+        previewBitmap.WritePixels(new Int32Rect(0, 0, src.Width, src.Height), src.GetPixels(), src.ByteCount, src.RowBytes);
+        if (!ReferenceEquals(still.Source, previewBitmap)) still.Source = previewBitmap;
+        if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, previewBitmap)) inspectorPreview.Source = previewBitmap;
+    }
+
+    void ScheduleSave()
+    {
+        if (doc == null) return;
+        var d = doc;
+        string file = d.ProjectFile;
+        string json = JsonSerializer.Serialize(d, Project.Json);
+        saveCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        saveCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(250, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                lock (saveGate)
+                {
+                    var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    File.WriteAllText(temp, json);
+                    File.Move(temp, file, true);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        });
+    }
+
+    void FlushSave()
+    {
+        saveCts?.Cancel();
+        saveCts = null;
+        if (doc == null) return;
+        try { lock (saveGate) { doc.Save(); } } catch { }
+    }
 
     public Editor(string? file)
     {
@@ -52,7 +104,7 @@ internal sealed partial class Editor : Window
             QueueStill(immediate: true);
         };
         KeyDown += Keys;
-        Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; return; } if (recording) { e.Cancel = true; return; } stillTask?.Cancel(); thumbs?.Cancel(); PausePlayer(); };
+        Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; return; } if (recording) { e.Cancel = true; return; } stillTask?.Cancel(); thumbs?.Cancel(); PausePlayer(refreshUi: false); FlushSave(); previewScratch?.Dispose(); previewScratch = null; };
         Chrome(); Empty();
         Loaded += (_, _) => { if (file != null && File.Exists(file)) Open(file); };
     }
@@ -104,9 +156,15 @@ internal sealed partial class Editor : Window
 
     void Load(Project p)
     {
-        PausePlayer(); Media.ClearCache();
+        FlushSave();
+        stillTask?.Cancel(); stillTask = null;
+        thumbs?.Cancel(); thumbs = null;
+        PausePlayer(refreshUi: false);
+        Media.ClearCache();
+        still.Source = null;
+        previewBitmap = null;
         undo.Clear(); redo.Clear(); pendingUndo = null;
-        selectedEffect = null; copied = null; copiedEffect = null;
+        selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
         doc = p; selectedClipIndex = 0; timelineZoom = 1.0;
         tabKey = "画面"; frameKey = "背景";
         pointerAvailable = File.Exists(Path.Combine(p.Folder, "pointer.csv")) && File.ReadLines(Path.Combine(p.Folder, "pointer.csv")).Skip(1).Any();
@@ -118,6 +176,7 @@ internal sealed partial class Editor : Window
     }
 
     void Error(Exception e) { ShowToast(e.Message); MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    internal void NotifyError(string message) => ShowToast(message);
     void SetTime(double t, bool select = false) { syncing = true; seek.Value = Math.Clamp(t, 0, seek.Maximum); syncing = false; if (select) SelectAt(t); Clock(); }
     void Clock() { time.Text = TimeSpan.FromSeconds(seek.Value).ToString(@"mm\:ss\.ff"); PositionHead(); }
 
@@ -127,7 +186,7 @@ internal sealed partial class Editor : Window
         int i = doc.Map(t).Index;
         bool changed = selectedClipIndex != i;
         selectedClipIndex = i;
-        if (changed) { RefreshClipSelectionVisuals(); Inspect(preserveScroll: true); }
+        if (changed && !playing) { RefreshClipSelectionVisuals(); Inspect(preserveScroll: true); }
         Clock();
     }
 
@@ -175,7 +234,7 @@ internal sealed partial class Editor : Window
             var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false };
             if (hasCached)
             {
-                img.Source = Bitmap(cache.RenderClipStrip(c, wave, (int)Math.Clamp(clipW, 96, 640)));
+                img.Source = cache.RenderClipStripBitmap(c, wave, (int)Math.Clamp(clipW, 96, 640));
             }
             string badgeTxt = c.Speed != 1 ? $"{c.Length:0.0}s · {c.Speed:0.##}×" : $"{c.Length:0.0}s";
             var badge = new TextBlock { Text = badgeTxt, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
@@ -282,7 +341,7 @@ internal sealed partial class Editor : Window
 
                     if (dragMode == 2)
                     {
-                        double ns = Math.Clamp(origStart + dtSrc, 0, origEnd - 0.12);
+                        double ns = Math.Clamp(origStart + dtSrc, 0, Math.Max(0, origEnd - 0.12));
                         if (snapEnabled)
                         {
                             double outEdge = doc.Begin(clipIdx) + (ns - origStart) / curClip.Speed;
@@ -290,7 +349,7 @@ internal sealed partial class Editor : Window
                             double best = targets.MinBy(t => Math.Abs(t - outEdge));
                             if (Math.Abs(best - outEdge) < snapTol)
                             {
-                                ns = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, 0, origEnd - 0.12);
+                                ns = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, 0, Math.Max(0, origEnd - 0.12));
                                 snapped = true; snapPx = best / totalLen * w;
                             }
                         }
@@ -309,7 +368,7 @@ internal sealed partial class Editor : Window
                     }
                     else
                     {
-                        double ne = Math.Clamp(origEnd + dtSrc, origStart + 0.12, doc.Duration);
+                        double ne = Math.Clamp(origEnd + dtSrc, Math.Min(doc.Duration, origStart + 0.12), doc.Duration);
                         if (snapEnabled)
                         {
                             double outEdge = doc.Begin(clipIdx) + (ne - origStart) / curClip.Speed;
@@ -317,7 +376,7 @@ internal sealed partial class Editor : Window
                             double best = targets.MinBy(t => Math.Abs(t - outEdge));
                             if (Math.Abs(best - outEdge) < snapTol)
                             {
-                                ne = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, origStart + 0.12, doc.Duration);
+                                ne = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, Math.Min(doc.Duration, origStart + 0.12), doc.Duration);
                                 snapped = true; snapPx = best / totalLen * w;
                             }
                         }
@@ -404,7 +463,7 @@ internal sealed partial class Editor : Window
                     string hudLabel = dest != clipIdx
                         ? Text($"插入到 #{dest + 1}", $"Insert at #{dest + 1}")
                         : Text($"保持 #{clipIdx + 1}", $"Keep #{clipIdx + 1}");
-                    ShowDragHud(Math.Clamp(clampedMouseX, 42, w - 42), 2, hudLabel);
+                    ShowDragHud(Math.Clamp(clampedMouseX, 0, w), 2, hudLabel);
                 }
             };
 
@@ -545,7 +604,7 @@ internal sealed partial class Editor : Window
         {
             RefreshClipSelectionVisuals();
         }
-        UpdateChromeState();
+        UpdateChromeState(rebuildHud: true);
         Inspect(preserveScroll: !structural);
         DrawLanes();
         Clock();
@@ -556,7 +615,8 @@ internal sealed partial class Editor : Window
     void PreviewScene(Action edit)
     {
         if (doc == null || Index < 0 || operation != null) return;
-        pendingUndo ??= JsonSerializer.Serialize(doc, Project.Json);
+        PausePlayer();
+        pendingUndo ??= JsonSerializer.Serialize(doc, FastUndoJson);
         edit();
         long now = Environment.TickCount64;
         if (now - lastFastPreviewMs < 16) return;
@@ -569,18 +629,20 @@ internal sealed partial class Editor : Window
         if (doc == null || Index < 0 || operation != null) return;
         try
         {
-            var before = pendingUndo ?? JsonSerializer.Serialize(doc, Project.Json);
+            PausePlayer();
+            var before = pendingUndo ?? JsonSerializer.Serialize(doc, FastUndoJson);
             pendingUndo = null;
             edit();
-            doc.Save();
+            bool doRebuild = rebuildInspector || createdEffectInGesture;
+            createdEffectInGesture = false;
+            ScheduleSave();
             undo.Push(before); redo.Clear();
-            PausePlayer();
-            UpdateChromeState();
-            if (ActiveEffect != null) DrawLanes();
-            if (rebuildInspector) Inspect(preserveScroll: true);
+            UpdateChromeState(rebuildHud: false);
+            if (ActiveEffect != null || tabKey == "运镜") DrawLanes();
+            if (doRebuild) Inspect(preserveScroll: true);
             RenderPreviewFast();
         }
-        catch (Exception e) { pendingUndo = null; Error(e); }
+        catch (Exception e) { pendingUndo = null; createdEffectInGesture = false; Error(e); }
     }
 
     // Structural edit (split, trim, delete, reorder, speed, effect add/move/trim/delete)
@@ -589,11 +651,11 @@ internal sealed partial class Editor : Window
         if (doc == null || Index < 0 || operation != null) return;
         try
         {
-            var before = pendingUndo ?? JsonSerializer.Serialize(doc, Project.Json);
-            pendingUndo = null;
-            edit(); doc.Save();
-            undo.Push(before); redo.Clear();
             PausePlayer();
+            var before = pendingUndo ?? JsonSerializer.Serialize(doc, FastUndoJson);
+            pendingUndo = null;
+            edit(); ScheduleSave();
+            undo.Push(before); redo.Clear();
             Refresh(selected, structural: true);
         }
         catch (Exception e) { pendingUndo = null; Error(e); }
@@ -604,11 +666,12 @@ internal sealed partial class Editor : Window
     bool RestoreHistory(Stack<string> from, Stack<string> to)
     {
         if (doc == null || from.Count == 0 || operation != null) return false;
-        pendingUndo = null;
+        PausePlayer();
+        pendingUndo = null; createdEffectInGesture = false;
         var old = JsonSerializer.Deserialize<Project>(from.Peek())!;
-        to.Push(JsonSerializer.Serialize(doc, Project.Json)); from.Pop();
+        to.Push(JsonSerializer.Serialize(doc, FastUndoJson)); from.Pop();
         doc.Clips = old.Clips; doc.Effects = old.Effects; doc.Ratio = old.Ratio; doc.AudioLead = old.AudioLead; doc.Title = old.Title; selectedEffect = null;
-        doc.Save(); PausePlayer(); Refresh(structural: true); return true;
+        ScheduleSave(); Refresh(structural: true); return true;
     }
 
     void Trim(bool start) { if (doc == null || Index < 0) return; var c = doc.Clips[Index]; var s = doc.Map(seek.Value).Source; if (s - c.Start < .034 || c.End - s < .034) return; Change(() => doc.Clips[Index] = start ? c with { Start = s } : c with { End = s }, Index); }
@@ -620,7 +683,7 @@ internal sealed partial class Editor : Window
         if (operation != null || Keyboard.FocusedElement is TextBox) return;
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (ctrl && e.Key == Key.O) Pick();
-        else if (ctrl && e.Key == Key.S) { doc?.Save(); ShowToast(Text("项目已保存", "Saved")); }
+        else if (ctrl && e.Key == Key.S) { FlushSave(); ShowToast(Text("项目已保存", "Saved")); }
         else if (ctrl && e.Key == Key.E) ExportDialog();
         else if (ctrl && e.Key == Key.OemComma) OpenSettings();
         else if (ctrl && (e.Key == Key.Y || e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) Redo();
@@ -636,63 +699,59 @@ internal sealed partial class Editor : Window
         e.Handled = true;
     }
 
-    // Zero-FFmpeg throttled scrub preview from in-RAM ProjectMediaCache (used while dragging timeline clips/effects/ruler!).
+    // Zero-PNG, zero-FFmpeg 60fps scrub preview from LRU or in-RAM ProjectMediaCache!
     void RenderScrubPreview(bool force = false)
     {
         if (doc == null || playing || operation != null) return;
         long now = Environment.TickCount64;
-        if (!force && now - lastScrubMs < 33) return;
+        if (!force && now - lastScrubMs < 16) return;
         lastScrubMs = now;
-        var bytes = Media.TryScrubStill(doc, seek.Value, SettingsStore.PreviewHeight);
-        if (bytes != null)
+        if (Media.TryRenderScrubTo(doc, seek.Value, SettingsStore.PreviewHeight, ref previewScratch) && previewScratch != null)
         {
-            var bmp = Bitmap(bytes);
-            still.Source = bmp;
-            if (inspectorPreview != null) inspectorPreview.Source = bmp;
+            PresentBitmap(previewScratch);
         }
     }
 
-    // Instant <4 ms composite from LRU cached source frame (used while dragging sliders/knobs!).
+    // Instant ~1.5 ms direct-pixel composite from LRU cached source frame (fallback to in-RAM scrub cache while full-res loads).
     void RenderPreviewFast()
     {
         if (doc == null || playing || operation != null) return;
-        var fast = Media.TryFastStill(doc, seek.Value, SettingsStore.PreviewHeight);
-        if (fast != null)
+        if (Media.TryRenderFastTo(doc, seek.Value, SettingsStore.PreviewHeight, ref previewScratch, fastQuality: true) && previewScratch != null)
         {
-            var bmp = Bitmap(fast);
-            still.Source = bmp;
-            if (inspectorPreview != null) inspectorPreview.Source = bmp;
+            PresentBitmap(previewScratch);
         }
-        else QueueStill(immediate: true);
+        else
+        {
+            if (Media.TryRenderScrubTo(doc, seek.Value, SettingsStore.PreviewHeight, ref previewScratch) && previewScratch != null)
+                PresentBitmap(previewScratch);
+            QueueStill(immediate: true);
+        }
     }
 
     async void QueueStill(bool immediate = false)
     {
         stillTask?.Cancel(); if (doc == null || playing || operation != null) return;
         var d = doc; double t = seek.Value; int h = SettingsStore.PreviewHeight;
-        // Fast path: if frame is already cached, render synchronously with zero delay!
-        var fast = Media.TryFastStill(d, t, h);
-        if (fast != null)
+        // Fast path: if frame is already cached in LRU, render synchronously with zero delay & zero PNG!
+        if (Media.TryRenderFastTo(d, t, h, ref previewScratch, fastQuality: false) && previewScratch != null)
         {
-            var bmp = Bitmap(fast);
-            still.Source = bmp;
-            if (inspectorPreview != null) inspectorPreview.Source = bmp;
+            PresentBitmap(previewScratch);
             return;
         }
-        var src = new CancellationTokenSource(); stillTask = src;
+        // Instant placeholder from RAM cache while FFmpeg decodes full-res frame in background
+        if (Media.TryRenderScrubTo(d, t, h, ref previewScratch) && previewScratch != null)
+            PresentBitmap(previewScratch);
+
+        var src = new CancellationTokenSource(); var ct = src.Token; var snap = d.Snapshot(); stillTask = src;
         try
         {
-            if (!immediate) await Task.Delay(45, src.Token);
-            var bytes = await Task.Run(() => Media.Still(d, t, h, src.Token), src.Token);
-            if (!src.IsCancellationRequested)
-            {
-                var bmp = Bitmap(bytes);
-                still.Source = bmp;
-                if (inspectorPreview != null) inspectorPreview.Source = bmp;
-            }
+            if (!immediate) await Task.Delay(35, ct);
+            using var bmp = await Task.Run(() => Media.RenderStillBitmap(snap, t, h, ct), ct);
+            if (!ct.IsCancellationRequested && ReferenceEquals(doc, d) && !playing)
+                PresentBitmap(bmp);
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { if (!src.IsCancellationRequested) ShowToast(e.Message); }
+        catch (Exception e) { if (!ct.IsCancellationRequested) ShowToast(e.Message); }
         finally { if (stillTask == src) stillTask = null; src.Dispose(); }
     }
 }

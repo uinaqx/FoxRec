@@ -31,13 +31,36 @@ internal static class L
 internal class App : Application
 {
     internal static FontFamily InterfaceFont {get; private set;} = new("Segoe UI, Microsoft YaHei UI");
+    internal static string CrashLogPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoxRec", "crash.log");
+    internal static void LogCrash(string source, Exception? ex)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(CrashLogPath)!);
+            File.AppendAllText(CrashLogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{source}] {ex}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch { }
+    }
     [STAThread]
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         if (args.Length > 0 && args[0] == "--verify") return Verification.Run(args);
         if (args.Length >= 3 && args[0] == "--snapshot") return SnapshotRunner.Run(args[1], args[2]);
-        var app = new App { ShutdownMode = ShutdownMode.OnMainWindowClose }; L.Init();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash("AppDomain", e.ExceptionObject as Exception);
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) => { LogCrash("TaskScheduler", e.Exception); e.SetObserved(); };
+        var app = new App { ShutdownMode = ShutdownMode.OnMainWindowClose };
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            LogCrash("Dispatcher", e.Exception);
+            if (e.Exception is OutOfMemoryException or AccessViolationException or StackOverflowException) return;
+            e.Handled = true;
+            if (app.MainWindow is Editor ed)
+            {
+                try { ed.NotifyError(e.Exception.Message); } catch { }
+            }
+        };
+        L.Init();
         string style = """
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 <Style x:Key="SourceButton" TargetType="Button"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="hit" CornerRadius="16" Background="{TemplateBinding Background}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hit" Property="Background" Value="#0C000000"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="hit" Property="Background" Value="#18000000"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="hit" Property="Opacity" Value=".35"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>

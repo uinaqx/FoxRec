@@ -24,7 +24,7 @@ public sealed record EffectSpan
         return Kind switch
         {
             EffectKind.Canvas => basis with { Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop, BorderWidth = s.BorderWidth, BorderColor = s.BorderColor, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength, Frame = s.Frame, MockupStyle = s.MockupStyle, Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
-            EffectKind.Motion => basis with { Zoom = s.Zoom, EnterDuration = s.EnterDuration, ExitDuration = s.ExitDuration, FocusX = s.FocusX, FocusY = s.FocusY, AutoZoom = s.AutoZoom, MotionMode = s.MotionMode, Tilt = s.Tilt, TiltY = s.TiltY, FocusBlur = s.FocusBlur, Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
+            EffectKind.Motion => basis with { Zoom = s.Zoom, EnterDuration = s.EnterDuration, ExitDuration = s.ExitDuration, FocusX = s.FocusX, FocusY = s.FocusY, AutoZoom = s.AutoZoom, FollowCursor = s.FollowCursor, MotionMode = s.MotionMode, Tilt = s.Tilt, TiltY = s.TiltY, FocusBlur = s.FocusBlur, Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
             EffectKind.Pointer => basis with { Cursor = s.Cursor, CursorScale = s.CursorScale, CursorOffset = s.CursorOffset, HideIdle = s.HideIdle, Clicks = s.Clicks, ClickColor = s.ClickColor },
             EffectKind.Camera => basis with { CameraHidden = s.CameraHidden, CameraSize = s.CameraSize, CameraCorner = s.CameraCorner, CameraShape = s.CameraShape, CameraRoundness = s.CameraRoundness, CameraMirror = s.CameraMirror, CameraIntro = s.CameraIntro },
             _ => basis
@@ -68,11 +68,75 @@ internal sealed partial class Editor
         if (span.Kind == EffectKind.Motion)
         {
             if (s.MotionMode == "screen3D") return Text($"屏幕 3D · {s.Tilt:0}°", $"3D · {s.Tilt:0}°");
-            string mode = s.AutoZoom ? Text("自动", "Auto") : Text("手动", "Manual");
             double z = s.Zoom > 1.01 ? s.Zoom : 1.4;
+            if (s.FollowCursor) return Text($"聚焦跟随 {z:0.##}×", $"Follow {z:0.##}×");
+            string mode = s.AutoZoom ? Text("自动", "Auto") : Text("手动", "Manual");
             return Text($"缩放 {z:0.##}× · {mode}", $"Zoom {z:0.##}× · {mode}");
         }
         return TrackName(span.Kind);
+    }
+
+    internal static bool HasClipMotion(Scene s) =>
+        s.Zoom > 1.02 || Math.Abs(s.Tilt) > 0.2 || Math.Abs(s.TiltY) > 0.2 || s.MotionMode == "screen3D" || s.FollowCursor || s.FocusBlur;
+
+    internal static (double Start, double End) ComputeMotionSpanRange(Project doc, Clip clip, double sourceTime, double defaultLen = 2.5)
+    {
+        var overlapping = doc.Effects
+            .Where(e => e.Kind == EffectKind.Motion && e.End > clip.Start + 0.01 && e.Start < clip.End - 0.01)
+            .OrderBy(e => e.Start)
+            .ToList();
+        if (overlapping.Count == 0 && clip.End - clip.Start <= 6.0)
+            return (clip.Start, clip.End);
+
+        double gapStart = clip.Start, gapEnd = clip.End;
+        foreach (var sp in overlapping)
+        {
+            if (sp.End <= sourceTime + 0.01) gapStart = Math.Max(gapStart, sp.End);
+            if (sp.Start >= sourceTime - 0.01) gapEnd = Math.Min(gapEnd, sp.Start);
+        }
+        if (gapEnd - gapStart < 0.15)
+        {
+            double s = Math.Clamp(sourceTime, clip.Start, Math.Max(clip.Start, clip.End - 0.15));
+            return (s, Math.Min(clip.End, s + Math.Min(defaultLen, clip.End - clip.Start)));
+        }
+        double availAhead = gapEnd - sourceTime;
+        double start = gapEnd - gapStart >= 0.4 && availAhead >= 0.4
+            ? Math.Clamp(sourceTime, gapStart, gapEnd - 0.4)
+            : Math.Clamp(gapEnd - Math.Min(defaultLen, gapEnd - gapStart), gapStart, gapEnd);
+        return (start, Math.Min(gapEnd, start + defaultLen));
+    }
+
+    static Scene ClearBaseMotion(Scene s) => s with
+    {
+        Zoom = 1, Tilt = 0, TiltY = 0, MotionMode = "zoom", FocusBlur = false, FollowCursor = false
+    };
+
+    EffectSpan EnsureMotionEffectForEdit()
+    {
+        if (ActiveEffect is { Kind: EffectKind.Motion } cur) return cur;
+        var (clipIdx, src) = doc!.Map(seek.Value);
+        var clip = doc.Clips[clipIdx];
+        if (doc.EffectAt(EffectKind.Motion, src) is { } existing)
+        {
+            selectedEffect = existing.Id;
+            createdEffectInGesture = true;
+            RefreshClipSelectionVisuals();
+            DrawLanes();
+            return existing;
+        }
+        var (start, end) = ComputeMotionSpanRange(doc, clip, src);
+        var motionScene = clip.Scene with { AutoZoom = false };
+        if (Math.Abs(start - clip.Start) < 0.02 && Math.Abs(end - clip.End) < 0.02 && HasClipMotion(clip.Scene))
+        {
+            doc.Clips[clipIdx] = clip with { Scene = ClearBaseMotion(clip.Scene) };
+        }
+        var span = new EffectSpan { Kind = EffectKind.Motion, Start = start, End = end, Scene = motionScene };
+        doc.Effects.Add(span);
+        selectedEffect = span.Id;
+        createdEffectInGesture = true;
+        RefreshClipSelectionVisuals();
+        DrawLanes();
+        return span;
     }
 
     void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null)
@@ -83,7 +147,11 @@ internal sealed partial class Editor
         var c = doc.Clips[clipIdx];
         if (c.End - t < .08) t = Math.Max(c.Start, c.End - .6);
         var baseScene = (copy?.Scene ?? doc.SceneAt(c, t)) with { };
-        if (kind == EffectKind.Motion && copy == null && baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+        if (kind == EffectKind.Motion && copy == null)
+        {
+            baseScene.AutoZoom = false;
+            if (baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+        }
         var span = new EffectSpan { Kind = kind, Start = t, End = Math.Min(c.End, t + (copy == null ? 2.5 : copy.End - copy.Start)), Scene = baseScene };
         CommitScene(() => { doc.Effects.Add(span); selectedEffect = span.Id; tabKey = TabFor(kind); }, rebuildInspector: true);
         RefreshClipSelectionVisuals();
@@ -136,6 +204,12 @@ internal sealed partial class Editor
         }, icon: "trash", variant: "destructive");
         del.Margin = new Thickness(0, 0, 0, 8);
         inspector.Children.Add(del);
+        if (active.Kind == EffectKind.Motion)
+        {
+            var addMore = DS.PillButton(Text("+ 添加新运镜片段", "+ Add another motion clip"), () => AddEffect(EffectKind.Motion), icon: "plus");
+            addMore.Margin = new Thickness(0, 0, 0, 10);
+            inspector.Children.Add(addMore);
+        }
     }
 
     void LayoutEffectLanes()
@@ -166,7 +240,8 @@ internal sealed partial class Editor
         var kindsToShow = new List<EffectKind>();
         foreach (var kind in Enum.GetValues<EffectKind>())
         {
-            if (doc.Effects.Any(e => e.Kind == kind) || (kind == EffectKind.Motion && (tabKey == "运镜" || doc.Effects.Count == 0)))
+            if (doc.Effects.Any(e => e.Kind == kind) ||
+                (kind == EffectKind.Motion && (doc.Clips.Any(c => HasClipMotion(c.Scene)) || tabKey == "运镜" || doc.Effects.Count == 0)))
                 kindsToShow.Add(kind);
         }
         foreach (var kind in kindsToShow)
@@ -254,7 +329,7 @@ internal sealed partial class Editor
                     double t1 = Math.Max(createStartX, endX) / lw * duration;
                     var (ci0, s0) = doc.Map(t0);
                     var clip = doc.Clips[ci0];
-                    double s1 = Math.Clamp(clip.Start + (t1 - doc.Begin(ci0)) * clip.Speed, s0 + 0.12, clip.End);
+                    double s1 = Math.Clamp(clip.Start + (t1 - doc.Begin(ci0)) * clip.Speed, Math.Min(clip.End, s0 + 0.12), clip.End);
                     if (s1 - s0 >= 0.12)
                     {
                         var baseScene = doc.SceneAt(clip, s0) with { };
@@ -421,16 +496,18 @@ internal sealed partial class Editor
                         }
                         else if (dragMode == 2)
                         {
-                            double ns = Math.Clamp(origStart + dtSrc, capturedClip.Start, origEnd - .12);
+                            double maxStart = Math.Max(capturedClip.Start, origEnd - .12);
+                            double ns = Math.Clamp(origStart + dtSrc, capturedClip.Start, maxStart);
                             double sStart = TrySnapSrc(ns, tolSrc, out snapX, out snapped);
-                            if (snapped) ns = Math.Clamp(sStart, capturedClip.Start, origEnd - .12);
+                            if (snapped) ns = Math.Clamp(sStart, capturedClip.Start, maxStart);
                             capturedSpan.Start = ns;
                         }
                         else if (dragMode == 3)
                         {
-                            double ne = Math.Clamp(origEnd + dtSrc, origStart + .12, capturedClip.End);
+                            double minEnd = Math.Min(capturedClip.End, origStart + .12);
+                            double ne = Math.Clamp(origEnd + dtSrc, minEnd, capturedClip.End);
                             double sEnd = TrySnapSrc(ne, tolSrc, out snapX, out snapped);
-                            if (snapped) ne = Math.Clamp(sEnd, origStart + .12, capturedClip.End);
+                            if (snapped) ne = Math.Clamp(sEnd, minEnd, capturedClip.End);
                             capturedSpan.End = ne;
                         }
 
@@ -504,11 +581,13 @@ internal sealed partial class Editor
                         void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
                         AddM(Text("设起点到播放头", "Set start to playhead"), () =>
                         {
+                            if (doc == null) return;
                             var src = doc.Map(seek.Value).Source;
                             if (src < capturedSpan.End - .05) { CommitScene(() => capturedSpan.Start = src, rebuildInspector: true); DrawLanes(); }
                         });
                         AddM(Text("设终点到播放头", "Set end to playhead"), () =>
                         {
+                            if (doc == null) return;
                             var src = doc.Map(seek.Value).Source;
                             if (src > capturedSpan.Start + .05) { CommitScene(() => capturedSpan.End = src, rebuildInspector: true); DrawLanes(); }
                         });
@@ -522,6 +601,61 @@ internal sealed partial class Editor
                         e.Handled = true;
                     };
 
+                    lane.Children.Add(pill); bars.Add((pill, start, end));
+                }
+
+                // Promote/display legacy clip-level motion on the Motion track when no Motion EffectSpan overlaps that clip
+                if (kind == EffectKind.Motion && HasClipMotion(c.Scene) &&
+                    !spans.Any(sp => sp.End > c.Start + 0.01 && sp.Start < c.End - 0.01))
+                {
+                    int capturedIdx = i;
+                    var capturedClip = c;
+                    double start = begin, end = begin + c.Length;
+                    var proxySpan = new EffectSpan { Kind = EffectKind.Motion, Start = c.Start, End = c.End, Scene = c.Scene with { AutoZoom = false } };
+                    var (fill, border, ink) = TrackColors(kind, proxySpan.Scene);
+                    string title = SpanTitle(proxySpan);
+                    double pxLeft = start / duration * trackW;
+                    double pxWidth = Math.Max(22, (end - start) / duration * trackW);
+                    var label = new TextBlock
+                    {
+                        Text = title, FontSize = 11, FontWeight = FontWeights.Medium,
+                        Foreground = ink, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(10, 0, 10, 0), IsHitTestVisible = false
+                    };
+                    var pill = new Border
+                    {
+                        Height = 26, Width = pxWidth, CornerRadius = new CornerRadius(7.5), Background = fill,
+                        BorderBrush = border, BorderThickness = new Thickness(0.9), Cursor = Cursors.Hand,
+                        ToolTip = $"{title}  ({start:0.00} – {end:0.00} s) · " + Text("点击转为可拖动效果条", "Click to edit as motion clip"),
+                        Child = label
+                    };
+                    AutomationProperties.SetName(pill, title);
+                    Canvas.SetLeft(pill, pxLeft);
+                    Canvas.SetTop(pill, 3);
+                    pill.MouseLeftButtonUp += (_, e) =>
+                    {
+                        if (doc == null || capturedIdx >= doc.Clips.Count) return;
+                        e.Handled = true;
+                        PausePlayer();
+                        var promoted = new EffectSpan
+                        {
+                            Kind = EffectKind.Motion,
+                            Start = capturedClip.Start,
+                            End = capturedClip.End,
+                            Scene = capturedClip.Scene with { AutoZoom = false }
+                        };
+                        CommitScene(() =>
+                        {
+                            doc.Clips[capturedIdx] = doc.Clips[capturedIdx] with { Scene = ClearBaseMotion(doc.Clips[capturedIdx].Scene) };
+                            doc.Effects.Add(promoted);
+                            selectedEffect = promoted.Id;
+                            tabKey = TabFor(EffectKind.Motion);
+                        }, rebuildInspector: true);
+                        if (seek.Value < start || seek.Value > end) SetTime(start + Math.Min(0.25, (end - start) * 0.25), false);
+                        RefreshClipSelectionVisuals();
+                        DrawLanes();
+                        QueueStill(immediate: true);
+                    };
                     lane.Children.Add(pill); bars.Add((pill, start, end));
                 }
             }

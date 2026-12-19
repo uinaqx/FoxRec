@@ -1,8 +1,12 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 namespace DogSC;
 
 internal static class Verification
@@ -87,6 +91,148 @@ internal static class Verification
         }
     }
 
+    static void VerifyManualFocusMode(string inputDir)
+    {
+        var dir = Directory.CreateTempSubdirectory("FoxRec-manual");
+        try
+        {
+            string srcMedia = Path.Combine(inputDir, "screen.mp4");
+            File.Copy(srcMedia, Path.Combine(dir.FullName, "screen.mp4"), true);
+
+            // Synthetic cursor track: click at t=0.5s (should NOT zoom in manual mode), then smooth pan from (0.2,0.25) to (0.85,0.75) without clicks during [1.0, 2.5]
+            var csv = new System.Collections.Generic.List<string> { "time,x,y,buttons,visible,shape" };
+            for (int k = 0; k <= 90; k++)
+            {
+                double t = k / 30.0;
+                double x = 0.2, y = 0.25;
+                int btn = 0;
+                if (t is >= 0.45 and <= 0.55) { x = 0.3; y = 0.4; btn = 1; }
+                else if (t >= 1.0)
+                {
+                    double u = Math.Clamp((t - 1.0) / 1.4, 0, 1);
+                    x = 0.2 + 0.65 * u;
+                    y = 0.25 + 0.50 * u;
+                }
+                csv.Add(FormattableString.Invariant($"{t:0.###},{x:0.####},{y:0.####},{btn},1,arrow"));
+            }
+            File.WriteAllLines(Path.Combine(dir.FullName, "pointer.csv"), csv);
+
+            // 1. With manual focus span [1.0, 2.5]
+            File.WriteAllLines(Path.Combine(dir.FullName, "manual-focus.txt"), ["# manual", "1.0,2.5"]);
+            var p = Project.Create(dir.FullName);
+            Check(!p.Clips[0].Scene.AutoZoom && !p.Clips[0].Scene.FollowCursor, "manual mode must disable base auto-zoom");
+            Check(p.Effects.Count == 1 && p.Effects[0].Kind == EffectKind.Motion && p.Effects[0].Scene.FollowCursor, "manual focus span imported with FollowCursor");
+
+            using (var c = new Composer(p))
+            {
+                var clickOutside = c.InspectCamera(0.55);
+                var followStart = c.InspectCamera(1.55);
+                var followMoved = c.InspectCamera(2.05);
+                var afterRelease = c.InspectCamera(Math.Min(p.Duration - 0.05, 2.70));
+
+                Check(clickOutside.Span > 0.99, $"manual mode zoomed on click outside span: span={clickOutside.Span:F3}");
+                Check(followStart.Span < 0.72, $"manual focus span did not zoom in: span={followStart.Span:F3}");
+                Check(followMoved.Span < 0.72, $"manual focus span lost zoom while tracking: span={followMoved.Span:F3}");
+                Check(followMoved.Left > followStart.Left + 0.12 && followMoved.Top > followStart.Top + 0.08,
+                    $"manual focus did not track cursor smoothly: ({followStart.Left:F3},{followStart.Top:F3}) -> ({followMoved.Left:F3},{followMoved.Top:F3})");
+                Check(afterRelease.Span > 0.99, $"manual focus did not release after span: span={afterRelease.Span:F3}");
+            }
+
+            // 2. With 0 spans in manual mode
+            File.WriteAllLines(Path.Combine(dir.FullName, "manual-focus.txt"), ["# manual"]);
+            var pEmpty = Project.Create(dir.FullName);
+            Check(!pEmpty.Clips[0].Scene.AutoZoom && pEmpty.Effects.Count == 0, "0-span manual mode keeps AutoZoom off");
+        }
+        finally { dir.Delete(true); }
+    }
+
+    static void VerifyEditorMotionSpanRange(Project open)
+    {
+        Check(!Editor.HasClipMotion(new Scene()), "default scene has no clip motion");
+        Check(Editor.HasClipMotion(new Scene { Zoom = 1.4 }), "zoom scene has clip motion");
+        Check(Editor.HasClipMotion(new Scene { Tilt = 12 }), "tilt scene has clip motion");
+        Check(Editor.HasClipMotion(new Scene { MotionMode = "screen3D" }), "3d scene has clip motion");
+        Check(Editor.HasClipMotion(new Scene { FollowCursor = true }), "follow scene has clip motion");
+        Check(Editor.HasClipMotion(new Scene { FocusBlur = true }), "blur scene has clip motion");
+
+        var savedClips = open.Clips.ToList();
+        var savedEffects = open.Effects.ToList();
+        try
+        {
+            var shortClip = new Clip(2.0, 5.0, 1, new Scene());
+            open.Clips = [shortClip];
+            open.Effects.Clear();
+            var r1 = Editor.ComputeMotionSpanRange(open, shortClip, 3.2);
+            Check(Math.Abs(r1.Start - 2.0) < 1e-6 && Math.Abs(r1.End - 5.0) < 1e-6, $"short split clip span expected 2..5, got {r1.Start}..{r1.End}");
+
+            var longClip = new Clip(0.0, 20.0, 1, new Scene());
+            open.Clips = [longClip];
+            open.Effects = [new EffectSpan { Kind = EffectKind.Motion, Start = 6.5, End = 9.0, Scene = new Scene { Zoom = 1.5 } }];
+            var r2 = Editor.ComputeMotionSpanRange(open, longClip, 5.0);
+            Check(Math.Abs(r2.Start - 5.0) < 1e-6 && Math.Abs(r2.End - 6.5) < 1e-6, $"gap-aware span expected 5..6.5, got {r2.Start}..{r2.End}");
+
+            open.Effects.Clear();
+            var r3 = Editor.ComputeMotionSpanRange(open, longClip, 10.0);
+            Check(Math.Abs(r3.Start - 10.0) < 1e-6 && Math.Abs(r3.End - 12.5) < 1e-6, $"default 2.5s span expected 10..12.5, got {r3.Start}..{r3.End}");
+        }
+        finally
+        {
+            open.Clips = savedClips;
+            open.Effects = savedEffects;
+        }
+    }
+
+    static void VerifyPlaybackAndStability(Project open)
+    {
+        // 1. Verify Project.Snapshot() deep-copy isolation
+        var snap = open.Snapshot();
+        double origZoom = open.Clips[0].Scene.Zoom;
+        int origClipCount = open.Clips.Count;
+        int origEffectCount = open.Effects.Count;
+        open.Clips[0].Scene.Zoom = origZoom + 1.5;
+        open.Clips.Add(open.Clips[0] with { Scene = open.Clips[0].Scene with { } });
+        open.Effects.Add(new EffectSpan { Kind = EffectKind.Motion, Start = 0, End = 0.1, Scene = new Scene { Zoom = 2.5 } });
+        try
+        {
+            Check(Math.Abs(snap.Clips[0].Scene.Zoom - origZoom) < 1e-6, "Snapshot Scene must be isolated");
+            Check(snap.Clips.Count == origClipCount, "Snapshot Clips must be isolated");
+            Check(snap.Effects.Count == origEffectCount, "Snapshot Effects must be isolated");
+        }
+        finally
+        {
+            open.Clips[0].Scene.Zoom = origZoom;
+            open.Clips.RemoveAt(open.Clips.Count - 1);
+            open.Effects.RemoveAt(open.Effects.Count - 1);
+        }
+
+        // 2. Regression test for Playback.cs:99 WriteableBitmap.WritePixels(Int32Rect, byte[], stride, 0)
+        var (w, h) = snap.Size(360);
+        int stride = w * 4;
+        int byteCount = stride * h;
+        var uiBuf = new byte[byteCount];
+        var wb = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
+        var bounds = new Int32Rect(0, 0, w, h);
+        int drawn = 0;
+        using (var composer = new Composer(snap))
+        {
+            Media.Frames(snap, snap.Clips[0], snap.Clips[0].Start, 8, w, h, 30, composer, CancellationToken.None, (frame, _) =>
+            {
+                Check(frame.Width == w && frame.Height == h && frame.ByteCount >= byteCount, "playback frame dimensions");
+                Marshal.Copy(frame.GetPixels(), uiBuf, 0, byteCount);
+                wb.WritePixels(bounds, uiBuf, stride, 0);
+                drawn++;
+            }, 0);
+        }
+        Check(drawn == 8, $"expected 8 playback frames, got {drawn}");
+
+        // 3. Verify ProjectMediaCache handles Dispose() safely
+        var tempCache = new ProjectMediaCache(snap.Folder, snap.Duration);
+        tempCache.Dispose();
+        Check(!tempCache.HasFrames && tempCache.CopyNearestFrame(0) == null, "disposed cache returns empty");
+        var stripAfterDispose = tempCache.RenderClipStripBitmap(snap.Clips[0], false, 200);
+        Check(stripAfterDispose.PixelWidth == 200, "disposed cache strip render safe");
+    }
+
     public static int Run(string[] args)
     {
         if (args.Length < 3 || args.Length > 4) return 2;
@@ -138,7 +284,10 @@ internal static class Verification
                 var info = Tools.Probe(high); Check(info.H == height && Math.Abs(info.Seconds - .4) < .06, "high resolution");
             }
             VerifyZoom();
+            VerifyManualFocusMode(input);
+            VerifyEditorMotionSpanRange(open);
             VerifyNonlinearTransitions(open);
+            VerifyPlaybackAndStability(open);
             // Verify preview/export frame parity at same source time and dimensions
             var parityClip = open.Clips[0] with { End = .4, Scene = new Scene { MockupStyle = "window", Frame = true, Zoom = 1.35, EnterDuration = .15, ExitDuration = .15, FocusX = .45, FocusY = .5, ShadowStrength = .6, BorderWidth = 2 } };
             open.Clips = [parityClip];
@@ -159,6 +308,7 @@ internal static class Verification
             double mae = diffSum / (double)Math.Max(1, sampleCount);
             Check(mae < 12.0, $"preview/export frame mismatch MAE={mae:F2}");
             // Benchmark in-memory cache performance (must be instant so editing never lags or flashes white)
+            // Benchmark in-memory cache performance (must be instant so editing never lags or flashes white)
             var swFast = System.Diagnostics.Stopwatch.StartNew();
             var fastBytes = Media.TryFastStill(open, 0.2, 360);
             swFast.Stop();
@@ -173,7 +323,25 @@ internal static class Verification
             var scrubBytes = Media.TryScrubStill(open, 0.2, 360);
             swScrub.Stop();
             Check(scrubBytes != null && scrubBytes.Length > 100 && swScrub.ElapsedMilliseconds < 150, $"scrub preview slow: {swScrub.ElapsedMilliseconds}ms");
-            File.WriteAllText(report, $"PASS 1440p60, 4K60, automatic zoom envelopes, nonlinear clip & motion hand-off, preview/export parity (MAE={mae:F2}), fast preview ({swFast.ElapsedMilliseconds}ms), scrub preview ({swScrub.ElapsedMilliseconds}ms), cached strip ({swStrip.ElapsedMilliseconds}ms), split, deletion, retime, project reopen, MP4, M4A, still, waveform, cancellation.\n{meta.W}x{meta.H}, {meta.Seconds:F3} s\n");
+
+            // Benchmark zero-PNG direct-pixel 720p cache performance (10 consecutive live-drag frames)
+            SkiaSharp.SKBitmap? liveScratch = null;
+            double avgFastMs = 0;
+            try
+            {
+                using (var b0 = Media.RenderStillBitmap(open, 0.2, 720, CancellationToken.None)) { Check(b0.Width > 0, "render still 720p"); }
+                var swLive = System.Diagnostics.Stopwatch.StartNew();
+                for (int r = 0; r < 10; r++)
+                {
+                    bool ok = Media.TryRenderFastTo(open, 0.2, 720, ref liveScratch, fastQuality: true);
+                    Check(ok && liveScratch != null, "TryRenderFastTo hit");
+                }
+                swLive.Stop();
+                avgFastMs = swLive.Elapsed.TotalMilliseconds / 10.0;
+                Check(avgFastMs < 25.0, $"zero-PNG 720p live preview too slow: {avgFastMs:F2}ms/frame");
+            }
+            finally { liveScratch?.Dispose(); }
+            File.WriteAllText(report, $"PASS 1440p60, 4K60, automatic zoom envelopes, manual focus cursor-follow, nonlinear clip & motion hand-off, playback WritePixels & snapshot isolation, disposed-cache safety, preview/export parity (MAE={mae:F2}), 720p direct live ({avgFastMs:F2}ms), fast preview ({swFast.ElapsedMilliseconds}ms), scrub preview ({swScrub.ElapsedMilliseconds}ms), cached strip ({swStrip.ElapsedMilliseconds}ms), split, deletion, retime, project reopen, MP4, M4A, still, waveform, cancellation.\n{meta.W}x{meta.H}, {meta.Seconds:F3} s\n");
             return 0;
         }
         catch (Exception ex) { File.WriteAllText(report, ex.ToString()); return 1; }

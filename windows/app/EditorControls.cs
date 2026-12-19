@@ -652,8 +652,8 @@ internal static class DS
         Action<double, double, double> onCommit)
     {
         double curZoom = Math.Clamp(zoom, 1, 6);
-        double curEnter = Math.Clamp(enterDur, 0, Math.Min(3, spanDur));
-        double curExit = Math.Clamp(exitDur, 0, Math.Min(3, spanDur));
+        double curEnter = Math.Clamp(enterDur, 0, Math.Max(0, Math.Min(3, spanDur)));
+        double curExit = Math.Clamp(exitDur, 0, Math.Max(0, Math.Min(3, spanDur)));
         double total = Math.Max(spanDur, 0.2);
         const double h = 146, padL = 10, padR = 10, padT = 14, padB = 22, maxS = 6.0;
 
