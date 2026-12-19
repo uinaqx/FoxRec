@@ -32,7 +32,7 @@ internal static class Tools
         if (fi.Exists && probeCache.TryGetValue(full, out var hit) && hit.Len == fi.Length && hit.Ticks == fi.LastWriteTimeUtc.Ticks)
             return (hit.W, hit.H, hit.Seconds, hit.Fps);
         using var p = Start("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate:format=duration", "-of", "json", full], output: true);
-        var data = p.StandardOutput.ReadToEnd(); var error = p.StandardError.ReadToEnd(); p.WaitForExit();
+        var errors = p.StandardError.ReadToEndAsync(); var data = p.StandardOutput.ReadToEnd(); p.WaitForExit(); var error = errors.GetAwaiter().GetResult();
         if (p.ExitCode != 0) throw new IOException(error);
         using var json = JsonDocument.Parse(data); var s = json.RootElement.GetProperty("streams")[0];
         var rate = s.GetProperty("avg_frame_rate").GetString()?.Split('/') ?? [];
@@ -55,19 +55,40 @@ internal sealed class Decoder : IDisposable
     readonly CancellationTokenRegistration reg;
     readonly byte[] bytes;
     public SKBitmap Frame { get; }
-    bool seen;
-    public Decoder(string file, double start, int w, int h, double fps, CancellationToken ct)
+    bool seen, ended;
+    readonly CancellationToken token;
+    public Decoder(string file, double start, int w, int h, double fps, CancellationToken ct, bool alpha = false)
     {
-        Frame = new(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        token = ct;
+        ct.ThrowIfCancellationRequested();
+        Frame = new(w, h, SKColorType.Bgra8888, alpha ? SKAlphaType.Unpremul : SKAlphaType.Opaque);
         bytes = new byte[Frame.ByteCount];
-        process = Tools.Start("ffmpeg", ["-nostdin", "-v", "error", "-ss", Tools.N(Math.Max(0, start)), "-i", file, "-an", "-vf", $"fps={Tools.N(fps)},scale={w}:{h}:flags=bilinear", "-pix_fmt", "bgra", "-threads", "2", "-f", "rawvideo", "pipe:1"], output: true);
+        // Keep keyframe preroll until the fps filter selects the most recent
+        // timestamp at or before each sample. Rounding an average frame rate
+        // can show a future frame after a backward seek, especially with VFR.
+        // One cloned tail frame covers seeks rounded to the stream endpoint.
+        process = Tools.Start("ffmpeg", ["-nostdin", "-v", "error", "-ss", Tools.N(Math.Max(0, start)), "-noaccurate_seek", "-i", file, "-an", "-vf",
+            $"tpad=stop_mode=clone:stop=1,fps={Tools.N(fps)}:start_time=0:round=up:eof_action=pass,scale={w}:{h}:flags=bilinear",
+            "-pix_fmt", "bgra", "-threads", "2", "-f", "rawvideo", "pipe:1"], output: true);
         errors = process.StandardError.ReadToEndAsync(); reg = ct.Register(() => Tools.Kill(process));
     }
     public bool Next()
     {
+        token.ThrowIfCancellationRequested();
+        if (ended) return false;
         int used = 0; while (used < bytes.Length) { int n = process.StandardOutput.BaseStream.Read(bytes, used, bytes.Length - used); if (n == 0) break; used += n; }
-        if (used == bytes.Length) { Marshal.Copy(bytes, 0, Frame.GetPixels(), used); seen = true; return true; }
-        if (!seen && process.HasExited && process.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
+        if (used == bytes.Length)
+        {
+            Marshal.Copy(bytes, 0, Frame.GetPixels(), used);
+            Frame.NotifyPixelsChanged();
+            seen = true;
+            return true;
+        }
+        ended = true;
+        process.WaitForExit();
+        token.ThrowIfCancellationRequested();
+        if (process.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
+        if (!seen) throw new IOException(L.Text("无法读取视频帧。", "No decodable video frame."));
         return false;
     }
     public void Dispose()
@@ -80,12 +101,24 @@ internal sealed class Decoder : IDisposable
     }
 }
 
-internal static class Media
+internal static partial class Media
 {
     static readonly object stillCacheGate = new();
     static string? cachedMediaPath;
     static int cachedW, cachedH;
-    static readonly LinkedList<(int FrameKey, SKBitmap Screen, SKBitmap? Camera)> frameLru = new();
+    static readonly LinkedList<((long Time, long Offset) FrameKey, SKBitmap Screen, SKBitmap? Camera)> frameLru = new();
+
+    // Each consumer owns its SKBitmap handle. ExtractSubset shares Skia's
+    // ref-counted pixels, so eviction can safely dispose the cache handle
+    // without copying a full 4K frame or invalidating an in-progress draw.
+    internal static SKBitmap SharePixels(this SKBitmap source)
+    {
+        if (!source.IsImmutable) throw new InvalidOperationException("Frame is still writable");
+        var view = new SKBitmap();
+        if (source.ExtractSubset(view, new SKRectI(0, 0, source.Width, source.Height))) return view;
+        view.Dispose();
+        return source.Copy();
+    }
 
     public static void ClearCache()
     {
@@ -96,6 +129,7 @@ internal static class Media
             cachedMediaPath = null;
         }
         Composer.ClearAssetCaches();
+        Analysis.Clear();
     }
 
     static (int, int) SourceSize(Project p, int w, int h)
@@ -109,10 +143,10 @@ internal static class Media
         return File.Exists(path) && double.TryParse(File.ReadAllText(path), CultureInfo.InvariantCulture, out var v) ? v : 0;
     }
 
-    static (SKBitmap Screen, SKBitmap? Camera) DecodeSourceCached(Project p, double sourceTime, int w, int h, CancellationToken ct)
+    static (SKBitmap Screen, SKBitmap? Camera) DecodeSourceCached(Project p, double sourceTime, double cameraLead, int w, int h, CancellationToken ct)
     {
         var (sw, sh) = SourceSize(p, w, h);
-        int key = (int)Math.Round(sourceTime * 30);
+        var key = ((long)Math.Round(sourceTime * 10000), (long)Math.Round(cameraLead * 10000));
         lock (stillCacheGate)
         {
             if (!string.Equals(cachedMediaPath, p.Media, StringComparison.OrdinalIgnoreCase) || cachedW != sw || cachedH != sh)
@@ -126,7 +160,7 @@ internal static class Media
                 if (node.Value.FrameKey == key)
                 {
                     frameLru.Remove(node); frameLru.AddFirst(node);
-                    return (node.Value.Screen.Copy(), node.Value.Camera?.Copy());
+                    return (node.Value.Screen.SharePixels(), node.Value.Camera?.SharePixels());
                 }
             }
         }
@@ -135,10 +169,11 @@ internal static class Media
         Decoder? cam = null;
         try
         {
-            if (File.Exists(camera) && sourceTime >= Offset(p))
+            if (File.Exists(camera) && sourceTime + cameraLead >= Offset(p))
             {
-                cam = Camera(camera, sourceTime - Offset(p), w, 30, ct);
-                cam.Next();
+                double position = sourceTime + cameraLead - Offset(p);
+                if (position < Tools.Probe(camera).Seconds) cam = Camera(camera, position, w, 30, ct);
+                cam?.Next();
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException)
@@ -148,14 +183,17 @@ internal static class Media
         }
         using var camGuard = cam;
         ct.ThrowIfCancellationRequested();
-        var screenCopy = screen.Frame.Copy();
-        var camCopy = cam?.Frame.Copy();
+        // Single-frame decoders cannot write to these pixels again.
+        screen.Frame.SetImmutable();
+        cam?.Frame.SetImmutable();
+        var screenCopy = screen.Frame.SharePixels();
+        var camCopy = cam?.Frame.SharePixels();
         lock (stillCacheGate)
         {
             if (string.Equals(cachedMediaPath, p.Media, StringComparison.OrdinalIgnoreCase) && cachedW == sw && cachedH == sh)
             {
-                frameLru.AddFirst((key, screenCopy.Copy(), camCopy?.Copy()));
-                while (frameLru.Count > 64)
+                frameLru.AddFirst((key, screenCopy.SharePixels(), camCopy?.SharePixels()));
+                while (frameLru.Count > Math.Clamp(160 * 1024 * 1024 / (screenCopy.ByteCount + (camCopy?.ByteCount ?? 0)), 2, 64))
                 {
                     var last = frameLru.Last!.Value; frameLru.RemoveLast();
                     last.Screen.Dispose(); last.Camera?.Dispose();
@@ -165,9 +203,9 @@ internal static class Media
         return (screenCopy, camCopy);
     }
 
-    static bool TryCopyCachedPair(Project p, double sourceTime, int sw, int sh, out SKBitmap? scr, out SKBitmap? cam)
+    static bool TryCopyCachedPair(Project p, double sourceTime, double cameraLead, int sw, int sh, out SKBitmap? scr, out SKBitmap? cam)
     {
-        int key = (int)Math.Round(sourceTime * 30);
+        var key = ((long)Math.Round(sourceTime * 10000), (long)Math.Round(cameraLead * 10000));
         scr = null; cam = null;
         lock (stillCacheGate)
         {
@@ -177,13 +215,24 @@ internal static class Media
                 {
                     if (node.Value.FrameKey == key)
                     {
-                        scr = node.Value.Screen.Copy(); cam = node.Value.Camera?.Copy();
+                        scr = node.Value.Screen.SharePixels(); cam = node.Value.Camera?.SharePixels();
                         return true;
                     }
                 }
             }
         }
         return false;
+    }
+
+    static SKBitmap? NearestCamera(Project p, double sourceTime, double cameraLead)
+    {
+        lock (stillCacheGate)
+        {
+            if (!string.Equals(cachedMediaPath, p.Media, StringComparison.OrdinalIgnoreCase) || frameLru.Count == 0) return null;
+            var at = (long)Math.Round((sourceTime + cameraLead) * 10000);
+            var closest = frameLru.MinBy(entry => Math.Abs(entry.FrameKey.Time + entry.FrameKey.Offset - at));
+            return Math.Abs(closest.FrameKey.Time + closest.FrameKey.Offset - at) <= 4000 ? closest.Camera?.SharePixels() : null;
+        }
     }
 
     static void EnsureBitmap(ref SKBitmap? target, int w, int h)
@@ -196,49 +245,65 @@ internal static class Media
         target ??= new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
     }
 
-    // Zero-PNG direct-pixel composite into a reusable SKBitmap (~1–3 ms vs ~60–120 ms with PNG+disk!)
+    static (int Index, Clip Clip, Project Input, double Time, double Sample, double CameraLead) Locate(Project p, double timeline)
+    {
+        var (i, t) = p.Map(timeline);
+        var clip = p.Clips[i];
+        var input = p.ForSource(clip);
+        t = Math.Clamp(t, clip.Start, Math.Max(clip.Start, clip.End - .00001));
+        double position = Math.Clamp(clip.Sample(t), 0, Math.Max(0, input.Duration - .00001));
+        var correction = p.CameraCorrection(clip.SourceId, clip.Sample(t));
+        return (i, clip, input, t, position, p.SceneAt(clip, t).CameraLead + correction.Shift);
+    }
+
+    // Composite directly into a reusable bitmap during an interactive edit.
     public static bool TryRenderFastTo(Project p, double timeline, int height, ref SKBitmap? target, bool fastQuality = true)
     {
-        var (i, t) = p.Map(timeline); var clip = p.Clips[i]; t = Math.Clamp(t, 0, Math.Max(0, p.Duration - .1));
-        var (w, h) = p.Size(height); var (sw, sh) = SourceSize(p, w, h);
-        if (!TryCopyCachedPair(p, t, sw, sh, out var scr, out var cam) || scr == null) return false;
+        var (i, clip, input, t, sample, cameraLead) = Locate(p, timeline);
+        var (w, h) = p.Size(height); var (sw, sh) = SourceSize(input, w, h);
+        SKBitmap? scr, cam;
+        if (p.SceneAt(clip, t).ScreenHidden && !File.Exists(p.Track(clip, "camera.mp4")))
+        { scr = new SKBitmap(2, 2); cam = null; }
+        else if (!TryCopyCachedPair(input, sample, cameraLead, sw, sh, out scr, out cam) || scr == null) return false;
         using (scr) using (cam)
         {
             EnsureBitmap(ref target, w, h);
-            using var compose = new Composer(p);
+            using var compose = new Composer(p) { CachedLayersOnly = true };
             compose.Draw(target!, scr, cam, clip, t, i, fastQuality);
-            return true;
+            return compose.LayersReady;
         }
     }
 
-    // Zero-PNG, zero-FFmpeg scrub composite from high-res LRU or in-RAM ProjectMediaCache (instant 60fps dragging!)
+    // Scrub from the high-resolution LRU or the nearest filmstrip frame.
     public static bool TryRenderScrubTo(Project p, double timeline, int height, ref SKBitmap? target)
     {
         if (TryRenderFastTo(p, timeline, height, ref target, fastQuality: true)) return true;
-        var (i, t) = p.Map(timeline); var clip = p.Clips[i]; t = Math.Clamp(t, 0, Math.Max(0, p.Duration - .1));
-        var cache = Analysis.CacheFor(p);
-        using var scr = cache.CopyNearestFrame(t);
+        var (i, clip, input, t, sample, cameraLead) = Locate(p, timeline);
+        var cache = Analysis.CacheFor(input);
+        using var scr = cache.CopyNearestFrame(sample);
         if (scr == null) return false;
         var (w, h) = p.Size(height);
         EnsureBitmap(ref target, w, h);
-        using var compose = new Composer(p);
-        compose.Draw(target!, scr, null, clip, t, i, fastQuality: true);
+        using var cam = NearestCamera(input, sample, cameraLead);
+        using var compose = new Composer(p) { CachedLayersOnly = true };
+        compose.Draw(target!, scr, cam, clip, t, i, fastQuality: true);
         return true;
     }
 
     // Zero-PNG background high-res render directly into a fresh SKBitmap
     public static SKBitmap RenderStillBitmap(Project p, double timeline, int height, CancellationToken ct)
     {
-        var (i, t) = p.Map(timeline); var clip = p.Clips[i]; t = Math.Clamp(t, 0, Math.Max(0, p.Duration - .1));
+        var (i, clip, input, t, sample, cameraLead) = Locate(p, timeline);
         var (w, h) = p.Size(height);
-        var (scr, cam) = DecodeSourceCached(p, t, w, h, ct);
+        var (scr, cam) = p.SceneAt(clip, t).ScreenHidden && !File.Exists(p.Track(clip, "camera.mp4"))
+            ? (new SKBitmap(2, 2), (SKBitmap?)null) : DecodeSourceCached(input, sample, cameraLead, w, h, ct);
         var dest = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
         try
         {
             using (scr) using (cam)
             using (var compose = new Composer(p))
             {
-                compose.Draw(dest, scr, cam, clip, t, i, fastQuality: false);
+                compose.Draw(dest, scr, cam, clip, t, i, fastQuality: false, ct: ct);
                 return dest;
             }
         }
@@ -282,120 +347,54 @@ internal static class Media
         var meta = Tools.Probe(path); var cw = Math.Max(2, Math.Min(meta.W, w / 2) / 2 * 2);
         return new(path, t, cw, Math.Max(2, (int)(cw * (double)meta.H / meta.W) / 2 * 2), fps, ct);
     }
-    static string[] AudioTracks(Project p) => new[] { "system.wav", "mic.wav" }.Select(n => Path.Combine(p.Folder, n)).Where(File.Exists).ToArray();
-    static void AddAudio(List<string> args, string[] tracks, Clip c, int inputBase, double seconds, double audioLead)
-    {
-        var active = new List<(string Path, double Gain)>();
-        foreach (string track in tracks)
-        {
-            bool isMic = Path.GetFileName(track).Equals("mic.wav", StringComparison.OrdinalIgnoreCase);
-            bool muted = isMic ? c.Scene.MicMuted : c.Scene.SystemMuted;
-            double vol = isMic ? c.Scene.MicVolume : c.Scene.SystemVolume;
-            if (!muted && vol > 0.001) active.Add((track, Math.Clamp(vol, 0, 2)));
-        }
-        foreach (var (track, _) in active) args.AddRange(["-ss", Tools.N(Math.Max(0, c.Start + audioLead)), "-t", Tools.N(c.End - c.Start), "-i", track]);
-        if (active.Count == 0) args.AddRange(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
-        string filter;
-        if (active.Count == 0) filter = $"[{inputBase}:a]";
-        else if (active.Count == 1) filter = $"[{inputBase}:a]volume={Tools.N(active[0].Gain)},";
-        else
-        {
-            var scaled = active.Select((t, idx) => $"[{inputBase + idx}:a]volume={Tools.N(t.Gain)}[a{idx}];");
-            var refs = string.Concat(Enumerable.Range(0, active.Count).Select(i => $"[a{i}]"));
-            filter = string.Concat(scaled) + $"{refs}amix=inputs={active.Count}:normalize=0,alimiter=limit=0.96:latency=1,";
-        }
-        if (active.Count > 0 && c.Start + audioLead < 0) filter += $"adelay={Math.Round(-(c.Start + audioLead) * 1000)}:all=1,";
-        double speed = c.Speed;
-        while (speed < .5) { filter += "atempo=0.5,"; speed /= .5; }
-        filter += $"atempo={Tools.N(speed)},apad,atrim=duration={Tools.N(seconds)},asetpts=PTS-STARTPTS[a]";
-        args.AddRange(["-filter_complex", filter, "-map", "[a]"]);
-    }
     // A single source-time sampler feeds both interactive playback and encoded output.
     public static void Frames(Project p, Clip clip, double start, int count, int width, int height, int fps,
-                              Composer composer, CancellationToken ct, Action<SKBitmap, int> visit, int clipIndex = -1)
+                              Composer composer, CancellationToken ct, Action<SKBitmap, int> visit, int clipIndex = -1,
+                              FrameSequence? sequence = null)
     {
-        var (sw, sh) = SourceSize(p, width, height);
-        using var screen = new Decoder(p.Media, start, sw, sh, fps / clip.Speed, ct);
-        var camera = Path.Combine(p.Folder, "camera.mp4");
-        var offset = Offset(p);
+        var input = p.ForSource(clip);
+        var (sw, sh) = SourceSize(input, width, height);
+        double at = Math.Clamp(clip.Sample(start), 0, Math.Max(0, input.Duration - .00001));
+        bool hide = clip.Scene.ScreenHidden && !p.Effects.Any(e => e.Kind == EffectKind.Canvas && e.Group == clip.Group && !e.Scene.ScreenHidden);
+        using var blank = hide ? new SKBitmap(2, 2) : null;
+        if (hide || clip.Frozen) sequence?.Dispose();
+        using var local = !hide && (sequence == null || clip.Frozen) ?
+            new Decoder(input.Media, at, sw, sh, clip.Frozen ? 30 : fps / clip.Speed, ct) : null;
+        var screen = hide ? null : local ?? sequence!.Get(input.Media, at, sw, sh, fps / clip.Speed, count, ct);
+        var camera = Path.Combine(input.Folder, "camera.mp4");
+        var offset = Offset(input);
+        double cameraEnd = File.Exists(camera) ? Tools.Probe(camera).Seconds : 0;
         Decoder? cam = null;
-        try
-        {
-            if (File.Exists(camera)) cam = Camera(camera, Math.Max(0, start - offset), width, fps / clip.Speed, ct);
-        }
-        catch (Exception ex) when (ex is IOException or JsonException)
-        {
-            cam?.Dispose();
-            cam = null;
-        }
-        using var camGuard = cam;
+        double lastCamera = double.NegativeInfinity, priorRate = 0;
         using var output = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-        for (int i = 0; i < count; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var source = start + i * clip.Speed / fps;
-            screen.Next();
-            bool show = cam != null && source >= offset;
-            if (show)
-            {
-                try { cam!.Next(); }
-                catch (Exception ex) when (ex is IOException or JsonException) { show = false; cam = null; }
-            }
-            composer.Draw(output, screen.Frame, show ? cam!.Frame : null, clip, source, clipIndex);
-            visit(output, i);
-        }
-    }
-    public static void Export(Project p, string destination, int height, int fps, bool audioOnly, CancellationToken ct, Action<double> progress)
-    {
-        var work = Path.Combine(Path.GetTempPath(), "FoxRec-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, ".foxrec-" + Guid.NewGuid().ToString("N") + Path.GetExtension(destination));
         try
         {
-            var (w, h) = p.Size(height);
-            var tracks = AudioTracks(p);
-            using var composer = new Composer(p);
-
-            int done = 0, total = Math.Max(1, (int)Math.Round(p.Length * fps)); double end = 0;
-            var parts = new List<string>();
-            for (int clipIdx = 0; clipIdx < p.Clips.Count; clipIdx++)
+            for (int i = 0; i < count; i++)
             {
-                var c = p.Clips[clipIdx];
-                ct.ThrowIfCancellationRequested(); end += c.Length; int count = (int)Math.Round(end * fps) - done; if (count <= 0) continue;
-                var part = Path.Combine(work, $"part{parts.Count:D5}.mkv");
-                var args = new List<string> { "-hide_banner", "-loglevel", "error", "-y" };
-                if (!audioOnly) args.AddRange(["-f", "rawvideo", "-pixel_format", "bgra", "-video_size", $"{w}x{h}", "-framerate", fps.ToString(), "-i", "pipe:0"]);
-                AddAudio(args, tracks, c, audioOnly ? 0 : 1, (double)count / fps, p.AudioLead);
-                if (!audioOnly) args.AddRange(["-map", "0:v", "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p"]);
-                args.AddRange(["-c:a", "pcm_s16le", part]);
-                if (audioOnly) { Tools.Run(args, ct); done += count; progress(done / (double)total); }
-                else
+                ct.ThrowIfCancellationRequested();
+                var source = Math.Min(clip.End - .0000001, start + i * clip.Speed / fps);
+                if (i == 0 || !clip.Frozen) screen?.Next();
+                var scene = p.SceneAt(clip, source);
+                var adjustment = p.CameraCorrection(clip.SourceId, clip.Sample(source));
+                double cameraTime = clip.Sample(source) - offset + scene.CameraLead + adjustment.Shift;
+                bool show = !scene.CameraHidden && adjustment.Rate > .0001 && cameraTime >= 0 && cameraTime < cameraEnd;
+                if (show)
                 {
-                    using var encoder = Tools.Start("ffmpeg", args, input: true); using var reg = ct.Register(() => Tools.Kill(encoder));
-                    var errors = encoder.StandardError.ReadToEndAsync();
-                    try
+                    double step = clip.Frozen ? 0 : clip.Speed * adjustment.Rate / fps;
+                    if (cam == null || Math.Abs(priorRate - adjustment.Rate) > .000001 || Math.Abs(cameraTime - lastCamera - step) > .00001)
                     {
-                        var bytes = new byte[w * h * 4];
-                        Frames(p, c, c.Start, count, w, h, fps, composer, ct, (frame, i) =>
-                        {
-                            Marshal.Copy(frame.GetPixels(), bytes, 0, bytes.Length);
-                            encoder.StandardInput.BaseStream.Write(bytes);
-                            done++;
-                            if (i % 6 == 0 || i == count - 1) progress(done / (double)total);
-                        }, clipIdx);
-                        encoder.StandardInput.Close(); encoder.WaitForExit(); ct.ThrowIfCancellationRequested();
-                        if (encoder.ExitCode != 0) throw new IOException(errors.Result);
+                        cam?.Dispose();
+                        priorRate = adjustment.Rate;
+                        cam = Camera(camera, cameraTime, width, Math.Clamp(fps / (clip.Speed * priorRate), .1, 480), ct);
+                        cam.Next();
                     }
-                    finally { Tools.Kill(encoder); }
+                    else if (!clip.Frozen) cam.Next();
+                    lastCamera = cameraTime;
                 }
-                parts.Add("file '" + Path.GetFileName(part) + "'");
+                composer.Draw(output, screen?.Frame ?? blank!, show ? cam!.Frame : null, clip, source, clipIndex, renderFps: fps, ct: ct);
+                visit(output, i);
             }
-            var list = Path.Combine(work, "parts.txt"); File.WriteAllLines(list, parts);
-            var final = new List<string> { "-nostdin", "-v", "error", "-y", "-f", "concat", "-safe", "1", "-i", list };
-            if (!audioOnly) final.AddRange(["-c:v", "copy"]);
-            final.AddRange(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp]);
-            Tools.Run(final, ct); ct.ThrowIfCancellationRequested(); File.Move(temp, destination, true); progress(1);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); Directory.Delete(work, true); }
+        finally { cam?.Dispose(); }
     }
 }

@@ -1,0 +1,197 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace DogSC;
+
+internal readonly record struct ExportProfile(bool Hevc, int Quality)
+{
+    internal static ExportProfile Default => new(false, 1);
+    internal const int AudioRate = 192_000;
+
+    // DogSC RecorderCore/ExportPolicy.swift. The same policy drives the
+    // inspector estimate and the bit budget given to x264/x265.
+    internal int VideoRate(int width, int height, int fps)
+    {
+        (int Pixels, int Low, int High)[] anchors =
+        [
+            (1280 * 720, 5_000_000, 7_500_000), (1920 * 1080, 8_000_000, 12_000_000),
+            (2560 * 1440, 16_000_000, 24_000_000), (3840 * 2160, 40_000_000, 55_000_000)
+        ];
+        double pixels = (double)width * height;
+        double PixelRate(int i) => fps <= 30 ? anchors[i].Low * (fps / 30d) : fps >= 60 ? anchors[i].High * (fps / 60d)
+            : anchors[i].Low + (anchors[i].High - anchors[i].Low) * ((fps - 30) / 30d);
+        int hi = Array.FindIndex(anchors, a => a.Pixels >= pixels);
+        int bound = hi < 0 ? anchors.Length - 1 : 0;
+        double rate = PixelRate(bound) * pixels / anchors[bound].Pixels;
+        if (hi > 0)
+        {
+            double fraction = (pixels - anchors[hi - 1].Pixels) / (anchors[hi].Pixels - anchors[hi - 1].Pixels);
+            rate = PixelRate(hi - 1) + (PixelRate(hi) - PixelRate(hi - 1)) * fraction;
+        }
+        rate *= Quality switch { 0 => .6, 2 => 1.5, _ => 1 };
+        return (int)Math.Round(Math.Max(250_000, rate * (Hevc ? .75 : 1)), MidpointRounding.AwayFromZero);
+    }
+}
+
+internal static partial class Media
+{
+    public static void Export(Project p, string destination, int height, int fps, bool audioOnly, CancellationToken ct, Action<double> progress) =>
+        ExportWithProfile(p, destination, height, fps, audioOnly, ExportProfile.Default, ct, progress);
+
+    internal static bool ProtectedFile(Project p, string target)
+    {
+        string full = Path.GetFullPath(target);
+        bool Same(string? path) => path != null && string.Equals(full, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        return Same(p.ProjectFile) || p.Sources.Select(a => a.Id).Prepend(Guid.Empty).Any(id =>
+            Project.RawFiles.Any(n => Same(Path.Combine(p.SourceFolder(id), n)))) ||
+            p.Assets.Any(a => Same(p.Asset(a.File)) || Same(p.Asset(a.Rendered))) ||
+            p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene))
+                .Any(s => Same(p.Asset(s.BackgroundImage)) || Same(p.Asset(s.Sticker)));
+    }
+    internal static void ValidateMedia(Project p, bool audioOnly)
+    {
+        foreach (var layer in p.Layers.Where(l => !audioOnly || l.Kind == "audio" || l.Kind == "video" && !l.Muted))
+        {
+            if (layer.AssetId == Guid.Empty) continue;
+            var path = p.LayerFile(layer);
+            if (layer.Kind == "html" && (path == null || !File.Exists(path)))
+                throw new IOException(L.Text("请在素材栏先渲染动效 ", "Render motion in the media panel before exporting ") + p.AssetById(layer.AssetId)?.Name);
+            if (path == null || !File.Exists(path))
+                throw new IOException(L.Text("请重新连接素材 ", "Relink missing media ") + p.AssetById(layer.AssetId)?.Name);
+            if (layer.Kind == "image" && !Composer.ImageReadable(path))
+                throw new IOException(L.Text("无法读取图片 ", "Cannot read image ") + path);
+        }
+        if (audioOnly) return;
+        var scenes = p.Clips.Select(c => c.Scene).Concat(p.Effects.Where(e => e.Kind == EffectKind.Canvas &&
+            p.Clips.Any(c => c.Group == e.Group && c.Start < e.End && c.End > e.Start)).Select(e => e.Scene));
+        foreach (string? image in scenes.SelectMany(s => new[] { s.Sticker, s.BackgroundImage }).Distinct())
+            if (!string.IsNullOrWhiteSpace(image) && (p.VideoBackground(image) != null ? !File.Exists(p.Asset(image)) : !Composer.ImageReadable(p.Asset(image))))
+                throw new IOException(L.Text("找不到贴图或背景，请重新连接或移除 ", "Relink or remove missing sticker or background ") + image);
+    }
+
+    public static void ExportWithProfile(Project p, string destination, int height, int fps, bool audioOnly, ExportProfile profile,
+        CancellationToken ct, Action<double> progress)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (fps is not (30 or 60) || height < 0) throw new ArgumentOutOfRangeException(nameof(fps));
+        if (ProtectedFile(p, destination)) throw new IOException(L.Text("无法覆盖工程原始素材。", "Cannot overwrite source media."));
+        ValidateMedia(p, audioOnly);
+        string parent = Path.GetDirectoryName(Path.GetFullPath(destination))!;
+        string temp = Path.Combine(parent, ".foxrec-" + Guid.NewGuid().ToString("N") + (audioOnly ? ".m4a" : ".mp4"));
+        var work = Directory.CreateTempSubdirectory("FoxRec-");
+        try
+        {
+            string audio = audioOnly ? temp : Path.Combine(work.FullName, "mix.m4a");
+            int total = Math.Max(1, (int)Math.Round(p.Length * fps));
+            double duration = audioOnly ? p.Length : total / (double)fps;
+            AudioMix.Render(p, audio, work.FullName, duration, ct);
+            ct.ThrowIfCancellationRequested();
+            progress(audioOnly ? .95 : .03);
+            if (!audioOnly)
+            {
+                var (w, h) = p.Size(height);
+                int bitrate = profile.VideoRate(w, h, fps);
+                var args = new List<string>
+                {
+                    "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
+                    "-video_size", $"{w}x{h}", "-framerate", fps.ToString(), "-i", "pipe:0", "-i", audio,
+                    "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy", "-c:v", profile.Hevc ? "libx265" : "libx264",
+                    "-threads", "4", "-preset", "veryfast", "-b:v", bitrate.ToString(), "-pix_fmt", "yuv420p",
+                    "-vf", "scale=out_color_matrix=bt709", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"
+                };
+                if (profile.Hevc) args.AddRange(["-tag:v", "hvc1", "-x265-params", "pools=4:frame-threads=2:log-level=error"]);
+                args.AddRange(["-movflags", "+faststart", temp]);
+                using var composer = new Composer(p);
+                using var encoder = Tools.Start("ffmpeg", args, input: true);
+                using var reg = ct.Register(() => Tools.Kill(encoder));
+                var errors = encoder.StandardError.ReadToEndAsync();
+                try
+                {
+                    var bytes = new byte[checked(w * h * 4)];
+                    using var sequence = new FrameSequence();
+                    int done = 0;
+                    foreach (var range in Ranges(p, 0, total, fps))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        Frames(p, p.Clips[range.ClipIndex], range.Source, range.Count, w, h, fps, composer, ct, (frame, i) =>
+                        {
+                            Marshal.Copy(frame.GetPixels(), bytes, 0, bytes.Length);
+                            encoder.StandardInput.BaseStream.Write(bytes);
+                            done++;
+                            if (done % 6 == 0 || done == total) progress(.03 + .95 * done / total);
+                        }, range.ClipIndex, sequence);
+                    }
+                    encoder.StandardInput.Close();
+                    encoder.WaitForExit();
+                    ct.ThrowIfCancellationRequested();
+                    if (encoder.ExitCode != 0 || done != total) throw new IOException(errors.GetAwaiter().GetResult());
+                }
+                catch (IOException e)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!encoder.WaitForExit(500)) throw;
+                    var detail = errors.GetAwaiter().GetResult();
+                    if (string.IsNullOrWhiteSpace(detail)) throw;
+                    throw new IOException(detail.Trim(), e);
+                }
+                finally { Tools.Kill(encoder); }
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, destination, true);
+            progress(1);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+            try { work.Delete(true); } catch (IOException) { }
+        }
+    }
+
+    internal static void ExportRaw(Project p, string destination, CancellationToken token, Action<double> progress)
+    {
+        if (Directory.Exists(destination) || File.Exists(destination))
+            throw new IOException(L.Text("已存在同名文件夹，请更换导出名称。", "This destination exists. Choose another name."));
+        string staging = destination + "." + Guid.NewGuid().ToString("N") + ".partial";
+        var files = new List<(string Source, string Relative)>();
+        foreach (var id in p.Sources.Select(s => s.Id).Prepend(Guid.Empty))
+            foreach (string name in Project.RawFiles)
+            {
+                var source = Path.Combine(p.SourceFolder(id), name);
+                if (File.Exists(source)) files.Add((source, Path.GetRelativePath(p.Folder, source)));
+            }
+        foreach (var asset in p.Assets.Where(a => a.RecordingId == null))
+            foreach (var name in new[] { asset.File, asset.Rendered })
+                if (p.Asset(name) is { } path && File.Exists(path) && files.All(f => !StringComparer.OrdinalIgnoreCase.Equals(path, f.Source))) files.Add((path, name!));
+        foreach (string? name in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene))
+                     .SelectMany(s => new[] { s.BackgroundImage, s.Sticker }).Distinct())
+            if (p.Asset(name) is { } path && File.Exists(path) && files.All(f => f.Source != path)) files.Add((path, name!));
+        try
+        {
+            long copied = 0, total = Math.Max(1L, files.Sum(f => new FileInfo(f.Source).Length));
+            byte[] buffer = new byte[1024 * 1024];
+            foreach (var (source, relative) in files)
+            {
+                token.ThrowIfCancellationRequested();
+                string path = Path.Combine(staging, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using var from = File.OpenRead(source);
+                using var to = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+                int n;
+                while ((n = from.Read(buffer)) > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    to.Write(buffer, 0, n); copied += n;
+                    progress(.99 * copied / total);
+                }
+            }
+            Project.SaveJson(Path.Combine(staging, "project.foxrec"), System.Text.Json.JsonSerializer.Serialize(p, Project.Json));
+            token.ThrowIfCancellationRequested();
+            Directory.Move(staging, destination); progress(1);
+        }
+        finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+    }
+}

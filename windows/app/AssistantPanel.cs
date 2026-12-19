@@ -1,0 +1,378 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    string assistantRequest = "", assistantMessage = "", assistantLanguage = English ? "auto" : "zh", provider = "codex";
+    string? proposalBase;
+    EditPlan? proposal, review;
+    readonly HashSet<int> skippedEdits = [];
+    string? appliedUndo, appliedRevision;
+    int reviewPage;
+    bool CanUndoProposal => appliedUndo != null && appliedRevision == revision && pendingUndo == null &&
+        operation == null && undo.TryPeek(out var next) && ReferenceEquals(appliedUndo, next);
+    void UndoProposal()
+    {
+        if (!CanUndoProposal)
+        {
+            ShowToast(Text("已有新的编辑，请先检查撤销顺序。", "Later edits exist. Check your undo order first."));
+            return;
+        }
+        Undo();
+    }
+
+    void AppliedPlan(EditPlan plan, string before, int count)
+    {
+        if (undo.Count != count + 1 || undo.Peek() != before)
+        {
+            appliedRevision = appliedUndo = null;
+            assistantMessage = Text("未产生新的修改。", "No changes were made.");
+            return;
+        }
+        appliedUndo = undo.Peek();
+        appliedRevision = revision;
+        string details = string.Join("  ·  ", plan.Operations.GroupBy(o => o.Kind)
+            .Select(group => $"{EditLabel(group.Key)} {group.Count()}"));
+        assistantMessage = Text($"已应用 {plan.Operations.Count} 项修改", $"Applied {plan.Operations.Count} edits") + "\n" + details;
+    }
+    static string EditLabel(string kind) => kind switch
+    {
+        "cut" => Text("删剪", "Cut"), "zoom" => Text("运镜", "Zoom"), "title" => Text("文字", "Text"),
+        "duck" => Text("压低背景", "Duck"), "level" => Text("调节响度", "Level"), "translate" => Text("翻译", "Translate"),
+        "sound" => Text("音效", "Sound"), "narrate" => Text("配音", "Narration"),
+        "correct" => Text("校对", "Correct"), "caption" => Text("字幕", "Caption"), _ => LayerTitle(kind)
+    };
+    string? lastRequest;
+    readonly Dictionary<string, string> cliPaths = new();
+    bool translation;
+    double gapThreshold = .9;
+    void ResetAssistant()
+    {
+        bridge?.Dispose(); bridge = null;
+        revision = Guid.NewGuid().ToString("N");
+        assistantRequest = assistantMessage = "";
+        appliedUndo = appliedRevision = null; reviewPage = 0;
+        proposalBase = null; proposal = null; review = null; skippedEdits.Clear(); lastRequest = null;
+    }
+
+    void AssistantPanel(StackPanel body)
+    {
+        body.Children.Add(Heading(Text("剪辑助手", "Editing assistant")));
+        if (operation != null)
+        {
+            var busy = DS.Text(assistantMessage, 12, DS.SecondaryText); busy.TextWrapping = TextWrapping.Wrap;
+            body.Children.Add(DS.Section(null, [busy, new ProgressBar { IsIndeterminate = true, Height = 4 },
+                DS.PillButton(Text("取消", "Cancel"), () => operation?.Cancel(), "stop")]));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(lastRequest))
+        {
+            var question = DS.Text(lastRequest, 12, DS.PrimaryText); question.TextWrapping = TextWrapping.Wrap;
+            body.Children.Add(new Border { Background = DS.ControlWell, CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(9, 8, 9, 8), Child = question, Margin = new Thickness(20, 0, 0, 10), HorizontalAlignment = HorizontalAlignment.Right });
+        }
+        if (assistantMessage.Length > 0)
+        {
+            var reply = DS.Text(assistantMessage, 12, DS.PrimaryText); reply.TextWrapping = TextWrapping.Wrap;
+            if (proposal == null && CanUndoProposal)
+                body.Children.Add(DS.Section(null, [reply, DS.PillButton(Text("撤销本次修改", "Undo these changes"),
+                    UndoProposal, "undo", id: "assistant.undo")]));
+            else body.Children.Add(DS.Section(null, [reply]));
+        }
+        if (proposal != null)
+        {
+            var plan = proposal;
+            var summary = new StackPanel();
+            if (!ReferenceEquals(plan, review)) { skippedEdits.Clear(); reviewPage = 0; review = plan; }
+            const int pageSize = 32;
+            int pages = Math.Max(1, (plan.Operations.Count + pageSize - 1) / pageSize);
+            reviewPage = Math.Clamp(reviewPage, 0, pages - 1);
+            var chosen = DS.Text("", 11, DS.SecondaryText);
+            var apply = DS.PillButton(Text("应用方案", "Apply changes"), ApplyProposal, "check", "primary", "assistant.apply");
+            void RefreshCount()
+            {
+                chosen.Text = Text($"已选 {plan.Operations.Count - skippedEdits.Count} / {plan.Operations.Count} 项",
+                    $"Selected {plan.Operations.Count - skippedEdits.Count} / {plan.Operations.Count}");
+                apply.IsEnabled = skippedEdits.Count < plan.Operations.Count;
+            }
+            RefreshCount();
+            for (int index = reviewPage * pageSize; index < Math.Min(plan.Operations.Count, (reviewPage + 1) * pageSize); ++index)
+            {
+                int number = index;
+                var entry = plan.Operations[number];
+                string label = EditLabel(entry.Kind);
+                string range = entry.Cue > 0 ? $"#{entry.Cue}" : entry.End > entry.Start ? $"{Timecode(entry.Start)} – {Timecode(entry.End)}" : "";
+                var line = DS.Text($"{label}   {range}", 11, DS.SecondaryText); line.Margin = new Thickness(0, 3, 0, 2);
+                var check = new CheckBox
+                {
+                    IsChecked = !skippedEdits.Contains(number), Content = line, Focusable = true,
+                    VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 0, 0)
+                };
+                check.Click += (_, _) =>
+                {
+                    if (check.IsChecked == true) skippedEdits.Remove(number); else skippedEdits.Add(number);
+                    RefreshCount();
+                };
+                var row = new DockPanel();
+                if (entry.End > entry.Start || entry.Cue > 0 || entry.Kind == "narrate")
+                {
+                    var locate = Tool("target", Text("在时间线上查看", "Locate on timeline"), _ =>
+                    {
+                        if (doc == null) return;
+                        PausePlayer();
+                        double at = entry.Cue > 0 && entry.Cue <= doc.Captions.Count ? doc.Captions[entry.Cue - 1].Start : entry.Start;
+                        SetTime(at, true); QueueStill(true);
+                    });
+                    DockPanel.SetDock(locate, Dock.Right); row.Children.Add(locate);
+                }
+                row.Children.Add(check); summary.Children.Add(row);
+                if (entry.Text is { Length: > 0 } text)
+                {
+                    var content = DS.Text(text, 12, DS.PrimaryText);
+                    content.TextWrapping = TextWrapping.Wrap;
+                    content.Margin = new Thickness(18, 0, 0, 3);
+                    summary.Children.Add(content);
+                }
+            }
+            var options = new List<FrameworkElement>();
+            var meter = new DockPanel();
+            var all = SwiftViews.Hit(Text("全选", "Select all"), "assistant.selectAll",
+                DS.Text(Text("全选", "All"), 11.5, DS.Highlight), _ => { skippedEdits.Clear(); RenderSidePanel(); });
+            var clear = SwiftViews.Hit(Text("全不选", "Deselect all"), "assistant.selectNone",
+                DS.Text(Text("全不选", "None"), 11.5, DS.Highlight), _ =>
+                {
+                    skippedEdits.UnionWith(Enumerable.Range(0, plan.Operations.Count));
+                    RenderSidePanel();
+                });
+            all.Margin = new Thickness(6, 0, 10, 0);
+            DockPanel.SetDock(clear, Dock.Right); DockPanel.SetDock(all, Dock.Right);
+            meter.Children.Add(clear); meter.Children.Add(all); meter.Children.Add(chosen);
+            options.Add(meter);
+            options.Add(new ScrollViewer { Content = summary, MaxHeight = 186, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            if (pages > 1)
+            {
+                var pager = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+                var prev = Tool("chevronLeft", Text("上一页", "Previous page"), _ => { --reviewPage; RenderSidePanel(); });
+                var next = Tool("chevron", Text("下一页", "Next page"), _ => { ++reviewPage; RenderSidePanel(); });
+                prev.IsEnabled = reviewPage > 0; next.IsEnabled = reviewPage < pages - 1;
+                pager.Children.Add(prev);
+                pager.Children.Add(DS.Text($" {reviewPage + 1} / {pages} ", 11, DS.SecondaryText));
+                pager.Children.Add(next); options.Add(pager);
+            }
+            options.Add(apply);
+            options.Add(DS.PillButton(Text("放弃方案", "Dismiss"), () =>
+            {
+                proposal = null; proposalBase = null; review = null; skippedEdits.Clear(); assistantMessage = ""; RenderSidePanel();
+            }));
+            body.Children.Add(DS.Section(Text("复核方案", "Review changes"), options.ToArray()));
+        }
+        if (proposal != null) return;
+        body.Children.Add(DS.Section(Text("本机口播剪辑", "On-device speech editing"), [
+            DS.Segmented([("auto", Text("自动", "Auto"), (string?)null), ("zh", Text("中文", "Chinese"), (string?)null), ("en", Text("英语", "English"), (string?)null)],
+                assistantLanguage, v => { assistantLanguage = v; RenderSidePanel(); }),
+            DS.ToggleRow(Text("附加英语译文", "Include English translation"), translation, v => translation = v),
+            DS.BarSlider(Text("长停顿阈值", "Minimum pause"), gapThreshold, .5, 3, .1, n => $"{n:0.0} s", n => gapThreshold = n),
+            DS.PillButton(Text("精简停顿并生成字幕", "Trim pauses and caption"), () => RunSpeech(true, true), "scissors", "primary", "assistant.speechEdit"),
+            DS.PillButton(Text("仅生成字幕", "Captions only"), Transcribe, "waveform"),
+            DS.PillButton(Text("仅检测长停顿", "Find pauses only"), () => RunSpeech(true), "scissors")
+        ]));
+        var cli = CurrentCli();
+        var configure = DS.PillButton(cli == null ? Text("选择本机程序…", "Choose CLI executable…") : Path.GetFileName(cli), PickCli, "folder");
+        configure.ToolTip = cli;
+        body.Children.Add(DS.Section(Text("外部 AI 助手", "External assistant"), [
+            DS.Segmented([("codex", "Codex", (string?)null), ("claude", "Claude", (string?)null), ("agy", "Antigravity", (string?)null)],
+                provider, key => { provider = key; RenderSidePanel(); }),
+            configure
+        ]));
+        body.Children.Add(DS.Section("MCP", [
+            DS.ToggleRow(Text("允许本机 MCP 协作", "Allow local MCP"), bridge != null, ToggleBridge),
+            DS.InfoNote("shield", Text("仅当前项目。本机同用户进程可读取字幕和时间线，修改需在此确认。", "Current project only. Local processes running as you can read captions and timing. Changes require your review.")),
+            DS.PillButton(Text("复制 MCP 配置", "Copy MCP config"), () =>
+            {
+                System.Windows.Clipboard.SetText(JsonSerializer.Serialize(new { mcpServers = new { foxrec = new
+                    { command = Environment.ProcessPath, args = new[] { "--mcp" } } } }, Project.Json));
+                ShowToast(Text("已复制配置", "Configuration copied"));
+            }, "code")
+        ]));
+    }
+
+    FrameworkElement ComposePrompt()
+    {
+        var request = Input(assistantRequest, Text("剪辑指令", "Editing instructions"), true);
+        request.TextChanged += (_, _) => assistantRequest = request.Text;
+        request.BorderThickness = new Thickness(0); request.MinHeight = 42; request.MaxHeight = 76;
+        request.Padding = new Thickness(4); request.Background = System.Windows.Media.Brushes.Transparent;
+        request.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter && System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control))
+            { AskAssistant(); e.Handled = true; }
+        };
+        var hint = DS.Text(Text("想怎么剪…", "Describe your edit…"), 12, DS.TertiaryText);
+        hint.Margin = new Thickness(4); hint.VerticalAlignment = VerticalAlignment.Top; hint.IsHitTestVisible = false;
+        var field = new Grid();
+        field.Children.Add(request); field.Children.Add(hint);
+        void Placeholder() => hint.Visibility = request.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
+        request.TextChanged += (_, _) => Placeholder(); Placeholder();
+        var row = new DockPanel { Height = 32 };
+        var settings = Tool("plus", Text("选择本机程序", "Choose CLI executable"), _ => PickCli());
+        row.Children.Add(settings);
+        var send = DS.PillButton(Text("发送", "Send"), AskAssistant, variant: "primary", id: "assistant.send");
+        send.ToolTip = Text("生成剪辑方案", "Suggest edits") + "  ·  Ctrl + Enter";
+        DockPanel.SetDock(send, Dock.Right); row.Children.Add(send);
+        string name = provider == "agy" ? "Antigravity" : provider == "claude" ? "Claude" : "Codex";
+        var providerLabel = new StackPanel { Orientation = Orientation.Horizontal };
+        providerLabel.Children.Add(DS.Text(name, 11.5, DS.SecondaryText));
+        var dropdown = SwiftViews.Shared.Icon("chevronDown", 9, DS.TertiaryText);
+        dropdown.Margin = new Thickness(5, 0, 0, 0);
+        providerLabel.Children.Add(dropdown);
+        var engine = SwiftViews.Hit(name, "assistant.provider", providerLabel, b =>
+            Menu(b, new[] { ("Codex", "codex"), ("Claude", "claude"), ("Antigravity", "agy") }.Select(p =>
+                (p.Item1, (Action)(() => { provider = p.Item2; RenderSidePanel(); })))));
+        row.Children.Add(engine);
+        var body = new StackPanel(); body.Children.Add(field); body.Children.Add(row);
+        return new Border { Background = DS.PanelRaised, BorderBrush = DS.Hairline, BorderThickness = new Thickness(1),
+            Margin = new Thickness(10, 6, 10, 10), CornerRadius = new CornerRadius(13), Padding = new Thickness(8, 6, 8, 8),
+            Child = body, Effect = DS.SoftShadow(10, 3, .08) };
+    }
+
+    string? CurrentCli()
+    {
+        if (cliPaths.TryGetValue(provider, out var path) && File.Exists(path)) return path;
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            if (!Path.IsPathFullyQualified(dir)) continue;
+            string candidate = Path.Combine(dir, provider + ".exe");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+    void PickCli()
+    {
+        var d = new OpenFileDialog { Filter = "Windows executable|*.exe", FileName = provider + ".exe" };
+        if (d.ShowDialog(this) == true) { cliPaths[provider] = d.FileName; RenderSidePanel(); }
+    }
+    async void ApplyProposal()
+    {
+        if (proposal == null || doc == null || operation != null) return;
+        if (proposalBase != JsonSerializer.Serialize(doc, FastUndoJson))
+        {
+            proposal = null;
+            assistantMessage = Text("时间线已修改，请重新生成方案。", "The timeline changed. Generate a new proposal.");
+            RenderSidePanel(); return;
+        }
+        var plan = proposal with
+        {
+            PartialCaptions = skippedEdits.Any(i => i < proposal.Operations.Count && proposal.Operations[i].Kind == "caption"),
+            Operations = proposal.Operations.Where((_, i) => !skippedEdits.Contains(i)).ToList()
+        };
+        if (plan.Operations.Count == 0) { ShowToast(Text("请勾选要应用的操作。", "Choose at least one edit.")); return; }
+        var next = doc.Snapshot();
+        using var src = new CancellationTokenSource();
+        using var batch = new Imports(next, src.Token);
+        try
+        {
+            PausePlayer();
+            if (plan.Operations.Any(o => o.Kind is "sound" or "narrate"))
+            {
+                operation = src;
+                assistantMessage = Text("正在生成本地音频…", "Creating audio locally…");
+                RenderSidePanel();
+                await Task.Run(() => plan.Apply(next, batch), src.Token);
+                src.Token.ThrowIfCancellationRequested();
+                operation = null;
+            }
+            else plan.Apply(next);
+            next.Validate();
+            var before = proposalBase!;
+            int undoCount = undo.Count;
+            proposal = null; proposalBase = null; review = null; skippedEdits.Clear(); ClearSecondarySelection();
+            Change(() => doc.Restore(next), retime: false);
+            if (ReferenceEquals(doc.Layers, next.Layers)) batch.Commit();
+            AppliedPlan(plan, before, undoCount);
+        }
+        catch (OperationCanceledException) { assistantMessage = Text("已取消", "Cancelled"); }
+        catch (Exception ex) { assistantMessage = ex.Message; }
+        finally { if (operation == src) operation = null; RenderSidePanel(); }
+    }
+    async void AskAssistant()
+    {
+        if (doc == null || operation != null) return;
+        var cli = CurrentCli();
+        if (cli == null) { PickCli(); return; }
+        if (string.IsNullOrWhiteSpace(assistantRequest)) { ShowToast(Text("请填写剪辑指令。", "Enter editing instructions.")); return; }
+        if (MessageBox.Show(this, Text($"将剪辑指令、时间线信息和字幕交给 {Path.GetFileName(cli)} 处理？该程序可能使用在线服务。FoxRec 不会附加音视频。",
+            $"Share instructions, timeline timing and captions with {Path.GetFileName(cli)}? The CLI may use an online service. No audio or video is attached."),
+            "FoxRec", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        PausePlayer();
+        var p = doc.Snapshot(); double time = seek.Value;
+        using var src = operation = new CancellationTokenSource();
+        appliedRevision = appliedUndo = null;
+        proposal = null; proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        lastRequest = assistantRequest;
+        assistantMessage = Text("正在生成剪辑方案…", "Generating a proposal…"); RenderSidePanel();
+        try
+        {
+            var result = await Task.Run(() => EditPlan.Ask(cli, provider, p, assistantRequest, time, src.Token), src.Token);
+            proposal = result.Operations.Count == 0 ? null : result;
+            assistantMessage = result.Summary ?? ""; assistantRequest = "";
+        }
+        catch (OperationCanceledException) { assistantMessage = Text("已取消", "Cancelled"); }
+        catch (Exception e) { assistantMessage = e.Message; }
+        finally { if (operation == src) operation = null; RenderSidePanel(); }
+    }
+    void Transcribe() => RunSpeech(false);
+    async void RunSpeech(bool findPauses, bool withCaptions = false)
+    {
+        if (doc == null || operation != null) return;
+        PausePlayer();
+        var current = doc;
+        var p = doc.Snapshot();
+        using var src = operation = new CancellationTokenSource();
+        appliedRevision = appliedUndo = null;
+        proposal = null; proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        lastRequest = withCaptions ? Text("精简停顿并生成字幕", "Trim pauses and add captions") :
+            findPauses ? Text("检测长停顿", "Find pauses") : Text("生成字幕", "Generate captions");
+        assistantMessage = findPauses && !withCaptions ? Text("正在检测长停顿…", "Finding pauses…") : Text("正在本机识别语音…", "Transcribing locally…");
+        OpenSide("ai");
+        try
+        {
+            var mode = findPauses && !withCaptions ? "pauses" : translation ? "bilingual" : "speech";
+            var segments = await Task.Run(() => Speech.Analyze(p, mode, assistantLanguage, src.Token), src.Token);
+            src.Token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(doc, current)) return;
+            if (segments.Count == 0) { assistantMessage = Text("未检测到语音，请检查音轨。", "No speech found. Check the audio tracks."); return; }
+            if (findPauses)
+            {
+                var plan = EditPlan.SpeechEdit(doc, segments, gapThreshold, withCaptions);
+                assistantMessage = plan.Operations.Count == 0 ? Text("没有需要修改的内容。", "No changes suggested.") : plan.Summary;
+                if (plan.Operations.Count > 0) { plan.Validate(doc); proposal = plan; }
+            }
+            else
+            {
+                var cues = Speech.Cues(segments, doc.Length);
+                if (cues.Count == 0) { assistantMessage = Text("没有识别出有效字幕。", "No captions recognized."); return; }
+                operation = null; ClearSecondarySelection();
+                assistantMessage = Text($"已识别 {cues.Count} 条字幕，保留手动修订。", $"Recognized {cues.Count} cues. Manual changes preserved.");
+                Change(() => { doc.Captions = Subtitles.Merge(doc.Captions, cues); doc.CaptionStyle.Visible = true; });
+                captionQuery = ""; longCaptionsOnly = false;
+                OpenSide("captions");
+                if (doc.Captions.Count > 0) SelectCue(doc.Captions[0]);
+                ShowToast(assistantMessage);
+            }
+        }
+        catch (OperationCanceledException) { assistantMessage = Text("已取消", "Cancelled"); }
+        catch (Exception e) { assistantMessage = e.Message; }
+        finally { if (operation == src) operation = null; RenderSidePanel(); }
+    }
+}

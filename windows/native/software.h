@@ -1,0 +1,249 @@
+#pragma once
+#include "media.h"
+#include "raw_stream.h"
+#include "planar.h"
+#include <condition_variable>
+#include <deque>
+#include <exception>
+
+// Live software encoder for explicitly selected GDI capture and for WGC
+// devices without a usable Media Foundation sink. Keep the recording clock,
+// file layout, pause behavior and pointer CSV identical to the default path.
+class SoftwareEncoder {
+    winrt::handle input, process;
+    struct PendingFrame {
+        std::vector<BYTE> bytes;
+        std::shared_ptr<BYTE> surface;
+        long long pts{};
+    };
+    long long submitted{};
+    int width, height;
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::deque<PendingFrame> frames;
+    std::vector<BYTE> spare;
+    std::thread encoder;
+    std::exception_ptr failure;
+    bool closing = false;
+
+    void pump() noexcept {
+        try {
+            std::vector<BYTE> yuv(size_t(width) * height * 3 / 2);
+            for (;;) {
+                PendingFrame next;
+                {
+                    std::unique_lock lock(mutex);
+                    ready.wait(lock, [&] { return closing || !frames.empty(); });
+                    if (frames.empty()) return;
+                    next = std::move(frames.front()); frames.pop_front();
+                }
+                planar::convert(next.surface ? next.surface.get() : next.bytes.data(), width, height, yuv.data());
+                next.surface.reset();
+                auto packet = raw_stream::frame(next.pts, yuv.size());
+                send(packet.data(), packet.size());
+                send(yuv.data(), yuv.size());
+                ++submitted;
+                std::lock_guard lock(mutex);
+                spare = std::move(next.bytes);
+            }
+        } catch (...) {
+            std::lock_guard lock(mutex);
+            failure = std::current_exception();
+        }
+    }
+
+    void send(const void* data, size_t size) {
+        auto p = static_cast<const BYTE*>(data);
+        while (size) {
+            DWORD written = 0;
+            if (!WriteFile(input.get(), p, static_cast<DWORD>(std::min<size_t>(size, 1 << 20)), &written, nullptr) || !written)
+                throw std::runtime_error("Video encoder stopped. See encoder.log.");
+            p += written; size -= written;
+        }
+    }
+    static fs::path executable() {
+        std::wstring name(32768, L'\0');
+        const auto n = GetModuleFileNameW(nullptr, name.data(), DWORD(name.size()));
+        if (!n || n >= name.size()) winrt::throw_last_error();
+        name.resize(n);
+        auto path = fs::path(name).parent_path() / L"tools" / L"ffmpeg.exe";
+        if (!fs::is_regular_file(path)) throw std::runtime_error("Missing tools/ffmpeg.exe");
+        return path;
+    }
+    void finish(bool check) {
+        if (!process) return;
+        if (encoder.joinable()) {
+            { std::lock_guard lock(mutex); closing = true; }
+            ready.notify_one();
+            encoder.join();
+        }
+        input.close();
+        winrt::handle child = std::move(process);
+        if (WaitForSingleObject(child.get(), 12000) != WAIT_OBJECT_0) {
+            TerminateProcess(child.get(), 1);
+            WaitForSingleObject(child.get(), 1500);
+            if (check) throw std::runtime_error("Video encoder finalization timed out.");
+            return;
+        }
+        if (check && failure) std::rethrow_exception(failure);
+        DWORD status = 1;
+        if (check && (!GetExitCodeProcess(child.get(), &status) || status))
+            throw std::runtime_error("Could not encode the recording. See encoder.log.");
+    }
+public:
+    SoftwareEncoder(int w, int h, int fps, bool hevc) : width(w), height(h) {
+        auto app = executable();
+        auto stream = raw_stream::header(w, h, fps);
+        auto target = fs::absolute(folder / L"screen.mp4");
+        std::wstring command = L"\"" + app.wstring() + L"\" -nostdin -hide_banner -loglevel error -n "
+            L"-probesize 32 -f matroska -i pipe:0 -an -vf fps=fps=" + std::to_wstring(fps) +
+            L":start_time=0:round=near:eof_action=pass -fps_mode:v passthrough -pix_fmt yuv420p "
+            L"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -c:v ";
+        command += hevc ? L"libx265 -tag:v hvc1 -x265-params log-level=error:pools=none:frame-threads=2 " : L"libx264 ";
+        command += L"-preset ultrafast -tune zerolatency -g " + std::to_wstring(fps) +
+            L" -bf 0 -b:v " + std::to_wstring(videoBitrate(w, h, fps, hevc, compactWindow)) +
+            L" -movflags +frag_keyframe+empty_moov+default_base_moof \"" + target.wstring() + L"\"";
+        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        winrt::handle readEnd;
+        if (!CreatePipe(readEnd.put(), input.put(), &security, 1024 * 1024)) winrt::throw_last_error();
+        if (!SetHandleInformation(input.get(), HANDLE_FLAG_INHERIT, 0)) winrt::throw_last_error();
+        winrt::handle log(CreateFileW((folder / L"encoder.log").c_str(), GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, &security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (log.get() == INVALID_HANDLE_VALUE) { log.detach(); winrt::throw_last_error(); }
+        STARTUPINFOW start{sizeof(STARTUPINFOW)};
+        start.dwFlags = STARTF_USESTDHANDLES;
+        start.hStdInput = readEnd.get();
+        start.hStdOutput = start.hStdError = log.get();
+        PROCESS_INFORMATION info{};
+        if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                            nullptr, app.parent_path().c_str(), &start, &info)) winrt::throw_last_error();
+        process.attach(info.hProcess);
+        CloseHandle(info.hThread);
+        try {
+            send(stream.data(), stream.size());
+            // FFmpeg loads codecs and shared libraries before consuming stdin.
+            // Wait for it to consume the header before starting the take clock.
+            // Otherwise the first large frame can block capture for half a second.
+            auto deadline = GetTickCount64() + 6000;
+            for (;;) {
+                DWORD pending = 0;
+                if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0)
+                    throw std::runtime_error("Could not start the video encoder. See encoder.log.");
+                if (!PeekNamedPipe(readEnd.get(), nullptr, 0, nullptr, &pending, nullptr) || !pending) break;
+                if (GetTickCount64() >= deadline) throw std::runtime_error("Video encoder startup timed out.");
+                Sleep(5);
+            }
+            readEnd.close();
+            encoder = std::thread([this] { pump(); });
+        } catch (...) { readEnd.close(); finish(false); throw; }
+    }
+    void write(const BYTE* pixels, size_t bytes, long long pts, std::shared_ptr<BYTE> surface) {
+        // Pipe writes and encoding must not block the capture clock or input
+        // sampling. Keep a bounded queue, retaining the first and latest frame
+        // on overload. The encoder uses their timestamps to fill any gaps.
+        {
+            std::lock_guard lock(mutex);
+            if (failure) std::rethrow_exception(failure);
+            if (frames.size() < 2) {
+                frames.emplace_back();
+                frames.back().bytes.swap(spare);
+            }
+            auto& frame = frames.back();
+            frame.pts = pts;
+            frame.surface = std::move(surface);
+            if (!frame.surface) frame.bytes.assign(pixels, pixels + bytes);
+        }
+        ready.notify_one();
+    }
+    long long close() { finish(true); return submitted; }
+    ~SoftwareEncoder() { finish(false); }
+};
+
+class ScreenOutput {
+    std::unique_ptr<Movie> movie;
+    std::unique_ptr<SoftwareEncoder> software;
+public:
+    ScreenOutput(int w, int h, int fps, bool compatibility) {
+        if (!compatibility) {
+            try {
+                movie = openMovie(folder / L"screen.mp4", w, h, fps, MFVideoFormat_RGB32, true);
+                return;
+            } catch (const winrt::hresult_error&) {
+                std::error_code ec;
+                fs::remove(folder / L"screen.mp4", ec);
+                report("Windows video encoder unavailable. Recording with software encoding.");
+            }
+        }
+        software = std::make_unique<SoftwareEncoder>(w, h, fps, useHevc);
+    }
+
+    void write(const std::vector<BYTE>& pixels, std::shared_ptr<BYTE> surface, size_t bytes, long long pts, long long duration) {
+        if (software) { software->write(pixels.data(), bytes, pts, std::move(surface)); return; }
+        com_ptr<IMFMediaBuffer> buffer;
+        check_hresult(MFCreateMemoryBuffer(static_cast<DWORD>(pixels.size()), buffer.put()));
+        BYTE* dest = nullptr;
+        check_hresult(buffer->Lock(&dest, nullptr, nullptr));
+        memcpy(dest, pixels.data(), pixels.size());
+        check_hresult(buffer->Unlock());
+        check_hresult(buffer->SetCurrentLength(static_cast<DWORD>(pixels.size())));
+        com_ptr<IMFSample> sample;
+        check_hresult(MFCreateSample(sample.put()));
+        check_hresult(sample->AddBuffer(buffer.get()));
+        movie->write(sample.get(), pts, duration);
+    }
+    void close(long long samples, long long ticks, int fps, bool desktop) {
+        if (movie) movie->close(samples > 0);
+        auto submitted = software && samples ? software->close() : samples;
+        if (samples) std::ofstream(folder / L"capture-stats.json")
+            << "{\"source\":\"" << (desktop ? "gdi" : "wgc")
+            << "\",\"writer\":\"" << (software ? "ffmpeg" : "media-foundation")
+            << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
+            << ",\"submitted\":" << submitted << ",\"seconds\":" << ticks / 1e7 << "}\n";
+    }
+};
+
+// SRCCOPY is intentionally limited to the selected monitor or crop. This
+// backend is never used when a single window is the intended source.
+class DesktopCopy {
+    HDC screen{}, memory{};
+    struct Surface {
+        HBITMAP bitmap;
+        std::shared_ptr<BYTE> pixels;
+    };
+    std::vector<Surface> buffers;
+    Surface& acquire(int w, int h) {
+        // The encoder can own one active frame and two queued frames. Retain
+        // ownership of each DIB until the last pipe write completes.
+        for (auto& item : buffers) if (item.pixels.use_count() == 1) return item;
+        if (buffers.size() >= 4) throw std::runtime_error("No free capture surface.");
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = w; info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        void* bytes = nullptr;
+        auto bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bytes, nullptr, 0);
+        if (!bitmap) throw std::runtime_error("Cannot allocate desktop capture surface.");
+        buffers.push_back({bitmap, std::shared_ptr<BYTE>(static_cast<BYTE*>(bytes), [bitmap](BYTE*) { DeleteObject(bitmap); })});
+        return buffers.back();
+    }
+public:
+    DesktopCopy() {
+        screen = GetDC(nullptr);
+        if (screen) memory = CreateCompatibleDC(screen);
+        if (!memory) {
+            if (screen) ReleaseDC(nullptr, screen);
+            throw std::runtime_error("Cannot initialize Windows desktop capture.");
+        }
+    }
+    std::shared_ptr<BYTE> capture(int x, int y, int w, int h) {
+        auto& surface = acquire(w, h);
+        auto old = SelectObject(memory, surface.bitmap);
+        if (!old) throw std::runtime_error("Cannot select capture surface.");
+        bool ok = BitBlt(memory, 0, 0, w, h, screen, x, y, SRCCOPY) && GdiFlush();
+        SelectObject(memory, old);
+        if (!ok) throw std::runtime_error("Desktop copy failed. Check the selected monitor.");
+        return surface.pixels;
+    }
+    ~DesktopCopy() { DeleteDC(memory); ReleaseDC(nullptr, screen); }
+};

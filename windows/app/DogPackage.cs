@@ -1,0 +1,483 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using Microsoft.Win32;
+using static DogSC.L;
+
+namespace DogSC;
+
+// Read-only importer for RecorderCore's compact DogSC project.json (v23–28).
+// Never write into the input package, follow a link, load a system path from
+// the manifest, or render scripts without a separate, explicit opt-in.
+internal static class DogPackage
+{
+    static readonly Guid Primary = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    static JsonElement Get(this JsonElement parent, string name) =>
+        parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) ? value : default;
+    static JsonElement Or(this JsonElement element, JsonElement fallback) =>
+        element.ValueKind == JsonValueKind.Object ? element : fallback;
+    static string Str(this JsonElement element, string key, string fallback = "") =>
+        element.Get(key).ValueKind == JsonValueKind.String ? element.Get(key).GetString()! : fallback;
+    static bool Flag(this JsonElement element, string key, bool fallback = false) =>
+        element.Get(key).ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => fallback };
+    static double Num(this JsonElement element, string key, double fallback = 0) =>
+        element.Get(key) is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out double n) && double.IsFinite(n) ? n : fallback;
+    static JsonElement[] Items(this JsonElement element, string name) =>
+        element.Get(name) is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().ToArray() : [];
+    static Guid Id(this JsonElement el, string key)
+    {
+        if (!Guid.TryParse(el.Str(key), out Guid id) || id == Primary) return Guid.Empty;
+        return id;
+    }
+    internal static string Resolve(string root, string relative)
+    {
+        if (string.IsNullOrWhiteSpace(relative) || relative.Contains(':') || relative.StartsWith('/') || relative.StartsWith('\\'))
+            throw new InvalidDataException("Invalid package path");
+        string path = Path.GetFullPath(root);
+        foreach (var part in relative.Split('/', '\\'))
+        {
+            if (!Project.IsLocalFile(part) || part != part.TrimEnd(' ', '.')) throw new InvalidDataException("Invalid package path");
+            path = Path.Combine(path, part);
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("Linked package media is not supported");
+        }
+        if (!File.Exists(path)) throw new FileNotFoundException(relative);
+        return path;
+    }
+    internal static bool IsPackage(string path) => Directory.Exists(path) && File.Exists(Path.Combine(path, "project.json")) ||
+        Path.GetFileName(path).Equals("project.json", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool HasMotions(string path)
+    {
+        string root = Directory.Exists(path) ? Path.GetFullPath(path) : Path.GetDirectoryName(Path.GetFullPath(path))!;
+        var manifest = Resolve(root, "project.json");
+        if (new FileInfo(manifest).Length > 128 * 1024 * 1024) throw new InvalidDataException("Manifest too large");
+        using var json = JsonDocument.Parse(File.ReadAllBytes(manifest));
+        var timeline = json.RootElement.Get("timeline");
+        return timeline.Items("animationClips").Any(c => HtmlMotion.IsPage(c.Str("sourcePath"))) ||
+            timeline.Get("sourceSequence").Items("segments").Any(s => s.Get("media").Str("motionPath").Length > 0);
+    }
+    static Dictionary<string, string> ParameterValues(JsonElement item)
+    {
+        var values = new Dictionary<string, string>();
+        var properties = item.Get("properties");
+        if (properties.ValueKind != JsonValueKind.Object) return values;
+        foreach (var pair in properties.EnumerateObject().Take(64))
+        {
+            var value = pair.Value;
+            if (value.ValueKind == JsonValueKind.Object)
+                foreach (var kind in new[] { "string", "number", "boolean", "color" })
+                    if (value.Get(kind).Get("_0") is { ValueKind: not JsonValueKind.Undefined } nested) { value = nested; break; }
+            if (value.ValueKind == JsonValueKind.Object) value = value.Get("value");
+            if (value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+                values[pair.Name] = value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
+        }
+        return values;
+    }
+
+    internal static Project Import(string path, string destination, CancellationToken token, bool renderTrustedMotions = false)
+    {
+        string root = Directory.Exists(path) ? Path.GetFullPath(path) : Path.GetDirectoryName(Path.GetFullPath(path))!;
+        var manifest = Resolve(root, "project.json");
+        if (new FileInfo(manifest).Length > 128 * 1024 * 1024) throw new InvalidDataException("Manifest too large");
+        using var json = JsonDocument.Parse(File.ReadAllBytes(manifest));
+        var doc = json.RootElement;
+        if (doc.Num("version") is < 23 or > 28) throw new InvalidDataException(Text("仅支持 DogSC 版本号 23 至 28 的工程清单。", "Expected DogSC project schema 23–28."));
+        if (Directory.Exists(destination)) throw new IOException("Destination already exists");
+        var folder = destination + ".import-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(folder);
+        var notes = new HashSet<string>();
+        try
+        {
+            var cameraAnchors = new List<CameraAnchor>();
+            void ConvertTracks(JsonElement media, string dir, Guid recording)
+            {
+                Directory.CreateDirectory(dir);
+                var screen = media.Get("screen");
+                string input = Resolve(root, screen.Str("relativePath", "media/device-0001.mov"));
+                Imports.NormalizeVideo(input, dir, token);
+                foreach (string key in new[] { "microphone", "camera" })
+                {
+                    var reference = media.Get(key);
+                    if (reference.ValueKind != JsonValueKind.Object) continue;
+                    bool camera = key == "camera";
+                    string src = Resolve(root, reference.Str("relativePath"));
+                    double start = Math.Max(0, reference.Num("sourceStartTime"));
+                    double delay = Math.Max(0, reference.Num("startOffset"));
+                    double rate = Math.Clamp(reference.Num("sourceTimeScale", 1), .5, 2);
+                    var args = new List<string> { "-v", "error", "-nostdin", "-n", "-ss", Tools.N(start) };
+                    if (reference.Num("sourceEndTime") is double end && end > start)
+                        args.AddRange(["-t", Tools.N(end - start)]);
+                    args.AddRange(["-i", src]);
+                    if (camera)
+                    {
+                        args.AddRange(["-an", "-vf", $"setpts=(PTS-STARTPTS)/{Tools.N(rate)},pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", Path.Combine(dir, "camera.mp4")]);
+                        File.WriteAllText(Path.Combine(dir, "camera.offset"), Tools.N(delay));
+                    }
+                    else
+                    {
+                        args.AddRange(["-vn", "-af", $"aresample=48000,atempo={Tools.N(rate)},adelay={Math.Round(delay * 48000)}S:all=1",
+                            "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-rf64", "auto", Path.Combine(dir, "mic.wav")]);
+                    }
+                    Tools.Run(args, token);
+                    foreach (var point in reference.Items("syncAnchors"))
+                    {
+                        if (camera)
+                            cameraAnchors.Add(new(recording, point.Num("sourceTime"), point.Num("offset") / rate));
+                        else notes.Add(Text("麦克风的多点校时需复核。", "Review piecewise microphone sync."));
+                    }
+                }
+                string events = media.Get("pointerEvents").Str("relativePath", "events/pointer.jsonl");
+                if (media.Get("pointerEvents").ValueKind == JsonValueKind.Object || File.Exists(Path.Combine(root, "events", "pointer.jsonl")))
+                    PointerCsv(Resolve(root, events), Path.Combine(dir, "pointer.csv"), token);
+            }
+            ConvertTracks(doc.Get("media"), folder, Guid.Empty);
+            var p = Project.Create(folder);
+            p.Title = doc.Str("title", Path.GetFileNameWithoutExtension(root));
+            var canvas = doc.Get("canvas");
+            string ratio = canvas.Str("aspectRatio");
+            var custom = canvas.Get("customAspectRatio");
+            p.Ratio = ratio == "自定义" ? Tools.N(custom.Num("width", 16)) + ":" + Tools.N(custom.Num("height", 9))
+                : ratio.Contains(':') ? ratio : "Source";
+            List<double> Markers(Guid id) => doc.Items("recordingMarkers").Where(m => m.Id("sourceID") == id)
+                .Select(m => m.Num("sourceTime")).Where(t => t >= 0).Order().ToList();
+            p.Markers = Markers(Guid.Empty);
+            foreach (var source in doc.Items("additionalSources"))
+            {
+                var id = source.Id("id");
+                if (id == Guid.Empty || p.Sources.Any(a => a.Id == id)) throw new InvalidDataException("Duplicate recording ID");
+                string dir = p.SourceFolder(id);
+                ConvertTracks(source.Get("media"), dir, id);
+                var info = Tools.Probe(Path.Combine(dir, "screen.mp4"));
+                p.Sources.Add(new(id, source.Str("name"), info.W, info.H, info.Seconds, 0, Markers(id)));
+            }
+            p.CameraAnchors = cameraAnchors;
+            using var batch = new Imports(p, token);
+            var localAssets = new Dictionary<string, ProjectAsset>(StringComparer.OrdinalIgnoreCase);
+            ProjectAsset Media(string relative)
+            {
+                if (HtmlMotion.IsPage(relative)) throw new InvalidDataException("Import HTML motion separately");
+                if (!localAssets.TryGetValue(relative, out var asset))
+                    localAssets[relative] = asset = batch.ImportAsset(Resolve(root, relative));
+                return asset;
+            }
+            ProjectAsset? Motion(string relative, JsonElement item)
+            {
+                if (!HtmlMotion.IsPage(relative) || Path.IsPathRooted(relative))
+                {
+                    notes.Add(Text("未导入外部动效 ", "Skipped external motion ") + Path.GetFileName(relative));
+                    return null;
+                }
+                string file = Resolve(root, relative);
+                var fields = ParameterValues(item);
+                string key = relative + "|" + JsonSerializer.Serialize(fields);
+                if (localAssets.TryGetValue(key, out var previous)) return previous;
+                if (!renderTrustedMotions)
+                    notes.Add(Text("HTML 已复制但未执行。选中动效素材并确认渲染后即可预览和导出。", "HTML was copied without running scripts. Select each motion asset and render it before export."));
+                if (item.Get("elementEdits").ValueKind == JsonValueKind.Object && item.Get("elementEdits").EnumerateObject().Any())
+                    notes.Add(Text("HTML 的单个元素位置和样式修改需复核。", "Review individual HTML element positions and styles."));
+                return localAssets[key] = batch.ImportAsset(file, fields: fields, deferMotion: !renderTrustedMotions);
+            }
+            var timeline = doc.Get("timeline");
+            var sequence = timeline.Get("sourceSequence");
+            var segments = sequence.Items("segments");
+            var opening = doc.Get("openingSequence");
+            Scene Appearance(JsonElement segment)
+            {
+                var style = segment.Get("sceneStyle");
+                var screen = style.Get("canvas").Or(canvas);
+                var camera = style.Get("camera").Or(doc.Get("camera"));
+                var cursor = style.Get("cursor").Or(doc.Get("cursorStyle"));
+                var crop = segment.Get("crop").Or(canvas.Get("crop"));
+                var audio = doc.Get("audio");
+                var background = screen.Get("backgroundSource");
+                var scene = new Scene
+                {
+                    AutoZoom = false, Padding = Math.Clamp(screen.Num("padding", 100) / 1080, 0, .35),
+                    Radius = screen.Num("cornerRadius", 24) / 1080, BorderWidth = screen.Num("borderWidth"),
+                    BorderColor = screen.Str("borderColor", "#FFFFFF"), ShadowStrength = screen.Num("shadowStrength", .28),
+                    ContentScale = screen.Num("contentScale", 1), ContentX = screen.Get("contentPosition").Num("x", .5), ContentY = screen.Get("contentPosition").Num("y", .5),
+                    CropLeft = crop.Num("x"), CropTop = crop.Num("y"), CropRight = Math.Max(0, 1 - crop.Num("x") - crop.Num("width", 1)),
+                    CropBottom = Math.Max(0, 1 - crop.Num("y") - crop.Num("height", 1)),
+                    FrameTitle = screen.Str("screenFrame").StartsWith("browser") ? screen.Str("screenFrameBrowserAddress") : screen.Str("screenFrameTitle"),
+                    FrameScale = screen.Num("screenFrameScale", 1), MockupStyle = screen.Str("screenFrame") switch
+                    {
+                        "windowLight" => "window", "windowDark" => "windowDark", "browserLight" => "browser", "browserDark" => "browserDark",
+                        var f when f.StartsWith("devicePhone") => "phone", var f when f.StartsWith("deviceTablet") => "tablet", _ => ""
+                    },
+                    Material = background.Str("patternPreset", background.Str("dynamicPreset")) switch
+                    {
+                        "黑曜石网格" => "obsidianGrid", "工程白网格" => "engineeringWhiteGrid", "暗夜星阵" => "midnightDots",
+                        "建筑极简点" => "architecturalDots", "立体等角网" => "isometricMesh", "赛博微流网格" => "cyberDriftGrid",
+                        "星辉漫步点阵" => "starfieldDots", "极光流体星云" => "auroraFluid", _ => null
+                    },
+                    MaterialScale = screen.Num("patternScale", 1), MaterialOpacity = screen.Num("patternOpacity", 1),
+                    BackgroundBlur = Math.Clamp(screen.Num("backgroundBlur") / 50, 0, 1),
+                    SystemVolume = audio.Num("systemVolume", .82), MicVolume = audio.Num("microphoneVolume", .9),
+                    SystemMuted = audio.Flag("isSystemMuted"), MicMuted = audio.Flag("isMicrophoneMuted"),
+                    Intro = opening.Flag("isEnabled") && p.Clips.Count == 0, OpeningDuration = opening.Num("duration", .7),
+                    OpeningPreset = opening.Str("preset") switch { "侧滑" => "sideSlide", "轻 3D" => "light3D", _ => "converge" },
+                    CameraFullscreen = camera.Flag("isFullscreen"), CameraHidden = camera.Flag("isHidden"), CameraMirror = camera.Flag("isMirrored", true),
+                    CameraX = camera.Get("position").Num("x", .83), CameraY = camera.Get("position").Num("y", .72),
+                    CameraSize = camera.Num("size", .29), CameraRoundness = camera.Num("roundness", .5),
+                    CameraShadow = camera.Num("shadowStrength", .25), CameraBorder = camera.Num("borderWidth", 3),
+                    CameraPanX = camera.Get("contentPosition").Num("x", .5), CameraPanY = camera.Get("contentPosition").Num("y", .5),
+                    CameraZoom = camera.Num("contentScale", 1), CameraBeauty = camera.Get("beauty").Num("smoothing"), CameraLight = camera.Get("beauty").Num("whitening"),
+                    CameraShape = camera.Str("shape") switch { "圆形" => "circle", "方形" => "square", "纵向" => "portrait", "横向" => "wide", _ => "rounded" },
+                    Cursor = cursor.Str("assetID") switch { "system.hidden" => "Hidden", "system.touch-dot" => "Dot", "system.arrow" => "Arrow",
+                        "system.pointing-hand" => "hand", "system.crosshair" => "cross", "system.ibeam" => "text", _ => "Recorded" },
+                    CursorScale = cursor.Num("size", 1.25), HideIdle = cursor.Flag("hideWhenIdle"), IdleDelay = cursor.Num("idleDelay", 1.2),
+                    Clicks = cursor.Str("clickEffectStyle") != "none", ClickStyle = cursor.Str("clickEffectStyle", "ripple"),
+                    ClickColor = cursor.Str("clickColor", "#5BDBF2"), ClickScale = cursor.Num("clickScale", 1),
+                    ClickOpacity = cursor.Num("clickOpacity", .82), PressOnClick = cursor.Flag("pressesOnClick", true)
+                };
+                if (background.Str("kind") is "projectImage" or "projectVideo") scene.BackgroundImage = Media(background.Str("relativePath")).File;
+                else if (background.Str("kind") is "systemImage" or "systemVideo")
+                    notes.Add(Text("请在 Windows 重新选择背景。", "Choose a replacement for the original wallpaper or movie."));
+                return scene;
+            }
+            p.Clips.Clear();
+            if (sequence.Str("kind") != "edited") p.Clips.Add(new(0, p.Duration, 1, Appearance(default)));
+            foreach (var segment in segments)
+            {
+                var id = segment.Id("sourceID");
+                var insert = segment.Get("media");
+                var scene = Appearance(segment);
+                double from = segment.Num("sourceStart"), duration = segment.Num("sourceDuration");
+                bool still = false;
+                if (insert.ValueKind == JsonValueKind.Object)
+                {
+                    if (insert.Str("imagePath") is { Length: > 0 } image)
+                    {
+                        id = batch.AddStill(Resolve(root, image));
+                        still = true;
+                    }
+                    else if (insert.Str("motionPath") is { Length: > 0 } animation)
+                    {
+                        id = batch.AddStill(null);
+                        still = true;
+                        double rate = Math.Clamp(segment.Num("playbackRate", 1), .25, 100);
+                        if (Motion(animation, insert) is { } title)
+                            p.Layers.Add(new Layer { Kind = "html", Start = p.Length, End = p.Length + duration / rate,
+                                AssetId = title.Id, Size = 1, Height = 1, Shape = "rect", Radius = 0, Speed = rate, Offset = from });
+                        if (insert.Str("soundPath") is { Length: > 0 } sound && !Path.IsPathRooted(sound))
+                            p.Layers.Add(new Layer { Kind = "audio", Start = p.Length, End = p.Length + duration / rate,
+                                AssetId = Media(sound).Id, AudioRole = "effect", Speed = rate, Offset = from });
+                    }
+                    else
+                    {
+                        batch.AppendVideo(Resolve(root, insert.Str("path")));
+                        id = p.Clips[^1].SourceId;
+                        p.Clips.RemoveAt(p.Clips.Count - 1);
+                        still = insert.Str("stillRole") is "freeze" or "overlayTail";
+                    }
+                    if (!insert.Flag("usesFrameStyle")) scene = scene with { Padding = 0, Radius = 0, Shadow = false, MockupStyle = "" };
+                }
+                double limit = id == Guid.Empty ? p.Duration : p.Sources.Single(x => x.Id == id).Duration;
+                double end = still ? from + duration : Math.Min(limit, from + duration);
+                if (from < 0 || end <= from || duration <= 0) throw new InvalidDataException("Invalid segment timing");
+                p.Clips.Add(new Clip(from, end, Math.Clamp(segment.Num("playbackRate", 1), .25, 100), scene)
+                    { SourceId = id, Group = Guid.NewGuid(), FreezeFrame = still ? 0 : null });
+            }
+            if (p.Clips.Count == 0) throw new InvalidDataException("Empty DogSC timeline");
+            ImportTiming(p, timeline, Media, Motion, notes);
+            batch.Commit();
+            p.Validate(); p.Save();
+            if (notes.Count > 0) File.WriteAllLines(Path.Combine(folder, "import-notes.txt"), notes);
+            token.ThrowIfCancellationRequested();
+            Directory.Move(folder, destination);
+            return Project.Open(Path.Combine(destination, "project.foxrec"));
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    static void PointerCsv(string path, string target, CancellationToken ct)
+    {
+        using var csv = new StreamWriter(target);
+        csv.WriteLine("time,x,y,buttons,visible,shape");
+        foreach (var line in File.ReadLines(path))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            using var json = JsonDocument.Parse(line);
+            var e = json.RootElement;
+            var pt = e.Get("location");
+            if (pt.ValueKind != JsonValueKind.Object) continue;
+            int buttons = e.Str("kind") switch { "leftClick" => 1, "rightClick" => 2, _ => 0 };
+            string shape = e.Str("cursorAssetID") switch
+            {
+                "system.ibeam" => "text", "system.crosshair" => "cross",
+                "system.pointing-hand" or "system.open-hand" or "system.closed-hand" => "hand", _ => "arrow"
+            };
+            int visible = e.Str("cursorAssetID") == "system.hidden" ? 0 : 1;
+            string start = $"{Tools.N(e.Num("time"))},{Tools.N(pt.Num("x"))},{Tools.N(pt.Num("y"))}";
+            if (buttons != 0) csv.WriteLine($"{start},0,{visible},{shape}");
+            csv.WriteLine($"{start},{buttons},{visible},{shape}");
+        }
+    }
+
+    static void ImportTiming(Project p, JsonElement timeline, Func<string, ProjectAsset> media, Func<string, JsonElement, ProjectAsset?> motionAsset, HashSet<string> notes)
+    {
+        double length = p.Length;
+        (double A, double B) Range(JsonElement item)
+        {
+            var time = item.Get("timing");
+            double a = Math.Max(0, time.Num("startTime"));
+            return (a, Math.Min(length, a + time.Num("duration")));
+        }
+        foreach (var item in timeline.Items("subtitleCues"))
+        {
+            var (a, b) = Range(item);
+            string value = item.Str("text");
+            if (item.Str("secondaryText") is { Length: > 0 } alt) value += "\n" + alt;
+            if (b > a && value.Length > 0) p.Captions.Add(new Caption(a, b, value) { Edited = true });
+        }
+        var style = timeline.Get("subtitleStyle");
+        p.CaptionStyle = new() { Scale = style.Num("fontScale", .046) / .046, Backdrop = style.Num("backgroundOpacity", .45),
+            Color = style.Str("textColor", "#FFFFFF"), Y = 1 - style.Num("bottomMargin", .1) };
+        foreach (var item in timeline.Items("mosaicClips"))
+        {
+            var (a, b) = Range(item);
+            if (b <= a) continue;
+            var r = item.Get("sourceRect");
+            p.Layers.Add(new Layer { Kind = item.Str("style") == "spotlight" ? "spotlight" : "blur",
+                Start = a, End = b, Size = r.Num("width", .3), Height = r.Num("height", .22),
+                X = r.Num("x", .35) + r.Num("width", .3) / 2, Y = r.Num("y", .39) + r.Num("height", .22) / 2,
+                Radius = item.Num("cornerRadius", .08) * 2, Shape = "rect" });
+            notes.Add(Text("模糊与聚光按画布坐标导入，请检查运镜期间的覆盖范围。", "Review blur and spotlight coverage during zooms."));
+        }
+        foreach (var list in new[] { "stickerClips", "videoClips", "audioClips", "animationClips" })
+            foreach (var item in timeline.Items(list).OrderBy(i => i.Num("layerIndex")))
+            {
+                var (a, b) = Range(item);
+                if (b <= a) continue;
+                string path = item.Str("sourcePath", item.Str("relativePath"));
+                if (string.IsNullOrEmpty(path) || Path.IsPathRooted(path) || HtmlMotion.IsPage(path) && list != "animationClips")
+                { notes.Add(Text("外部素材需重新导入 ", "Reimport external asset ") + Path.GetFileName(path)); continue; }
+                var asset = list == "animationClips" ? motionAsset(path, item) : media(path);
+                if (asset == null) continue;
+                var placement = item.Get("contentPosition");
+                p.Layers.Add(new Layer
+                {
+                    AssetId = asset.Id, Kind = list == "audioClips" ? "audio" : asset.Kind, Start = a, End = b, Offset = item.Num("sourceStart", item.Num("timeOffset")),
+                    Speed = item.Num("playbackRate", 1), Size = item.Num("width", .35), X = item.Get("position").Num("x", .5), Y = item.Get("position").Num("y", .5),
+                    Shape = item.Str("maskShape") == "circle" ? "circle" : "original",
+                    Radius = item.Num("maskCornerRadius", item.Num("cornerRadius")) * 2, Opacity = item.Num("opacity", 1), Muted = item.Flag("isMuted"),
+                    PanX = placement.Num("x", .5), PanY = placement.Num("y", .5), Zoom = item.Num("contentScale", 1),
+                    FadeIn = item.Num("fadeIn"), FadeOut = item.Num("fadeOut"),
+                    AudioRole = item.Str("kind") is "effect" or "音效" ? "effect" : "music",
+                    Volume = item.Num("volume", 1), Frozen = item.Flag("isFreezeFrame")
+                });
+                if (item.Flag("ducksUnderSpeech")) p.DuckMusic = true;
+            }
+        foreach (var key in new[] { "zoomClips", "screenMotionClips" })
+            foreach (var motion in timeline.Items(key))
+            {
+                bool tilt = key == "screenMotionClips";
+                var timing = motion.Get("timing");
+                var (start, end) = tilt ? Range(motion) : (motion.Num("startTime"), motion.Num("endTime"));
+                double exit = tilt ? timing.Num("returnDuration") : motion.Num("exitDuration");
+                var target = tilt ? motion.Get("target") : motion;
+                var focus = target.Get(tilt ? "position" : "focus");
+                double head = 0;
+                foreach (var c in p.Clips)
+                {
+                    double a = Math.Max(start, head), b = Math.Min(end + exit, head + c.Length);
+                    if (b - a > .001)
+                        p.Effects.Add(new EffectSpan
+                        {
+                            Kind = EffectKind.Motion, Group = c.Group, Start = c.Start + (a - head) * c.Speed, End = c.Start + (b - head) * c.Speed,
+                            Scene = c.Scene with
+                            {
+                                MotionMode = tilt ? "screen3D" : "zoom", Tilt = target.Num("rotationY"), TiltY = target.Num("rotationX"),
+                                Zoom = target.Num("scale", 1.4), FocusX = focus.Num("x", .5), FocusY = focus.Num("y", .5),
+                                AutoZoom = false, FollowCursor = motion.Str("origin") == "automatic",
+                                EnterDuration = tilt ? timing.Num("leadInDuration", .7) : motion.Num("enterDuration", .7),
+                                ExitDuration = exit, PushIn = motion.Str("paceMode") == "缓缓推进"
+                            }
+                        });
+                    head += c.Length;
+                }
+            }
+        var cameraMoves = timeline.Items("cameraMotionClips").OrderBy(item => Range(item).A).ToArray();
+        for (int i = 0; i < cameraMoves.Length; ++i)
+        {
+            var move = cameraMoves[i];
+            var timing = move.Get("timing");
+            var (start, end) = Range(move);
+            var target = move.Get("target");
+            var layout = target.Get("layout");
+            double leave = Math.Max(0, timing.Num("returnDuration"));
+            double next = i + 1 < cameraMoves.Length ? Range(cameraMoves[i + 1]).A : length;
+            end = leave > 0 ? Math.Min(next, end + leave) : next;
+            double head = 0;
+            foreach (var c in p.Clips)
+            {
+                if (start < head + c.Length && end > head && end > start)
+                {
+                    var position = target.Get("position");
+                    p.Effects.Add(new EffectSpan
+                    {
+                        Kind = EffectKind.Camera, Group = c.Group,
+                        Start = c.Start + (start - head) * c.Speed, End = c.Start + (end - head) * c.Speed,
+                        Scene = c.Scene with
+                        {
+                            CameraFullscreen = layout.Str("kind") == "fullscreen",
+                            CameraShape = layout.Str("shape") switch
+                            {
+                                "圆形" or "circle" => "circle", "方形" or "square" => "square",
+                                "横向" or "horizontal" => "wide", "纵向" or "vertical" => "portrait", _ => "rounded"
+                            },
+                            CameraX = position.Num("x", .5), CameraY = position.Num("y", .5), CameraSize = target.Num("size", .3),
+                            CameraRoundness = target.Num("roundness", .3), CameraOpacity = target.Num("opacity", 1),
+                            CameraEnterDuration = timing.Num("leadInDuration", .7), CameraExitDuration = leave,
+                            CameraIntro = false, CameraHidden = false
+                        }
+                    });
+                }
+                head += c.Length;
+            }
+        }
+    }
+}
+
+internal sealed partial class Editor
+{
+    void PickDogSC()
+    {
+        var dialog = new OpenFileDialog { Filter = "DogSC (project.json)|project.json", Title = Text("打开 .dogscproject 目录中的 project.json", "Select project.json in the .dogscproject folder") };
+        if (dialog.ShowDialog(this) == true) ImportDogSC(dialog.FileName);
+    }
+    async void ImportDogSC(string path)
+    {
+        if (operation != null) return;
+        PausePlayer();
+        using var src = operation = new CancellationTokenSource();
+        try
+        {
+            ShowToast(Text("正在转换 DogSC 工程，按 Esc 取消…", "Converting DogSC project. Esc cancels."));
+            string destination = Path.Combine(Root, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss-fff") + "-DogSC");
+            bool trusted = false;
+            if (await System.Threading.Tasks.Task.Run(() => DogPackage.HasMotions(path), src.Token))
+            {
+                var answer = System.Windows.MessageBox.Show(this, Text(
+                    "该工程包含 HTML 脚本。只对可信来源选择「是」并在独立浏览器中离线渲染。选择「否」仅复制素材，稍后手动渲染。",
+                    "This project contains HTML scripts. Choose Yes to render trusted pages offline in an isolated browser, or No to copy them without running them."),
+                    "FoxRec", System.Windows.MessageBoxButton.YesNoCancel, System.Windows.MessageBoxImage.Question, System.Windows.MessageBoxResult.No);
+                if (answer == System.Windows.MessageBoxResult.Cancel) return;
+                trusted = answer == System.Windows.MessageBoxResult.Yes;
+            }
+            var next = await System.Threading.Tasks.Task.Run(() => DogPackage.Import(path, destination, src.Token, trusted));
+            operation = null; Load(next);
+            var notes = Path.Combine(next.Folder, "import-notes.txt");
+            if (File.Exists(notes)) System.Windows.MessageBox.Show(this, File.ReadAllText(notes), Text("导入说明", "Import notes"));
+        }
+        catch (OperationCanceledException) { ShowToast(Text("已取消导入", "Import cancelled")); }
+        catch (Exception e) { Error(e); }
+        finally { if (operation == src) operation = null; }
+    }
+}

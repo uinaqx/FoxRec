@@ -1,0 +1,311 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using SkiaSharp;
+
+namespace DogSC;
+
+internal sealed partial class Composer
+{
+    sealed record StreamState(Decoder Decoder, double Step)
+    {
+        internal double Time;
+    }
+    readonly Dictionary<Guid, StreamState> streams = [];
+    static readonly Lazy<SKTypeface> typeface = new(() =>
+    {
+        const string name = "AlibabaPuHuiTi-3-65-Medium.otf";
+        foreach (string font in new[] { Path.Combine(AppContext.BaseDirectory, "Fonts", name), Path.Combine("Resources", "Fonts", name) })
+            if (File.Exists(font) && SKTypeface.FromFile(font) is { } face) return face;
+        return SKTypeface.FromFamilyName("Microsoft YaHei UI") ?? SKTypeface.Default;
+    });
+    void DisposeLayers()
+    {
+        foreach (var s in streams.Values) s.Decoder.Dispose();
+        streams.Clear();
+        foreach (var frame in borrowedFrames) frame.Dispose();
+        borrowedFrames.Clear();
+    }
+    static SKRect Cover(SKRect box, int width, int height, double zoom, double x, double y)
+    {
+        float scale = Math.Max(box.Width / width, box.Height / height) * (float)Math.Clamp(zoom, 1, 5);
+        return SKRect.Create(box.Left + (box.Width - width * scale) * (float)Math.Clamp(x, 0, 1),
+            box.Top + (box.Height - height * scale) * (float)Math.Clamp(y, 0, 1), width * scale, height * scale);
+    }
+
+    static SKColor ParseColor(string text, SKColor fallback) => SKColor.TryParse(text, out var color) ? color : fallback;
+    static IEnumerable<string> Lines(SKPaint font, string value, float maxWidth)
+    {
+        // Split on text elements so a wrap never halves a surrogate pair.
+        var elements = StringInfo.GetTextElementEnumerator(value);
+        string current = "";
+        while (elements.MoveNext())
+        {
+            string next = elements.GetTextElement();
+            if (current.Length > 0 && font.MeasureText(current + next) > maxWidth)
+            {
+                int space = current.LastIndexOf(' ');
+                if (space > current.Length / 2 && next != " ")
+                {
+                    yield return current[..space];
+                    current = current[(space + 1)..];
+                }
+                else { yield return current.TrimEnd(); current = ""; }
+            }
+            if (current.Length > 0 || next != " ") current += next;
+        }
+        if (current.Length > 0) yield return current;
+    }
+
+    void DrawCaptions(SKCanvas canvas, float w, float h, double time)
+    {
+        var style = project.CaptionStyle;
+        if (!style.Visible || project.Captions.Count == 0) return;
+        float unit = Math.Min(w, h);
+        float size = unit * .046f * (float)Math.Clamp(style.Scale, .45, 2.5);
+        var lines = new List<(string Text, float Size, SKColor Color)>();
+        using var font = new SKPaint { Typeface = typeface.Value, TextAlign = SKTextAlign.Center, IsAntialias = true, SubpixelText = true };
+        foreach (var cue in project.Captions)
+        {
+            if (cue.Start > time + 1e-7) break;
+            if (cue.End <= time + 1e-7) continue;
+            int i = 0;
+            foreach (var line in cue.Text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                font.TextSize = i == 0 ? size : size * .83f;
+                SKColor color = ParseColor(i++ == 0 ? style.Color : style.TranslationColor, SKColors.White);
+                foreach (var text in Lines(font, line, w * .86f).Take(8)) lines.Add((text, font.TextSize, color));
+                if (lines.Count >= 8) break;
+            }
+            if (lines.Count >= 8) break;
+        }
+        if (lines.Count == 0) return;
+        float width = 0, height = 0;
+        foreach (var line in lines)
+        {
+            font.TextSize = line.Size;
+            width = Math.Max(width, font.MeasureText(line.Text));
+            height += line.Size * 1.26f;
+        }
+        float pad = size * .34f;
+        float top = Math.Clamp((float)style.Y * h - height * .5f, pad, Math.Max(pad, h - height - pad));
+        using var bg = new SKPaint { Color = SKColors.Black.WithAlpha((byte)(Math.Clamp(style.Backdrop, 0, 1) * 255)), IsAntialias = true };
+        canvas.DrawRoundRect(SKRect.Create((w - width) / 2 - pad * 1.6f, top - pad, width + pad * 3.2f, height + pad * 2), pad, pad, bg);
+        foreach (var line in lines)
+        {
+            font.TextSize = line.Size;
+            float baseline = top + line.Size * .63f - (font.FontMetrics.Ascent + font.FontMetrics.Descent) / 2;
+            font.Color = new SKColor(0, 0, 0, 180);
+            font.Style = SKPaintStyle.Stroke; font.StrokeWidth = Math.Max(.8f, line.Size * .055f);
+            canvas.DrawText(line.Text, w / 2, baseline + .02f * line.Size, font);
+            font.Style = SKPaintStyle.Fill; font.Color = line.Color;
+            canvas.DrawText(line.Text, w / 2, baseline, font);
+            top += line.Size * 1.26f;
+        }
+    }
+
+    // The synchronous preview may only read cached overlay frames. A seek
+    // queues one accurate decode on the worker, shared by subsequent drags.
+    readonly record struct OverlayKey(string File, long Length, long Stamp, long Time, int Width);
+    static readonly LinkedList<(OverlayKey Key, SKBitmap Image)> layerCache = new();
+    static long layerBytes;
+    readonly List<SKBitmap> borrowedFrames = [];
+    internal bool CachedLayersOnly { get; init; }
+    internal bool LayersReady { get; private set; } = true;
+    static void ClearLayerCache()
+    {
+        foreach (var pair in layerCache) pair.Image.Dispose();
+        layerCache.Clear(); layerBytes = 0;
+    }
+    SKBitmap? ReadLayerFrame(OverlayKey key, bool approximate)
+    {
+        lock (assetGate)
+        {
+            LinkedListNode<(OverlayKey Key, SKBitmap Image)>? best = null;
+            long nearest = approximate ? 4000 : 0;
+            for (var n = layerCache.First; n != null; n = n.Next)
+            {
+                var k = n.Value.Key;
+                if (k.File != key.File || k.Stamp != key.Stamp || k.Length != key.Length ||
+                    !approximate && k.Width != key.Width) continue;
+                long delta = Math.Abs(k.Time - key.Time);
+                if (delta > nearest) continue;
+                nearest = delta; best = n;
+                if (delta == 0 && k.Width == key.Width) break;
+            }
+            if (best == null) return null;
+            layerCache.Remove(best); layerCache.AddFirst(best);
+            var bitmap = best.Value.Image.SharePixels();
+            borrowedFrames.Add(bitmap);
+            return bitmap;
+        }
+    }
+    static void RememberLayerFrame(OverlayKey key, SKBitmap bitmap)
+    {
+        const int budget = 64 * 1024 * 1024;
+        if (bitmap.ByteCount > budget) return;
+        lock (assetGate)
+        {
+            if (layerCache.Any(p => p.Key == key)) return;
+            var snapshot = bitmap.Copy();
+            snapshot.SetImmutable();
+            layerCache.AddFirst((key, snapshot));
+            layerBytes += bitmap.ByteCount;
+            while (layerBytes > budget || layerCache.Count > 64)
+            {
+                var oldest = layerCache.Last!.Value.Image;
+                layerBytes -= oldest.ByteCount;
+                layerCache.RemoveLast();
+                oldest.Dispose();
+            }
+        }
+    }
+
+    SKBitmap? VideoLayer(Layer item, ProjectAsset asset, double time, int width, int fps, bool fast, CancellationToken ct)
+    {
+        string? path = project.LayerFile(item);
+        if (path == null || !File.Exists(path)) return null;
+        double source = Math.Clamp(item.Sample(time), 0, Math.Max(0, asset.Duration - .00001));
+        double step = fps == 0 || item.Frozen ? 0 : item.Speed / fps;
+        if (streams.TryGetValue(item.Id, out var previous))
+        {
+            if (Math.Abs(source - previous.Time) < .00001) return previous.Decoder.Frame;
+            if (Math.Abs(source - previous.Time - step) < .00002 && Math.Abs(previous.Step - step) < .00002)
+            {
+                previous.Decoder.Next(); previous.Time = source;
+                return previous.Decoder.Frame;
+            }
+            previous.Decoder.Dispose(); streams.Remove(item.Id);
+        }
+        int sw = Math.Max(2, Math.Min(asset.Width, width) / 2 * 2);
+        int sh = Math.Clamp((int)(sw * (double)asset.Height / Math.Max(1, asset.Width)) / 2 * 2, 2, 8192);
+        OverlayKey key = default;
+        if (fps == 0)
+        {
+            var file = new FileInfo(path);
+            key = new(path, file.Length, file.LastWriteTimeUtc.Ticks, (long)Math.Round(source * 10000), sw);
+            if (ReadLayerFrame(key, fast) is { } frame) return frame;
+            if (CachedLayersOnly || fast) { LayersReady = false; return null; }
+        }
+        var decoder = new Decoder(path, source, sw, sh, step > 0 ? 1 / step : 30, ct, alpha: item.Kind == "html");
+        streams.Add(item.Id, new(decoder, step) { Time = source });
+        if (!decoder.Next()) throw new IOException(L.Text($"无法解码 {asset.Name}", $"Cannot decode {asset.Name}"));
+        if (fps == 0) RememberLayerFrame(key, decoder.Frame);
+        return decoder.Frame;
+    }
+
+    static void Mask(SKCanvas canvas, SKBitmap output, SKRect rect, SKPath path, Layer layer, float alpha)
+    {
+        canvas.Save();
+        if (layer.Kind == "spotlight")
+        {
+            canvas.ClipPath(path, SKClipOperation.Difference, true);
+            canvas.DrawColor(new SKColor(0, 0, 0, (byte)(185 * alpha)), SKBlendMode.SrcOver);
+        }
+        else
+        {
+            canvas.ClipPath(path, SKClipOperation.Intersect, true);
+            float unit = Math.Min(output.Width, output.Height);
+            bool pixel = layer.Kind == "pixelate";
+            float scale = pixel ? 1 / Math.Max(4, unit * .018f) : .5f;
+            using var source = new SKBitmap(Math.Max(1, (int)(rect.Width * scale)), Math.Max(1, (int)(rect.Height * scale)), SKColorType.Bgra8888, SKAlphaType.Opaque);
+            using var brush = new SKPaint { FilterQuality = SKFilterQuality.Low };
+            using (var copy = new SKCanvas(source)) copy.DrawBitmap(output, rect, SKRect.Create(source.Width, source.Height), brush);
+            using var blur = pixel ? null : SKImageFilter.CreateBlur(unit * .009f, unit * .009f, SKShaderTileMode.Clamp);
+            brush.ImageFilter = blur;
+            brush.Color = SKColors.White.WithAlpha((byte)(255 * alpha));
+            brush.FilterQuality = pixel ? SKFilterQuality.None : SKFilterQuality.Low;
+            canvas.DrawBitmap(source, rect, brush);
+        }
+        canvas.Restore();
+    }
+
+    internal readonly record struct LayerMetrics(SKRect Box, double Reveal, string[]? TitleLines = null, float FontSize = 0);
+
+    // The preview, hit tests and selection handles must use the same bounds
+    // as export, including word wrap, aspect-ratio limits and entrance motion.
+    internal static LayerMetrics MeasureLayer(Layer layer, ProjectAsset? asset, double time, float w, float h)
+    {
+        double reveal = layer.Animated ? CubicBezierEase(Math.Min(time - layer.Start, layer.End - time) /
+            Math.Max(.00001, Math.Min(.38, (layer.End - layer.Start) / 2))) : 1;
+        float width = w * (float)Math.Clamp(layer.Size, .02, 1);
+        float height = h * (float)Math.Clamp(layer.Height, .02, 1);
+        string[]? lines = null;
+        float fontSize = 0;
+        if (layer.Kind == "title")
+        {
+            fontSize = Math.Min(w, h) * .075f * (float)Math.Clamp(layer.Size / .35, .3, 4);
+            using var font = new SKPaint { TextSize = fontSize, Typeface = typeface.Value, IsAntialias = true };
+            lines = layer.Text.ReplaceLineEndings("\n").Split('\n').SelectMany(t => Lines(font, t, w * .92f)).Take(8).ToArray();
+            width = lines.Select(t => font.MeasureText(t)).DefaultIfEmpty(0).Max();
+            height = fontSize * 1.28f * lines.Length;
+        }
+        else
+        {
+            if (layer.Shape == "circle") height = width;
+            else if (layer.Shape == "original" && asset is { Width: > 0, Height: > 0 }) height = width * asset.Height / asset.Width;
+            if (height > h) { width *= h / height; height = h; }
+        }
+        float x = Math.Clamp((float)layer.X * w - width / 2, 0, Math.Max(0, w - width));
+        float y = Math.Clamp((float)layer.Y * h - height / 2, 0, Math.Max(0, h - height)) + (float)(1 - reveal) * h * .04f;
+        return new(SKRect.Create(x, y, width, height), reveal, lines, fontSize);
+    }
+
+    void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct)
+    {
+        if (project.Layers.Count == 0) return;
+        float w = output.Width, h = output.Height;
+        foreach (var layer in project.Layers)
+        {
+            if (layer.Kind == "audio" || layer.BehindCamera != behind) continue;
+            if (time < layer.Start || time >= layer.End)
+            {
+                if (streams.Remove(layer.Id, out var expired)) expired.Decoder.Dispose();
+                continue;
+            }
+            var asset = project.AssetById(layer.AssetId);
+            var measured = MeasureLayer(layer, asset, time, w, h);
+            float alpha = (float)(Math.Clamp(layer.Opacity, 0, 1) * measured.Reveal);
+            var rect = measured.Box;
+            float width = rect.Width, height = rect.Height;
+            float radius = Math.Min(width, height) * .5f * (layer.Shape == "circle" ? 1 : (float)Math.Clamp(layer.Radius, 0, 1));
+            using var path = new SKPath(); path.AddRoundRect(rect, radius, radius);
+            if (layer.Kind is "spotlight" or "blur" or "pixelate") { Mask(canvas, output, rect, path, layer, alpha); continue; }
+            if (layer.Kind == "title")
+            {
+                using var font = new SKPaint
+                {
+                    TextAlign = SKTextAlign.Center, Typeface = typeface.Value, IsAntialias = true,
+                    TextSize = measured.FontSize
+                };
+                var lines = measured.TitleLines!;
+                float lineHeight = font.TextSize * 1.28f;
+                float center = rect.MidX;
+                float top = rect.Top;
+                foreach (var line in lines)
+                {
+                    float baseline = top + lineHeight / 2 - (font.FontMetrics.Ascent + font.FontMetrics.Descent) / 2;
+                    font.Color = new SKColor(0, 0, 0, (byte)(alpha * 145));
+                    canvas.DrawText(line, center, baseline + lineHeight * .045f, font);
+                    font.Color = ParseColor(layer.Color, SKColors.White).WithAlpha((byte)(alpha * 255));
+                    canvas.DrawText(line, center, baseline, font);
+                    top += lineHeight;
+                }
+                continue;
+            }
+            if (asset == null) continue;
+            SKBitmap? image = layer.Kind is "video" or "html" ? VideoLayer(layer, asset, time, (int)Math.Min(w, width * 1.5), fps, fast, ct)
+                : CachedRawImage(project.Asset(asset.File));
+            if (image == null) continue;
+            using var imagePaint = new SKPaint { FilterQuality = paint.FilterQuality, Color = SKColors.White.WithAlpha((byte)(alpha * 255)), IsAntialias = true };
+            canvas.Save();
+            canvas.ClipPath(path, SKClipOperation.Intersect, true);
+            double zoom = layer.ZoomIn ? 1 + (layer.Zoom - 1) * CubicBezierEase((time - layer.Start) / Math.Max(.001, layer.End - layer.Start), .28, .08, .72, .92) : layer.Zoom;
+            canvas.DrawBitmap(image, Cover(rect, image.Width, image.Height, zoom, layer.PanX, layer.PanY), imagePaint);
+            canvas.Restore();
+        }
+    }
+}

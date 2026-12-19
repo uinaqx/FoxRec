@@ -1,0 +1,49 @@
+// g++ -std=c++20 -O2 windows/qa/FrameLayoutTests.cpp -o frame-test
+#include "../native/frame.h"
+#include <cassert>
+#include <iostream>
+
+int main() {
+    FrameLayout frame;
+    frame.reset(2, 2, 2, 2);
+    const uint8_t samples[]{0,0,0,255, 255,0,0,255, 16,16,16,16,
+                            0,255,0,255, 255,255,0,255, 16,16,16,16};
+    uint8_t output[2 * 2 * 4]{};
+    frame.copy(output, samples, 12);
+    assert(!std::memcmp(output, samples, 8) && !std::memcmp(output + 8, samples + 12, 8));
+    frame.reset(2, 2, 8, 4);
+    uint8_t scaled[8 * 4 * 4]{};
+    frame.copy(scaled, samples, 12);
+    assert(scaled[4 * 3] == 64 && scaled[4 * 4] == 191);
+    assert(scaled[4 * 2 + 3] == 255 && scaled[4 * 1 + 3] == 0);
+    assert(frame.x(0) == .25 && frame.x(2) == .75 && frame.y(1) == .5);
+    for (int i = 2; i < 200; ++i) {
+        frame.reset(i, 211 - i, 128, 72);
+        assert(frame.x(0) >= 0 && frame.y(0) >= 0);
+        assert(frame.x(i) <= 1 && frame.y(211 - i) <= 1);
+        assert(std::abs(frame.x(i / 2.) - .5) <= .5 / 128);
+        assert(std::abs(frame.y((211 - i) / 2.) - .5) <= .5 / 72 + 1e-10);
+        std::vector<uint8_t> src(i * (211 - i) * 4, 123);
+        std::vector<uint8_t> dst(128 * 72 * 4 + 1, 47);
+        frame.copy(dst.data(), src.data(), i * 4);
+        assert(dst.back() == 47 && dst[((frame.top + frame.drawH / 2) * 128 + frame.left + frame.drawW / 2) * 4] == 123);
+    }
+    assert(videoBitrate(1920, 1080, 30, false, false) == 12441600);
+    assert(videoBitrate(1920, 1080, 30, true, true) < videoBitrate(1920, 1080, 30, true, false));
+    const uint8_t nv12[] = {16, 235, 81, 145, 128, 128};
+    const uint8_t padded[] = {16, 235, 7, 7, 81, 145, 7, 7, 128, 128, 7, 7};
+    const uint8_t yuy[] = {16, 108, 235, 98, 7, 7, 81, 148, 145, 158, 7, 7};
+    uint8_t packed[7]{0,0,0,0,0,0,99};
+    assert(cameraNV12(padded, 12, 2, 2, 4, false, packed, 6));
+    assert(!std::memcmp(packed, nv12, 6) && packed[6] == 99);
+    assert(cameraNV12(yuy, 12, 2, 2, 6, true, packed, 6));
+    assert(!std::memcmp(packed, nv12, 6) && packed[6] == 99);
+    assert(!cameraNV12(yuy, 11, 2, 2, 6, true, packed, 6));
+    assert(!cameraNV12(yuy, 12, 2, 2, 6, true, packed, 5));
+    assert(!cameraNV12(padded, 12, 2, 2, SIZE_MAX, false, packed, 6));
+    uint8_t preview[16]{};
+    assert(cameraThumbnail(nv12, 6, 2, 2, preview, 2, 2));
+    assert(preview[0] == 0 && preview[4] == 255 && preview[8] == preview[9] && preview[15] == 255);
+    assert(!cameraThumbnail(nv12, 5, 2, 2, preview, 2, 2));
+    std::cout << "PASS camera conversion, padded row pitch, letterbox placement, pointer mapping, bitrate\n";
+}

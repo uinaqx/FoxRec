@@ -19,17 +19,21 @@ internal sealed partial class Editor
     static readonly SwiftViews views = SwiftViews.Shared;
     readonly ContentControl tabStrip = new(), transport = new(), titleHost = new(), savedBadgeHost = new(), presetHost = new();
     readonly StackPanel stageHudRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel stageReadout = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    readonly Grid hudControls = new() { Height = 46, Margin = new Thickness(12, 0, 12, 6) };
+    readonly Grid positionBar = new() { Background = Brushes.Transparent, Height = 12, Margin = new Thickness(24, 0, 24, 0), Cursor = Cursors.Hand };
+    readonly Border elapsedBar = new() { HorizontalAlignment = HorizontalAlignment.Left, Background = DS.Highlight, Height = 3, CornerRadius = new CornerRadius(2) };
     readonly Stack<string> redo = new();
     readonly List<Border> slotHosts = [];
     readonly Grid workspaceRoot = new();
     readonly Canvas ruler = new() { Height = 24, ClipToBounds = true, Background = Brushes.Transparent, Cursor = Cursors.Hand };
     readonly Grid filmTracks = new() { ClipToBounds = true };
     readonly StackPanel effectGutter = new();
-    readonly ScrollViewer timelineScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    readonly ScrollViewer timelineScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly Canvas timelineScrollbarTrack = new() { Height = 12, ClipToBounds = true, Background = Brushes.Transparent, Cursor = Cursors.Hand };
     readonly Border timelineScrollbarThumb = new()
     {
-        Height = 6, CornerRadius = new CornerRadius(3), Background = SwiftViews.ColorBrush("#4A000000"),
+        Height = 6, CornerRadius = new CornerRadius(3), Background = Appearance.Thumb,
         Cursor = Cursors.Hand
     };
     bool draggingScrollbar;
@@ -41,7 +45,7 @@ internal sealed partial class Editor
     readonly Canvas timelineOverlay = new() { IsHitTestVisible = false, ClipToBounds = false };
     readonly Border hoverGuide = new() { Width = 1, Background = SwiftViews.ColorBrush("#2E000000"), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     TextBlock? hudRatioText;
-    readonly Border snapGuide = new() { Width = 1.6, Background = SwiftViews.ColorBrush("#E02F80ED"), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+    readonly Border snapGuide = new() { Width = 1.6, Background = DS.Highlight, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly TextBlock dragHudText = new() { Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.SemiBold };
     readonly Border dragHudPill = new()
     {
@@ -111,7 +115,7 @@ internal sealed partial class Editor
 
     double TrackWidth()
     {
-        double vp = timelineScroll.ActualWidth > 40 ? timelineScroll.ActualWidth - 4 : Math.Max(480, ActualWidth - 64);
+        double vp = timelineScroll.ViewportWidth > 40 ? timelineScroll.ViewportWidth - 4 : Math.Max(480, ActualWidth - 64);
         return Math.Round(Math.Max(160, vp) * Math.Clamp(timelineZoom, 1, 8));
     }
 
@@ -129,7 +133,11 @@ internal sealed partial class Editor
 
     void PrepareWorkspace()
     {
-        MinWidth = 840; MinHeight = 600;
+        MinWidth = Math.Min(840, SystemParameters.WorkArea.Width);
+        MinHeight = Math.Min(600, SystemParameters.WorkArea.Height);
+        UseLayoutRounding = true;
+        SizeChanged += (_, _) => ArrangeWorkspace();
+        EnableDrop();
         FontFamily = App.InterfaceFont;
         Content = workspaceRoot;
         toastBorder.Child = toastText;
@@ -143,15 +151,44 @@ internal sealed partial class Editor
         stage.Children.Add(still);
         stage.Children.Add(toastBorder);
         stageHost.Children.Add(stage);
+        ConnectCanvas();
 
-        var hudPill = new Border
+        var hud = new StackPanel();
+        AutomationProperties.SetName(positionBar, Text("预览进度", "Preview position"));
+        positionBar.Children.Add(new Border { Height = 3, CornerRadius = new CornerRadius(2), Background = DS.Hairline });
+        positionBar.Children.Add(elapsedBar);
+        positionBar.SizeChanged += (_, _) => PositionHead();
+        void SeekPreview(MouseEventArgs e, bool force)
         {
-            Background = SwiftViews.ColorBrush("#EEFDFDFE"), CornerRadius = new CornerRadius(22),
-            Height = 44, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(8, 2, 8, 14),
-            HorizontalAlignment = HorizontalAlignment.Center, BorderBrush = DS.Hairline, BorderThickness = new Thickness(0.75),
-            Effect = DS.SoftShadow(16, 5, .11), Child = stageHudRow
+            if (doc == null || positionBar.ActualWidth <= 0) return;
+            double ratio = Math.Clamp(e.GetPosition(positionBar).X / positionBar.ActualWidth, 0, 1);
+            SetTime(doc.Length * ratio, true);
+            RenderScrubPreview(force);
+        }
+        positionBar.MouseLeftButtonDown += (_, e) =>
+        {
+            if (doc == null || operation != null) return;
+            PausePlayer(); positionBar.CaptureMouse(); SeekPreview(e, true); e.Handled = true;
         };
-        Grid.SetRow(hudPill, 1); stageHost.Children.Add(hudPill);
+        positionBar.MouseMove += (_, e) => { if (positionBar.IsMouseCaptured) SeekPreview(e, false); };
+        positionBar.MouseLeftButtonUp += (_, e) =>
+        {
+            if (positionBar.IsMouseCaptured) { SeekPreview(e, true); positionBar.ReleaseMouseCapture(); }
+        };
+        positionBar.LostMouseCapture += (_, _) => QueueStill(true);
+        hud.Children.Add(positionBar);
+        hudControls.ColumnDefinitions.Add(new());
+        hudControls.ColumnDefinitions.Add(new() { Width = new GridLength(100) });
+        hudControls.ColumnDefinitions.Add(new());
+        static Viewbox Fit(FrameworkElement child, HorizontalAlignment align) =>
+            new() { Child = child, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = align };
+        hudControls.Children.Add(Fit(stageHudRow, HorizontalAlignment.Left));
+        var playbackButtons = Fit(transport, HorizontalAlignment.Center);
+        Grid.SetColumn(playbackButtons, 1); hudControls.Children.Add(playbackButtons);
+        var status = Fit(stageReadout, HorizontalAlignment.Right);
+        Grid.SetColumn(status, 2); hudControls.Children.Add(status);
+        hud.Children.Add(hudControls);
+        Grid.SetRow(hud, 1); stageHost.Children.Add(hud);
         StageBrush();
 
         inspectorScroll.Content = inspector;
@@ -164,8 +201,8 @@ internal sealed partial class Editor
         AutomationProperties.SetAutomationId(seek, "editor.playhead");
         seek.Height = 24; seek.Opacity = 0.001; seek.Margin = new Thickness(0); seek.IsHitTestVisible = false;
 
-        var headCap = new Border { Width = 6, Height = 12, CornerRadius = new CornerRadius(3), Background = SwiftViews.ColorBrush("#EC5048"), VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
-        var headLine = new Border { Width = 1.6, Background = SwiftViews.ColorBrush("#EC5048"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
+        var headCap = new Border { Width = 6, Height = 12, CornerRadius = new CornerRadius(3), Background = DS.Highlight, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
+        var headLine = new Border { Width = 1.6, Background = DS.Highlight, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
         playheadOverlay.Children.Add(headLine);
         playheadOverlay.Children.Add(headCap);
 
@@ -174,7 +211,9 @@ internal sealed partial class Editor
         rulerLayer.Children.Add(seek);
         var rows = new StackPanel();
         rows.Children.Add(rulerLayer);
+        rows.Children.Add(attachedTracks);
         rows.Children.Add(primaryTrack);
+        rows.Children.Add(lowerTracks);
         rows.Children.Add(effectLanes);
         playheadOverlay.RenderTransform = playheadShift;
         hoverGuide.RenderTransform = hoverGuideShift;
@@ -215,31 +254,35 @@ internal sealed partial class Editor
                 ResizeFilm();
                 e.Handled = true;
             }
-            else if (timelineZoom > 1.01)
+            else if (timelineZoom > 1.01 && (timelineScroll.ScrollableHeight < 1 || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
             {
                 timelineScroll.ScrollToHorizontalOffset(timelineScroll.HorizontalOffset - e.Delta * 0.7);
                 e.Handled = true;
             }
         };
 
-        // Left 34px track icon gutter matching editor.png
-        var gutter = new StackPanel { Width = 34, Margin = new Thickness(4, 0, 4, 0) };
-        gutter.Children.Add(new Border { Height = 24, Child = views.Icon("layers", 13, DS.TertiaryText) });
-        gutter.Children.Add(new Border
-        {
-            Height = 54,
-            Child = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(6), Background = DS.ControlWell, Child = views.Icon("display", 12, DS.SecondaryText) }
-        });
+        var gutter = new StackPanel { Width = 78, Margin = new Thickness(4, 0, 4, 0) };
+        gutter.Children.Add(LaneLabel("layers", Text("轨道", "Tracks"), 24));
+        gutter.Children.Add(attachedLabels);
+        gutter.Children.Add(LaneLabel("display", Text("主轨道", "Main"), 54));
+        gutter.Children.Add(lowerLabels);
         gutter.Children.Add(effectGutter);
+        var gutterView = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = gutter, Width = 86, Margin = new Thickness(0, 0, 0, 18)
+        };
+        timelineScroll.ScrollChanged += (_, _) => gutterView.ScrollToVerticalOffset(timelineScroll.VerticalOffset);
+        gutterView.PreviewMouseWheel += (_, e) => { timelineScroll.ScrollToVerticalOffset(timelineScroll.VerticalOffset - e.Delta * .55); e.Handled = true; };
 
         var trackArea = new DockPanel { Margin = new Thickness(4, 0, 10, 4) };
-        DockPanel.SetDock(gutter, Dock.Left);
-        trackArea.Children.Add(gutter);
+        DockPanel.SetDock(gutterView, Dock.Left);
+        trackArea.Children.Add(gutterView);
 
         // Permanent slim rounded horizontal scrollbar always visible below the timeline tracks
         var scrollRail = new Border
         {
-            Height = 6, CornerRadius = new CornerRadius(3), Background = SwiftViews.ColorBrush("#14000000"),
+            Height = 6, CornerRadius = new CornerRadius(3), Background = Appearance.Rail,
             IsHitTestVisible = false
         };
         Canvas.SetTop(scrollRail, 3);
@@ -249,8 +292,8 @@ internal sealed partial class Editor
         timelineScrollbarTrack.SizeChanged += (_, _) => { scrollRail.Width = Math.Max(0, timelineScrollbarTrack.ActualWidth); UpdateTimelineScrollbar(); };
         timelineScroll.ScrollChanged += (_, _) => UpdateTimelineScrollbar();
 
-        timelineScrollbarThumb.MouseEnter += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = SwiftViews.ColorBrush("#6E000000"); };
-        timelineScrollbarThumb.MouseLeave += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = SwiftViews.ColorBrush("#4A000000"); };
+        timelineScrollbarThumb.MouseEnter += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = Appearance.ThumbHover; };
+        timelineScrollbarThumb.MouseLeave += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = Appearance.Thumb; };
         timelineScrollbarTrack.MouseLeftButtonDown += (_, e) =>
         {
             double tw = timelineScrollbarTrack.ActualWidth;
@@ -261,7 +304,7 @@ internal sealed partial class Editor
             if (double.IsNaN(thumbLeft)) thumbLeft = 0;
             double thumbW = timelineScrollbarThumb.Width;
             draggingScrollbar = true;
-            timelineScrollbarThumb.Background = SwiftViews.ColorBrush("#8C000000");
+            timelineScrollbarThumb.Background = Appearance.ThumbHover;
             if (clickX >= thumbLeft && clickX <= thumbLeft + thumbW)
             {
                 scrollbarGrabOffset = clickX - thumbLeft;
@@ -291,7 +334,7 @@ internal sealed partial class Editor
             if (!draggingScrollbar) return;
             draggingScrollbar = false;
             timelineScrollbarTrack.ReleaseMouseCapture();
-            timelineScrollbarThumb.Background = timelineScrollbarThumb.IsMouseOver ? SwiftViews.ColorBrush("#6E000000") : SwiftViews.ColorBrush("#4A000000");
+            timelineScrollbarThumb.Background = timelineScrollbarThumb.IsMouseOver ? Appearance.ThumbHover : Appearance.Thumb;
         };
 
         var scrollHost = new DockPanel();
@@ -318,15 +361,19 @@ internal sealed partial class Editor
         timelineScroll.SizeChanged += (_, _) => ResizeFilm();
         ruler.MouseLeftButtonDown += (_, e) =>
         {
+            if (doc != null && (rangeTool || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
+            {
+                BeginRange(e); e.Handled = true; return;
+            }
             PausePlayer(); isTimelineDragging = true; hoverGuide.Visibility = Visibility.Collapsed;
             ruler.CaptureMouse(); Scrub(e, true); e.Handled = true;
         };
-        ruler.MouseMove += (_, e) => { if (ruler.IsMouseCaptured) Scrub(e, false); };
+        ruler.MouseMove += (_, e) => { if (selectingRange) UpdateRange(e); else if (ruler.IsMouseCaptured) Scrub(e, false); };
         ruler.MouseLeftButtonUp += (_, _) =>
         {
             if (ruler.IsMouseCaptured)
             {
-                ruler.ReleaseMouseCapture(); isTimelineDragging = false;
+                selectingRange = false; ruler.ReleaseMouseCapture(); isTimelineDragging = false;
                 HideDragHud(); HideSnapGuide();
                 SnapPlayhead();
                 QueueStill(immediate: true);
@@ -339,7 +386,7 @@ internal sealed partial class Editor
                 double x = Math.Clamp(e.GetPosition(ruler).X, 0, ruler.ActualWidth);
                 double t = x / ruler.ActualWidth * doc.Length;
                 SetTime(t, select: true);
-                ShowDragHud(x, 2, TimeSpan.FromSeconds(t).ToString(@"mm\:ss\.ff"));
+                ShowDragHud(x, 2, Timecode(t));
                 RenderScrubPreview(forcePreview);
             }
         }
@@ -349,19 +396,15 @@ internal sealed partial class Editor
     {
         if (doc == null || !snapEnabled) return;
         double t = seek.Value;
-        var edges = Enumerable.Range(0, doc.Clips.Count).Select(doc.Begin).Append(doc.Length).Concat(MarkerTimes())
-            .Concat(doc.Effects.SelectMany(e => new[] { e.Start, e.End }));
+        var edges = doc.SnapTimes().Concat(MarkerTimes());
         var near = edges.MinBy(v => Math.Abs(t - v));
         if (Math.Abs(near - t) < doc.Length * 7 / Math.Max(100, TrackWidth())) seek.Value = near;
     }
 
     void StageBrush()
     {
-        var color = SwiftViews.ColorBrush(darkStage ? "#202126" : "#ECEDEF");
-        var dots = new DrawingGroup();
-        dots.Children.Add(new GeometryDrawing(color, null, new RectangleGeometry(new Rect(0, 0, 18, 18))));
-        dots.Children.Add(new GeometryDrawing(SwiftViews.ColorBrush(darkStage ? "#18FFFFFF" : "#1C000000"), null, new EllipseGeometry(new Point(9, 9), .75, .75)));
-        stageHost.Background = new DrawingBrush(dots) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 18, 18), Stretch = Stretch.None };
+        stageHost.Background = darkStage ? SwiftViews.ColorBrush("#20201F") : Appearance.Ground;
+        hudControls.Background = darkStage ? DS.PanelSurface : Brushes.Transparent;
     }
 
     void ResizeFilm()
@@ -384,12 +427,13 @@ internal sealed partial class Editor
             double x = Math.Min(width - 1, t / doc.Length * width);
             if (major)
             {
-                var value = new TextBlock { Text = TimeSpan.FromSeconds(t).ToString(step < 1 ? @"m\:ss\.f" : @"m\:ss"), FontSize = 10, Foreground = DS.TertiaryText, IsHitTestVisible = false };
+                var value = new TextBlock { Text = RulerTime(t, step < 1), FontSize = 10, Foreground = DS.TertiaryText, IsHitTestVisible = false };
                 Canvas.SetLeft(value, x + 3); Canvas.SetTop(value, 3); ruler.Children.Add(value);
             }
             var mark = new Border { Width = 1, Height = major ? 6 : 3, Background = SwiftViews.ColorBrush(major ? "#22000000" : "#12000000"), IsHitTestVisible = false };
             Canvas.SetLeft(mark, x); Canvas.SetTop(mark, major ? 17 : 20); ruler.Children.Add(mark);
         }
+        DrawRange();
         PositionHead();
         UpdateTimelineScrollbar();
     }
@@ -422,13 +466,16 @@ internal sealed partial class Editor
         double w = TrackWidth();
         double x = doc == null || doc.Length <= 0 ? 0 : Math.Max(0, (w - 2) * seek.Value / doc.Length);
         playheadShift.X = Math.Max(0, x - 5);
+        elapsedBar.Width = doc == null || doc.Length <= 0 ? 0 : positionBar.ActualWidth * Math.Clamp(seek.Value / doc.Length, 0, 1);
     }
 
-    string DurationText => TimeSpan.FromSeconds(doc?.Length ?? 0).ToString(@"mm\:ss\.ff");
+    string DurationText => Timecode(doc?.Length ?? 0);
 
     void RefreshTransport()
     {
         stageHudRow.Children.Clear();
+        stageReadout.Children.Clear();
+        positionBar.Visibility = doc == null ? Visibility.Hidden : Visibility.Visible;
         hudRatioText = null;
         if (doc != null)
         {
@@ -440,7 +487,7 @@ internal sealed partial class Editor
             ratioInner.Children.Add(views.Icon("chevronDown", 9, DS.TertiaryText));
             var ratioBtn = SwiftViews.Hit(Text("画布比例", "Aspect ratio"), "hud.ratio",
                 new Border { Padding = new Thickness(9, 0, 8, 0), Height = 30, Child = ratioInner },
-                b => Menu(b, new[] { ("Source", Text("原始比例", "Auto")), ("16:9", "16:9"), ("9:16", "9:16"), ("1:1", "1:1"), ("4:3", "4:3") }
+                b => Menu(b, new[] { ("Source", Text("原始比例", "Auto")), ("16:9", "16:9"), ("9:16", "9:16"), ("1:1", "1:1"), ("4:3", "4:3"), ("3:4", "3:4"), ("4:5", "4:5"), ("21:9", "21:9"), ("2.39:1", "2.39:1"), ("1:2.39", "1:2.39") }
                     .Select(r => (r.Item2, (Action)(() => CommitScene(() => doc.Ratio = r.Item1, rebuildInspector: true))))));
             stageHudRow.Children.Add(ratioBtn);
 
@@ -450,27 +497,29 @@ internal sealed partial class Editor
             cLbl.Margin = new Thickness(5, 0, 0, 0); cropInner.Children.Add(cLbl);
             var cropBtn = SwiftViews.Hit(Text("裁切", "Crop"), "hud.crop",
                 new Border { Padding = new Thickness(8, 0, 8, 0), Height = 30, Child = cropInner },
-                _ => { tabKey = "画面"; frameKey = "布局"; Inspect(); });
+                _ => ShowInspector("画面", "布局"));
             stageHudRow.Children.Add(cropBtn);
 
             var addBtn = Tool("plus", Text("添加到画面", "Add to canvas"), b => Menu(b, [
                 (Text("添加运镜效果片段", "Add motion effect"), () => AddEffect(EffectKind.Motion)),
                 (Text("添加画面效果片段", "Add canvas effect"), () => AddEffect(EffectKind.Canvas)),
-                (Text("导入贴图…", "Import sticker…"), () => { tabKey = "画面"; frameKey = "布局"; Inspect(); })
+                (Text("导入素材…", "Import media…"), () => PickAssets()),
+                (Text("添加字幕", "Add caption"), NewCaption),
+                (Text("添加文字", "Add text"), () => NewLayer("title")),
+                (Text("制作音效…", "Create sound…"), () => SoundDialog()),
+                (Text("文字配音…", "Narration…"), () => SoundDialog(true)),
+                (Text("局部模糊", "Blur region"), () => NewLayer("blur")),
+                (Text("马赛克", "Pixelate"), () => NewLayer("pixelate")),
+                (Text("聚光", "Spotlight"), () => NewLayer("spotlight")),
+                (Text("定格帧", "Freeze frame"), FreezeSelection)
             ]));
             stageHudRow.Children.Add(addBtn);
 
-            var qualBtn = Tool("sliders", Text("预览画质", "Preview quality"), b => Menu(b, [
-                ((SettingsStore.PreviewHeight == 360 ? "✓ " : "   ") + Text("流畅预览 (360p)", "Fast (360p)"), () => { SettingsStore.PreviewHeight = 360; QueueStill(immediate: true); }),
-                ((SettingsStore.PreviewHeight == 720 ? "✓ " : "   ") + Text("高清预览 (720p)", "Sharp (720p)"), () => { SettingsStore.PreviewHeight = 720; QueueStill(immediate: true); })
-            ]));
-            stageHudRow.Children.Add(qualBtn);
-
-            stageHudRow.Children.Add(new Border { Width = 1, Height = 16, Background = DS.Hairline, Margin = new Thickness(5, 0, 5, 0) });
         }
 
         time = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = DS.PrimaryText, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        transport.Content = views.Draw(views.Transport[playing ? 1 : 0], new()
+        var layout = views.Transport[playing ? 1 : 0];
+        transport.Content = views.Draw(layout with { Children = layout.Children.Take(3).ToArray() }, new()
         {
             Clock = time, Duration = DurationText, Available = _ => doc != null,
             Invoke = (id, _, _) =>
@@ -478,25 +527,57 @@ internal sealed partial class Editor
                 if (doc == null) return;
                 if (id == "上一帧" || id == "下一帧")
                 {
-                    PausePlayer();
-                    int mult = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 5 : 1;
-                    seek.Value = Math.Clamp(seek.Value + (id == "下一帧" ? mult : -mult) / Math.Max(1, sourceFps), 0, doc.Length);
+                    StepFrame(id == "下一帧" ? 1 : -1);
                 }
                 else Play();
             }
         });
-        stageHudRow.Children.Add(transport);
+        stageReadout.Children.Add(time);
+        var total = DS.Text(" / " + DurationText, 12, DS.TertiaryText);
+        total.Margin = new Thickness(2, 0, 8, 0); stageReadout.Children.Add(total);
+        if (doc != null)
+        {
+            var quality = DS.Segmented([(360, Text("流畅", "Fast"), (string?)null), (720, Text("高清", "HD"), (string?)null)],
+                SettingsStore.PreviewHeight, v =>
+                {
+                    bool resume = playing;
+                    PausePlayer(false);
+                    SettingsStore.PreviewHeight = v;
+                    RefreshTransport();
+                    if (resume) Play(); else QueueStill(true);
+                });
+            quality.ToolTip = Text("流畅预览 360p · 高清预览 720p。导出分辨率另设。", "Fast preview at 360p or HD at 720p. Export resolution is independent.");
+            quality.Width = 88; stageReadout.Children.Add(quality);
+        }
         Clock();
     }
 
     double sourceFps = 30;
+
+    void StepFrame(int direction)
+    {
+        if (doc == null || operation != null) return;
+        PausePlayer();
+        double t = seek.Value;
+        int count = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 5 : 1;
+        for (int n = 0; n < count; ++n)
+        {
+            int index = doc.Map(Math.Max(0, direction > 0 ? t : t - .0000001)).Index;
+            var clip = doc.Clips[index];
+            double start = doc.Begin(index);
+            double rate = clip.SourceId == Guid.Empty ? sourceFps : Tools.Probe(doc.Track(clip, "screen.mp4")).Fps;
+            double step = 1 / Math.Max(1, rate * (clip.Frozen ? 1 : clip.Speed));
+            t = Math.Clamp(t + direction * step, start, start + clip.Length);
+        }
+        seek.Value = Math.Clamp(t, 0, doc.Length);
+    }
 
     void RefreshTitleBarWidgets()
     {
         string titleTxt = doc?.DisplayTitle ?? "FoxRec";
         var titleInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var tb = DS.Text(titleTxt, 13, DS.PrimaryText, FontWeights.SemiBold);
-        tb.MaxWidth = 190; tb.TextTrimming = TextTrimming.CharacterEllipsis;
+        tb.MaxWidth = ActualWidth > 1080 ? 190 : 112; tb.TextTrimming = TextTrimming.CharacterEllipsis;
         titleInner.Children.Add(tb);
         if (doc != null)
         {
@@ -510,7 +591,8 @@ internal sealed partial class Editor
         var savedInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var chk = views.Icon("check", 12, DS.SecondaryText); chk.Margin = new Thickness(0, 0, 5, 0);
         savedInner.Children.Add(chk);
-        savedInner.Children.Add(DS.Text(Text("已保存", "Saved"), 11.5, DS.SecondaryText, FontWeights.Medium));
+        saveState = DS.Text("", 11.5, DS.SecondaryText, FontWeights.Medium);
+        savedInner.Children.Add(saveState); SaveStatus();
         var savedPill = new Border
         {
             Background = DS.ControlWell, CornerRadius = new CornerRadius(12), Height = 24,
@@ -518,7 +600,7 @@ internal sealed partial class Editor
         };
         savedBadgeHost.Content = SwiftViews.Hit(Text("保存", "Save"), "editor.save", savedPill, _ =>
         {
-            if (doc != null) { FlushSave(); ShowToast(Text("项目已保存", "Project saved")); }
+            if (doc != null && FlushSave(true)) { ShowToast(Text("项目已保存", "Project saved")); }
         });
 
         var presetInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -539,12 +621,15 @@ internal sealed partial class Editor
             VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 0, 8, 0),
             Background = DS.ControlWell, BorderBrush = DS.Accent, BorderThickness = new Thickness(1)
         };
+        bool committed = false;
         void Commit(bool save)
         {
+            if (committed) return;
+            committed = true;
             if (save && doc != null && !string.IsNullOrWhiteSpace(box.Text))
             {
                 string trimmed = box.Text.Trim();
-                if (trimmed != doc.DisplayTitle) { doc.Title = trimmed; doc.Save(); Title = doc.DisplayTitle + " · FoxRec"; }
+                if (trimmed != doc.DisplayTitle) { CommitScene(() => doc.Title = trimmed); Title = doc.DisplayTitle + " · FoxRec"; }
             }
             RefreshTitleBarWidgets();
         }
@@ -595,11 +680,8 @@ internal sealed partial class Editor
         {
             FrameworkElement element = node.Value switch
             {
-                "stage" => stageHost,
-                "inspector" => inspectorHost,
-                "timeline" => filmHost,
                 "title" => titleHost,
-                "projects" => FolderMenuButton(),
+                "projects" => ProjectButtons(),
                 "presets" => presetHost,
                 "appearance" => Tool(darkStage ? "moon" : "sun", Text("预览区明暗", "Preview stage appearance"), _ =>
                 {
@@ -609,12 +691,10 @@ internal sealed partial class Editor
                 _ => throw new InvalidOperationException(node.Value)
             };
             var host = new Border { Child = element }; slotHosts.Add(host);
-            if (node.Value == "inspector") { host.Width = node.N("width"); host.Background = DS.PanelSurface; }
-            if (node.Value == "timeline") { host.MinHeight = 166; host.Background = DS.PanelSurface; }
             return host;
         }
-        var workspace = views.Draw(views.Workspace, new() { Slot = Slot, Invoke = ToolbarCommand, Available = ToolbarEnabled });
-        workspaceRoot.Children.Add(workspace);
+        var title = views.Draw(views.Workspace.Children[0].Children[0], new() { Slot = Slot, Invoke = ToolbarCommand, Available = ToolbarEnabled });
+        MountWorkspace(title);
         RefreshTransport(); EditTools();
     }
 
@@ -645,17 +725,18 @@ internal sealed partial class Editor
             case "editor.app-settings":
                 OpenSettings(); break;
             case "editor.project.delete":
-                if (doc == null) return;
+                if (doc == null || operation != null) return;
                 if (MessageBox.Show(this, Text("将当前项目文件移到回收站？录制的原始素材会保留。", "Move this project file to the Recycle Bin? The recorded media will be kept."),
                     "FoxRec", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
                 try
                 {
+                    if (!FlushSave()) return;
                     Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(doc.ProjectFile,
                         Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
                     PausePlayer(); stillTask?.Cancel(); thumbs?.Cancel(); Media.ClearCache();
-                    doc = null; selectedClipIndex = -1; undo.Clear(); redo.Clear();
+                    InvalidateMix(); doc = null; selectedClipIndex = -1; undo.Clear(); redo.Clear();
                     primaryTrack.Children.Clear(); clipViews.Clear(); effectLanes.Children.Clear(); effectGutter.Children.Clear(); laneLayouts.Clear(); ruler.Children.Clear();
-                    still.Source = null; Title = "FoxRec"; tabStrip.Content = null; seek.Maximum = 0; Empty();
+                    still.Source = null; Title = "FoxRec"; tabStrip.Content = null; seek.Maximum = 0; attachedTracks.Children.Clear(); attachedLabels.Children.Clear(); lowerTracks.Children.Clear(); lowerLabels.Children.Clear(); ResetSidePanel(); RenderSidePanel(); Empty();
                 }
                 catch (Exception e) { Error(e); }
                 break;
@@ -684,7 +765,18 @@ internal sealed partial class Editor
 
     void ProjectMenu(Button anchor)
     {
-        var options = new List<(string, Action)> { (Text("打开项目…", "Open project…"), Pick), (Text("新录制", "New recording"), Record) };
+        var options = new List<(string, Action)> { (Text("打开项目…", "Open project…"), Pick), (Text("新录制", "New recording"), Record),
+            (Text("从视频新建项目…", "New project from video…"), ImportNewVideo),
+            (Text("导入 DogSC 工程…", "Import DogSC package…"), PickDogSC) };
+        if (doc != null)
+        {
+            options.Add((Text("合并录屏或视频…", "Append recording or video…"), AppendRecording));
+            options.Add((Text("导入素材…", "Import media…"), () => PickAssets()));
+            options.Add((Text("导入字幕…", "Import captions…"), ImportSrt));
+            options.Add((Text("打开导出目录", "Open export folder"), () => FileLocations.OpenFolder(SettingsStore.ExportFolder)));
+        }
+        if (ExamplePath() != null) options.Add((Text("打开示例副本", "Try a sample project"), OpenExample));
+        options.Add((Text("快捷键速查   Ctrl+/", "Shortcuts   Ctrl+/"), Shortcuts));
         if (doc != null) options.Add((Text("在资源管理器中显示", "Show in Explorer"), () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(doc.Folder) { UseShellExecute = true })));
         Menu(anchor, options);
     }
@@ -707,18 +799,26 @@ internal sealed partial class Editor
     {
         timelineLeftTools.Children.Clear();
         void Add(string icon, string name, Action run) => timelineLeftTools.Children.Add(Tool(icon, name, _ => run()));
-        Add("scissors", Text("分割", "Split"), () => Change(() => doc!.Split(seek.Value)));
+        Add("cursor", Text("选择", "Select"), () => { rangeTool = false; ClearRange(); EditTools(); });
+        var rangeBtn = Tool("fit", Text("范围选择 · Shift 拖动标尺", "Range selection · Shift-drag ruler"), _ =>
+            { rangeTool = !rangeTool; if (!rangeTool) ClearRange(); EditTools(); });
+        rangeBtn.Background = rangeTool ? DS.ControlWell : Brushes.Transparent;
+        timelineLeftTools.Children.Add(rangeBtn);
+        Add("scissors", Text("分割", "Split"), SplitSelection);
         Add("trash", Text("删除", "Delete"), Delete);
-        Add("refresh", Text("恢复原片", "Restore"), () => Change(() => { doc!.Clips = [new(0, doc.Duration, 1, new Scene())]; doc.Effects.Clear(); selectedEffect = null; }));
+        Add("refresh", Text("恢复原片", "Restore"), () => Change(() =>
+        {
+            doc!.Clips = [new(0, doc.Duration, 1, new Scene())];
+            doc.Effects.Clear(); doc.Layers.Clear(); doc.Captions.Clear(); ClearSecondarySelection();
+        }, 0, retime: false));
         timelineLeftTools.Children.Add(new Border { Width = 1, Height = 14, Background = DS.Hairline, Margin = new Thickness(4, 0, 4, 0) });
         Add("deleteLeft", Text("设入点", "Trim start"), () => Trim(true));
         Add("deleteRight", Text("设出点", "Trim end"), () => Trim(false));
-        Add("arrowLeft", Text("向左移动", "Move left"), () => Move(-1));
-        Add("arrowRight", Text("向右移动", "Move right"), () => Move(1));
+        Add("pause", Text("定格帧", "Freeze frame"), FreezeSelection);
         timelineLeftTools.Children.Add(Tool("speed", Text("播放速度", "Playback speed"), b =>
         {
             if (doc == null || Index < 0) return;
-            Menu(b, new[] { .25, .5, .75, 1, 1.25, 1.5, 2, 3, 4 }.Select(v => (Tools.N(v) + "×", (Action)(() => Change(() => doc.Clips[Index] = doc.Clips[Index] with { Speed = v }, Index)))));
+            Menu(b, new[] { .25, .5, .75, 1, 1.25, 1.5, 2, 3, 4, 8, 16, 32, 64, 100 }.Select(v => (Tools.N(v) + "×", (Action)(() => Change(() => doc.Clips[Index] = doc.Clips[Index] with { Speed = v }, Index)))));
         }));
         Add("layers", Text("复制效果", "Copy effects"), CopyEffects);
         Add("paste", Text("粘贴效果", "Paste effects"), () => PasteEffects(false));
@@ -754,7 +854,7 @@ internal sealed partial class Editor
         minusBtn.Width = 22; minusBtn.Height = 24;
         timelineRightTools.Children.Add(minusBtn);
 
-        timelineZoomSlider = new Slider { Minimum = 1, Maximum = 8, Value = timelineZoom, Width = 68, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
+        timelineZoomSlider = new Slider { Style = (Style)Application.Current.FindResource("TimelineScale"), Minimum = 1, Maximum = 8, Value = timelineZoom, Width = 68, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
         timelineZoomSlider.ValueChanged += (_, _) => { timelineZoom = timelineZoomSlider.Value; ResizeFilm(); };
         timelineRightTools.Children.Add(timelineZoomSlider);
 
@@ -772,19 +872,19 @@ internal sealed partial class Editor
     {
         bool Available(string id) => id switch
         {
-            "editor.workspace.tool.摄像头" => File.Exists(Path.Combine(doc!.Folder, "camera.mp4")),
-            "editor.workspace.tool.声音" => new[] { "mic.wav", "system.wav" }.Any(n => File.Exists(Path.Combine(doc!.Folder, n))),
-            "editor.workspace.tool.光标" => pointerAvailable,
+            "editor.workspace.tool.摄像头" => doc != null && Index >= 0 && File.Exists(doc.Track(doc.Clips[Index], "camera.mp4")),
+            "editor.workspace.tool.声音" => doc != null && Index >= 0 && new[] { "mic.wav", "system.wav" }.Any(n => File.Exists(doc.Track(doc.Clips[Index], n))),
+            "editor.workspace.tool.光标" => doc != null && Index >= 0 && (doc.Clips[Index].SourceId == Guid.Empty ? pointerAvailable : File.Exists(doc.Track(doc.Clips[Index], "pointer.csv"))),
             _ => true
         };
-        tabStrip.Content = views.Draw(views.Inspector[tabKey], new()
+        tabStrip.Content = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = views.Draw(views.Inspector[tabKey], new()
         {
             Available = Available,
             Invoke = (key, _, _) =>
             {
-                tabKey = key["editor.workspace.tool.".Length..]; selectedEffect = null; RefreshClipSelectionVisuals(); Inspect(); DrawLanes();
+                tabKey = key["editor.workspace.tool.".Length..]; overview = false; ClearSecondarySelection(); RefreshClipSelectionVisuals(); Inspect(); DrawLanes();
             }
-        });
+        }) };
     }
     bool pointerAvailable;
 }

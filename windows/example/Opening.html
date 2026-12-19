@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="dogsc-duration" content="2.3">
+<title>FoxRec · 录制开场</title>
+<script id="dogsc-params" type="application/json">
+{"headline":"录下精彩一刻","product":"FoxRec","action":"开始录制","accent":"#dc663e","canvas":"#faf6ed"}
+</script>
+<style>
+:root { --accent:#dc663e; --canvas:#faf6ed; color:#202927; font:24px "Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif }
+* { box-sizing:border-box }
+body { width:1280px; height:720px; margin:0; overflow:hidden; background:var(--canvas) }
+main { position:absolute; inset:0; overflow:hidden }
+header { position:absolute; left:80px; top:56px; display:flex; gap:15px; align-items:center; font-size:35px; font-weight:700; letter-spacing:-1px }
+.logo { width:42px; height:42px; border-radius:13px; background:var(--accent); display:grid; place-items:center; transform:rotate(-7deg) }
+.logo::after { content:""; width:16px; height:16px; box-shadow:0 0 0 4px white; border-radius:50% }
+h1 { font-size:80px; letter-spacing:-3px; margin:0; position:absolute; left:74px; top:235px; max-width:640px; line-height:1.28 }
+p { color:#59635e; position:absolute; top:357px; left:80px; margin:0; font-size:29px; letter-spacing:1px }
+button { border:none; background:#222d2a; color:white; font:600 28px "Microsoft YaHei UI","Noto Sans CJK SC",sans-serif; border-radius:44px; padding:18px 33px; position:absolute; left:79px; top:468px; display:flex; gap:15px; align-items:center }
+.dot { width:20px; height:20px; border-radius:50%; background:#ff8358 }
+aside { position:absolute; width:508px; height:518px; right:76px; top:79px; overflow:hidden; border-radius:46px; background:#16332f; box-shadow:0 14px 0 #dce2d7 }
+#clock { position:absolute; left:33px; top:27px; font:22px Consolas,monospace; letter-spacing:1px; color:white }
+#signal { display:flex; gap:7px; justify-content:center; align-items:center; height:390px; position:absolute; inset:40px 0 0; transform:rotate(-12deg) }
+#signal i { border-radius:9px; background:#9fe4bc; width:10px; height:16px }
+#signal i:nth-child(n+17) { background:#f4dac0 }
+#signal i:nth-child(n+24) { background:#e78051 }
+#track { position:absolute; left:34px; right:34px; bottom:47px; height:4px; background:#ffffff30; border-radius:2px }
+#play { position:absolute; left:0; height:4px; top:0; border-radius:2px; background:#ff9565 }
+#play::after { content:""; position:absolute; right:-6px; top:-5px; width:14px; height:14px; border-radius:50%; background:#fff5e7 }
+.badge { position:absolute; right:29px; top:26px; color:#d0eee4; font:22px Consolas,monospace }
+.badge::before { content:""; display:inline-block; width:12px; height:12px; background:#ff8358; border-radius:50%; margin-right:11px }
+</style>
+<main>
+<header><div class="logo"></div><span data-param="product">FoxRec</span></header>
+<h1 data-param="headline">录下精彩一刻</h1>
+<p>屏幕录制　/　智能运镜　/　字幕剪辑</p>
+<button><span class="dot"></span><span data-param="action">开始录制</span></button>
+<aside><div id="clock"></div><div class="badge">REC</div><div id="signal"></div><div id="track"><div id="play"></div></div></aside>
+</main>
+<script>
+const byID = id => document.getElementById(id)
+const bars = Array.from({length:33}, () => byID('signal').appendChild(document.createElement('i')))
+const ramp = x => 1-(1-Math.min(1,Math.max(0,x)))**3
+window.dogsc = {
+  seek(t) {
+    const entry = ramp(t/.52)
+    document.querySelector('aside').style.transform = 'translateY('+(1-entry)*35+'px) rotate('+(-3+1.4*Math.sin(2*t))+'deg)'
+    document.querySelector('h1').style.transform = 'translateX('+(entry-1)*32+'px)'
+    document.querySelector('.dot').style.transform = 'scale('+(1+.16*Math.sin(8*t))+')'
+    byID('clock').textContent = '00:0'+Math.floor(t)+'.'+String(Math.floor(100*t)%100).padStart(2,'0')
+    byID('play').style.width = (12+82*t/2.3)+'%'
+    bars.forEach((el,i) => {
+      const amp = 0.36 + 0.64*Math.sin(t*3+i*.37)**2
+      const envelope = Math.exp(-Math.pow((i-16)/10,2))
+      el.style.height = (16+(90+220*amp)*envelope*(.58+.42*entry))+'px'
+    })
+  }
+}
+window.dogsc.seek(.7)
+</script>
+</html>

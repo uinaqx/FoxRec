@@ -14,9 +14,20 @@ public sealed record Scene
     public string? Material { get; set; }
     public double MaterialScale { get; set; } = 1;
     public double MaterialOpacity { get; set; } = 1;
+    public bool ScreenHidden { get; set; }
     public double Padding { get; set; } = .07;
     public double Radius { get; set; } = .025;
     public double Crop { get; set; }
+    public double CropLeft { get; set; }
+    public double CropTop { get; set; }
+    public double CropRight { get; set; }
+    public double CropBottom { get; set; }
+    public double ContentScale { get; set; } = 1;
+    public double ContentX { get; set; } = .5;
+    public double ContentY { get; set; } = .5;
+    public double BackgroundBlur { get; set; }
+    public double FrameScale { get; set; } = 1;
+    public string FrameTitle { get; set; } = "";
     public double BorderWidth { get; set; }
     public string BorderColor { get; set; } = "#FFFFFF";
     public bool Shadow { get; set; } = true;
@@ -33,6 +44,9 @@ public sealed record Scene
     public string MotionMode { get; set; } = "zoom";
     public double Tilt { get; set; }
     public double TiltY { get; set; }
+    public bool PushIn { get; set; }
+    public double FocusRadius { get; set; } = .2;
+    public double FocusStrength { get; set; } = .5;
     public bool FocusBlur { get; set; }
     public bool Intro { get; set; }
     public string OpeningPreset { get; set; } = "converge";
@@ -41,6 +55,11 @@ public sealed record Scene
     public double CursorScale { get; set; } = 1;
     public bool Clicks { get; set; } = true;
     public string ClickColor { get; set; } = "#5BDBF2";
+    public string ClickStyle { get; set; } = "ripple";
+    public double ClickOpacity { get; set; } = .82;
+    public double ClickScale { get; set; } = 1;
+    public double IdleDelay { get; set; } = 1.5;
+    public bool PressOnClick { get; set; } = true;
     public bool HideIdle { get; set; }
     public double CursorOffset { get; set; }
     public string? BackgroundImage { get; set; }
@@ -48,12 +67,26 @@ public sealed record Scene
     public double StickerY { get; set; } = .05;
     public double StickerSize { get; set; } = .22;
     public string? Sticker { get; set; }
+    public bool CameraFullscreen { get; set; }
+    public double CameraBorder { get; set; }
+    public double CameraShadow { get; set; }
     public bool CameraHidden { get; set; }
     public double CameraSize { get; set; } = .22;
+    public double CameraOpacity { get; set; } = 1;
+    public double CameraEnterDuration { get; set; }
+    public double CameraExitDuration { get; set; }
     public string CameraCorner { get; set; } = "BR";
     public string CameraShape { get; set; } = "rounded";
     public double CameraRoundness { get; set; } = .25;
     public bool CameraMirror { get; set; }
+    public double CameraX { get; set; } = -1;
+    public double CameraY { get; set; } = -1;
+    public double CameraPanX { get; set; } = .5;
+    public double CameraPanY { get; set; } = .5;
+    public double CameraZoom { get; set; } = 1;
+    public double CameraBeauty { get; set; }
+    public double CameraLight { get; set; }
+    public double CameraLead { get; set; }
     public bool CameraIntro { get; set; } = true;
     public double SystemVolume { get; set; } = 1;
     public bool SystemMuted { get; set; }
@@ -62,10 +95,18 @@ public sealed record Scene
 }
 public sealed record Clip(double Start, double End, double Speed, Scene Scene)
 {
+    // SourceId selects a media folder. Group scopes source-time effects and
+    // Lineage tracks surviving ranges when an edit splits or retimes a clip.
+    public Guid SourceId { get; init; }
+    public Guid Group { get; init; }
+    public Guid Lineage { get; init; } = Guid.NewGuid();
+    public double? FreezeFrame { get; init; }
+    [JsonIgnore] public bool Frozen => FreezeFrame.HasValue;
+    public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;
     public override string ToString() => $"{Start:0.00} – {End:0.00} s    ·    {Speed:0.##}×";
 }
-public sealed class Project
+public sealed partial class Project
 {
     public int Version { get; set; } = 1;
     public string? Title { get; set; }
@@ -79,11 +120,11 @@ public sealed class Project
     public Scene SceneAt(Clip clip, double source)
     {
         var scene = clip.Scene;
-        foreach (var e in Effects) if (source >= e.Start && source < e.End) scene = e.Apply(scene);
+        foreach (var e in Effects) if (clip.Group == e.Group && source >= e.Start && source < e.End) scene = e.Apply(scene);
         return scene;
     }
-    public EffectSpan? EffectAt(EffectKind kind, double t) => Effects.FindLast(e => e.Kind == kind && t >= e.Start && t < e.End);
-    public double EffectStart(EffectKind kind, Clip clip, double t) => EffectAt(kind, t)?.Start ?? clip.Start;
+    public EffectSpan? EffectAt(EffectKind kind, double t, Guid group = default) => Effects.FindLast(e => e.Group == group && e.Kind == kind && t >= e.Start && t < e.End);
+    public double EffectStart(EffectKind kind, Clip clip, double t) => EffectAt(kind, t, clip.Group)?.Start ?? clip.Start;
     public List<double> Markers { get; set; } = [];
     [JsonIgnore] public string Folder { get; private set; } = "";
     [JsonIgnore] public string ProjectFileName { get; private set; } = "project.foxrec";
@@ -131,7 +172,9 @@ public sealed class Project
             }
         }
         var markerFile = Path.Combine(folder, "markers.txt");
-        if (File.Exists(markerFile)) p.Markers = File.ReadAllLines(markerFile).Select(v => double.Parse(v, CultureInfo.InvariantCulture)).Where(t => t >= 0 && t <= p.Duration).ToList();
+        if (File.Exists(markerFile)) p.Markers = File.ReadLines(markerFile)
+            .Select(v => double.TryParse(v, CultureInfo.InvariantCulture, out double seconds) ? seconds : -1)
+            .Where(t => t >= 0 && t <= p.Duration).Order().ToList();
         p.Save(); return p;
     }
     public static Project Open(string file)
@@ -143,9 +186,7 @@ public sealed class Project
         p.Effects = (p.Effects ?? []).Where(e => e != null && e.Scene != null).ToList();
         p.Markers ??= [];
         if (string.IsNullOrWhiteSpace(p.Ratio)) p.Ratio = "Source";
-        if (p.Version != 1 || p.Width < 2 || p.Height < 2 || !File.Exists(p.Media) || p.Duration <= 0 ||
-           p.Clips.Count == 0 || p.Clips.Any(c => c.Scene == null || c.Start < 0 || c.End > p.Duration + .001 || c.End <= c.Start || c.Speed < .25 || c.Speed > 4))
-            throw new InvalidDataException("项目或原始素材无效");
+        p.Validate();
         return p;
     }
     public Project Snapshot() => new()
@@ -161,13 +202,20 @@ public sealed class Project
         ProjectFileName = ProjectFileName,
         Clips = Clips.Select(c => c with { Scene = c.Scene with { } }).ToList(),
         Effects = Effects.Select(e => e with { Scene = e.Scene with { } }).ToList(),
-        Markers = [.. Markers]
+        Markers = [.. Markers],
+        Sources = Sources.Select(a => a with { Markers = [.. a.Markers] }).ToList(),
+        Captions = Captions.Select(a => a with { }).ToList(),
+        CaptionStyle = CaptionStyle with { }, CameraAnchors = [.. CameraAnchors],
+        Assets = Assets.Select(a => a with { Fields = a.Fields == null ? null : new(a.Fields) }).ToList(),
+        Layers = Layers.Select(a => a with { }).ToList(),
+        DuckMusic = DuckMusic, NormalizeVoice = NormalizeVoice
     };
     public void Save()
     {
-        var file = ProjectFile;
-        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this, Json)); File.Move(temp, file, true);
+        // An import, CLI operation or recovery can save without an editor transaction.
+        // Persist the final per-clip IDs so reopening never changes clip identity.
+        CompleteEdit();
+        SaveJson(ProjectFile, JsonSerializer.Serialize(this, Json));
     }
     public (int Index, double Source) Map(double time)
     {
@@ -188,12 +236,20 @@ public sealed class Project
     }
     public (int W, int H) Size(int height)
     {
-        var ratio = Ratio switch { "16:9" => 16d / 9, "9:16" => 9d / 16, "1:1" => 1, "4:3" => 4d / 3, _ => Width / (double)Height };
-        var h = height == 0 ? Height : height;
-        if (ratio < 1 && height > 0) return (h, 2 * (int)Math.Round(h / ratio / 2));
-        return (Math.Max(2, 2 * (int)Math.Round(h * ratio / 2)), h);
+        double ratio = Width / (double)Height;
+        string[] parts = Ratio.Split(':');
+        if (parts.Length == 2 && double.TryParse(parts[0], CultureInfo.InvariantCulture, out double x) && double.TryParse(parts[1], CultureInfo.InvariantCulture, out double y)
+            && x is > 0 and <= 100000 && y is > 0 and <= 100000) ratio = Math.Clamp(x / y, .1, 10);
+        static int Even(double value) => Math.Max(2, 2 * (int)Math.Round(value * .5));
+        double h = height > 0 ? height / Math.Min(1, ratio) : Height;
+        // Keep ultrawide, tall and custom ratios inside the selected long edge.
+        if (height >= 1080 || height > 0 && (ratio > 3 || ratio < .33)) h = Math.Min(h, (height * 16d / 9) / Math.Max(1, ratio));
+        h = Math.Min(h, 8192 / Math.Max(1, ratio));
+        return (Even(h * ratio), Even(h));
     }
-    public string? Asset(string? name) => !string.IsNullOrEmpty(name) && Path.GetFileName(name) == name ? Path.Combine(Folder, name) : null;
+    public string? Asset(string? name) => IsLocalFile(name) ? Path.Combine(Folder, name!) : null;
+    internal static bool IsLocalFile(string? name) => !string.IsNullOrWhiteSpace(name) && name is not "." and not ".." &&
+        name.IndexOfAny(['/', '\\', ':', '\0']) < 0 && !Path.IsPathRooted(name) && name == Path.GetFileName(name);
 }
 public readonly record struct CursorSample(double T, double X, double Y, int Buttons, bool Visible, string Shape);
 public sealed class PointerTrack
@@ -210,7 +266,9 @@ public sealed class PointerTrack
             var a = line.Split(','); if (a.Length != 6) continue;
             if (!double.TryParse(a[0], CultureInfo.InvariantCulture, out var t) ||
                !double.TryParse(a[1], CultureInfo.InvariantCulture, out var x) || !double.TryParse(a[2], CultureInfo.InvariantCulture, out var y) || !int.TryParse(a[3], out var buttons)) continue;
-            var p = new CursorSample(t, x, y, buttons, a[4] == "1", a[5]); var previous = points.Count > 0 ? points[^1] : default;
+            if (!double.IsFinite(t) || t < 0 || (points.Count != 0 && t < points[^1].T) ||
+                !double.IsFinite(x) || !double.IsFinite(y)) continue;
+            var p = new CursorSample(t, Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), buttons, a[4] == "1", a[5]); var previous = points.Count > 0 ? points[^1] : default;
             if (p.Visible && (p.Buttons & ~previous.Buttons) != 0) clicks.Add(t);
             if (Math.Abs(p.X - previous.X) + Math.Abs(p.Y - previous.Y) > .001 || p.Buttons != previous.Buttons) motion.Add(t);
             points.Add(p);

@@ -22,14 +22,17 @@ internal sealed class RecorderIsland : Window
     readonly Func<RecorderIsland, string, int, int, bool> begin;
     readonly Func<Window, bool> open;
     readonly Action showLibrary;
+    readonly Action? importVideo, importDog, sample;
     readonly Action openSettings;
+    static readonly string[] modes = [.. views.Modes, "camera", "mirror"];
     string mode;
     Popup? popover;
-    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings)
+    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null)
     {
+        this.importVideo = importVideo; this.importDog = importDog; this.sample = sample;
         this.begin = begin; this.open = open; this.showLibrary = showLibrary; this.openSettings = openSettings;
-        mode = File.Exists(modeFile) ? File.ReadAllText(modeFile).Trim() : views.Modes[0];
-        if (!views.Modes.Contains(mode)) mode = views.Modes[0];
+        mode = SettingsStore.ReadPreference(modeFile, views.Modes[0]);
+        if (!modes.Contains(mode)) mode = views.Modes[0];
         Configure(this); Title = "FoxRec";
         Loaded += (_, _) => Locate(this);
         Closed += (_, _) => Dismiss();
@@ -58,7 +61,19 @@ internal sealed class RecorderIsland : Window
     }
     void Render()
     {
-        Content = Shell(views.Draw(views.Setup[mode][Inputs], new() { Invoke = Act, Drag = DragMove }));
+        string sourceName = mode == "mirror" ? "投屏窗口" : "仅摄像头";
+        ViewNode ExtraSource(ViewNode n)
+        {
+            if (n.Kind == "frame" && n.Children is [{ Kind: "path" }]) return views.Icons[mode == "mirror" ? "portrait" : "camera"];
+            return n with
+            {
+                Value = n.Value == "显示器" ? sourceName : n.Value,
+                Label = n.Label == "显示器" ? sourceName : n.Label,
+                Children = n.Children.Select(ExtraSource).ToArray()
+            };
+        }
+        var setup = mode is "camera" or "mirror" ? ExtraSource(views.Setup["display"][mode == "camera" ? Inputs | 4 : Inputs]) : views.Setup[mode][Inputs];
+        Content = Shell(views.Draw(setup, new() { Invoke = Act, Drag = DragMove }));
     }
     void Dismiss() { if (popover != null) popover.IsOpen = false; popover = null; }
     void Act(string id, Button anchor, int step)
@@ -66,19 +81,18 @@ internal sealed class RecorderIsland : Window
         Dismiss();
         if (id == "recorder.source")
         {
-            var modes = views.Modes;
             mode = modes[(Array.IndexOf(modes, mode) + step + modes.Length) % modes.Length];
-            Directory.CreateDirectory(Path.GetDirectoryName(modeFile)!); File.WriteAllText(modeFile, mode);
+            SettingsStore.WritePreference(modeFile, mode);
             Render();
             var wheel = FindButton((DependencyObject)Content, "recorder.source"); wheel?.Focus();
             return;
         }
         if (id == "recorder.start")
         {
-            if (begin(this, mode, Fps, Inputs)) Close();
+            if (begin(this, mode, Fps, mode == "camera" ? Inputs | 4 : Inputs)) Close();
             return;
         }
-        var panel = new StackPanel { Width = id == "destination" ? 268 : 216, Margin = new Thickness(14, 12, 14, 12) };
+        var panel = new StackPanel { Width = 268, Margin = new Thickness(14, 12, 14, 12) };
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 10) };
         string iconName = id switch { "microphone" => "microphone", "camera" => "camera", "system-audio" => "speaker", _ => "settings" };
         var ic = views.Icon(iconName, 15, DS.PrimaryText); ic.Margin = new Thickness(0, 0, 7, 0);
@@ -99,7 +113,11 @@ internal sealed class RecorderIsland : Window
                     Dismiss(); Render();
                 })
             };
-            panel.Children.Add(card);
+            if (bit == 4 && mode == "camera") panel.Children.Add(DS.Text(Text("当前使用摄像头作为主画面", "Camera is the main video source"), 12));
+            else panel.Children.Add(card);
+            var picker = CaptureDevices.Picker(bit);
+            picker.Margin = new Thickness(0, 8, 0, 0);
+            panel.Children.Add(picker);
             var hint = DS.Text(id switch
             {
                 "microphone" => Text("独立保存为 mic.wav，可在编辑器调节音量", "Saved as mic.wav; adjustable in editor"),
@@ -107,7 +125,7 @@ internal sealed class RecorderIsland : Window
                 _ => Text("通过 WASAPI 环回录制系统声音", "Captures desktop audio via WASAPI loopback")
             }, 11, DS.TertiaryText);
             hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new Thickness(2, 8, 2, 0);
-            panel.Children.Add(hint);
+            if (mode != "camera" || bit != 4) panel.Children.Add(hint);
         }
         else if (id == "destination")
         {
@@ -117,13 +135,16 @@ internal sealed class RecorderIsland : Window
             });
             fpsSeg.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(fpsSeg);
+            var countdown = DS.ToggleRow(Text("3 秒倒计时", "3-second countdown"), SettingsStore.Countdown, enabled => SettingsStore.Countdown = enabled);
+            countdown.Margin = new Thickness(6, 0, 6, 8);
+            panel.Children.Add(countdown);
             var motionSeg = DS.Segmented([(false, Text("自动运镜", "Auto motion"), (string?)null), (true, Text("手动模式", "Manual"), (string?)null)], SettingsStore.ManualMotionMode, v =>
             {
                 SettingsStore.ManualMotionMode = v; Dismiss();
             });
             motionSeg.Margin = new Thickness(0, 0, 0, SettingsStore.ManualMotionMode ? 4 : 10);
-            panel.Children.Add(motionSeg);
-            if (SettingsStore.ManualMotionMode)
+            if (mode != "camera") panel.Children.Add(motionSeg);
+            if (mode != "camera" && SettingsStore.ManualMotionMode)
             {
                 var hk = DS.Text(Text($"手动聚焦快捷键：{SettingsStore.ManualFocusHotkeySpec().Label}", $"Manual focus hotkey: {SettingsStore.ManualFocusHotkeySpec().Label}"), 11, DS.TertiaryText);
                 hk.Margin = new Thickness(2, 0, 2, 8);
@@ -139,7 +160,11 @@ internal sealed class RecorderIsland : Window
                 panel.Children.Add(b);
             }
             AddItem("folder", Text("打开项目…", "Open project…"), () => { if (open(this)) Close(); });
+            if (importVideo != null) AddItem("plus", Text("从视频新建项目…", "New from video…"), () => { showLibrary(); Close(); importVideo(); });
+            if (importDog != null) AddItem("download", Text("导入 DogSC 工程…", "Import DogSC project…"), () => { showLibrary(); Close(); importDog(); });
+            if (sample != null) AddItem("play", Text("打开示例副本", "Try a sample project"), () => { showLibrary(); Close(); sample(); });
             AddItem("film", Text("最近项目", "Recent projects"), () => { showLibrary(); Close(); });
+            AddItem("folder", Text("打开录制目录", "Open recordings folder"), () => FileLocations.OpenFolder(SettingsStore.ProjectsFolder));
             AddItem("settings", Text("设置…", "Settings…"), () => openSettings());
             AddItem("globe", English ? "简体中文" : "English", () => { Toggle(); Render(); });
             panel.Children.Add(new Border { Height = 1, Background = DS.Hairline, Margin = new Thickness(4, 4, 4, 4) });
@@ -174,50 +199,60 @@ internal sealed partial class Editor
             if (file.ShowDialog(owner) != true) return false;
             try { var p = Project.Open(file.FileName); Show(); Load(p); Activate(); return true; }
             catch (Exception ex) { MessageBox.Show(owner, ex.Message, "FoxRec"); return false; }
-        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings);
+        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample);
         island.Closed += (_, _) => { island = null; if (!recording && !IsVisible) { if (doc == null) Close(); else { Show(); Activate(); } } };
         island.Show();
     }
     bool StartTake(RecorderIsland owner, string mode, int fps, int mask)
     {
-        var panel = new StackPanel { Margin = new Thickness(18, 16, 18, 18) };
-        var dialog = Dialog(owner, Text("录制来源", "Capture source"), panel, 460);
-        dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var list = new ListBox
+        if (mode == "camera")
         {
-            ItemsSource = Desktop.Sources().Where(s => s.Kind == (mode == "window" ? "window" : "monitor")).ToList(),
-            MaxHeight = 320, MinHeight = 72, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
-            Margin = new Thickness(0, 6, 0, 12)
-        };
-        AutomationProperties.SetAutomationId(list, "recorder.targets"); list.SelectedIndex = 0;
-        panel.Children.Add(DS.Text(mode switch
-        {
-            "window" => Text("选择要录制的窗口", "Choose a window"),
-            "area" => Text("选择区域所在的显示器", "Choose a display for the region"),
-            _ => Text("选择要录制的显示器", "Choose a display")
-        }, 17, DS.PrimaryText, FontWeights.SemiBold));
-        panel.Children.Add(new Border { Background = DS.CardFill, CornerRadius = new CornerRadius(14), Padding = new Thickness(6), Margin = new Thickness(0, 10, 0, 14), Child = list });
-        var confirm = DS.PillButton(Text("开始录制", "Start recording"), () => dialog.DialogResult = true, icon: "record", variant: "primary");
-        confirm.IsDefault = true; confirm.IsEnabled = list.SelectedIndex >= 0;
-        panel.Children.Add(confirm);
-        list.MouseDoubleClick += (_, _) => { if (list.SelectedItem != null) dialog.DialogResult = true; };
-        if (dialog.ShowDialog() != true || list.SelectedItem is not Desktop.Source target) return false;
+            var camera = new Desktop.Source(Text("仅摄像头", "Camera only"), "camera", IntPtr.Zero, default);
+            return CaptureDevices.CountIn(owner, camera) && LaunchRecordingBar(camera, null, fps, mask | 4);
+        }
+        if (PickSource(owner, mode, fps) is not { } target) return false;
         Desktop.Rect? crop = null;
-        if (mode == "area") { crop = Desktop.SelectArea(owner, target); if (crop == null) return false; }
-        return LaunchRecordingBar(target, crop, fps, mask);
+        if (mode == "area") { crop = new AreaSelection(owner, target, fps).Select(); if (crop == null) return false; }
+        return CaptureDevices.CountIn(owner, target) && LaunchRecordingBar(target, crop, fps, mask);
     }
 
-    bool LaunchRecordingBar(Desktop.Source target, Desktop.Rect? crop, int fps, int mask)
+    bool LaunchRecordingBar(Desktop.Source target, Desktop.Rect? crop, int fps, int mask, bool? useDesktop = null)
     {
         var folder = Path.Combine(Root, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss-fff"));
         try
         {
-            var bar = new RecordingBar(folder, target, crop, fps, mask);
+            if (!Desktop.StillAvailable(target))
+                throw new IOException(Text("目标窗口或显示器已更改，请重新选择录制来源。", "The source changed or closed. Choose it again."));
+            bool compatibility = target.Kind == "monitor" && (useDesktop ?? SettingsStore.CompatibilityCapture);
+            var bar = new RecordingBar(folder, target, crop, fps, mask, compatibility);
             bar.Completed += dir =>
             {
-                recording = false; Show(); Activate(); var log = Path.Combine(dir, "capture.log");
-                try { Load(Project.Create(dir)); if (File.Exists(log)) ShowToast(File.ReadAllText(log).Trim()); }
-                catch (Exception ex) { Error(new IOException((File.Exists(log) ? File.ReadAllText(log) : ex.Message) + Environment.NewLine + dir)); }
+                recording = false;
+                Show(); Activate();
+                var log = CaptureMessages.Report(dir);
+                var message = string.Join(Environment.NewLine, log.Split('\n').Select(CaptureMessages.Explain));
+                if (CaptureMessages.MayOfferDesktopRetry(target.Kind, compatibility, File.Exists(Path.Combine(dir, ".ready")), log))
+                {
+                    var prompt = Text("本次用兼容模式重试吗？会录下所选显示器或区域中可见的所有窗口。默认设置保持不变。",
+                        "Retry in compatibility mode for this take? All windows visible in the selected display or area will be recorded. Default settings will stay unchanged.");
+                    if (MessageBox.Show(this, message + "\n\n" + prompt, "FoxRec", MessageBoxButton.YesNo,
+                        MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                    {
+                        Hide();
+                        if (!LaunchRecordingBar(target, crop, fps, mask, true)) Record();
+                    }
+                    else Record();
+                    return;
+                }
+                try
+                {
+                    if (!File.Exists(Path.Combine(dir, "screen.mp4")))
+                        throw new IOException(Text("没有生成主视频。请确认程序文件完整，Windows N 版本需安装媒体功能包。",
+                            "No main video was saved. Check the app files and the Media Feature Pack on Windows N."));
+                    Load(Project.Create(dir));
+                    if (message.Length > 0) ShowToast(message);
+                }
+                catch (Exception ex) { Error(new IOException((message.Length > 0 ? message : ex.Message) + Environment.NewLine + dir)); }
             };
             bar.Discarded += () =>
             {
@@ -225,7 +260,7 @@ internal sealed partial class Editor
             };
             bar.RestartRequested += () =>
             {
-                recording = false; LaunchRecordingBar(target, crop, fps, mask);
+                recording = false; if (!LaunchRecordingBar(target, crop, fps, mask, compatibility)) Record();
             };
             bar.Show(); recording = true; return true;
         }

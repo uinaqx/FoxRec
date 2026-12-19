@@ -1,0 +1,200 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    static string LayerTitle(string kind) => kind switch
+    {
+        "video" => Text("叠加视频", "Overlay video"), "audio" => Text("音频", "Audio"),
+        "image" => Text("贴图", "Image"), "blur" => Text("局部模糊", "Blur"),
+        "pixelate" => Text("马赛克", "Pixelate"), "spotlight" => Text("聚光", "Spotlight"),
+        "html" => Text("动效", "Motion graphic"), _ => Text("文字", "Text")
+    };
+    string LayerName(Layer layer) => layer.Kind == "title" ? layer.Text : doc?.AssetById(layer.AssetId)?.Name ?? LayerTitle(layer.Kind);
+    void SelectLayer(Layer layer, bool seekTo = false)
+    {
+        PausePlayer(); ClearSecondarySelection(); selectedLayer = layer.Id;
+        if (seekTo || seek.Value < layer.Start || seek.Value >= layer.End)
+            SetTime(layer.Start + Math.Min(.4, (layer.End - layer.Start) * .45), true);
+        RefreshClipSelectionVisuals(); Inspect(); DrawLanes(); QueueStill(true);
+    }
+    void NewLayer(string kind, ProjectAsset? asset = null)
+    {
+        if (doc == null || operation != null) return;
+        double a = Math.Min(seek.Value, Math.Max(0, doc.Length - .1));
+        double duration = asset is { Duration: > 0 } ? asset.Duration : 3;
+        if (Range is { } r) { a = r.Start; duration = Math.Min(duration, r.End - r.Start); }
+        else if (asset == null || duration <= 0 || kind == "image") duration = Math.Min(duration, doc.Length - a);
+        var item = new Layer
+        {
+            Kind = kind, AssetId = asset?.Id ?? Guid.Empty, Start = a, End = a + duration,
+            Size = kind is "video" or "image" ? .32 : .35, Shape = kind is "spotlight" or "pixelate" or "blur" ? "rect" : "original",
+            X = kind is "video" or "image" ? .78 : .5, Y = kind is "video" or "image" ? .72 : .5,
+            Animated = kind == "title", Text = kind == "title" ? Text("双击编辑文字", "Double-click to edit") : ""
+        };
+        ClearSecondarySelection(); selectedLayer = item.Id;
+        Change(() =>
+        {
+            if (asset?.RecordingId != null && doc.AssetById(asset.Id) == null) doc.Assets.Add(asset);
+            if (item.End > doc.Length + .001) doc.Freeze(doc.Length, item.End - doc.Length);
+            item.End = Math.Min(doc.Length, item.End);
+            doc.Layers.Add(item);
+        }, retime: false);
+        SelectLayer(item, true);
+        if (kind == "title") EditLayerText(item);
+    }
+    void EditLayerText(Layer l)
+    {
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        var win = Dialog(this, Text("编辑文字", "Edit text"), panel, 380);
+        var field = Input(l.Text, Text("文字", "Text"), true);
+        field.FontSize = 18; panel.Children.Add(field);
+        var apply = DS.PillButton(Text("应用", "Apply"), () =>
+        {
+            if (string.IsNullOrWhiteSpace(field.Text)) return;
+            CommitScene(() => l.Text = field.Text.Trim(), true); DrawLanes(); QueueStill(true);
+            win.DialogResult = true;
+        }, "check", "primary");
+        apply.Margin = new Thickness(0, 12, 0, 0); panel.Children.Add(apply);
+        win.Loaded += (_, _) => { field.Focus(); field.SelectAll(); };
+        win.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) win.Close();
+            if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        win.ShowDialog();
+    }
+    void LayerSpeed(Layer l, double value)
+    {
+        if (doc == null || l.Frozen || value <= 0) return;
+        Change(() =>
+        {
+            l.End = l.Start + (l.End - l.Start) * l.Speed / value;
+            l.Speed = value;
+            if (l.End > doc.Length) doc.Freeze(doc.Length, l.End - doc.Length);
+            l.End = Math.Min(l.End, doc.Length);
+        }, retime: false);
+    }
+    void InspectLayer(Layer l)
+    {
+        if (doc == null) return;
+        InspectorBackButton();
+        var d = doc;
+        var asset = d.AssetById(l.AssetId);
+        inspector.Children.Add(DS.InspectorHeader(LayerTitle(l.Kind), l.Frozen ? Text("定格", "Hold") : null));
+        var hint = DS.Text($"{Timecode(l.Start)} – {Timecode(l.End)}", 11, DS.TertiaryText);
+        hint.Margin = new Thickness(3, 0, 0, 8); inspector.Children.Add(hint);
+        if (asset != null)
+        {
+            var name = DS.Text(asset.Name, 12, DS.SecondaryText); name.TextWrapping = TextWrapping.Wrap;
+            if (asset.RecordingId == null)
+                inspector.Children.Add(DS.Section(null, [name,
+                    DS.PillButton(Text("重新连接素材", "Relink media"), () => PickAssets(asset.Id), "link")]));
+            else inspector.Children.Add(DS.Section(null, [name]));
+        }
+        void Edit(Action change, bool rebuild = false)
+        {
+            CommitScene(change, rebuild); DrawLanes();
+            if (l.Kind is "video" or "html") QueueStill(true);
+        }
+        FrameworkElement Slider(string title, double value, double min, double max, Action<double> change)
+            => DS.BarSlider(title, value, min, max, .01, v => $"{v * 100:0}%", v => Edit(() => change(v)),
+                onPreview: v => PreviewScene(() => change(v)));
+        if (l.Kind == "html" && asset != null && !File.Exists(d.Asset(asset.Rendered)))
+        {
+            inspector.Children.Add(DS.InfoNote("info", Text("这段 HTML 动效尚未渲染。", "This motion needs rendering.")));
+            inspector.Children.Add(DS.PillButton(Text("渲染动效…", "Render motion…"), () =>
+                ImportFiles([d.Asset(asset.File)!], false, asset.Id, asset.Fields), "refresh"));
+        }
+        if (l.Kind == "html" && asset?.Fields is { Count: > 0 } fields)
+        {
+            var values = new Dictionary<string, string>(fields);
+            var settings = new List<UIElement>();
+            foreach (var (key, value) in fields)
+            {
+                var box = Input(value, key);
+                box.TextChanged += (_, _) => values[key] = box.Text;
+                settings.Add(DS.Text(key, 11, DS.SecondaryText));
+                settings.Add(box);
+            }
+            settings.Add(DS.PillButton(Text("重新渲染此素材", "Render changes"), () =>
+                ImportFiles([d.Asset(asset.File)!], false, asset.Id, values), "refresh"));
+            inspector.Children.Add(DS.Section(Text("动效参数", "Motion parameters"), settings.ToArray()));
+        }
+        if (l.Kind == "title")
+        {
+            var text = DS.Text(l.Text, 14, DS.PrimaryText); text.TextWrapping = TextWrapping.Wrap;
+            inspector.Children.Add(DS.Section(null, [text,
+                DS.PillButton(Text("编辑文字", "Edit text"), () => EditLayerText(l), "pencil"),
+                ColorChoices(Text("文字", "Text"), l.Color, v => Edit(() => l.Color = v, true))]));
+        }
+        if (l.Kind != "audio")
+        {
+            var position = new List<UIElement>
+            {
+                Slider(Text("水平位置", "X position"), l.X, 0, 1, n => l.X = n),
+                Slider(Text("垂直位置", "Y position"), l.Y, 0, 1, n => l.Y = n),
+                Slider(Text("大小", "Size"), l.Size, .02, 1, n => l.Size = n),
+                Slider(Text("不透明度", "Opacity"), l.Opacity, .01, 1, n => l.Opacity = n),
+                DS.ToggleRow(Text("入场和退场", "Animate in and out"), l.Animated, on => Edit(() => l.Animated = on)),
+                DS.ToggleRow(Text("放在摄像头下方", "Behind camera"), l.BehindCamera, on => Edit(() => l.BehindCamera = on))
+            };
+            if (l.Kind != "title")
+            {
+                var shapes = new List<(string, string, string?)> { ("rect", Text("矩形", "Rect"), null), ("circle", Text("圆形", "Circle"), null) };
+                if (l.Kind is "video" or "image" or "html") shapes.Insert(0, ("original", Text("原始", "Source"), null));
+                position.Add(DS.Segmented(shapes, l.Shape, v => Edit(() => l.Shape = v, true)));
+                if (l.Shape == "rect") position.Add(Slider(Text("高度", "Height"), l.Height, .02, 1, n => l.Height = n));
+                if (l.Shape != "circle") position.Add(Slider(Text("圆角", "Radius"), l.Radius, 0, 1, n => l.Radius = n));
+            }
+            inspector.Children.Add(DS.Section(Text("布局", "Layout"), position.ToArray()));
+            if (l.Kind is "video" or "image")
+                inspector.Children.Add(DS.Section(Text("蒙版取景", "Framing"), [
+                    Slider(Text("放大", "Zoom"), l.Zoom, 1, 4, n => l.Zoom = n),
+                    DS.ToggleRow(Text("缓缓推进", "Slow push"), l.ZoomIn, v => Edit(() =>
+                    {
+                        l.ZoomIn = v;
+                        if (v && l.Zoom < 1.01) l.Zoom = 1.25;
+                    }, true)),
+                    Slider(Text("水平取景", "Pan X"), l.PanX, 0, 1, n => l.PanX = n),
+                    Slider(Text("垂直取景", "Pan Y"), l.PanY, 0, 1, n => l.PanY = n)
+                ]));
+            inspector.Children.Add(DS.PillButton(Text("移至最上层", "Bring to front"), () => Change(() => { d.Layers.Remove(l); d.Layers.Add(l); l.BehindCamera = false; }), "layers"));
+        }
+        if (!l.Frozen && l.Kind is "audio" or "video")
+        {
+            inspector.Children.Add(DS.Section(Text("速度", "Speed"), [
+                DS.Segmented(new[] { .5, .75, 1, 1.5, 2 }.Select(n => (n, $"{n:0.##}×", (string?)null)).ToArray(), l.Speed, v => LayerSpeed(l, v))
+            ]));
+            if (l.Kind == "video") inspector.Children.Add(DS.PillButton(Text("在播放头处定格", "Freeze at playhead"), FreezeSelection, "pause"));
+            if (asset?.HasAudio == true)
+            {
+                if (l.DetachedAudio == null)
+                {
+                    double maxFade = Math.Min(8, l.End - l.Start);
+                    inspector.Children.Add(DS.Section(Text("声音", "Audio"), [
+                        DS.Segmented([("music", Text("音乐", "Music"), (string?)null), ("effect", Text("音效", "SFX"), (string?)null),
+                            ("voice", Text("人声", "Voice"), (string?)null)], l.AudioRole, value => Edit(() => l.AudioRole = value, true)),
+                        Slider(Text("音量", "Volume"), l.Volume, 0, 2, n => l.Volume = n),
+                        DS.ToggleRow(Text("静音", "Mute"), l.Muted, on => Edit(() => l.Muted = on)),
+                        DS.BarSlider(Text("淡入", "Fade in"), Math.Min(l.FadeIn, maxFade), 0, maxFade, .01, n => $"{n:0.00} s", n => Edit(() => l.FadeIn = n)),
+                        DS.BarSlider(Text("淡出", "Fade out"), Math.Min(l.FadeOut, maxFade), 0, maxFade, .01, n => $"{n:0.00} s", n => Edit(() => l.FadeOut = n))
+                    ]));
+                }
+                if (l.Kind == "video")
+                    inspector.Children.Add(DS.PillButton(l.DetachedAudio == null ? Text("分离声音", "Detach audio") : Text("重新关联声音", "Reattach audio"),
+                        () => Change(() => d.ToggleLayerAudio(l)), "waveform"));
+            }
+        }
+        var remove = DS.PillButton(Text("删除片段", "Delete clip"), Delete, "trash", "destructive");
+        remove.Margin = new Thickness(0, 12, 0, 0); inspector.Children.Add(remove);
+    }
+}

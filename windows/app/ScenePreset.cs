@@ -2,12 +2,14 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
+using System.Threading;
 namespace DogSC;
 
 internal static class ScenePreset
 {
     public static void Save(Project project, Scene scene, string destination)
     {
+        if (Media.ProtectedFile(project, destination)) throw new IOException(L.Text("不能覆盖项目素材", "Choose a different preset file"));
         var temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -40,10 +42,18 @@ internal static class ScenePreset
         {
             if (name == null) return null;
             string ext = Path.GetExtension(name).ToLowerInvariant();
-            if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp") || name != Path.GetFileName(name)) throw new InvalidDataException("Invalid scene asset");
+            bool video = Imports.Kind(name) == "video";
+            if ((!video && Imports.Kind(name) != "image") || !Project.IsLocalFile(name) || video && name != scene.BackgroundImage)
+                throw new InvalidDataException("Invalid scene asset");
             var entry = zip.GetEntry(name) ?? throw new InvalidDataException("Missing scene asset");
             var target = "preset-" + Guid.NewGuid().ToString("N") + ext;
-            entry.ExtractToFile(Path.Combine(project.Folder, target));
+            string path = Path.Combine(project.Folder, target);
+            entry.ExtractToFile(path);
+            if (video)
+            {
+                var meta = Imports.Inspect(path, CancellationToken.None);
+                project.Assets.Add(new(Guid.NewGuid(), name, target, "video", meta.Duration, meta.Width, meta.Height, meta.Audio));
+            }
             return target;
         }
         return scene with { Sticker = Import(scene.Sticker), BackgroundImage = Import(scene.BackgroundImage) };

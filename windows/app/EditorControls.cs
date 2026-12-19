@@ -18,32 +18,33 @@ namespace DogSC;
 // (EditorDesignTokens, EditorBarSlider, EditorInspectorKnobs, EditorZoomEnvelope, ZoomFocusMap).
 internal static class DS
 {
-    public static readonly Brush PrimaryText = SwiftViews.ColorBrush("#1A1A1A");
-    public static readonly Brush SecondaryText = SwiftViews.ColorBrush("#5C5C5C");
-    public static readonly Brush TertiaryText = SwiftViews.ColorBrush("#858585");
-    public static readonly Brush Accent = SwiftViews.ColorBrush("#1F1F1F");
-    public static readonly Brush OnAccent = Brushes.White;
-    public static readonly Brush PanelSurface = SwiftViews.ColorBrush("#FDFDFE");
-    public static readonly Brush PanelRaised = SwiftViews.ColorBrush("#F4F5F7");
-    public static readonly Brush CardFill = SwiftViews.ColorBrush("#0B000000");
-    public static readonly Brush ControlWell = SwiftViews.ColorBrush("#0E000000");
-    public static readonly Brush Hairline = SwiftViews.ColorBrush("#12000000");
-    public static readonly Brush HoverWash = SwiftViews.ColorBrush("#0F000000");
+    public static readonly Brush PrimaryText = Appearance.Pair("#1C1C1B", "#ECECE9");
+    public static readonly Brush SecondaryText = Appearance.Pair("#65645F", "#B3B2AE");
+    public static readonly Brush TertiaryText = Appearance.Pair("#787771", "#ABA9A4");
+    public static readonly Brush Accent = Appearance.Pair("#1C1C1B", "#ECECE9");
+    public static readonly Brush Highlight = Appearance.Pair("#C4633F", "#DA7A52");
+    public static readonly Brush OnAccent = Appearance.Pair("#FAFAF9", "#1B1B1A");
+    public static readonly Brush PanelSurface = Appearance.Pair("#FAFAF9", "#232322");
+    public static readonly Brush PanelRaised = Appearance.Pair("#FFFFFF", "#30302E");
+    public static readonly Brush CardFill = Appearance.Pair("#0A1C1C1B", "#10FFFFFF");
+    public static readonly Brush ControlWell = Appearance.Pair("#0D1C1C1B", "#15FFFFFF");
+    public static readonly Brush Hairline = Appearance.Pair("#151C1C1B", "#22FFFFFF");
+    public static readonly Brush HoverWash = Appearance.Pair("#0F000000", "#19FFFFFF");
     public static readonly Brush Recording = SwiftViews.ColorBrush("#FF453B");
     public static readonly Brush DestructiveBg = SwiftViews.ColorBrush("#16FF453B");
-    public static readonly Brush DestructiveInk = SwiftViews.ColorBrush("#D93025");
-    public static readonly Brush LimeFill = SwiftViews.ColorBrush("#E6F5C9");
-    public static readonly Brush LimeBorder = SwiftViews.ColorBrush("#7AB82E");
-    public static readonly Brush LimeInk = SwiftViews.ColorBrush("#223400");
-    public static readonly Brush AmberFill = SwiftViews.ColorBrush("#FDF0CC");
-    public static readonly Brush AmberBorder = SwiftViews.ColorBrush("#C99210");
-    public static readonly Brush AmberInk = SwiftViews.ColorBrush("#3A2800");
-    public static readonly Brush CoralFill = SwiftViews.ColorBrush("#FFE0D4");
+    public static readonly Brush DestructiveInk = Appearance.Pair("#D93025", "#FF8B83");
+    public static readonly Brush LimeFill = Appearance.Pair("#E9EDE3", "#333B29");
+    public static readonly Brush LimeBorder = SwiftViews.ColorBrush("#95A47C");
+    public static readonly Brush LimeInk = Appearance.Pair("#42572C", "#CEE7AF");
+    public static readonly Brush AmberFill = Appearance.Pair("#F3ECE2", "#403526");
+    public static readonly Brush AmberBorder = SwiftViews.ColorBrush("#B89765");
+    public static readonly Brush AmberInk = Appearance.Pair("#3A2800", "#EAD6B6");
+    public static readonly Brush CoralFill = Appearance.Pair("#FFE0D4", "#49312B");
     public static readonly Brush CoralBorder = SwiftViews.ColorBrush("#DD5420");
-    public static readonly Brush CoralInk = SwiftViews.ColorBrush("#3D1200");
-    public static readonly Brush TealFill = SwiftViews.ColorBrush("#D2F2EC");
-    public static readonly Brush TealBorder = SwiftViews.ColorBrush("#0F8C7A");
-    public static readonly Brush TealInk = SwiftViews.ColorBrush("#00352D");
+    public static readonly Brush CoralInk = Appearance.Pair("#3D1200", "#FFC5B0");
+    public static readonly Brush TealFill = Appearance.Pair("#E3EFEB", "#253936");
+    public static readonly Brush TealBorder = SwiftViews.ColorBrush("#6F9D8C");
+    public static readonly Brush TealInk = Appearance.Pair("#00352D", "#BDE8DE");
 
     public static DropShadowEffect SoftShadow(double blur = 12, double depth = 4, double opacity = .10) => new()
     {
@@ -71,7 +72,7 @@ internal static class DS
             DockPanel.SetDock(badge, Dock.Right);
             dock.Children.Add(badge);
         }
-        var heading = Text(title, 28, PrimaryText, FontWeights.SemiBold);
+        var heading = Text(title, 21, PrimaryText, FontWeights.SemiBold);
         heading.TextTrimming = TextTrimming.CharacterEllipsis;
         dock.Children.Add(heading);
         return dock;
@@ -162,8 +163,8 @@ internal static class DS
 
     public static Button PillButton(string label, Action onClick, string? icon = null, string variant = "quiet", string? id = null)
     {
-        Brush bg = variant switch { "primary" => Accent, "destructive" => DestructiveBg, _ => PanelSurface };
-        Brush fg = variant switch { "primary" => OnAccent, "destructive" => DestructiveInk, _ => PrimaryText };
+        Brush bg = variant switch { "export" => Highlight, "primary" => Accent, "destructive" => DestructiveBg, _ => PanelSurface };
+        Brush fg = variant switch { "export" => Brushes.White, "primary" => OnAccent, "destructive" => DestructiveInk, _ => PrimaryText };
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         if (icon != null)
         {
@@ -191,7 +192,7 @@ internal static class DS
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var opt = options[i];
             bool active = EqualityComparer<T>.Default.Equals(opt.Value, selected);
-            var fg = active ? OnAccent : SecondaryText;
+            var fg = active ? PrimaryText : SecondaryText;
             var inner = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (opt.Icon != null)
             {
@@ -202,9 +203,10 @@ internal static class DS
             inner.Children.Add(Text(opt.Label, 12.5, fg, active ? FontWeights.SemiBold : FontWeights.Normal));
             var pill = new Border
             {
-                Background = active ? Accent : Brushes.Transparent,
-                CornerRadius = new CornerRadius(15), Height = 30,
-                Padding = new Thickness(6, 0, 6, 0), Child = inner
+                Background = active ? PanelRaised : Brushes.Transparent,
+                Effect = active ? SoftShadow(4, 1, .10) : null,
+                CornerRadius = new CornerRadius(6), Height = 28,
+                Padding = new Thickness(5, 0, 5, 0), Child = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = inner }
             };
             var btn = SwiftViews.Hit(opt.Label, opt.Label, pill, _ => { if (!active) onSelect(opt.Value); });
             btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -213,17 +215,19 @@ internal static class DS
         }
         return new Border
         {
-            Background = insideTile ? PanelSurface : ControlWell,
-            CornerRadius = new CornerRadius(17), Padding = new Thickness(2), Child = grid
+            Background = ControlWell,
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(2), Child = grid
         };
     }
 
+    static readonly Brush ToggleOff = Appearance.Pair("#22000000", "#45FFFFFF");
     public static FrameworkElement ToggleRow(string title, bool value, Action<bool> onChanged)
     {
         var dock = new DockPanel { MinHeight = 30 };
         var check = new CheckBox
         {
             IsChecked = value, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
+            Foreground = PrimaryText, Background = ToggleOff, BorderBrush = OnAccent,
             Focusable = true, Margin = new Thickness(0)
         };
         AutomationProperties.SetName(check, title);
@@ -232,6 +236,7 @@ internal static class DS
         DockPanel.SetDock(check, Dock.Right);
         dock.Children.Add(check);
         var lbl = Text(title, 13, PrimaryText, FontWeights.Normal);
+        lbl.TextWrapping = TextWrapping.Wrap;
         lbl.Cursor = Cursors.Hand;
         lbl.MouseLeftButtonUp += (_, e) => { check.IsChecked = !(check.IsChecked == true); onChanged(check.IsChecked == true); e.Handled = true; };
         dock.Children.Add(lbl);
@@ -249,12 +254,13 @@ internal static class DS
   <Setter Property="Template">
     <Setter.Value>
       <ControlTemplate TargetType="CheckBox">
-        <Border x:Name="track" Width="38" Height="22" CornerRadius="11" Background="#22000000">
+        <Border x:Name="track" Width="38" Height="22" CornerRadius="11" Background="{TemplateBinding Background}">
           <Border x:Name="thumb" Width="18" Height="18" CornerRadius="9" Background="White" HorizontalAlignment="Left" Margin="2,0,2,0"/>
         </Border>
         <ControlTemplate.Triggers>
           <Trigger Property="IsChecked" Value="True">
-            <Setter TargetName="track" Property="Background" Value="#1F1F1F"/>
+            <Setter TargetName="track" Property="Background" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}"/>
+            <Setter TargetName="thumb" Property="Background" Value="{Binding BorderBrush, RelativeSource={RelativeSource TemplatedParent}}"/>
             <Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right"/>
           </Trigger>
           <Trigger Property="IsEnabled" Value="False">
@@ -680,7 +686,7 @@ internal static class DS
                 var rule = new Line
                 {
                     X1 = p.Left, X2 = p.Right, Y1 = y, Y2 = y,
-                    Stroke = SwiftViews.ColorBrush(level == 1 ? "#28000000" : "#12000000"),
+                    Stroke = SwiftViews.ColorBrush(level == 1 ? "#28000000" : "#151C1C1B"),
                     StrokeThickness = 0.75, StrokeDashArray = level == 1 ? null : [2, 4]
                 };
                 canvas.Children.Add(rule);

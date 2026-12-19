@@ -1,0 +1,264 @@
+{
+  "Version": 1,
+  "Title": "FoxRec · 录制与剪辑",
+  "Width": 1338,
+  "Height": 808,
+  "Duration": 8.866633,
+  "AudioLead": 0.175,
+  "Ratio": "16:9",
+  "Clips": [
+    {
+      "Start": 0.3,
+      "End": 2.6,
+      "Speed": 1,
+      "Group": "b4513e7d-bb1d-5f05-8cd8-1eb35e231deb",
+      "Lineage": "ff0141d6-0d70-5dac-81be-50524b5dfd35",
+      "Scene": {
+        "Material": "auroraFluid",
+        "Padding": 0.18,
+        "Radius": 0.035,
+        "AutoZoom": false,
+        "Cursor": "Recorded",
+        "CursorScale": 1.35,
+        "ClickStyle": "glow",
+        "ClickColor": "#F17451",
+        "SystemMuted": true,
+        "CameraIntro": false,
+        "ScreenHidden": true
+      }
+    },
+    {
+      "Start": 2.72,
+      "End": 5.02,
+      "Speed": 1,
+      "Group": "60c768ee-502b-5134-aea8-d3fa3660e427",
+      "Lineage": "559bda34-8827-57ba-abcf-e18b5211f54f",
+      "Scene": {
+        "Material": "auroraFluid",
+        "ScreenHidden": true,
+        "SystemMuted": true,
+        "AutoZoom": false,
+        "MaterialScale": 0.88
+      }
+    },
+    {
+      "Start": 0,
+      "End": 1.3,
+      "Speed": 1.25,
+      "Group": "4ddfceb9-d0f4-560f-a7af-900e7a182126",
+      "Lineage": "3a1e0937-0499-5063-a309-591787abd50f",
+      "Scene": {
+        "Material": "auroraFluid",
+        "Padding": 0.087,
+        "Radius": 0.035,
+        "AutoZoom": false,
+        "Cursor": "Recorded",
+        "CursorScale": 1.35,
+        "ClickStyle": "glow",
+        "ClickColor": "#F17451",
+        "SystemMuted": true,
+        "CameraIntro": false,
+        "MockupStyle": "windows",
+        "FrameTitle": "FoxRec   /   Editor",
+        "CropTop": 0,
+        "ShadowStrength": 0.68,
+        "ContentY": 0.46
+      },
+      "SourceId": "90c9c01b-4c5a-4f25-b104-f03694c0d9e1"
+    },
+    {
+      "Start": 1.3,
+      "End": 2.8,
+      "Speed": 1.25,
+      "Group": "3cbc5e37-1369-50c1-9307-8fed3640a9a2",
+      "Lineage": "2af469a2-fbfd-5a0c-99da-4516d1fef729",
+      "Scene": {
+        "Material": "auroraFluid",
+        "Padding": 0.087,
+        "Radius": 0.035,
+        "AutoZoom": false,
+        "Cursor": "Recorded",
+        "CursorScale": 1.35,
+        "ClickStyle": "glow",
+        "ClickColor": "#F17451",
+        "SystemMuted": true,
+        "CameraIntro": false,
+        "MockupStyle": "windows",
+        "FrameTitle": "FoxRec   /   Editor",
+        "CropTop": 0,
+        "ShadowStrength": 0.68,
+        "ContentY": 0.46
+      },
+      "SourceId": "90c9c01b-4c5a-4f25-b104-f03694c0d9e1"
+    }
+  ],
+  "Effects": [
+    {
+      "Id": "11db628a-5343-5197-a605-8fa6ffdacdee",
+      "Group": "4ddfceb9-d0f4-560f-a7af-900e7a182126",
+      "Kind": 1,
+      "Start": 0,
+      "End": 1.3,
+      "Scene": {
+        "AutoZoom": false,
+        "PushIn": true,
+        "Zoom": 1.04,
+        "FocusX": 0.48,
+        "FocusY": 0.5,
+        "EnterDuration": 0.32,
+        "ExitDuration": 0.1
+      }
+    },
+    {
+      "Id": "8f6f1fae-c4ae-5573-92b1-379160f8ef68",
+      "Group": "3cbc5e37-1369-50c1-9307-8fed3640a9a2",
+      "Kind": 1,
+      "Start": 1.3,
+      "End": 2.8,
+      "Scene": {
+        "AutoZoom": false,
+        "Zoom": 1.0,
+        "MotionMode": "screen3D",
+        "Tilt": -8,
+        "TiltY": 5,
+        "EnterDuration": 0.48,
+        "ExitDuration": 0.42,
+        "FocusX": 0.5,
+        "FocusY": 0.5
+      }
+    }
+  ],
+  "Markers": [
+    2.72
+  ],
+  "Captions": [
+    {
+      "Id": "079fdaa2-6808-57a6-a4d3-e15c2796245b",
+      "Start": 0.1,
+      "End": 2.27,
+      "Text": "大家好，欢迎使用录屏软件。\nWelcome to FoxRec.",
+      "Edited": true
+    },
+    {
+      "Id": "ed1d0ba3-131d-5a45-b462-478e64eefb76",
+      "Start": 2.3,
+      "End": 4.46,
+      "Text": "点击红色按钮开始录制。\nClick the red button to start recording.",
+      "Edited": true
+    },
+    {
+      "Id": "29cabf20-9562-5fcb-b518-a267a69ca2e9",
+      "Start": 4.48,
+      "End": 6.53,
+      "Text": "完成后可以剪辑视频。\nEdit your video when you finish.",
+      "Edited": true
+    }
+  ],
+  "CaptionStyle": {
+    "Y": 0.863,
+    "Scale": 0.92,
+    "Backdrop": 0.66
+  },
+  "Assets": [
+    {
+      "Id": "b8fb8630-9bb8-538e-9bd7-4353e5432b16",
+      "Name": "录制开场.html",
+      "File": "Opening.html",
+      "Kind": "html",
+      "Duration": 2.3,
+      "Width": 1280,
+      "Height": 720,
+      "HasAudio": false,
+      "Rendered": "Opening.mov",
+      "Fields": {
+        "headline": "录下精彩一刻",
+        "product": "FoxRec",
+        "action": "开始录制",
+        "accent": "#dc663e",
+        "canvas": "#faf6ed"
+      }
+    },
+    {
+      "Id": "cbfe0710-0fc4-5d18-8ef6-9628afaa2d1b",
+      "Name": "中文旁白.wav",
+      "File": "voice.wav",
+      "Kind": "audio",
+      "Duration": 6.404218,
+      "Width": 0,
+      "Height": 0,
+      "HasAudio": true
+    },
+    {
+      "Id": "97a6d5ab-f8e4-5475-8f7e-23d73f89035d",
+      "Name": "录制浮条.png",
+      "File": "recorder.png",
+      "Kind": "image",
+      "Duration": 0,
+      "Width": 1600,
+      "Height": 320,
+      "HasAudio": false
+    }
+  ],
+  "Layers": [
+    {
+      "Id": "3c296fc4-ff0a-524f-a7e2-cef2b36a32cf",
+      "Kind": "html",
+      "AssetId": "b8fb8630-9bb8-538e-9bd7-4353e5432b16",
+      "Start": 0,
+      "End": 2.3,
+      "X": 0.5,
+      "Y": 0.47,
+      "Size": 0.855,
+      "Radius": 0.09,
+      "Muted": true
+    },
+    {
+      "Id": "e0e09686-092e-55f4-864a-68f8cd884199",
+      "Kind": "audio",
+      "AudioRole": "voice",
+      "AssetId": "cbfe0710-0fc4-5d18-8ef6-9628afaa2d1b",
+      "Start": 0.08,
+      "End": 6.484218,
+      "Volume": 1,
+      "FadeIn": 0.025,
+      "FadeOut": 0.05
+    },
+    {
+      "Id": "3ebb0759-7e4d-5037-87c7-c67173001433",
+      "Kind": "image",
+      "AssetId": "97a6d5ab-f8e4-5475-8f7e-23d73f89035d",
+      "Start": 2.3,
+      "End": 4.6,
+      "Size": 0.72,
+      "Radius": 0,
+      "X": 0.5,
+      "Y": 0.52,
+      "Animated": true
+    },
+    {
+      "Id": "d165360e-c7ef-5c28-a2aa-62b211137d0f",
+      "Kind": "title",
+      "Text": "选择录制来源",
+      "Start": 2.3,
+      "End": 4.6,
+      "Size": 0.31,
+      "Radius": 0,
+      "X": 0.5,
+      "Y": 0.27,
+      "Animated": true
+    }
+  ],
+  "Sources": [
+    {
+      "Id": "90c9c01b-4c5a-4f25-b104-f03694c0d9e1",
+      "Name": "编辑器演示",
+      "Width": 1592,
+      "Height": 916,
+      "Duration": 2.8,
+      "AudioLead": 0,
+      "Markers": [
+        1.3
+      ]
+    }
+  ]
+}

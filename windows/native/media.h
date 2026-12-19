@@ -18,6 +18,8 @@
 #include <vector>
 #include <iostream>
 #include <algorithm>
+#include <memory>
+#include "frame.h"
 
 namespace fs = std::filesystem;
 using winrt::com_ptr;
@@ -31,6 +33,14 @@ inline long long clock100() {
 inline std::atomic_bool stopping{false};
 inline std::atomic_bool paused{false};
 inline std::atomic<long long> pausedTotal100{0};
+inline std::atomic<long long> endTime100{0};
+inline std::atomic<long long> audioEpoch{0};
+inline std::atomic<int> audioReady{0};
+inline std::atomic<long long> cameraEpoch{0};
+inline std::atomic_bool cameraDone{false};
+inline std::wstring renderId, micId, cameraId, previewMap;
+inline bool useHevc{}, compactWindow{}, cameraOnly{};
+inline int cameraFps = 30;
 inline fs::path folder;
 inline std::mutex logMutex;
 inline void report(std::string line) {
@@ -41,7 +51,7 @@ struct Movie {
     com_ptr<IMFSinkWriter> sink;
     DWORD stream{};
     int width,height,rate;
-    Movie(fs::path path,int w,int h,int fps,GUID input=MFVideoFormat_RGB32):width(w),height(h),rate(fps) {
+    Movie(fs::path path,int w,int h,int fps,GUID input,bool hevc,bool compact):width(w),height(h),rate(fps) {
         com_ptr<IMFAttributes> attr;
         check_hresult(MFCreateAttributes(attr.put(),3));
         check_hresult(attr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4));
@@ -51,12 +61,12 @@ struct Movie {
         com_ptr<IMFMediaType> type;
         check_hresult(MFCreateMediaType(type.put()));
         type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+        type->SetGUID(MF_MT_SUBTYPE, hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264);
         MFSetAttributeSize(type.get(),MF_MT_FRAME_SIZE,w,h);
         MFSetAttributeRatio(type.get(),MF_MT_FRAME_RATE,fps,1);
         MFSetAttributeRatio(type.get(),MF_MT_PIXEL_ASPECT_RATIO,1,1);
         type->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive);
-        type->SetUINT32(MF_MT_AVG_BITRATE,std::clamp<long long>((long long)w*h*fps/5,1200000,70000000));
+        type->SetUINT32(MF_MT_AVG_BITRATE,videoBitrate(w,h,fps,hevc,compact));
         check_hresult(sink->AddStream(type.get(),&stream));
         com_ptr<IMFMediaType> sourceType;
         check_hresult(MFCreateMediaType(sourceType.put()));
@@ -75,5 +85,22 @@ struct Movie {
     ~Movie(){ if(sink) sink->Finalize(); }
 };
 
-void audioTrack(bool loopback,long long epoch);
+inline std::unique_ptr<Movie> openMovie(const fs::path& path, int w, int h, int fps, GUID input, bool primary) {
+    if (primary && useHevc) {
+        try { return std::make_unique<Movie>(path, w, h, fps, input, true, compactWindow); }
+        catch (const winrt::hresult_error&) {
+            report("HEVC encoder unavailable. Using H.264 for this recording.");
+            std::error_code ec;
+            fs::remove(path, ec);
+        }
+    }
+    return std::make_unique<Movie>(path, w, h, fps, input, false, false);
+}
+
+inline void signalReady(long long epoch, int width, int height) {
+    std::ofstream(folder / L"epoch.txt") << epoch;
+    std::ofstream(folder / L".ready") << width << " " << height;
+}
+void listDevices();
+void audioTrack(bool loopback);
 void cameraTrack(long long epoch);

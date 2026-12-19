@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
+using System.Threading.Channels;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +15,34 @@ namespace DogSC;
 internal sealed partial class Editor
 {
     readonly HashSet<MediaPlayer> startedAudio = [];
+    string? cachedPreviewMix, previewMixKey;
+    void InvalidateMix()
+    {
+        var file = cachedPreviewMix;
+        cachedPreviewMix = previewMixKey = null;
+        if (file != null) try { File.Delete(file); } catch (IOException) { }
+    }
+    async Task<string> PreviewMix(Project snap, CancellationToken ct)
+    {
+        string key = AudioMix.PreviewKey(snap);
+        if (previewMixKey == key && cachedPreviewMix is { } hit && File.Exists(hit)) return hit;
+        InvalidateMix();
+        var destination = Path.Combine(Path.GetTempPath(), $"FoxRec-{Guid.NewGuid():N}.wav");
+        var work = Directory.CreateTempSubdirectory("FoxRec-audio-");
+        try
+        {
+            ShowToast(L.Text("正在准备混音…", "Preparing audio mix…"));
+            await Task.Run(() => AudioMix.Render(snap, destination, work.FullName, snap.Length, ct), ct);
+            ct.ThrowIfCancellationRequested();
+            previewMixKey = key;
+            return cachedPreviewMix = destination;
+        }
+        finally
+        {
+            if (destination != cachedPreviewMix) try { File.Delete(destination); } catch (IOException) { }
+            try { work.Delete(true); } catch (IOException) { }
+        }
+    }
     void CloseAudio()
     {
         foreach (var player in soundPlayers) player.Close();
@@ -22,14 +52,21 @@ internal sealed partial class Editor
     {
         bool wasPlaying = playing; playing = false;
         playback?.Cancel(); playback = null; CloseAudio();
-        if (wasPlaying && refreshUi) { RefreshTransport(); SelectAt(seek.Value); }
+        if (wasPlaying && refreshUi) { RefreshTransport(); SelectAt(seek.Value); RefreshLayerOutline(); }
     }
-    void OpenAudio(Project project, Clip clip)
+    void OpenAudio(Project project, Clip clip, string? mix)
     {
         CloseAudio();
+        if (mix != null)
+        {
+            var player = new MediaPlayer { Volume = 1 };
+            player.Open(new Uri(mix)); soundPlayers.Add(player);
+            return;
+        }
+        if (clip.Frozen) return;
         foreach (string name in new[] { "system.wav", "mic.wav" })
         {
-            string path = Path.Combine(project.Folder, name);
+            string path = project.Track(clip, name);
             if (!File.Exists(path)) continue;
             bool isMic = name == "mic.wav";
             bool muted = isMic ? clip.Scene.MicMuted : clip.Scene.SystemMuted;
@@ -59,77 +96,133 @@ internal sealed partial class Editor
             catch { }
         }
     }
+    readonly record struct PreviewFrame(int Number, int ClipIndex, double Source, byte[] Bytes);
+
+    // Render a small, bounded number of frames ahead of the UI. Decoding and
+    // starting the next clip never block the WPF dispatcher or its media clock.
+    static void ProducePreview(Project snap, double start, int width, int height, int fps,
+        ChannelWriter<PreviewFrame> frames, BlockingCollection<byte[]> available, CancellationToken ct)
+    {
+        try
+        {
+            using var composer = new Composer(snap);
+            using var sequence = new Media.FrameSequence();
+            int count = Math.Max(1, (int)Math.Ceiling((snap.Length - start) * fps - .0000001));
+            int bytes = checked(width * height * 4);
+            foreach (var range in Media.Ranges(snap, start, count, fps))
+            {
+                ct.ThrowIfCancellationRequested();
+                var clip = snap.Clips[range.ClipIndex];
+                Media.Frames(snap, clip, range.Source, range.Count, width, height, fps, composer, ct, (image, n) =>
+                {
+                    if (image.Width != width || image.Height != height || image.ByteCount < bytes)
+                        throw new IOException("Unexpected preview frame size");
+                    var buffer = available.Take(ct);
+                    System.Runtime.InteropServices.Marshal.Copy(image.GetPixels(), buffer, 0, bytes);
+                    double source = range.Source + n * clip.Speed / fps;
+                    if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, buffer)))
+                        throw new OperationCanceledException(ct);
+                }, range.ClipIndex, sequence);
+            }
+            frames.TryComplete();
+        }
+        catch (Exception ex) { frames.TryComplete(ex); }
+    }
+
+    static bool CanContinueAudio(Clip previous, Clip next) =>
+        previous.SourceId == next.SourceId && previous.Frozen == next.Frozen &&
+        Math.Abs(previous.End - next.Start) < .000001 && previous.Speed == next.Speed &&
+        previous.Scene.SystemMuted == next.Scene.SystemMuted && previous.Scene.MicMuted == next.Scene.MicMuted &&
+        previous.Scene.SystemVolume == next.Scene.SystemVolume && previous.Scene.MicVolume == next.Scene.MicVolume;
+
     async void Play()
     {
         if (doc == null || operation != null) return;
         if (playing) { PausePlayer(); return; }
-        stillTask?.Cancel(); var p = doc; var snap = p.Snapshot();
-        var src = new CancellationTokenSource(); var ct = src.Token;
-        playback = src; playing = true; RefreshTransport();
-        var start = seek.Value >= snap.Length - .035 ? 0 : seek.Value;
-        var (index, firstSource) = snap.Map(start);
-        var (width, height) = snap.Size(SettingsStore.PreviewHeight);
-        if (previewBitmap == null || previewBitmap.PixelWidth != width || previewBitmap.PixelHeight != height)
-            previewBitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
-        var display = previewBitmap;
-        var bounds = new Int32Rect(0, 0, width, height);
-        int byteCount = width * height * 4;
-        int stride = width * 4;
-        var uiBuf = new byte[byteCount];
-        int uiPending = 0;
+        stillTask?.Cancel();
+        var p = doc;
+        var snap = p.Snapshot();
+        using var src = new CancellationTokenSource();
+        var ct = src.Token;
+        playback = src;
+        playing = true;
+        layerOutline.Visibility = Visibility.Collapsed;
+        RefreshTransport();
         try
         {
-            using var composer = new Composer(snap);
-            for (int i = index; i < snap.Clips.Count; i++)
+            double start = seek.Value >= snap.Length - .035 ? 0 : seek.Value;
+            const int fps = 30;
+            var (width, height) = snap.Size(SettingsStore.PreviewHeight);
+            if (previewBitmap == null || previewBitmap.PixelWidth != width || previewBitmap.PixelHeight != height)
+                previewBitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+            var display = previewBitmap;
+            var bounds = new Int32Rect(0, 0, width, height);
+            int byteCount = checked(width * height * 4);
+            string? mix = AudioMix.NeedsMix(snap) ? await PreviewMix(snap, ct) : null;
+            ct.ThrowIfCancellationRequested();
+
+            // Every enqueued frame holds one of these buffers. There is no
+            // per-frame allocation on the large object heap during playback.
+            using var available = new BlockingCollection<byte[]>();
+            int capacity = Math.Clamp(36 * 1024 * 1024 / byteCount, 2, 12);
+            for (int i = 0; i < capacity; ++i) available.Add(GC.AllocateUninitializedArray<byte>(byteCount));
+            var queue = Channel.CreateUnbounded<PreviewFrame>(new() { SingleReader = true, SingleWriter = true });
+            var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, queue.Writer, available, ct));
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                var clip = snap.Clips[i]; double source = i == index ? firstSource : clip.Start;
-                double timeline = snap.Begin(i) + (source - clip.Start) / clip.Speed;
-                const int fps = 30; int count = Math.Max(1, (int)Math.Ceiling((clip.End - source) / clip.Speed * fps - .000001));
-                OpenAudio(snap, clip); var clock = new Stopwatch();
-                await Task.Run(() => Media.Frames(snap, clip, source, count, width, height, fps, composer, ct, (frame, n) =>
+                int current = snap.Map(start).Index;
+                OpenAudio(snap, snap.Clips[current], mix);
+                var clock = new Stopwatch();
+                double stalled = 0;
+                while (await queue.Reader.WaitToReadAsync(ct))
                 {
-                    if (n == 0) clock.Start();
-                    double t = n / (double)fps;
-                    double delay = t - clock.Elapsed.TotalSeconds;
-                    if (delay > .001) ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(delay));
                     ct.ThrowIfCancellationRequested();
-                    if (n != 0 && n < count - 1 && clock.Elapsed.TotalSeconds - t > .08) return;
-                    if (Interlocked.Exchange(ref uiPending, 1) != 0) return;
-                    if (frame.Width != width || frame.Height != height || frame.ByteCount < byteCount)
+                    if (!queue.Reader.TryRead(out var frame)) continue;
+                    try
                     {
-                        Volatile.Write(ref uiPending, 0);
-                        return;
+                        double t = frame.Number / (double)fps;
+                        if (!clock.IsRunning) clock.Start();
+                        double remaining = t + stalled - clock.Elapsed.TotalSeconds;
+                        if (remaining > .001) await Task.Delay(TimeSpan.FromSeconds(remaining), ct);
+                        ct.ThrowIfCancellationRequested();
+                        if (!ReferenceEquals(doc, p) || !ReferenceEquals(playback, src) || !playing) return;
+                        // Drop obsolete buffered frames after a busy UI tick.
+                        // If the decoder itself is behind, rebase once so a slow
+                        // machine continues showing pictures instead of starving.
+                        if (remaining < -.05 && queue.Reader.TryPeek(out _)) continue;
+                        bool resync = remaining < -.12;
+                        if (resync) stalled -= remaining;
+                        var clip = snap.Clips[frame.ClipIndex];
+                        if (frame.ClipIndex != current)
+                        {
+                            if (mix == null && (frame.ClipIndex != current + 1 || !CanContinueAudio(snap.Clips[current], clip)))
+                            {
+                                OpenAudio(snap, clip, null);
+                                resync = true;
+                            }
+                            current = frame.ClipIndex;
+                        }
+                        display.WritePixels(bounds, frame.Bytes, width * 4, 0);
+                        if (!ReferenceEquals(still.Source, display)) still.Source = display;
+                        if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
+                        double lead = snap.Source(clip)?.AudioLead ?? snap.AudioLead;
+                        SyncAudio(mix == null ? frame.Source + lead : start + t, frame.Number == 0 || resync);
+                        SetTime(start + t, false);
                     }
-                    System.Runtime.InteropServices.Marshal.Copy(frame.GetPixels(), uiBuf, 0, byteCount);
-                    double audioSrc = source + t * clip.Speed + snap.AudioLead;
-                    double headT = timeline + t;
-                    bool isFirst = n == 0;
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        try
-                        {
-                            if (ct.IsCancellationRequested || !ReferenceEquals(doc, p) || !playing || !ReferenceEquals(playback, src)) return;
-                            display.WritePixels(bounds, uiBuf, stride, 0);
-                            if (!ReferenceEquals(still.Source, display)) still.Source = display;
-                            if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
-                            SyncAudio(audioSrc, isFirst);
-                            SetTime(headT, false);
-                        }
-                        catch (Exception ex)
-                        {
-                            if (!ct.IsCancellationRequested) ShowToast(ex.Message);
-                            PausePlayer();
-                        }
-                        finally { Volatile.Write(ref uiPending, 0); }
-                    });
-                }, i), ct);
-                ct.ThrowIfCancellationRequested(); CloseAudio();
+                    finally { available.Add(frame.Bytes); }
+                }
+                double tail = snap.Length - start + stalled - clock.Elapsed.TotalSeconds;
+                if (tail > .001) await Task.Delay(TimeSpan.FromSeconds(tail), ct);
+                if (!ct.IsCancellationRequested && ReferenceEquals(doc, p)) SetTime(p.Length, false);
             }
-            if (!ct.IsCancellationRequested && ReferenceEquals(doc, p)) SetTime(p.Length, false);
+            finally
+            {
+                src.Cancel();
+                await producer;
+            }
         }
-        catch (OperationCanceledException) { }
-        catch (Exception e) { if (!ct.IsCancellationRequested) ShowToast(e.Message); }
-        finally { if (playback == src) PausePlayer(); src.Dispose(); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception e) { if (ReferenceEquals(playback, src)) ShowToast(e.Message); }
+        finally { if (ReferenceEquals(playback, src)) PausePlayer(); }
     }
 }

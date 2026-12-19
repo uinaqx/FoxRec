@@ -1,0 +1,117 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+// A WGC window can change size mid-recording. Keep the writer's dimensions
+// stable and use exactly the same letterbox for the pixels and pointer track.
+struct FrameLayout {
+    int srcW{}, srcH{}, width{}, height{}, left{}, top{}, drawW{}, drawH{};
+    struct Tap { int a, b, fraction; };
+    std::vector<Tap> xs, ys;
+
+    static std::vector<Tap> taps(int src, int dst) {
+        std::vector<Tap> result;
+        result.reserve(dst);
+        for (int i = 0; i < dst; ++i) {
+            double s = std::clamp((i + .5) * src / dst - .5, 0., double(src - 1));
+            int a = static_cast<int>(s);
+            result.push_back({a, std::min(a + 1, src - 1), int((s - a) * 256 + .5)});
+        }
+        return result;
+    }
+
+    void reset(int inputWidth, int inputHeight, int outputWidth, int outputHeight) {
+        srcW = inputWidth; srcH = inputHeight;
+        width = outputWidth; height = outputHeight;
+        const double fit = std::min(double(width) / srcW, double(height) / srcH);
+        drawW = std::clamp(int(std::round(srcW * fit)), 1, width);
+        drawH = std::clamp(int(std::round(srcH * fit)), 1, height);
+        left = (width - drawW) / 2; top = (height - drawH) / 2;
+        xs = taps(srcW, drawW); ys = taps(srcH, drawH);
+    }
+
+    double x(double px) const { return (left + px * drawW / srcW) / width; }
+    double y(double py) const { return (top + py * drawH / srcH) / height; }
+
+    void copy(uint8_t* dst, const uint8_t* src, size_t pitch) const {
+        if (drawW != width || drawH != height)
+            std::memset(dst, 0, size_t(width) * height * 4);
+        for (int row = 0; row < drawH; ++row) {
+            auto* out = dst + (size_t(row + top) * width + left) * 4;
+            if (drawW == srcW && drawH == srcH) {
+                std::memcpy(out, src + row * pitch, size_t(drawW) * 4);
+                continue;
+            }
+            const auto [ay, by, fy] = ys[row];
+            const auto* a = src + ay * pitch;
+            const auto* b = src + by * pitch;
+            for (const auto [ax, bx, fx] : xs) {
+                for (int k = 0; k < 3; ++k) {
+                    int p = a[ax * 4 + k] * (256 - fx) + a[bx * 4 + k] * fx;
+                    int q = b[ax * 4 + k] * (256 - fx) + b[bx * 4 + k] * fx;
+                    out[k] = uint8_t((p * (256 - fy) + q * fy + 32768) >> 16);
+                }
+                out[3] = 255;
+                out += 4;
+            }
+        }
+    }
+};
+
+inline int videoBitrate(int w, int h, int fps, bool hevc, bool compact) {
+    auto bits = static_cast<long long>(w) * h * fps;
+    return static_cast<int>(std::clamp(bits / (hevc ? (compact ? 12 : 8) : 5), 1200000LL, 70000000LL));
+}
+
+// Normalize padded USB camera samples to tightly packed NV12. With YUY2
+// the chroma plane is vertically subsampled by averaging adjoining rows.
+inline bool cameraNV12(const uint8_t* input, size_t bytes, int w, int h, size_t pitch,
+                       bool yuy2, uint8_t* output, size_t capacity) {
+    if (!input || !output || w < 2 || h < 2 || w > 16384 || h > 16384 || (w & 1) || (h & 1) ||
+        pitch < size_t(w) * (yuy2 ? 2 : 1) || capacity < size_t(w) * h * 3 / 2) return false;
+    const int rows = yuy2 ? h : (h + h / 2);
+    if (pitch > bytes / rows) return false;
+    if (!yuy2) {
+        if (pitch == size_t(w)) std::memcpy(output, input, size_t(w) * rows);
+        else for (int y = 0; y < rows; ++y) std::memcpy(output + size_t(y) * w, input + size_t(y) * pitch, w);
+        return true;
+    }
+    for (int y = 0; y < h; y += 2) {
+        auto* a = input + size_t(y) * pitch;
+        auto* b = a + pitch;
+        auto* luma = output + size_t(y) * w;
+        auto* uv = output + size_t(h + y / 2) * w;
+        for (int x = 0; x < w; ++x) {
+            luma[x] = a[2 * x]; luma[x + w] = b[2 * x];
+            uv[x] = uint8_t((int(a[2 * x + 1]) + int(b[2 * x + 1]) + 1) / 2);
+        }
+    }
+    return true;
+}
+
+// A small NV12 to BGRA copy for the floating camera view. The encoder always
+// receives the unmodified NV12 input and never waits for the preview window.
+inline bool cameraThumbnail(const uint8_t* input, size_t bytes, int width, int height,
+                            uint8_t* output, int w, int h) {
+    if (width < 2 || height < 2 || (width & 1) || (height & 1) || w < 1 || h < 1 ||
+        bytes < size_t(width) * height * 3 / 2) return false;
+    const auto* chroma = input + size_t(width) * height;
+    for (int y = 0; y < h; ++y) {
+        int sy = y * height / h;
+        for (int x = 0; x < w; ++x) {
+            int sx = x * width / w;
+            int luma = 298 * (int(input[size_t(sy) * width + sx]) - 16);
+            auto* uv = chroma + size_t(sy / 2) * width + (sx & ~1);
+            int u = uv[0] - 128, v = uv[1] - 128;
+            auto channel = [luma](int change) { return uint8_t(std::clamp((luma + change + 128) >> 8, 0, 255)); };
+            *output++ = channel(516 * u);
+            *output++ = channel(-100 * u - 208 * v);
+            *output++ = channel(409 * v);
+            *output++ = 255;
+        }
+    }
+    return true;
+}
