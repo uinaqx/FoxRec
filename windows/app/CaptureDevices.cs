@@ -1,0 +1,166 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal static class FileLocations
+{
+    public static void OpenFolder(string folder)
+    {
+        try
+        {
+            var path = Directory.CreateDirectory(folder).FullName;
+            Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { path } });
+        }
+        catch (Exception e) { MessageBox.Show(e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    }
+}
+
+internal static class CaptureDevices
+{
+    internal sealed record Device(int Bit, string Id, string Label)
+    {
+        public override string ToString() => Label;
+    }
+    internal static string Helper => Path.Combine(AppContext.BaseDirectory, "FoxRec.Capture.exe");
+
+    internal static List<Device> Parse(string lines)
+    {
+        var result = new List<Device>();
+        foreach (string line in lines.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = line.Split('\t', 3);
+            if (parts.Length != 3 || parts[1].Length == 0) continue;
+            int bit = parts[0] switch { "system" => 1, "mic" => 2, "camera" => 4, _ => 0 };
+            if (bit != 0 && !result.Any(d => d.Bit == bit && d.Id == parts[1]))
+                result.Add(new(bit, parts[1], parts[2]));
+        }
+        return result;
+    }
+    static async Task<List<Device>> Enumerate()
+    {
+        using var process = Process.Start(new ProcessStartInfo(Helper, "--devices")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8
+        }) ?? throw new IOException("Capture helper could not start");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        using var reg = timeout.Token.Register(() => Tools.Kill(process));
+        string lines = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new IOException(Text("无法读取设备列表", "Device list unavailable"));
+        return Parse(lines);
+    }
+    public static FrameworkElement Settings() => DS.Section(Text("录制设备", "Recording devices"), [Picker(1, 2, 4)]);
+    public static FrameworkElement Picker(params int[] bits)
+    {
+        var root = new StackPanel();
+        var rows = new StackPanel();
+        var state = DS.Text("", 11, DS.SecondaryText);
+        state.TextWrapping = TextWrapping.Wrap;
+        async void Refresh()
+        {
+            rows.Children.Clear();
+            state.Text = Text("正在查找设备…", "Finding devices…");
+            List<Device> items = [];
+            string? error = null;
+            try { items = await Enumerate(); }
+            catch (Exception e) { error = e.Message; }
+            if (!root.IsLoaded) return;
+            rows.Children.Clear();
+            foreach (int bit in bits)
+            {
+                string title = bit switch { 1 => Text("系统声音", "System audio"), 2 => Text("麦克风", "Microphone"), _ => Text("摄像头", "Camera") };
+                var choices = items.Where(d => d.Bit == bit).ToList();
+                choices.Insert(0, new(bit, "", bit == 4 ? Text("自动选择摄像头", "Automatic camera") : Text("系统默认设备", "System default")));
+                string previous = SettingsStore.Device(bit);
+                if (!choices.Any(d => d.Id == previous)) choices.Add(new(bit, previous, Text("上次选择的设备未连接", "Previous device offline")));
+                var pick = new ComboBox
+                {
+                    ItemsSource = choices, SelectedItem = choices.First(d => d.Id == previous),
+                    FontSize = 12, Padding = new Thickness(7, 5, 7, 5), MaxDropDownHeight = 220
+                };
+                AutomationProperties.SetName(pick, title);
+                AutomationProperties.SetAutomationId(pick, $"recorder.device.{bit}");
+                pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is Device d) SettingsStore.SetDevice(bit, d.Id); };
+                if (bits.Length > 1) rows.Children.Add(DS.Text(title, 11, DS.SecondaryText));
+                rows.Children.Add(pick);
+            }
+            state.Text = error ?? (bits.Any(bit => items.All(d => d.Bit != bit))
+                ? Text("部分设备未连接，请检查设备与系统权限。", "Check disconnected devices and Windows permissions.") : "");
+        }
+        root.Children.Add(rows);
+        var links = new WrapPanel();
+        links.Children.Add(DS.PillButton(Text("刷新", "Refresh"), Refresh, "refresh"));
+        foreach (int bit in bits.Where(b => b != 1))
+        {
+            bool mic = bit == 2;
+            var permission = DS.PillButton(mic ? Text("麦克风权限", "Mic privacy") : Text("摄像头权限", "Camera privacy"), () =>
+            {
+                try { Process.Start(new ProcessStartInfo(mic ? "ms-settings:privacy-microphone" : "ms-settings:privacy-webcam") { UseShellExecute = true }); }
+                catch (Exception e) { state.Text = e.Message; }
+            }, "shield");
+            permission.Margin = new Thickness(4, 0, 0, 0);
+            links.Children.Add(permission);
+        }
+        root.Children.Add(links);
+        root.Children.Add(state);
+        root.Loaded += (_, _) => Refresh();
+        return root;
+    }
+
+    internal static string Estimate(int w, int h, int fps, bool window)
+    {
+        long bits = Math.Clamp((long)w * h * fps / (SettingsStore.CaptureHevc ? (window && SettingsStore.CompactWindow ? 12 : 8) : 5),
+                               1_200_000L, 70_000_000L);
+        return $"{bits * 60 / 8e6:0} MB / " + Text("分钟", "min");
+    }
+
+    public static bool CountIn(Window owner, Desktop.Source target)
+    {
+        if (!SettingsStore.Countdown) return true;
+        var number = DS.Text("3", 60, Brushes.White, FontWeights.SemiBold);
+        number.HorizontalAlignment = HorizontalAlignment.Center;
+        var panel = new StackPanel { Margin = new Thickness(18, 8, 18, 18) };
+        panel.Children.Add(number);
+        var win = new Window
+        {
+            Owner = owner, Title = Text("录制倒计时", "Recording countdown"),
+            ShowInTaskbar = false, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+            ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.WidthAndHeight, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Content = new Border { Child = panel, Background = SwiftViews.ColorBrush("#EE212120"), CornerRadius = new CornerRadius(23) }
+        };
+        var cancel = DS.PillButton(Text("取消   Esc", "Cancel   Esc"), () => win.DialogResult = false, id: "recorder.cancel-countdown");
+        cancel.IsCancel = true;
+        panel.Children.Add(cancel);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        var clock = new Stopwatch();
+        win.SourceInitialized += (_, _) => Desktop.SetWindowDisplayAffinity(new WindowInteropHelper(win).Handle, 0x11);
+        win.ContentRendered += (_, _) =>
+        {
+            if (target.Kind != "camera") Desktop.CenterOn(win, target.Bounds);
+            clock.Start(); timer.Start();
+        };
+        timer.Tick += (_, _) =>
+        {
+            int remaining = 3 - (int)clock.Elapsed.TotalSeconds;
+            if (remaining <= 0) { timer.Stop(); win.DialogResult = true; }
+            else number.Text = remaining.ToString();
+        };
+        win.Closed += (_, _) => timer.Stop();
+        return win.ShowDialog() == true;
+    }
+}

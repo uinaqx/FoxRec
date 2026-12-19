@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using static DogSC.L;
+
+namespace DogSC;
+
+// Session-only bridge. The editor creates the pipe only after the user opts in.
+// Commands expose structured data, never a shell, project paths or media bytes.
+internal sealed class LocalBridge : IDisposable
+{
+    static readonly string PipeName = "FoxRec-Editor-" + Process.GetCurrentProcess().SessionId;
+    const int Maximum = 2 * 1024 * 1024;
+    readonly CancellationTokenSource lifetime = new();
+    readonly NamedPipeServerStream pipe;
+    public LocalBridge(Func<string, Task<string>> handle)
+    {
+        pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        _ = Serve(handle);
+    }
+    public void Dispose()
+    {
+        lifetime.Cancel(); pipe.Dispose(); lifetime.Dispose();
+    }
+    static async Task<string> Read(Stream stream, CancellationToken token)
+    {
+        var length = new byte[4];
+        await stream.ReadExactlyAsync(length, token);
+        int n = BitConverter.ToInt32(length);
+        if (n <= 0 || n > Maximum) throw new InvalidDataException("Invalid message length");
+        var data = new byte[n];
+        await stream.ReadExactlyAsync(data, token);
+        return Encoding.UTF8.GetString(data);
+    }
+    static async Task Write(Stream stream, string message, CancellationToken token)
+    {
+        byte[] data = Encoding.UTF8.GetBytes(message);
+        if (data.Length > Maximum) throw new InvalidDataException("Message too long");
+        await stream.WriteAsync(BitConverter.GetBytes(data.Length), token);
+        await stream.WriteAsync(data, token);
+        await stream.FlushAsync(token);
+    }
+    async Task Serve(Func<string, Task<string>> handle)
+    {
+        var token = lifetime.Token;
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                await pipe.WaitForConnectionAsync(token).ConfigureAwait(false);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                string request = await Read(pipe, timeout.Token).ConfigureAwait(false);
+                string response;
+                try { response = JsonSerializer.Serialize(new { result = await handle(request).ConfigureAwait(false) }); }
+                catch (Exception e) { response = JsonSerializer.Serialize(new { error = e.Message }); }
+                await Write(pipe, response, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or InvalidDataException) { }
+            finally
+            {
+                try { if (pipe.IsConnected) pipe.Disconnect(); }
+                catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+            }
+        }
+    }
+
+    internal static async Task<string> Request(string json)
+    {
+        using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        try { await client.ConnectAsync(1200, timeout.Token); }
+        catch (TimeoutException) { throw new IOException("Enable MCP in the active FoxRec project's AI panel."); }
+        await Write(client, json, timeout.Token);
+        using var response = JsonDocument.Parse(await Read(client, timeout.Token));
+        if (response.RootElement.TryGetProperty("error", out var error)) throw new InvalidDataException(error.GetString());
+        return response.RootElement.GetProperty("result").GetString()!;
+    }
+
+    internal static int RunStdio()
+    {
+        using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+        using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+        var schemas = JsonSerializer.Deserialize<JsonElement>("""
+            [
+              {"name":"read_timeline","description":"Read the active FoxRec timeline, segment and caption times, playhead and revision. No file paths or media.",
+               "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+              {"name":"propose_edits","description":"Send an edit proposal for human review. The editor applies nothing until confirmed. Use the revision from read_timeline. All times are seconds on the unedited timeline. For sound, use text click/pop/chime/typing/whoosh/rise/bell/shutter, start, end and amount for pitch. Narrate speaks plain text at start.",
+               "inputSchema":{"type":"object","required":["revision","summary","operations"],"properties":{
+                 "revision":{"type":"string"},"summary":{"type":"string"},
+                 "operations":{"type":"array","items":{"type":"object","required":["kind"],"properties":{
+                   "kind":{"type":"string","enum":["cut","zoom","title","spotlight","blur","caption","translate","correct","duck","level","sound","narrate"]},
+                   "start":{"type":"number"},"end":{"type":"number"},"amount":{"type":"number"},"text":{"type":"string"},
+                   "cue":{"type":"integer","minimum":1},"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1}
+                 }}}}}}
+            ]
+            """);
+        bool initialized = false;
+        while (input.ReadLine() is { } line)
+        {
+            object? id = null;
+            void Reply(object value) => output.WriteLine(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = value }));
+            void Fail(int code, string message) => output.WriteLine(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, error = new { code, message } }));
+            try
+            {
+                if (line.Length > Maximum) { Fail(-32600, "Message too long"); continue; }
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("id", out var rid)) continue;
+                id = rid.Clone();
+                string method = root.GetProperty("method").GetString() ?? "";
+                var args = root.TryGetProperty("params", out var request) ? request : default;
+                if (method == "initialize")
+                {
+                    string? requested = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("protocolVersion", out var v) ? v.GetString() : null;
+                    string version = requested is "2024-11-05" or "2025-03-26" or "2025-06-18" ? requested : "2025-11-25";
+                    Reply(new { protocolVersion = version, capabilities = new { tools = new { } }, serverInfo = new { name = "FoxRec", version = "1.0" } });
+                    initialized = true;
+                }
+                else if (method == "ping") Reply(new { });
+                else if (!initialized) Fail(-32600, "Initialize first");
+                else if (method == "tools/list") Reply(new { tools = schemas });
+                else if (method == "tools/call")
+                {
+                    try
+                    {
+                        string result = Request(args.GetRawText()).GetAwaiter().GetResult();
+                        Reply(new { content = new[] { new { type = "text", text = result } } });
+                    }
+                    catch (Exception e) { Reply(new { isError = true, content = new[] { new { type = "text", text = e.Message } } }); }
+                }
+                else Fail(-32601, "Method not found");
+            }
+            catch (JsonException) { Fail(-32700, "Parse error"); }
+            catch (Exception) { Fail(-32600, "Invalid request"); }
+        }
+        return 0;
+    }
+}
+
+internal sealed partial class Editor
+{
+    LocalBridge? bridge;
+    string revision = Guid.NewGuid().ToString("N");
+
+    void ToggleBridge(bool enable)
+    {
+        bridge?.Dispose(); bridge = null;
+        if (enable)
+        {
+            try
+            {
+                bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
+                ShowToast(Text("已允许本机会话访问时间线。", "Local timeline sharing enabled."));
+            }
+            catch (Exception e) { Error(e); }
+        }
+        RenderSidePanel();
+    }
+    string HandleBridge(string request)
+    {
+        if (bridge == null || doc == null || operation != null || recording || pendingUndo != null) throw new InvalidOperationException("Editor is not ready.");
+        using var message = JsonDocument.Parse(request);
+        string? tool = message.RootElement.GetProperty("name").GetString();
+        if (tool == "read_timeline")
+            return JsonSerializer.Serialize(new
+            {
+                revision, duration = doc.Length, playhead = seek.Value,
+                clips = doc.Clips.Select(c => new { duration = c.Length, speed = c.Speed, frozen = c.Frozen }),
+                markers = doc.MarkerTimes(), captions = doc.Captions.Select((c, i) => new { cue = i + 1, start = c.Start, end = c.End, text = c.Text, edited = c.Edited })
+            });
+        if (tool != "propose_edits") throw new InvalidDataException("Unknown tool.");
+        var args = message.RootElement.GetProperty("arguments");
+        if (args.GetProperty("revision").GetString() != revision) throw new InvalidDataException("Timeline changed. Read the timeline again.");
+        if (proposal != null) throw new InvalidOperationException("A proposal is already pending review.");
+        var result = EditPlan.Parse(args.GetRawText(), doc);
+        if (result.Operations.Count == 0) throw new InvalidDataException("Empty proposal.");
+        proposal = result;
+        lastRequest = appliedRevision = appliedUndo = null;
+        assistantMessage = Text("来自本机 MCP 客户端 · ", "Local MCP proposal · ") + result.Summary;
+        proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        OpenSide("ai");
+        return "Pending user review in FoxRec.";
+    }
+}

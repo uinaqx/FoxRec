@@ -13,9 +13,20 @@ internal sealed class AppSettingsData
 {
     public string? ProjectsFolder { get; set; }
     public string? ExportFolder { get; set; }
+    public string Appearance { get; set; } = "system";
     public bool DarkStage { get; set; }
-    public int PreviewHeight { get; set; } = 360;
+    public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
     public bool TimelineSnap { get; set; } = true;
+    public bool ShowCameraPreview { get; set; } = true;
+    public bool Countdown { get; set; }
+    public bool CaptureHevc { get; set; }
+    public bool CompactWindow { get; set; }
+    public bool CompatibilityCapture { get; set; }
+    public string RenderDevice { get; set; } = "";
+    public string MicDevice { get; set; } = "";
+    public string CameraDevice { get; set; } = "";
+    public bool ExportHevc { get; set; }
+    public int ExportQuality { get; set; } = 1;
     public int DefaultFps { get; set; } = 30;
     public bool DefaultSystemAudio { get; set; } = true;
     public bool DefaultMicrophone { get; set; }
@@ -29,6 +40,20 @@ internal static class SettingsStore
 {
     static readonly string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoxRec", "settings.json");
     static readonly string legacyFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DogSC", "settings.json");
+    internal static string ReadPreference(string path, string fallback)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path).Trim() : fallback; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return fallback; }
+    }
+    internal static void WritePreference(string path, string value)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            Project.SaveJson(path, value);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.LogCrash("Preferences", e); }
+    }
     static AppSettingsData data = Load();
     static AppSettingsData Load()
     {
@@ -46,7 +71,7 @@ internal static class SettingsStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));
+            Project.SaveJson(file, JsonSerializer.Serialize(data, Project.Json));
         }
         catch { }
     }
@@ -60,9 +85,25 @@ internal static class SettingsStore
         get => !string.IsNullOrWhiteSpace(data.ExportFolder) ? data.ExportFolder! : Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
         set { data.ExportFolder = value; Save(); }
     }
+    public static string Appearance { get => data.Appearance is "dark" or "light" ? data.Appearance : "system"; set { data.Appearance = value; Save(); } }
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
+    public static bool ShowCameraPreview { get => data.ShowCameraPreview; set { data.ShowCameraPreview = value; Save(); } }
+    public static bool Countdown { get => data.Countdown; set { data.Countdown = value; Save(); } }
+    public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
+    public static bool CompatibilityCapture { get => data.CompatibilityCapture; set { data.CompatibilityCapture = value; Save(); } }
+    public static bool CompactWindow { get => data.CompactWindow; set { data.CompactWindow = value; Save(); } }
+    public static bool ExportHevc { get => data.ExportHevc; set { data.ExportHevc = value; Save(); } }
+    public static int ExportQuality { get => Math.Clamp(data.ExportQuality, 0, 2); set { data.ExportQuality = value; Save(); } }
+    public static string Device(int bit) => (bit switch { 1 => data.RenderDevice, 2 => data.MicDevice, _ => data.CameraDevice }) ?? "";
+    public static void SetDevice(int bit, string id)
+    {
+        if (bit == 1) data.RenderDevice = id;
+        else if (bit == 2) data.MicDevice = id;
+        else data.CameraDevice = id;
+        Save();
+    }
     public static int DefaultFps { get => data.DefaultFps == 60 ? 60 : 30; set { data.DefaultFps = value; Save(); } }
     public static int DefaultInputMask
     {
@@ -101,6 +142,8 @@ internal sealed class SettingsWindow : Window
         BorderBrush = DS.Hairline, BorderThickness = new Thickness(0.75),
         Padding = new Thickness(18, 16, 18, 16), Effect = DS.SoftShadow(16, 4, .08)
     };
+    readonly ScrollViewer viewport = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    readonly System.Collections.Generic.Dictionary<string, double> offsets = new();
     string section = "general";
 
     public SettingsWindow(Window? owner, Action onChanged, Action onNewRecording)
@@ -109,7 +152,7 @@ internal sealed class SettingsWindow : Window
         Title = Text("设置", "Settings") + " · FoxRec";
         Owner = owner; WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
         Width = 540; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
-        Background = SwiftViews.ColorBrush("#ECEDEF"); FontFamily = App.InterfaceFont;
+        Background = Appearance.Ground; FontFamily = App.InterfaceFont;
 
         var outer = new StackPanel { Margin = new Thickness(24, 20, 24, 24) };
         var navShell = new Border
@@ -120,7 +163,9 @@ internal sealed class SettingsWindow : Window
             Effect = DS.SoftShadow(12, 3, .08), Child = navBar
         };
         outer.Children.Add(navShell);
-        outer.Children.Add(pageCard);
+        viewport.Content = pageCard;
+        viewport.MaxHeight = Math.Clamp(SystemParameters.WorkArea.Height - 175, 240, 645);
+        outer.Children.Add(viewport);
         Content = outer;
         KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) Close(); };
         Render();
@@ -154,7 +199,7 @@ internal sealed class SettingsWindow : Window
                 CornerRadius = new CornerRadius(20), Height = 40, MinWidth = 40,
                 Padding = active ? new Thickness(14, 0, 16, 0) : new Thickness(0), Child = inner
             };
-            var btn = SwiftViews.Hit(t.Label, "settings.section." + t.Key, pill, _ => { section = t.Key; Render(); });
+            var btn = SwiftViews.Hit(t.Label, "settings.section." + t.Key, pill, _ => { offsets[section] = viewport.VerticalOffset; section = t.Key; Render(); viewport.ScrollToVerticalOffset(offsets.TryGetValue(section, out double y) ? y : 0); });
             btn.Margin = new Thickness(1, 0, 1, 0);
             navBar.Children.Add(btn);
         }
@@ -165,6 +210,10 @@ internal sealed class SettingsWindow : Window
             page.Children.Add(DS.Section(Text("语言", "Language"), [
                 DS.Segmented([(false, "简体中文", (string?)null), (true, "English", (string?)null)],
                     English, en => { if (en != English) { Toggle(); onChanged(); Title = Text("设置", "Settings") + " · FoxRec"; Render(); } }, insideTile: true)
+            ]));
+            page.Children.Add(DS.Section(Text("外观", "Appearance"), [
+                DS.Segmented([("system", Text("跟随系统", "System"), (string?)null), ("light", Text("浅色", "Light"), (string?)null), ("dark", Text("深色", "Dark"), (string?)null)],
+                    SettingsStore.Appearance, mode => { SettingsStore.Appearance = mode; Appearance.Apply(mode); onChanged(); Render(); }, insideTile: true)
             ]));
             page.Children.Add(DS.Section(Text("文件位置", "Folders"), [
                 FolderRow(Text("项目目录", "Projects folder"), SettingsStore.ProjectsFolder, p => { SettingsStore.ProjectsFolder = p; Render(); }),
@@ -199,11 +248,30 @@ internal sealed class SettingsWindow : Window
                 DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
                     SettingsStore.DefaultFps, v => { SettingsStore.DefaultFps = v; onChanged(); Render(); }, insideTile: true)
             ]));
+            page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
+                DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),
+                DS.ToggleRow(Text("开始前倒计时 3 秒", "3-second countdown"), SettingsStore.Countdown, v => SettingsStore.Countdown = v),
+                DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", (string?)null)],
+                    SettingsStore.CaptureHevc, v => { SettingsStore.CaptureHevc = v; Render(); }, insideTile: true),
+                SettingsStore.CaptureHevc
+                    ? DS.ToggleRow(Text("窗口录制节省空间", "Smaller window recordings"), SettingsStore.CompactWindow, v => SettingsStore.CompactWindow = v)
+                    : DS.Text(Text("H.264 兼容性更好。HEVC 不可用时会尝试 H.264。", "Falls back to H.264 if HEVC setup fails."), 11, DS.SecondaryText)
+            ]));
+            page.Children.Add(DS.Section(Text("显示器和区域采集", "Monitor and region capture"), [
+                DS.Segmented([(false, Text("标准", "Standard"), (string?)null), (true, Text("兼容模式", "Compatibility"), (string?)null)],
+                    SettingsStore.CompatibilityCapture, v => { SettingsStore.CompatibilityCapture = v; Render(); }, insideTile: true),
+                DS.InfoNote("info", SettingsStore.CompatibilityCapture
+                    ? Text("用 GDI 录制选定范围的可见桌面并用 CPU 编码。建议使用 30 FPS。窗口模式仍只采集指定窗口。",
+                           "Copies the visible desktop in the selected area via GDI. CPU encoding works best at 30 FPS. Single-window capture stays isolated.")
+                    : Text("默认使用 Windows Graphics Capture。远程桌面或显卡驱动不支持时，可手动选择兼容模式。",
+                           "Uses Windows Graphics Capture. Choose Compatibility for remote desktops or graphics drivers without support."))
+            ]));
             page.Children.Add(DS.Section(Text("默认采集输入", "Default capture inputs"), [
                 DS.ToggleRow(Text("录制系统声音", "System audio"), (mask & 1) != 0, v => SetBit(1, v)),
                 DS.ToggleRow(Text("录制麦克风", "Microphone"), (mask & 2) != 0, v => SetBit(2, v)),
                 DS.ToggleRow(Text("录制摄像头", "Camera"), (mask & 4) != 0, v => SetBit(4, v))
             ]));
+            page.Children.Add(CaptureDevices.Settings());
             var motionItems = new System.Collections.Generic.List<UIElement>
             {
                 DS.Segmented([(false, Text("自动运镜", "Auto"), (string?)null), (true, Text("手动模式", "Manual"), (string?)null)],
@@ -228,7 +296,8 @@ internal sealed class SettingsWindow : Window
             var hero = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 12) };
             hero.Children.Add(new Image { Source = Owner?.Icon, Width = 58, Height = 58, Margin = new Thickness(0, 0, 0, 10) });
             var name = DS.Text("FoxRec", 17, DS.PrimaryText, FontWeights.SemiBold); name.HorizontalAlignment = HorizontalAlignment.Center;
-            var ver = DS.Text(Text("Windows 11 x64 录屏与运镜剪辑 · 改造自 DogSC", "Windows 11 x64 Screen Recorder & Motion Editor · Adapted from DogSC"), 11.5, DS.SecondaryText); ver.HorizontalAlignment = HorizontalAlignment.Center; ver.Margin = new Thickness(0, 3, 0, 0);
+            string arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString();
+            var ver = DS.Text($"0.3.1 Windows Preview  ·  Windows 11 {arch}", 11.5, DS.SecondaryText); ver.HorizontalAlignment = HorizontalAlignment.Center; ver.Margin = new Thickness(0, 3, 0, 0);
             hero.Children.Add(name); hero.Children.Add(ver);
             page.Children.Add(hero);
             page.Children.Add(DS.InfoNote("info", Text("桌面采集采用 Windows Graphics Capture / D3D11 与 WASAPI，合成渲染与导出由 SkiaSharp 与 FFmpeg 驱动。", "Captured via Windows Graphics Capture / D3D11 & WASAPI; compositing and export powered by SkiaSharp & FFmpeg.")));
@@ -247,10 +316,14 @@ internal sealed class SettingsWindow : Window
         });
         DockPanel.SetDock(btn, Dock.Right);
         row.Children.Add(btn);
+        var reveal = DS.PillButton(Text("打开", "Open"), () => FileLocations.OpenFolder(current), icon: "folder");
+        DockPanel.SetDock(reveal, Dock.Right);
+        reveal.Margin = new Thickness(0, 0, 6, 0);
+        row.Children.Add(reveal);
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 10, 0) };
         var t = DS.Text(title, 12.5, DS.PrimaryText, FontWeights.Medium); t.HorizontalAlignment = HorizontalAlignment.Left;
         info.Children.Add(t);
-        var p = DS.Text(current, 11, DS.TertiaryText); p.HorizontalAlignment = HorizontalAlignment.Left; p.TextTrimming = TextTrimming.CharacterEllipsis; p.MaxWidth = 310;
+        var p = DS.Text(current, 11, DS.TertiaryText); p.HorizontalAlignment = HorizontalAlignment.Left; p.TextTrimming = TextTrimming.CharacterEllipsis; p.MaxWidth = 210; p.ToolTip = current;
         info.Children.Add(p);
         row.Children.Add(info);
         return row;

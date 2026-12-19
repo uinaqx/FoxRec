@@ -28,7 +28,13 @@ internal sealed partial class Editor
     {
         double savedScroll = preserveScroll ? inspectorScroll.VerticalOffset : 0;
         inspector.Children.Clear(); if (doc == null || Index < 0) return;
-        RefreshTabStrip(); inspectorPreview = null;
+        inspectorPreview = null;
+        if (!preserveScroll) inspectorScroll.ScrollToTop();
+        if (ActiveLayer is { } layer) { tabStrip.Content = null; InspectLayer(layer); return; }
+        if (ActiveCue is { } cue) { tabStrip.Content = null; InspectCaption(cue); return; }
+        if (overview && ActiveEffect == null) { InspectorOverview(doc.Clips[Index]); return; }
+        RefreshTabStrip();
+        InspectorBackButton();
         var c = doc.Clips[Index]; var s = ActiveEffect?.Scene ?? c.Scene;
         void Edit(Action fn) => CommitScene(fn, rebuildInspector: true);
         void EditSoft(Action fn) => CommitScene(fn, rebuildInspector: false);
@@ -39,8 +45,7 @@ internal sealed partial class Editor
             : tabKey switch
             {
                 "运镜" => Text(s.MotionMode == "screen3D" ? "屏幕 3D" : "缩放", s.MotionMode == "screen3D" ? "Screen 3D" : "Zoom"),
-                "摄像头" => Text("全片基础布局", "Base layout"),
-                _ => Text("全片", "Project")
+                _ => doc.Clips.Count == 1 ? Text("全片", "Project") : Text($"第 {Index + 1} 段", $"Clip {Index + 1}")
             };
 
         inspector.Children.Add(DS.InspectorHeader(SwiftViews.Local(tabKey), scopeLabel));
@@ -73,13 +78,25 @@ internal sealed partial class Editor
                 if (materialKey == "自定")
                 {
                     var actions = new StackPanel();
+                    var movie = doc.VideoBackground(s.BackgroundImage);
+                    if (movie != null) actions.Children.Add(DS.Text(movie.Name, 12, DS.SecondaryText));
                     ImportAsset(actions, Text("选择背景图片…", "Choose background image…"), "background", v => { s.Material = null; s.BackgroundImage = v; });
+                    if (doc.Assets.Any(a => a.Kind == "video" && a.RecordingId == null))
+                    {
+                        var choose = DS.PillButton(Text("选择项目视频…", "Use project video…"), () => { }, "film");
+                        choose.Margin = new Thickness(0, 8, 0, 0);
+                        choose.Click += (_, _) => Menu(choose, doc.Assets.Where(a => a.Kind == "video" && a.RecordingId == null)
+                            .Select(a => (a.Name, (Action)(() => Edit(() => { s.Material = null; s.BackgroundImage = a.File; })))));
+                        actions.Children.Add(choose);
+                    }
                     if (s.BackgroundImage != null)
                     {
-                        var rm = DS.PillButton(Text("移除背景图片", "Remove background image"), () => Edit(() => s.BackgroundImage = null), variant: "destructive");
+                        var rm = DS.PillButton(Text("移除背景素材", "Remove background media"), () => Edit(() => s.BackgroundImage = null), variant: "destructive");
                         rm.Margin = new Thickness(0, 8, 0, 0);
                         actions.Children.Add(rm);
                     }
+                    if (s.BackgroundImage != null) actions.Children.Add(DS.BarSlider(Text("背景模糊", "Background blur"), s.BackgroundBlur, 0, 1, .01, v => $"{v:P0}",
+                        v => Edit(() => s.BackgroundBlur = v), onPreview: v => Live(() => s.BackgroundBlur = v)));
                     bgItems.Add(actions);
                 }
                 inspector.Children.Add(DS.Section(Text("背景素材", "Background"), bgItems.ToArray()));
@@ -87,6 +104,7 @@ internal sealed partial class Editor
             else if (frameKey == "布局")
             {
                 inspector.Children.Add(DS.Section(Text("画面与外观", "Appearance"), [
+                    DS.ToggleRow(Text("显示主画面", "Show main footage"), !s.ScreenHidden, v => Edit(() => s.ScreenHidden = !v)),
                     DS.KnobRow(
                         DS.DialKnob(Text("边距", "Padding"), s.Padding * 100, 0, 35, 1, v => $"{v:0}%", v => EditSoft(() => s.Padding = v / 100), 40, v => Live(() => s.Padding = v / 100)),
                         DS.DialKnob(Text("圆角", "Radius"), s.Radius * 1000, 0, 120, 2, v => $"{v:0}px", v => EditSoft(() => s.Radius = v / 1000), 40, v => Live(() => s.Radius = v / 1000)),
@@ -102,6 +120,25 @@ internal sealed partial class Editor
                         doc.Ratio, v => Edit(() => doc.Ratio = v), insideTile: true)
                 ]));
 
+                var extraAspect = DS.Segmented<string>(
+                    [("3:4", "3:4", null), ("4:5", "4:5", null), ("2.39:1", "2.39:1", null), ("1:2.39", "1:2.39", null)],
+                    doc.Ratio, v => Edit(() => doc.Ratio = v));
+                var custom = DS.PillButton(Text("自定义宽高比…", "Custom aspect ratio…"), CustomRatio, "aspect");
+                inspector.Children.Add(DS.Section(null, [extraAspect, custom], boxed: false));
+                FrameworkElement Percent(string title, double value, double max, Action<double> update) =>
+                    DS.BarSlider(title, value, 0, max, .005, v => $"{v * 100:0.#}%", v => Edit(() => update(v)), onPreview: v => Live(() => update(v)));
+                inspector.Children.Add(DS.Section(Text("裁切边缘", "Crop edges"), [
+                    Percent(Text("左", "Left"), s.CropLeft, Math.Max(.01, .98 - s.CropRight), v => s.CropLeft = v),
+                    Percent(Text("右", "Right"), s.CropRight, Math.Max(.01, .98 - s.CropLeft), v => s.CropRight = v),
+                    Percent(Text("上", "Top"), s.CropTop, Math.Max(.01, .98 - s.CropBottom), v => s.CropTop = v),
+                    Percent(Text("下", "Bottom"), s.CropBottom, Math.Max(.01, .98 - s.CropTop), v => s.CropBottom = v),
+                    DS.PillButton(Text("重置裁切", "Reset crop"), () => Edit(() => s.Crop = s.CropLeft = s.CropRight = s.CropTop = s.CropBottom = 0), "refresh")
+                ]));
+                inspector.Children.Add(DS.Section(Text("画面位置", "Screen placement"), [
+                    DS.BarSlider(Text("内容缩放", "Scale"), s.ContentScale, .1, 3, .01, v => $"{v:P0}", v => Edit(() => s.ContentScale = v), onPreview: v => Live(() => s.ContentScale = v)),
+                    Percent("X", s.ContentX, 1, v => s.ContentX = v), Percent("Y", s.ContentY, 1, v => s.ContentY = v),
+                    ColorChoices(Text("描边", "Stroke"), s.BorderColor, value => Edit(() => s.BorderColor = value))
+                ]));
                 var stickerPanel = new StackPanel();
                 ImportAsset(stickerPanel, Text("添加贴图…", "Add sticker…"), "sticker", v => s.Sticker = v);
                 if (s.Sticker != null)
@@ -151,7 +188,47 @@ internal sealed partial class Editor
                     Margin = new Thickness(6), CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(3),
                     BorderBrush = SwiftViews.ColorBrush("#181A1F"), Background = SwiftViews.ColorBrush("#3A4B63")
                 });
+                foreach (var (key, name) in new[]
+                {
+                    ("windows", "Windows"), ("windowDark", Text("深色窗框", "Dark window")), ("browser", Text("浏览器", "Browser")),
+                    ("browserDark", Text("深色浏览器", "Dark browser")), ("phone", Text("手机", "Phone")), ("tablet", Text("平板", "Tablet"))
+                })
+                {
+                    MockCard(key, name, mini =>
+                    {
+                        var row = new DockPanel { Margin = new Thickness(5) };
+                        if (key is "phone" or "tablet")
+                        {
+                            row.Children.Add(new Border
+                            {
+                                Width = key == "phone" ? 25 : 55, Height = 45, BorderBrush = SwiftViews.ColorBrush("#101013"), BorderThickness = new Thickness(3),
+                                Background = SwiftViews.ColorBrush("#5178A0"), CornerRadius = new CornerRadius(key == "phone" ? 7 : 4)
+                            });
+                        }
+                        else
+                        {
+                            var strip = new Border { Height = key.StartsWith("browser") ? 14 : 10,
+                                Background = SwiftViews.ColorBrush(key.EndsWith("Dark") ? "#303138" : "#F4F4F4") };
+                            if (key.StartsWith("browser")) strip.Child = new Border { Background = SwiftViews.ColorBrush("#40808080"), Margin = new Thickness(12, 4, 12, 4), CornerRadius = new CornerRadius(3) };
+                            if (key == "windows") strip.Child = DS.Text("   –   □   × ", 8, DS.SecondaryText);
+                            DockPanel.SetDock(strip, Dock.Top); row.Children.Add(strip);
+                            row.Children.Add(new Border { Background = SwiftViews.ColorBrush("#5178A0") });
+                        }
+                        mini.Child = row;
+                    });
+                }
                 inspector.Children.Add(DS.Section(Text("样机外框", "Device mockup"), [grid]));
+                if (currentMockup.Length != 0)
+                {
+                    var title = Input(s.FrameTitle, Text("窗口标题或网址", "Title or address"));
+                    title.MaxLength = 128;
+                    title.LostKeyboardFocus += (_, _) => { if (title.Text != s.FrameTitle) EditSoft(() => s.FrameTitle = title.Text); };
+                    title.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Keyboard.ClearFocus(); e.Handled = true; } };
+                    inspector.Children.Add(DS.Section(Text("样机设置", "Frame settings"), [
+                        DS.BarSlider(Text("边框倍率", "Frame scale"), s.FrameScale, .4, 2, .05, v => $"{v:0.##}×", v => Edit(() => s.FrameScale = v), onPreview: v => Live(() => s.FrameScale = v)),
+                        DS.Text(Text("窗口标题或网址", "Title or address"), 12, DS.SecondaryText), title
+                    ]));
+                }
             }
         }
         else if (tabKey == "开场")
@@ -223,10 +300,14 @@ internal sealed partial class Editor
                     }, insideTile: true)
             ]));
 
+            inspector.Children.Add(DS.Section(Text("节奏", "Pace"), [
+                DS.Segmented([(false, Text("推进后保持", "Hold"), (string?)null), (true, Text("缓缓推进", "Slow push"), (string?)null)],
+                    s.PushIn, v => EditMotion(ms => { ms.PushIn = v; if (v && ms.Zoom <= 1) ms.Zoom = 1.4; }), insideTile: true)
+            ]));
             if (!is3D)
             {
-                double spanDur = ActiveEffect != null ? Math.Max(.2, ActiveEffect.End - ActiveEffect.Start) : Math.Max(.2, c.Length);
-                double relTime = ActiveEffect != null ? doc.Map(seek.Value).Source - ActiveEffect.Start : seek.Value - doc.Begin(Index);
+                double spanDur = ActiveEffect != null ? Math.Max(.2, (ActiveEffect.End - ActiveEffect.Start) / c.Speed) : Math.Max(.2, c.Length);
+                double relTime = ActiveEffect != null ? (doc.Map(seek.Value).Source - ActiveEffect.Start) / c.Speed : seek.Value - doc.Begin(Index);
                 bool timingPromotes = ActiveEffect != null || s.Zoom > 1.02;
                 var curveItems = new List<UIElement>
                 {
@@ -243,6 +324,12 @@ internal sealed partial class Editor
                             onPreview: v => { if (timingPromotes) LiveMotion(ms => ms.ExitDuration = v); else Live(() => s.ExitDuration = v); })
                     )
                 };
+                if (s.PushIn)
+                {
+                    curveItems.Clear();
+                    curveItems.Add(DS.BarSlider(Text("结束倍率", "End zoom"), s.Zoom, 1, 6, .05, v => $"{v:0.##}×",
+                        v => EditMotion(ms => ms.Zoom = v), onPreview: v => LiveMotion(ms => ms.Zoom = v)));
+                }
                 var applyAll = DS.PillButton(Text("将倍率应用到全部缩放", "Apply zoom to all"), () => Edit(() =>
                 {
                     foreach (var ef in doc.Effects.Where(e => e.Kind == EffectKind.Motion)) ef.Scene.Zoom = s.Zoom;
@@ -257,7 +344,10 @@ internal sealed partial class Editor
                 inspector.Children.Add(DS.Section(Text("空间姿态", "3D attitude"), [
                     DS.TiltPad(s.Tilt, s.TiltY, (tx, ty) => EditMotion(ms => { ms.Tilt = tx; ms.TiltY = ty; }, rebuild: false), (tx, ty) => LiveMotion(ms => { ms.Tilt = tx; ms.TiltY = ty; })),
                     DS.BarSlider(Text("目标大小", "Scale"), s.Zoom, 1, 4, .05, v => v.ToString("0.##") + "×", v => EditMotion(ms => ms.Zoom = v, rebuild: false), onPreview: v => LiveMotion(ms => ms.Zoom = v)),
-                    DS.ToggleRow(Text("聚焦虚化", "Focus blur"), s.FocusBlur, v => EditMotion(ms => ms.FocusBlur = v, rebuild: false))
+                    DS.ToggleRow(Text("跟随光标", "Follow cursor"), s.FollowCursor, v => EditMotion(ms => { ms.FollowCursor = v; ms.AutoZoom = false; if (v && ms.Zoom <= 1) ms.Zoom = 1.4; })),
+                    DS.ToggleRow(Text("聚焦虚化", "Focus blur"), s.FocusBlur, v => EditMotion(ms => ms.FocusBlur = v)),
+                    DS.BarSlider(Text("聚焦范围", "Focus radius"), s.FocusRadius, .03, .7, .01, v => $"{v:P0}", v => EditMotion(ms => ms.FocusRadius = v), onPreview: v => LiveMotion(ms => ms.FocusRadius = v)),
+                    DS.BarSlider(Text("虚化强度", "Blur strength"), s.FocusStrength, .05, 1, .01, v => $"{v:P0}", v => EditMotion(ms => ms.FocusStrength = v), onPreview: v => LiveMotion(ms => ms.FocusStrength = v))
                 ]));
             }
         }
@@ -272,7 +362,10 @@ internal sealed partial class Editor
             if (s.Cursor != "Hidden")
             {
                 styleItems.Add(DS.BarSlider(Text("大小", "Size"), s.CursorScale, .25, 4, .05, v => v.ToString("0.##") + "×", v => Edit(() => s.CursorScale = v)));
+                styleItems.Add(DS.Segmented([("hand", Text("手势", "Hand"), (string?)null), ("text", Text("文本", "Text"), (string?)null), ("cross", Text("十字", "Cross"), (string?)null)], s.Cursor, v => Edit(() => s.Cursor = v)));
+                styleItems.Add(DS.ToggleRow(Text("点击时按下", "Press on click"), s.PressOnClick, v => Edit(() => s.PressOnClick = v)));
                 styleItems.Add(DS.ToggleRow(Text("静止后隐藏", "Hide when idle"), s.HideIdle, v => Edit(() => s.HideIdle = v)));
+                if (s.HideIdle) styleItems.Add(DS.BarSlider(Text("隐藏延时", "Idle delay"), s.IdleDelay, .1, 8, .1, v => $"{v:0.0}s", v => Edit(() => s.IdleDelay = v)));
             }
             inspector.Children.Add(DS.Section(Text("光标样式", "Cursor style"), styleItems.ToArray()));
             if (s.Cursor != "Hidden")
@@ -288,7 +381,11 @@ internal sealed partial class Editor
                         var b = SwiftViews.Hit(hex, "click." + hex, sw, _ => Edit(() => s.ClickColor = hex));
                         b.Margin = new Thickness(0, 0, 6, 0); colors.Children.Add(b);
                     }
+                    clickItems.Add(DS.Segmented([("ripple", Text("涟漪", "Ripple"), (string?)null), ("glow", Text("光晕", "Glow"), (string?)null),
+                        ("pulse", Text("双环", "Pulse"), (string?)null), ("burst", Text("微闪", "Burst"), (string?)null)], s.ClickStyle, v => Edit(() => s.ClickStyle = v)));
                     clickItems.Add(colors);
+                    clickItems.Add(DS.BarSlider(Text("不透明度", "Opacity"), s.ClickOpacity, .05, 1, .01, v => $"{v:P0}", v => Edit(() => s.ClickOpacity = v)));
+                    clickItems.Add(DS.BarSlider(Text("反馈大小", "Effect scale"), s.ClickScale, .3, 3, .05, v => $"{v:0.##}×", v => Edit(() => s.ClickScale = v)));
                 }
                 inspector.Children.Add(DS.Section(Text("点击反馈", "Click feedback"), clickItems.ToArray()));
                 inspector.Children.Add(DS.Disclosure(Text("时间对齐", "Timing alignment"), $"{s.CursorOffset * 1000:+0;-0;0} ms", () =>
@@ -318,25 +415,48 @@ internal sealed partial class Editor
                 inspector.Children.Add(DS.Section(Text("位置与形状", "Position & shape"), [
                     DS.Segmented(
                         [("TL", Text("左上", "TL"), (string?)null), ("TR", Text("右上", "TR"), (string?)null), ("BL", Text("左下", "BL"), (string?)null), ("BR", Text("右下", "BR"), (string?)null)],
-                        s.CameraCorner, v => Edit(() => s.CameraCorner = v), insideTile: true),
+                        s.CameraCorner, v => Edit(() => { s.CameraCorner = v; s.CameraX = s.CameraY = -1; }), insideTile: true),
                     DS.Segmented(
                         [("rounded", Text("圆角矩形", "Rounded"), "shapeRounded"), ("circle", Text("圆形", "Circle"), "shapeCircle")],
-                        s.CameraShape, v => Edit(() => s.CameraShape = v), insideTile: true)
+                        s.CameraShape, v => Edit(() => s.CameraShape = v), insideTile: true),
+                    DS.Segmented([("square", Text("方形", "Square"), (string?)null), ("portrait", Text("竖屏", "Portrait"), (string?)null),
+                        ("wide", Text("宽屏", "Wide"), (string?)null)], s.CameraShape, v => Edit(() => s.CameraShape = v)),
+                    DS.ToggleRow(Text("全屏摄像头", "Full-screen camera"), s.CameraFullscreen, v => Edit(() => s.CameraFullscreen = v))
                 ]));
                 inspector.Children.Add(DS.Section(Text("外观", "Appearance"), [
                     DS.KnobRow(
                         DS.DialKnob(Text("大小", "Size"), s.CameraSize * 100, 8, 60, 1, v => $"{v:0}%", v => Edit(() => s.CameraSize = v / 100)),
                         DS.DialKnob(Text("圆角", "Roundness"), s.CameraRoundness * 100, 0, 100, 5, v => $"{v:0}%", v => Edit(() => s.CameraRoundness = v / 100))
                     ),
+                    DS.BarSlider(Text("描边", "Border"), s.CameraBorder, 0, 16, .5, v => $"{v:0.#} px", v => Edit(() => s.CameraBorder = v), onPreview: v => Live(() => s.CameraBorder = v)),
+                    DS.BarSlider(Text("阴影", "Shadow"), s.CameraShadow, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraShadow = v), onPreview: v => Live(() => s.CameraShadow = v)),
+                    DS.BarSlider(Text("不透明度", "Opacity"), s.CameraOpacity, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraOpacity = v), onPreview: v => Live(() => s.CameraOpacity = v)),
                     DS.ToggleRow(Text("镜像摄像头", "Mirror camera"), s.CameraMirror, v => Edit(() => s.CameraMirror = v)),
                     DS.ToggleRow(Text("摄像头出场动画", "Camera entrance"), s.CameraIntro, v => Edit(() => s.CameraIntro = v))
                 ]));
+                if (ActiveEffect?.Kind == EffectKind.Camera)
+                    inspector.Children.Add(DS.Section(Text("摄像头运镜", "Camera motion"), [
+                        DS.BarSlider(Text("进入", "In"), s.CameraEnterDuration, 0, 3, .05, v => $"{v:0.00} s", v => Edit(() => s.CameraEnterDuration = v)),
+                        DS.BarSlider(Text("返回", "Return"), s.CameraExitDuration, 0, 3, .05, v => $"{v:0.00} s", v => Edit(() => s.CameraExitDuration = v))
+                    ]));
+                inspector.Children.Add(DS.Section(Text("蒙版取景", "Camera framing"), [
+                    DS.BarSlider(Text("取景倍率", "Zoom"), s.CameraZoom, 1, 4, .05, v => $"{v:0.##}×", v => Edit(() => s.CameraZoom = v), onPreview: v => Live(() => s.CameraZoom = v)),
+                    DS.BarSlider(Text("水平位置", "Pan X"), s.CameraPanX, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraPanX = v), onPreview: v => Live(() => s.CameraPanX = v)),
+                    DS.BarSlider(Text("垂直位置", "Pan Y"), s.CameraPanY, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraPanY = v), onPreview: v => Live(() => s.CameraPanY = v)),
+                    DS.PillButton(Text("重置取景", "Reset framing"), () => Edit(() => { s.CameraZoom = 1; s.CameraPanX = s.CameraPanY = .5; }), "refresh")
+                ]));
+                inspector.Children.Add(DS.Section(Text("美颜与同步", "Appearance & sync"), [
+                    DS.BarSlider(Text("柔肤", "Smooth"), s.CameraBeauty, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraBeauty = v)),
+                    DS.BarSlider(Text("提亮", "Brighten"), s.CameraLight, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraLight = v)),
+                    DS.BarSlider(Text("摄像头提前", "Camera advance"), s.CameraLead, -2, 2, .01, v => $"{v * 1000:+0;-0;0} ms", v => Edit(() => s.CameraLead = v))
+                ]));
+                CameraSyncSettings(c);
             }
         }
         else
         {
-            bool hasSys = File.Exists(Path.Combine(doc.Folder, "system.wav"));
-            bool hasMic = File.Exists(Path.Combine(doc.Folder, "mic.wav"));
+            bool hasSys = File.Exists(doc.Track(c, "system.wav"));
+            bool hasMic = File.Exists(doc.Track(c, "mic.wav"));
             var mixer = new Grid { Margin = new Thickness(0, 0, 0, 12) };
             mixer.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             mixer.ColumnDefinitions.Add(new() { Width = new GridLength(8) });
@@ -349,8 +469,18 @@ internal sealed partial class Editor
             mixer.Children.Add(sysStrip); mixer.Children.Add(micStrip);
             inspector.Children.Add(mixer);
 
-            inspector.Children.Add(DS.Disclosure(Text("音画同步", "Audio sync"), $"{doc.AudioLead * 1000:+0;-0;0} ms", () =>
-                DS.BarSlider(Text("声音提前（秒）", "Audio advance (s)"), doc.AudioLead, -1, 1, .005, v => $"{v * 1000:+0;-0;0} ms", v => Edit(() => doc.AudioLead = v))));
+            var inputSource = doc.Source(c);
+            double lead = inputSource?.AudioLead ?? doc.AudioLead;
+            inspector.Children.Add(DS.Section(Text("混音", "Mix"), [
+                DS.ToggleRow(Text("人声响度自适应", "Level microphone speech"), doc.NormalizeVoice, v => Edit(() => doc.NormalizeVoice = v)),
+                DS.ToggleRow(Text("说话时压低背景声", "Duck background under speech"), doc.DuckMusic, v => Edit(() => doc.DuckMusic = v))
+            ]));
+            inspector.Children.Add(DS.Disclosure(Text("音画同步", "Audio sync"), $"{lead * 1000:+0;-0;0} ms", () =>
+                DS.BarSlider(Text("声音提前（秒）", "Audio advance (s)"), lead, -1, 1, .005, v => $"{v * 1000:+0;-0;0} ms", v => Edit(() =>
+                {
+                    if (inputSource == null) doc.AudioLead = v;
+                    else doc.Sources[doc.Sources.IndexOf(inputSource)] = inputSource with { AudioLead = v };
+                }))));
 
             var markers = MarkerTimes().ToArray();
             if (markers.Length > 0)
@@ -358,7 +488,7 @@ internal sealed partial class Editor
                 var list = new StackPanel();
                 foreach (double marker in markers)
                 {
-                    var btn = DS.PillButton(TimeSpan.FromSeconds(marker).ToString(@"mm\:ss\.ff"), () => seek.Value = marker, icon: "bookmark");
+                    var btn = DS.PillButton(Timecode(marker), () => seek.Value = marker, icon: "bookmark");
                     btn.Margin = new Thickness(0, 0, 0, 4); list.Children.Add(btn);
                 }
                 inspector.Children.Add(DS.Section(Text("录制标记", "Recording markers"), [list]));
@@ -368,10 +498,34 @@ internal sealed partial class Editor
         if (preserveScroll) Dispatcher.BeginInvoke(() => inspectorScroll.ScrollToVerticalOffset(savedScroll));
     }
 
+    void CustomRatio()
+    {
+        if (doc == null) return;
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        var win = Dialog(this, Text("自定义宽高比", "Custom aspect ratio"), panel, 365);
+        var size = doc.Size(0);
+        var ratio = Input(doc.Ratio == "Source" ? $"{size.W}:{size.H}" : doc.Ratio, Text("宽度与高度", "Width and height"));
+        var feedback = DS.Text(Text("例如 3:2、2.39:1 或 1080:1920", "Examples  3:2, 2.39:1 or 1080:1920"), 12, DS.SecondaryText);
+        var apply = DS.PillButton(Text("应用", "Apply"), () =>
+        {
+            var parts = ratio.Text.Replace('：', ':').Split(':');
+            if (parts.Length != 2 || !double.TryParse(parts[0], out double x) || !double.TryParse(parts[1], out double y) ||
+                !(x > 0 && x <= 100000 && y > 0 && y <= 100000 && x / y >= .1 && x / y <= 10))
+            { feedback.Text = Text("请填写 1:10 至 10:1 之间的比例。", "Enter a ratio between 1:10 and 10:1."); return; }
+            CommitScene(() => doc.Ratio = Tools.N(x) + ":" + Tools.N(y), true);
+            win.DialogResult = true;
+        }, "check", "primary");
+        apply.IsDefault = true;
+        panel.Children.Add(DS.Section(null, [ratio, feedback, apply], false));
+        win.Loaded += (_, _) => { ratio.Focus(); ratio.SelectAll(); };
+        win.ShowDialog();
+    }
+
     void ExportDialog()
     {
-        if (doc == null || operation != null) return; PausePlayer(); FlushSave();
-        var d = doc;
+        if (doc == null || operation != null) return; PausePlayer(); if (!FlushSave()) return;
+        var d = doc.Snapshot();
+        var profile = new ExportProfile(SettingsStore.ExportHevc, SettingsStore.ExportQuality);
         string outputKind = "video"; // "video" | "audio" | "source"
         int resolutionIndex = 1; // 0=Source, 1=1080p, 2=1440p, 3=4K
         int fpsValue = 30;
@@ -383,8 +537,8 @@ internal sealed partial class Editor
         CancellationTokenSource? localCts = null;
         bool closeAfterCancel = false;
 
-        var root = new StackPanel { Width = 760, Background = DS.PanelSurface };
-        var win = Dialog(this, Text("导出作品", "Export"), root, 760);
+        var root = new StackPanel { Background = DS.PanelSurface };
+        var win = Dialog(this, Text("导出作品", "Export"), root, Math.Min(792, SystemParameters.WorkArea.Width - 12));
         win.Closing += (_, e) =>
         {
             if (localCts != null)
@@ -415,9 +569,14 @@ internal sealed partial class Editor
         var rightHost = new Border { Background = DS.CardFill, CornerRadius = new CornerRadius(16), Padding = new Thickness(14), VerticalAlignment = VerticalAlignment.Top };
         Grid.SetColumn(leftHost, 0); Grid.SetColumn(rightHost, 2);
         cols.Children.Add(leftHost); cols.Children.Add(rightHost);
-        root.Children.Add(cols);
+        var optionsScroll = new ScrollViewer
+        {
+            MaxHeight = Math.Max(230, SystemParameters.WorkArea.Height - 220),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = cols
+        };
+        root.Children.Add(optionsScroll);
 
-        var footerHost = new Border { Margin = new Thickness(24, 0, 24, 20) };
+        var footerHost = new Border { MinHeight = 80, Margin = new Thickness(24, 0, 24, 16) };
         root.Children.Add(footerHost);
 
         var nameBox = new TextBox
@@ -492,7 +651,13 @@ internal sealed partial class Editor
                         resolutionIndex, v => { resolutionIndex = v; completedPath = null; Rebuild(); }, insideTile: true),
                     fpsLbl,
                     DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
-                        fpsValue, v => { fpsValue = v; completedPath = null; Rebuild(); }, insideTile: true)
+                        fpsValue, v => { fpsValue = v; completedPath = null; Rebuild(); }, insideTile: true),
+                    DS.Text(Text("编码", "Video codec"), 12, DS.SecondaryText),
+                    DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", (string?)null)],
+                        profile.Hevc, v => { profile = profile with { Hevc = v }; SettingsStore.ExportHevc = v; completedPath = null; Rebuild(); }, insideTile: true),
+                    DS.Text(Text("画质", "Quality"), 12, DS.SecondaryText),
+                    DS.Segmented([(0, Text("体积优先", "Compact"), (string?)null), (1, Text("高质量", "High"), (string?)null), (2, Text("极致", "Maximum"), (string?)null)],
+                        profile.Quality, v => { profile = profile with { Quality = v }; SettingsStore.ExportQuality = v; completedPath = null; Rebuild(); }, insideTile: true)
                 ]));
             }
             else if (outputKind == "audio")
@@ -531,17 +696,20 @@ internal sealed partial class Editor
                 r.Children.Add(val); r.Children.Add(DS.Text(k, 12, DS.SecondaryText));
                 summary.Children.Add(r);
             }
-            Row(Text("格式", "Format"), outputKind == "video" ? "MP4 (H.264 / AAC)" : outputKind == "audio" ? "M4A (AAC)" : Text("原始文件", "Source files"));
+            Row(Text("格式", "Format"), outputKind == "video" ? (profile.Hevc ? "MP4 (HEVC / AAC)" : "MP4 (H.264 / AAC)") : outputKind == "audio" ? "M4A (AAC)" : Text("原始文件", "Source files"));
             if (outputKind == "video")
             {
                 Row(Text("分辨率", "Resolution"), $"{outW} × {outH}");
                 Row(Text("帧率", "Frame rate"), $"{fpsValue} fps");
+                Row(Text("目标码率", "Target bitrate"), $"{profile.VideoRate(outW, outH, fpsValue) / 1e6:0.##} Mbps");
+                if (d.Captions.Count > 0) Row(Text("字幕", "Captions"), d.CaptionStyle.Visible ? Text("烧录到画面", "Burned in") : Text("已隐藏", "Hidden"));
             }
-            Row(Text("时长", "Duration"), TimeSpan.FromSeconds(d.Length).ToString(@"mm\:ss\.ff"));
+            Row(Text("时长", "Duration"), Timecode(d.Length));
+            summary.Children.Add(DS.PillButton(Text("打开导出目录", "Open export folder"), () => FileLocations.OpenFolder(folder), "folder"));
             rightHost.Child = summary;
 
             // Footer
-            var fStack = new StackPanel();
+            var fStack = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
             if (localCts != null)
             {
                 var pTop = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -571,7 +739,7 @@ internal sealed partial class Editor
             }
             else
             {
-                double estMb = outputKind == "audio" ? d.Length * 192 / 8192.0 : d.Length * (outW * (double)outH * fpsValue * 0.09 / 1_000_000.0) / 8.0;
+                double estMb = outputKind == "audio" ? d.Length * ExportProfile.AudioRate / 8e6 : d.Length * (profile.VideoRate(outW, outH, fpsValue) + ExportProfile.AudioRate) / 8e6;
                 var est = DS.Text(outputKind == "source" ? "" : Text($"预计大小 · 约 {Math.Max(0.1, estMb):0.0} MB", $"Estimated · ~{Math.Max(0.1, estMb):0.0} MB"), 11.5, DS.TertiaryText);
                 var btns = new StackPanel { Orientation = Orientation.Horizontal };
                 if (localCts == null)
@@ -579,7 +747,7 @@ internal sealed partial class Editor
                     var cancelBtn = DS.PillButton(Text("取消", "Cancel"), () => win.Close());
                     cancelBtn.Margin = new Thickness(0, 0, 8, 0);
                     btns.Children.Add(cancelBtn);
-                    btns.Children.Add(DS.PillButton(Text("开始导出", "Export"), StartExport, icon: "share", variant: "primary"));
+                    btns.Children.Add(DS.PillButton(Text("开始导出", "Export"), StartExport, icon: "share", variant: "export"));
                 }
                 else
                 {
@@ -595,26 +763,12 @@ internal sealed partial class Editor
         async void StartExport()
         {
             if (localCts != null) return;
-            if (outputKind == "source")
-            {
-                try
-                {
-                    var destDir = Path.Combine(folder, (string.IsNullOrWhiteSpace(baseName) ? "FoxRec" : baseName) + "-original");
-                    Directory.CreateDirectory(destDir);
-                    foreach (var name in new[] { "screen.mp4", "camera.mp4", "system.wav", "mic.wav", "pointer.csv", "markers.txt", "camera.offset" })
-                    {
-                        var src = Path.Combine(d.Folder, name);
-                        if (File.Exists(src)) File.Copy(src, Path.Combine(destDir, name), true);
-                    }
-                    completedPath = destDir; ShowToast(Text("原始素材已导出", "Source media exported")); Rebuild();
-                }
-                catch (Exception ex) { Error(ex); }
-                return;
-            }
-            bool audio = outputKind == "audio";
-            string target = Path.Combine(folder, (string.IsNullOrWhiteSpace(baseName) ? "FoxRec" : baseName) + (audio ? ".m4a" : ".mp4"));
-            if (new[] { d.Media, Path.Combine(d.Folder, "camera.mp4") }.Any(p => string.Equals(p, target, StringComparison.OrdinalIgnoreCase)))
+            bool audio = outputKind == "audio", raw = outputKind == "source";
+            string target = Path.Combine(folder, SanitizeFileName(baseName) + (raw ? "-original" : audio ? ".m4a" : ".mp4"));
+            if (Media.ProtectedFile(d, target))
             { Error(new IOException(Text("请选择其他文件名以保留项目素材。", "Choose another filename to preserve the source media."))); return; }
+            if (!raw && File.Exists(target) && MessageBox.Show(win, Text($"替换已有文件 {Path.GetFileName(target)}？", $"Replace {Path.GetFileName(target)}?"),
+                "FoxRec", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             int heightPx = new[] { 0, 1080, 1440, 2160 }[resolutionIndex];
             CancellationTokenSource? cts = null;
             try
@@ -632,7 +786,13 @@ internal sealed partial class Editor
                     progressFill.Width = Math.Max(6, progressBar.ActualWidth * clamped);
                     progressLabel.Text = Text($"正在导出…  已用 {sw.Elapsed:mm\\:ss}", $"Exporting…  {sw.Elapsed:mm\\:ss}");
                 });
-                await Task.Run(() => Media.Export(d, target, heightPx, fpsValue, audio, cts.Token, x => ((IProgress<double>)prog).Report(x)));
+                Directory.CreateDirectory(folder);
+                await Task.Run(() =>
+                {
+                    void Progress(double n) => ((IProgress<double>)prog).Report(n);
+                    if (raw) Media.ExportRaw(d, target, cts.Token, Progress);
+                    else Media.ExportWithProfile(d, target, heightPx, fpsValue, audio, profile, cts.Token, Progress);
+                });
                 completedPath = target;
                 ShowToast(Text("导出完成", "Export complete"));
             }
@@ -659,42 +819,41 @@ internal sealed partial class Editor
     {
         var invalid = Path.GetInvalidFileNameChars();
         var cleaned = new string((raw ?? "").Where(ch => !invalid.Contains(ch)).ToArray()).Trim();
+        cleaned = cleaned.TrimEnd('.', ' ');
+        if (cleaned.Length > 140) cleaned = cleaned[..140].TrimEnd('.', ' ');
+        if (System.Text.RegularExpressions.Regex.IsMatch(cleaned, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) cleaned = "_" + cleaned;
         return string.IsNullOrEmpty(cleaned) ? "FoxRec" : cleaned;
     }
 
     async void LoadThumbsIfNeeded()
     {
         thumbs?.Cancel(); if (doc == null) return;
-        var cache = Analysis.CacheFor(doc);
-        var d = doc; bool waveform = wave;
-        if (cache.HasFrames)
-        {
-            // Instant in-memory zero-PNG strip rendering (<0.5 ms per clip!)
-            double w = TrackWidth();
-            double total = Math.Max(0.001, d.Length);
-            for (int i = 0; i < d.Clips.Count && i < clipViews.Count; i++)
-            {
-                int px = (int)Math.Clamp(d.Clips[i].Length / total * w, 96, 640);
-                clipViews[i].Thumb.Source = cache.RenderClipStripBitmap(d.Clips[i], waveform, px);
-            }
-            return;
-        }
-        var src = new CancellationTokenSource(); var ct = src.Token; var snap = d.Snapshot(); thumbs = src;
+        var d = doc;
+        var sources = d.Clips.DistinctBy(c => c.SourceId).Select(c => (c.SourceId, Input: d.ForSource(c))).ToArray();
+        int budget = Analysis.LimitTo(sources.Select(s => s.Input));
+        if (sources.All(s => Analysis.CacheFor(s.Input).HasFrames)) return;
+        var src = new CancellationTokenSource();
+        var ct = src.Token;
+        thumbs = src;
         try
         {
-            await Task.Run(() =>
+            foreach (var (sourceId, source) in sources)
             {
-                cache.EnsureAudio(snap, ct);
-                cache.EnsureFrames(snap, ct);
-            }, ct);
-            ct.ThrowIfCancellationRequested();
-            if (ct.IsCancellationRequested || !ReferenceEquals(doc, d)) return;
-            double w = TrackWidth();
-            double total = Math.Max(0.001, d.Length);
-            for (int i = 0; i < d.Clips.Count && i < clipViews.Count; i++)
-            {
-                int px = (int)Math.Clamp(d.Clips[i].Length / total * w, 96, 640);
-                clipViews[i].Thumb.Source = cache.RenderClipStripBitmap(d.Clips[i], wave, px);
+                ct.ThrowIfCancellationRequested();
+                var cache = Analysis.CacheFor(source);
+                if (cache.HasFrames) continue;
+                await Task.Run(() => { cache.EnsureAudio(source, ct); cache.EnsureFrames(source, ct, budget); }, ct);
+                ct.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(doc, d)) return;
+                RefreshRecordingPicture(source, sourceId);
+                double w = TrackWidth(), total = Math.Max(.001, d.Length);
+                for (int i = 0; i < d.Clips.Count && i < clipViews.Count; i++)
+                {
+                    var clip = d.Clips[i];
+                    if (d.SourceFolder(clip.SourceId) != source.Folder) continue;
+                    int px = (int)Math.Clamp(clip.Length / total * w, 96, 640);
+                    clipViews[i].Thumb.Source = cache.RenderClipStripBitmap(clip, wave, px);
+                }
             }
         }
         catch (OperationCanceledException) { }

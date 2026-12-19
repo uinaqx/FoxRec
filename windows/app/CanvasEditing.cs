@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    readonly Canvas canvasGuides = new() { IsHitTestVisible = false, ClipToBounds = true };
+    bool framing;
+    void ConnectCanvas()
+    {
+        ConnectLayerOutline();
+        stageHost.Children.Add(canvasGuides);
+        Point? anchor = null;
+        string? mode = null;
+        double baseX = 0, baseY = 0;
+        double resizeStart = 1;
+        Point resizeCenter = new();
+        Scene? target = null;
+        Layer? layer = null;
+        bool moved = false;
+        static bool Near(Point p, double x, double y, double w, double h) =>
+            Math.Abs(p.X - x) < w / 2 && Math.Abs(p.Y - y) < h / 2;
+        Point Unit(MouseEventArgs e)
+        {
+            var cursor = e.GetPosition(still);
+            return new(Math.Clamp(cursor.X / Math.Max(1, still.ActualWidth), 0, 1), Math.Clamp(cursor.Y / Math.Max(1, still.ActualHeight), 0, 1));
+        }
+        double Snap(double value, bool vertical)
+        {
+            var corner = still.TranslatePoint(new Point(), canvasGuides);
+            var w = still.ActualWidth; var h = still.ActualHeight;
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return value;
+            if (mode == "layer" && layer != null && SnapSpacing(layer, value, vertical, corner) is double even) return even;
+            double size = vertical ? w : h;
+            var targets = new List<double> { .5, .1, .9, 1d / 3, 2d / 3 };
+            if (doc != null) targets.AddRange(doc.Layers.Where(l => l.Id != selectedLayer && l.Kind != "audio" &&
+                l.Start <= seek.Value && l.End > seek.Value).Select(l => vertical ? l.X : l.Y));
+            double closest = targets.MinBy(x => Math.Abs(x - value));
+            if (Math.Abs(closest - value) * size > 5) return value;
+            var line = new Line
+            {
+                X1 = corner.X + (vertical ? closest * w : 0), X2 = corner.X + (vertical ? closest * w : w),
+                Y1 = corner.Y + (vertical ? 0 : closest * h), Y2 = corner.Y + (vertical ? h : closest * h),
+                Stroke = DS.Highlight, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 5, 3 }
+            };
+            canvasGuides.Children.Add(line);
+            var distance = DS.Text($"{closest * 100:0.#}%  ·  {(1 - closest) * 100:0.#}%", 10.5, Brushes.White, FontWeights.Medium);
+            var tag = new Border { Background = DS.Highlight, Padding = new Thickness(6, 2, 6, 2), CornerRadius = new CornerRadius(4), Child = distance };
+            Canvas.SetLeft(tag, Math.Max(0, Math.Min(line.X1 + 4, corner.X + w - 88)));
+            Canvas.SetTop(tag, Math.Max(0, Math.Min(line.Y1 + 5, corner.Y + h - 22)));
+            canvasGuides.Children.Add(tag);
+            return closest;
+        }
+
+        still.MouseLeftButtonDown += (_, e) =>
+        {
+            if (doc == null || operation != null || Index < 0) return;
+            PausePlayer();
+            var pt = Unit(e);
+            var (index, t) = doc.Map(seek.Value); var clip = doc.Clips[index];
+            mode = null; target = null; layer = null; moved = false;
+            var position = e.GetPosition(still);
+            if (layerOutline.IsVisible && ActiveLayer is { } active && CornerAt(LayerRect(active), position) >= 0)
+            {
+                var rect = LayerRect(active);
+                resizeCenter = new((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+                resizeStart = Math.Max(1, (position - resizeCenter).Length);
+                baseX = active.Size; baseY = active.Height; mode = "resize"; layer = active;
+                anchor = pt; still.CaptureMouse(); e.Handled = true; return;
+            }
+            var camera = doc.EffectAt(EffectKind.Camera, t, clip.Group)?.Scene ?? clip.Scene;
+            bool hitCamera = false;
+            double cameraX = .5, cameraY = .5;
+            if (!camera.CameraHidden && File.Exists(doc.Track(clip, "camera.mp4")))
+            {
+                var meta = Tools.Probe(doc.Track(clip, "camera.mp4"));
+                var pose = CameraLayout.At(doc, clip, t, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H);
+                cameraX = pose.Box.MidX / Math.Max(1, still.ActualWidth);
+                cameraY = pose.Box.MidY / Math.Max(1, still.ActualHeight);
+                hitCamera = pose.Opacity > .001 && Near(pt, cameraX, cameraY, pose.Box.Width / Math.Max(1, still.ActualWidth),
+                    pose.Box.Height / Math.Max(1, still.ActualHeight));
+            }
+            foreach (var item in doc.Layers.AsEnumerable().Reverse())
+            {
+                if (item.Kind == "audio" || seek.Value < item.Start || seek.Value >= item.End || hitCamera && item.BehindCamera) continue;
+                var box = LayerRect(item);
+                if (!box.Contains(position)) continue;
+                layer = item;
+                if (item.Id != selectedLayer) SelectLayer(item);
+                if (e.ClickCount == 2 && item.Kind == "title") { EditLayerText(item); return; }
+                mode = "layer";
+                baseX = (box.Left + box.Right) / (2 * Math.Max(1, still.ActualWidth));
+                baseY = (box.Top + box.Bottom) / (2 * Math.Max(1, still.ActualHeight));
+                break;
+            }
+            if (mode == null && hitCamera)
+            {
+                if (e.ClickCount == 2) { framing = !framing; ShowToast(framing ? Text("拖动取景，滚轮缩放，双击完成", "Drag to frame, scroll to zoom, double-click to finish") : Text("已完成取景", "Framing complete")); }
+                ClearSecondarySelection(); overview = false; tabKey = "摄像头"; selectedEffect = doc.EffectAt(EffectKind.Camera, t, clip.Group)?.Id;
+                target = camera; mode = framing ? "pan" : "camera";
+                baseX = framing ? target.CameraPanX : cameraX; baseY = framing ? target.CameraPanY : cameraY;
+                Inspect(); DrawLanes();
+            }
+            else framing = false;
+            if (mode == null && tabKey == "运镜" && !overview)
+            {
+                mode = "motion";
+                baseX = pt.X; baseY = pt.Y;
+            }
+            if (mode == null)
+            {
+                if (selectedLayer != null || selectedCue != null) GoBack();
+                return;
+            }
+            anchor = pt; still.CaptureMouse(); still.Cursor = Cursors.SizeAll; e.Handled = true;
+        };
+        still.MouseMove += (_, e) =>
+        {
+            if (anchor is not Point start || !still.IsMouseCaptured || mode == null)
+            {
+                int hit = layerOutline.IsVisible && ActiveLayer is { } active ? CornerAt(LayerRect(active), e.GetPosition(still)) : -1;
+                still.Cursor = hit switch { 0 or 3 => Cursors.SizeNWSE, 1 or 2 => Cursors.SizeNESW, _ => Cursors.Arrow };
+                return;
+            }
+            var pt = Unit(e);
+            double dx = pt.X - start.X, dy = pt.Y - start.Y;
+            if (!moved && Math.Abs(dx) + Math.Abs(dy) < .004) return;
+            moved = true; canvasGuides.Children.Clear();
+            if (mode == "resize" && layer != null)
+            {
+                double scale = (e.GetPosition(still) - resizeCenter).Length / resizeStart;
+                PreviewScene(() => ScaleLayer(layer, baseX, baseY, scale));
+                return;
+            }
+            double x = Math.Clamp(baseX + dx, 0, 1), y = Math.Clamp(baseY + dy, 0, 1);
+            if (mode != "pan") { x = Snap(x, true); y = Snap(y, false); }
+            PreviewScene(() =>
+            {
+                if (mode == "layer" && layer != null) { layer.X = x; layer.Y = y; }
+                if (mode == "camera" && target != null) { target.CameraX = x; target.CameraY = y; }
+                if (mode == "pan" && target != null)
+                {
+                    if (target.CameraZoom < 1.02) target.CameraZoom = 1.25;
+                    target.CameraPanX = Math.Clamp(baseX - dx * 3, 0, 1);
+                    target.CameraPanY = Math.Clamp(baseY - dy * 3, 0, 1);
+                }
+                if (mode == "motion")
+                {
+                    var s = EnsureMotionEffectForEdit().Scene;
+                    s.FollowCursor = s.AutoZoom = false; s.FocusX = x; s.FocusY = y;
+                    if (s.Zoom <= 1) s.Zoom = 1.4;
+                }
+            });
+        };
+        still.LostMouseCapture += (_, _) =>
+        {
+            if (anchor == null) return;
+            anchor = null; canvasGuides.Children.Clear(); still.Cursor = Cursors.Arrow;
+            if (moved && pendingUndo != null) { CommitScene(() => { }, true); QueueStill(true); }
+            moved = false; mode = null;
+        };
+        still.MouseLeftButtonUp += (_, _) => { if (still.IsMouseCaptured) still.ReleaseMouseCapture(); };
+        still.MouseWheel += (_, e) =>
+        {
+            if (doc == null || Index < 0 || operation != null) return;
+            double factor = e.Delta > 0 ? 1.06 : 1 / 1.06;
+            if (ActiveLayer is { } current && current.Kind != "audio")
+                CommitScene(() => ScaleLayer(current, current.Size, current.Height, factor), true);
+            else if (tabKey == "摄像头" && !overview)
+            {
+                var s = ActiveEffect?.Scene ?? doc.Clips[Index].Scene;
+                CommitScene(() =>
+                {
+                    if (framing) s.CameraZoom = Math.Clamp(s.CameraZoom * factor, 1, 4);
+                    else s.CameraSize = Math.Clamp(s.CameraSize * factor, .08, .6);
+                }, true);
+            }
+            else if (tabKey == "运镜" && !overview)
+                CommitScene(() => { var s = EnsureMotionEffectForEdit().Scene; s.Zoom = Math.Clamp(s.Zoom * factor, 1, 6); }, true);
+            else return;
+            e.Handled = true;
+        };
+    }
+}

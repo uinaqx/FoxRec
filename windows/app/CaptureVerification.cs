@@ -1,0 +1,173 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using Forms = System.Windows.Forms;
+using Drawing = System.Drawing;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    // A single double-buffered GDI paint avoids clear/present gaps in
+    // compositors that redraw a WPF surface when another HWND is resized.
+    sealed class ColorChart : Forms.Form
+    {
+        int phase;
+        internal ColorChart(Desktop.Rect bounds, int width, int height)
+        {
+            FormBorderStyle = Forms.FormBorderStyle.None;
+            StartPosition = Forms.FormStartPosition.Manual;
+            Location = new Drawing.Point(bounds.L + (bounds.R - bounds.L - width) / 2, bounds.T + (bounds.B - bounds.T - height) / 2);
+            ClientSize = new Drawing.Size(width, height);
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            TopMost = true;
+            Text = "FoxRec Capture test";
+        }
+        internal void SetPhase(int state) { phase = state; Refresh(); }
+        protected override void OnPaintBackground(Forms.PaintEventArgs e) { }
+        protected override void OnPaint(Forms.PaintEventArgs e)
+        {
+            var a = phase == 1 ? Drawing.Brushes.Red : phase == 0 ? Drawing.Brushes.RoyalBlue : Drawing.Brushes.LimeGreen;
+            var b = phase == 1 ? Drawing.Brushes.Red : phase == 0 ? Drawing.Brushes.LimeGreen : Drawing.Brushes.RoyalBlue;
+            int middle = ClientSize.Height / 2;
+            e.Graphics.FillRectangle(a, 0, 0, ClientSize.Width, middle);
+            e.Graphics.FillRectangle(b, 0, middle, ClientSize.Width, ClientSize.Height - middle);
+        }
+    }
+
+    // Interactive capture test. A visible, topmost color chart covers the
+    // complete test region. No microphone, loopback or camera is requested.
+    internal static int VerifyCapture(Application app, string mode, string output)
+    {
+        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window") || Directory.Exists(output)) return 2;
+        Directory.CreateDirectory(output);
+        void Log(string line) => File.AppendAllText(Path.Combine(output, "test.txt"), line + Environment.NewLine);
+        void Require(bool condition, string why) { if (!condition) throw new InvalidOperationException(why); }
+        int exit = 1;
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        app.Startup += async (_, _) =>
+        {
+            RecordingBar? bar = null;
+            ColorChart? view = null;
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                bool fullHd = mode.StartsWith("gdi-1080", StringComparison.Ordinal);
+                int width = fullHd ? 1920 : 320, height = fullHd ? 1080 : 180;
+                var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && s.Bounds.R - s.Bounds.L >= width &&
+                    s.Bounds.B - s.Bounds.T >= height) ?? throw new InvalidOperationException($"Test requires a {width} × {height} display");
+                view = new ColorChart(display.Bounds, Math.Max(440, width), Math.Max(260, height));
+                view.Show(); view.Refresh();
+                await Task.Delay(400);
+                var center = view.PointToScreen(new Drawing.Point(view.ClientSize.Width / 2, view.ClientSize.Height / 2));
+                int x = center.X - display.Bounds.L, y = center.Y - display.Bounds.T;
+                Desktop.Rect? crop = new Desktop.Rect { L = x - width / 2, R = x + width / 2, T = y - height / 2, B = y + height / 2 };
+                if (mode == "window")
+                {
+                    display = new Desktop.Source(view.Text, "window", view.Handle, display.Bounds);
+                    crop = null;
+                }
+                Log($"Starting {mode} {display.Name} ({x},{y})");
+                bar = new RecordingBar(output, display, crop, mode.EndsWith("hevc", StringComparison.Ordinal) ? 60 : 30, 0,
+                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: mode.EndsWith("hevc", StringComparison.Ordinal), manual: true);
+                bar.Completed += _ => completed.TrySetResult();
+                bar.Show();
+                async Task Until(Func<bool> condition, string what)
+                {
+                    var timeout = Stopwatch.StartNew();
+                    while (!condition())
+                    {
+                        if (completed.Task.IsCompleted)
+                        {
+                            string path = Path.Combine(output, "capture.log");
+                            throw new IOException(File.Exists(path) ? File.ReadAllText(path).Trim() : "Capture exited before " + what);
+                        }
+                        if (timeout.Elapsed.TotalSeconds > 20) throw new TimeoutException(what);
+                        await Task.Delay(40);
+                    }
+                }
+                string clock = Path.Combine(output, "clock.txt");
+                long[] ClockState()
+                {
+                    try
+                    {
+                        if (File.Exists(clock)) return File.ReadAllText(clock).Trim().Split(' ').Select(long.Parse).ToArray();
+                    }
+                    catch (IOException) { }
+                    return [];
+                }
+                await Until(() => File.Exists(Path.Combine(output, ".ready")), "waiting for first frame");
+                await Task.Delay(650);
+                var commands = WindowsTray.WhileRecording(bar).ToList();
+                Require(commands.Count == 3 && commands.All(c => c.Enabled), "Tray capture actions");
+                commands.Single(c => c.Name == "mark").Run();
+                ClickUi(bar, "recorder.recording.manual-focus");
+                await Task.Delay(480);
+                ClickUi(bar, "recorder.recording.pause-resume");
+                await Until(() => ClockState() is [_, > 0], "waiting for pause");
+                Require(!WindowsTray.WhileRecording(bar).Single(c => c.Name == "mark").Enabled, "Tray mark while paused");
+                view.SetPhase(1);
+                await Task.Delay(950);
+                if (mode == "window") { view.Width = 570; view.Height = 232; }
+                view.SetPhase(2);
+                await Task.Delay(250);
+                ClickUi(bar, "recorder.recording.pause-resume");
+                await Until(() => ClockState() is [> 0, 0], "waiting for resume");
+                await Task.Delay(520);
+                ClickUi(bar, "recorder.recording.manual-focus");
+                ClickUi(bar, "recorder.recording.marker");
+                await Task.Delay(670);
+                ClickUi(bar, "recorder.stop");
+                await completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                view.Close();
+
+                var project = Project.Create(output);
+                Require(mode == "window" || project.Width == width && project.Height == height, "physical region size");
+                Require(project.Markers.Count == 2 && project.Effects.Count == 1 && project.Effects[0].Scene.FollowCursor, "manual focus and markers");
+                double interval = project.Markers[1] - project.Markers[0];
+                Require(interval is > .7 and < 1.95 && ClockState()[0] > 9_000_000, "paused time included");
+                Require(project.Duration > 1.9 && project.Duration < 6, "clip length");
+                string[] samples = File.ReadAllLines(Path.Combine(output, "pointer.csv")).Skip(1).ToArray();
+                var times = samples.Select(line => double.Parse(line.Split(',')[0])).ToArray();
+                Require(times.Length >= 10 && times.Zip(times.Skip(1)).All(e => e.First < e.Second) &&
+                    Math.Abs(times[^1] - project.Duration) < .22, "pointer track timing");
+                using var capture = new Decoder(project.Media, 0, 160, 90, 12, CancellationToken.None);
+                int normal = 0, reversed = 0, invalid = 0;
+                while (capture.Next())
+                {
+                    var a = capture.Frame.GetPixel(80, 26);
+                    var b = capture.Frame.GetPixel(80, 64);
+                    if (a.Blue > a.Green + 45 && b.Green > b.Blue + 45) normal++;
+                    else if (b.Blue > b.Green + 45 && a.Green > a.Blue + 45) reversed++;
+                    else invalid++;
+                }
+                Log($"Video {project.Width}x{project.Height} {project.Duration:F3}s, normal {normal}, reversed {reversed}, other {invalid}");
+                Log($"Markers {project.Markers[0]:F3}s and {project.Markers[1]:F3}s, pause {ClockState()[0] / 1e7:F3}s, pointer samples {times.Length}");
+                Require(normal > 3 && reversed > 3 && invalid == 0, "unexpected frame colors or paused frames");
+                var reopened = Project.Open(project.ProjectFile);
+                string export = Path.Combine(output, "edited.mp4");
+                await Task.Run(() => Media.Export(reopened, export, 360, 30, false, CancellationToken.None, _ => { }));
+                Require(Math.Abs(Tools.Probe(export).Seconds - project.Duration) < .08, "export duration");
+                Log("PASS capture, pause/resume, two markers, manual focus, color order, pointer, reopen and MP4 export");
+                exit = 0;
+            }
+            catch (Exception ex) { Log("FAILED " + ex); }
+            finally
+            {
+                if (bar?.IsVisible == true)
+                {
+                    bar.Close();
+                    try { await completed.Task.WaitAsync(TimeSpan.FromSeconds(25)); } catch (TimeoutException) { }
+                }
+                view?.Dispose();
+                app.Shutdown(exit);
+            }
+        };
+        return app.Run();
+    }
+}

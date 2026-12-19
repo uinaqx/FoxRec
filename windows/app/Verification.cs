@@ -9,7 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace DogSC;
 
-internal static class Verification
+internal static partial class Verification
 {
     static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     static void VerifyZoom()
@@ -264,6 +264,7 @@ internal static class Verification
             Check(d.SceneAt(d.Clips[0], d.Map(.5).Source).Tilt == 12, "effect follows reordered source");
             d.Clips.Reverse();
             d.Save(); var open = Project.Open(d.ProjectFile);
+            Check(open.Clips.DistinctBy(c => c.Lineage).Count() == open.Clips.Count, "persist unique clip identities");
             Check(open.Clips.SequenceEqual(d.Clips) && open.Effects.SequenceEqual(d.Effects), "round trip");
             var mp4 = Path.Combine(folder, "FoxRec-demo.mp4"); Media.Export(open, mp4, 1080, 30, false, CancellationToken.None, _ => { });
             var meta = Tools.Probe(mp4); Check(Math.Abs(meta.Seconds - open.Length) < .09, "export duration " + meta.Seconds);
@@ -307,7 +308,6 @@ internal static class Verification
                 }
             double mae = diffSum / (double)Math.Max(1, sampleCount);
             Check(mae < 12.0, $"preview/export frame mismatch MAE={mae:F2}");
-            // Benchmark in-memory cache performance (must be instant so editing never lags or flashes white)
             // Benchmark in-memory cache performance (must be instant so editing never lags or flashes white)
             var swFast = System.Diagnostics.Stopwatch.StartNew();
             var fastBytes = Media.TryFastStill(open, 0.2, 360);

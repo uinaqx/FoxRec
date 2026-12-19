@@ -1,0 +1,151 @@
+// Interactive soak test. Run on a clean, unlocked test desktop.
+// Records a 640x360 region inside the test chart. Audio is off by default.
+// Usage: LongCapture.exe <FoxRec.Capture.exe> <new folder> [active seconds] [--audio]
+// --audio explicitly enables the default system output and microphone.
+#define NOMINMAX
+#include <windows.h>
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace fs = std::filesystem;
+static constexpr long long scale = 10000000;
+static long long tick() {
+    LARGE_INTEGER time, freq;
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&freq);
+    return time.QuadPart / freq.QuadPart * scale + (time.QuadPart % freq.QuadPart) * scale / freq.QuadPart;
+}
+
+static void draw(HWND window, long long elapsed, bool pause) {
+    auto dc = GetDC(window);
+    RECT rect{};
+    GetClientRect(window, &rect);
+    auto color = pause ? RGB(245, 35, 35) : elapsed / (5 * scale) % 2 ? RGB(35, 210, 65) : RGB(35, 65, 210);
+    auto brush = CreateSolidBrush(color);
+    FillRect(dc, &rect, brush);
+    DeleteObject(brush);
+    long left = 40 + static_cast<long>(elapsed * 640 / (5 * scale) % 640);
+    RECT indicator{left, 362, left + 6, 387};
+    FillRect(dc, &indicator, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    std::wstring label = L"FoxRec  " + std::to_wstring(elapsed / scale) + L" s   |   Esc to stop";
+    TextOutW(dc, 65, 58, label.data(), static_cast<int>(label.size()));
+    GdiFlush();
+    ReleaseDC(window, dc);
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 3 || argc > 5 || (argc == 5 && std::wstring(argv[4]) != L"--audio")) return 2;
+    const bool useAudio = argc == 5;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HWND window = nullptr;
+    PROCESS_INFORMATION process{};
+    fs::path dest;
+    try {
+        const fs::path app = fs::absolute(argv[1]);
+        dest = fs::absolute(argv[2]);
+        int seconds = argc >= 4 ? std::stoi(argv[3]) : 1800;
+        if (!fs::is_regular_file(app) || seconds < 5 || seconds > 6 * 3600 || !fs::create_directories(dest))
+            throw std::runtime_error("Supply an executable, unused output folder and duration from 5 to 21600 s");
+        HMONITOR display = MonitorFromPoint(POINT{}, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO info{sizeof(info)};
+        if (!GetMonitorInfoW(display, &info)) throw std::runtime_error("Missing primary monitor");
+        int x = (info.rcMonitor.right - info.rcMonitor.left - 640) / 2;
+        int y = (info.rcMonitor.bottom - info.rcMonitor.top - 360) / 2;
+        if (x < 40 || y < 40) throw std::runtime_error("Need a display of at least 720 x 440");
+        window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"FoxRec test", WS_POPUP | WS_VISIBLE,
+            info.rcMonitor.left + x - 40, info.rcMonitor.top + y - 40, 720, 440, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!window) throw std::runtime_error("Could not create chart");
+        UpdateWindow(window);
+        draw(window, 0, false);
+        auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + L"\" desktop " +
+            std::to_wstring(reinterpret_cast<uintptr_t>(display)) + L" " + std::to_wstring(x) + L" " +
+            std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId());
+        STARTUPINFOW start{sizeof(start)};
+        if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                nullptr, app.parent_path().c_str(), &start, &process)) throw std::runtime_error("Could not launch recorder");
+        CloseHandle(process.hThread);
+        const auto begin = tick();
+        long long epoch = 0, paused = 0, redFrom = 0, deadline = 0, frame = -1;
+        int pauses = 0;
+        enum class State { active, pausing, red, resuming };
+        State state = State::active;
+        int interval = std::min(60, std::max(3, seconds / 3));
+        std::ofstream log(dest / L"soak.csv");
+        log << "activeSeconds,wallSeconds,pausedSeconds,pauses\n";
+        for (;;) {
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+            if (!IsWindowVisible(window) || IsIconic(window) || (GetAsyncKeyState(VK_ESCAPE) & 0x8000))
+                throw std::runtime_error("Test interrupted");
+            if (WaitForSingleObject(process.hProcess, 10) != WAIT_TIMEOUT) throw std::runtime_error("Recorder exited early");
+            const auto now = tick();
+            if (!epoch) {
+                if (fs::exists(dest / L".ready")) std::ifstream(dest / L"epoch.txt") >> epoch;
+                if (now - begin > 25 * scale) throw std::runtime_error("First frame timeout");
+                continue;
+            }
+            if (state != State::active) {
+                if (now > deadline) throw std::runtime_error("Pause acknowledgement timeout");
+                long long total = 0, at = 0;
+                if (!(std::ifstream(dest / L"clock.txt") >> total >> at)) continue;
+                if (state == State::pausing && at > 0) {
+                    state = State::red;
+                    redFrom = now;
+                    draw(window, now - epoch - paused, true);
+                } else if (state == State::red && now - redFrom >= scale) {
+                    draw(window, at - epoch - paused, false);
+                    fs::remove(dest / L".pause");
+                    state = State::resuming;
+                } else if (state == State::resuming && at == 0 && total > paused) {
+                    paused = total;
+                    ++pauses;
+                    state = State::active;
+                }
+                continue;
+            }
+            auto elapsed = now - epoch - paused;
+            if (elapsed / (scale / 8) != frame) {
+                frame = elapsed / (scale / 8);
+                draw(window, elapsed, false);
+                if (frame % 80 == 0 || elapsed >= seconds * scale)
+                    log << elapsed / 1e7 << ',' << (now - epoch) / 1e7 << ',' << paused / 1e7 << ',' << pauses << std::endl;
+            }
+            if (elapsed >= seconds * scale) break;
+            if (elapsed >= (pauses + 1LL) * interval * scale && (pauses + 1) * interval + 1 < seconds) {
+                // Exercise a real Windows sharing violation on every pause
+                // after the first. The capture clock update must be retried.
+                HANDLE reader = CreateFileW((dest / L"clock.txt").c_str(), GENERIC_READ, FILE_SHARE_READ,
+                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                std::ofstream(dest / L".pause").put('1');
+                if (reader != INVALID_HANDLE_VALUE) { Sleep(175); CloseHandle(reader); }
+                deadline = now + 8 * scale;
+                state = State::pausing;
+            }
+        }
+        std::ofstream(dest / L".stop").put('1');
+        DWORD exitCode = 1;
+        if (WaitForSingleObject(process.hProcess, 25000) != WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(process.hProcess, &exitCode) || exitCode != 0)
+            throw std::runtime_error("Failed to finalize video");
+        DestroyWindow(window);
+        CloseHandle(process.hProcess);
+        std::cout << "Finalized " << seconds << " active seconds, " << pauses << " pauses. Check with CheckLongCapture.py.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        if (process.hProcess) {
+            std::ofstream(dest / L".stop").put('1');
+            WaitForSingleObject(process.hProcess, 15000);
+            CloseHandle(process.hProcess);
+        }
+        if (window) DestroyWindow(window);
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

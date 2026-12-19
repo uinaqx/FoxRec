@@ -7,7 +7,7 @@ using SkiaSharp;
 
 namespace DogSC;
 
-internal sealed class Composer : IDisposable
+internal sealed partial class Composer : IDisposable
 {
     static readonly object assetGate = new();
     static readonly ConcurrentDictionary<string, (long Len, long Ticks, PointerTrack Track)> pointerCache = new(StringComparer.OrdinalIgnoreCase);
@@ -16,10 +16,16 @@ internal sealed class Composer : IDisposable
     static readonly LinkedList<(string Path, long Len, long Ticks, int W, int H)> scaledBgOrder = new();
 
     readonly Project project;
-    readonly PointerTrack pointer;
+    readonly Dictionary<Guid, PointerTrack> tracks = new();
+    PointerTrack Pointer(Clip clip)
+    {
+        if (!tracks.TryGetValue(clip.SourceId, out var track))
+            tracks[clip.SourceId] = track = CachedPointer(project.SourceFolder(clip.SourceId));
+        return track;
+    }
     readonly SKPaint paint = new() { IsAntialias = true, FilterQuality = SKFilterQuality.Medium };
 
-    public Composer(Project p) { project = p; pointer = CachedPointer(p.Folder); }
+    public Composer(Project p) { project = p; }
 
     static PointerTrack CachedPointer(string folder)
     {
@@ -37,6 +43,7 @@ internal sealed class Composer : IDisposable
         return track;
     }
 
+    internal static bool ImageReadable(string? path) => CachedRawImage(path) != null;
     static SKBitmap? CachedRawImage(string? path)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
@@ -102,6 +109,7 @@ internal sealed class Composer : IDisposable
         pointerCache.Clear();
         lock (assetGate)
         {
+            ClearLayerCache();
             rawImageCache.Clear();
             scaledBgCache.Clear();
             scaledBgOrder.Clear();
@@ -166,8 +174,13 @@ internal sealed class Composer : IDisposable
         Clip clip, int clipIndex, double source, Scene effectiveScene, double autoZoom, double autoFx, double autoFy, double smoothX, double smoothY)
     {
         const double adjTol = 0.12;
+        if (clip.Frozen && project.EffectAt(EffectKind.Motion, source, clip.Group) == null)
+        {
+            var still = FramedViewport(PoseForScene(effectiveScene, 0, .5, .5, smoothX, smoothY));
+            return (still.Left, still.Top, still.Span, effectiveScene.Tilt, effectiveScene.TiltY);
+        }
         var motionSpans = project.Effects
-            .Where(e => e.Kind == EffectKind.Motion && e.End > e.Start + 0.01)
+            .Where(e => e.Group == clip.Group && e.Kind == EffectKind.Motion && e.End > e.Start + 0.01)
             .OrderBy(e => e.Start)
             .ToList();
 
@@ -181,7 +194,7 @@ internal sealed class Composer : IDisposable
         if (activeIdx >= 0)
         {
             var cur = motionSpans[activeIdx];
-            var curPose = PoseForScene(cur.Scene, autoZoom, autoFx, autoFy, smoothX, smoothY);
+            var curPose = PoseForScene(effectiveScene, autoZoom, autoFx, autoFy, smoothX, smoothY);
             var basePose = PoseForScene(clip.Scene, autoZoom, autoFx, autoFy, smoothX, smoothY);
 
             EffectSpan? prevSpan = activeIdx > 0 && Math.Abs(motionSpans[activeIdx - 1].End - cur.Start) <= adjTol
@@ -194,13 +207,13 @@ internal sealed class Composer : IDisposable
             double rawEnter = Math.Clamp(reqEnter, 0, 3);
             double rawExit = touchesNext ? 0 : Math.Clamp(cur.Scene.ExitDuration, 0, 3);
             double scale = rawEnter + rawExit > dur && rawEnter + rawExit > 0.001 ? dur / (rawEnter + rawExit) : 1.0;
-            double enter = rawEnter * scale;
-            double exit = rawExit * scale;
+            double enter = cur.Scene.PushIn ? dur : rawEnter * scale;
+            double exit = cur.Scene.PushIn ? 0 : rawExit * scale;
 
             // Entry transition (from adjacent previous motion span OR previous clip end pose OR base clip)
             if (enter > .001 && rel < enter)
             {
-                double p = CubicBezierEase(rel / enter);
+                double p = cur.Scene.PushIn ? CubicBezierEase(rel / enter, .28, .08, .72, .92) : CubicBezierEase(rel / enter);
                 CameraPose fromPose;
                 if (prevSpan != null)
                 {
@@ -211,8 +224,8 @@ internal sealed class Composer : IDisposable
                     var prevClip = project.Clips[clipIndex - 1];
                     double prevEndSample = Math.Max(prevClip.Start, prevClip.End - 0.005);
                     var prevScene = project.SceneAt(prevClip, prevEndSample);
-                    var prevPtr = pointer.At(prevEndSample + prevScene.CursorOffset);
-                    var prevSmooth = pointer.SmoothCursorAt(prevEndSample + prevScene.CursorOffset);
+                    var prevPtr = Pointer(prevClip).At(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
+                    var prevSmooth = Pointer(prevClip).SmoothCursorAt(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
                     fromPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY, prevSmooth.X, prevSmooth.Y);
                 }
                 else
@@ -238,8 +251,8 @@ internal sealed class Composer : IDisposable
             var prevClip = project.Clips[clipIndex - 1];
             double prevEndSample = Math.Max(prevClip.Start, prevClip.End - 0.005);
             var prevScene = project.SceneAt(prevClip, prevEndSample);
-            var prevPtr = pointer.At(prevEndSample + prevScene.CursorOffset);
-            var prevSmooth = pointer.SmoothCursorAt(prevEndSample + prevScene.CursorOffset);
+            var prevPtr = Pointer(prevClip).At(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
+            var prevSmooth = Pointer(prevClip).SmoothCursorAt(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
             var prevPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY, prevSmooth.X, prevSmooth.Y);
 
             bool differs =
@@ -285,8 +298,9 @@ internal sealed class Composer : IDisposable
         var (clipIndex, source) = project.Map(timeline);
         var clip = project.Clips[clipIndex];
         var scene = project.SceneAt(clip, source);
-        var ptr = pointer.At(source + scene.CursorOffset);
-        var smooth = pointer.SmoothCursorAt(source + scene.CursorOffset);
+        var pointer = Pointer(clip);
+        var ptr = pointer.At(clip.Sample(source) + scene.CursorOffset);
+        var smooth = pointer.SmoothCursorAt(clip.Sample(source) + scene.CursorOffset);
         return EvaluateCamera(clip, clipIndex, source, scene, ptr.Zoom, ptr.FocusX, ptr.FocusY, smooth.X, smooth.Y);
     }
 
@@ -305,18 +319,35 @@ internal sealed class Composer : IDisposable
         return (left, top, span, Lerp(from.Tilt, to.Tilt, ease), Lerp(from.TiltY, to.TiltY, ease));
     }
 
-    public void Draw(SKBitmap output, SKBitmap screen, SKBitmap? camera, Clip clip, double source, int clipIndex = -1, bool fastQuality = false)
+    public void Draw(SKBitmap output, SKBitmap screen, SKBitmap? camera, Clip clip, double source, int clipIndex = -1, bool fastQuality = false, int renderFps = 0, System.Threading.CancellationToken ct = default)
     {
         if (clipIndex < 0) clipIndex = project.Clips.IndexOf(clip);
         var s = project.SceneAt(clip, source);
+        var pointer = Pointer(clip);
+        double sample = clip.Sample(source);
+        double timeline = project.Begin(Math.Max(0, clipIndex)) + (source - clip.Start) / clip.Speed;
+        var input = project.Source(clip);
+        int screenWidth = input?.Width ?? project.Width, screenHeight = input?.Height ?? project.Height;
         paint.FilterQuality = fastQuality ? SKFilterQuality.Low : SKFilterQuality.Medium;
         float w = output.Width, h = output.Height, unit = Math.Min(w, h);
         using var canvas = new SKCanvas(output);
         var bgFile = project.Asset(s.BackgroundImage);
-        var scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
+        var movie = project.VideoBackground(s.BackgroundImage);
+        SKBitmap? scaledBg;
+        if (movie is { Duration: > 0 })
+        {
+            var layer = new Layer { Id = movie.Id, AssetId = movie.Id, Kind = "video", Muted = true, Frozen = clip.Frozen };
+            double when = (clip.Frozen ? project.Begin(clipIndex) : timeline) % movie.Duration;
+            if (clip.Frozen) layer.Offset = when;
+            scaledBg = VideoLayer(layer, movie, when, output.Width, renderFps, fastQuality, ct);
+        }
+        else scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
         if (scaledBg != null)
         {
-            canvas.DrawBitmap(scaledBg, 0, 0);
+            float sigma = (float)Math.Clamp(s.BackgroundBlur, 0, 1) * unit * .05f;
+            using var blur = sigma > .01f ? SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp) : null;
+            using var backgroundPaint = new SKPaint { ImageFilter = blur, FilterQuality = paint.FilterQuality };
+            canvas.DrawBitmap(scaledBg, Cover(SKRect.Create(w, h), scaledBg.Width, scaledBg.Height, 1, .5, .5), backgroundPaint);
         }
         else
         {
@@ -326,126 +357,166 @@ internal sealed class Composer : IDisposable
             {
                 using var gradient = new SKPaint { Shader = shader }; canvas.DrawRect(0, 0, w, h, gradient);
             }
-            if (s.Material != null) Materials.Draw(canvas, w, h, s, source);
+            if (s.Material != null) Materials.Draw(canvas, w, h, s, sample);
         }
-        var (p, click, idle, auto, focusX, focusY) = pointer.At(source + s.CursorOffset);
-        var smooth = pointer.SmoothCursorAt(source + s.CursorOffset);
-        var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY, smooth.X, smooth.Y);
+        if (!s.ScreenHidden)
+        {
+            var (p, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
+            var smooth = pointer.SmoothCursorAt(sample + s.CursorOffset);
+            var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY, smooth.X, smooth.Y);
 
-        float pad = (float)Math.Clamp(s.Padding, 0, .35) * unit;
-        double openingDur = Math.Clamp(s.OpeningDuration, .2, 4);
-        double intro = s.Intro ? CubicBezierEase((source - project.EffectStart(EffectKind.Motion, clip, source)) / clip.Speed / openingDur) : 1;
-        double fit = Math.Min((w - pad * 2) / project.Width, (h - pad * 2) / project.Height) * (.9 + .1 * intro);
-        float sw = (float)(project.Width * fit), sh = (float)(project.Height * fit);
-        float offsetX = s.Intro && s.OpeningPreset == "sideSlide" ? (float)((1 - intro) * w * .08) : 0;
-        float offsetY = s.Intro && s.OpeningPreset == "converge" ? (float)((1 - intro) * h * .05) : 0;
-        var box = SKRect.Create((w - sw) / 2 + offsetX, (h - sh) / 2 + offsetY, sw, sh);
-        float radius = (float)Math.Clamp(s.Radius, 0, .35) * unit;
-        string mockup = !string.IsNullOrEmpty(s.MockupStyle) ? s.MockupStyle : (s.Frame ? "dark" : "");
-        float titleBarH = mockup == "window" ? Math.Max(14, unit * .034f) : 0;
-        var frameBox = mockup == "window" ? SKRect.Create(box.Left, box.Top - titleBarH * .5f, box.Width, box.Height + titleBarH) : box;
-        if (mockup == "window") box = SKRect.Create(frameBox.Left, frameBox.Top + titleBarH, frameBox.Width, frameBox.Height - titleBarH);
-        canvas.Save();
-        double tiltX = camTiltX + (s.Intro && s.OpeningPreset == "light3D" ? (1 - intro) * -14 : 0);
-        double tiltY = camTiltY;
-        if (Math.Abs(tiltX) > .01 || Math.Abs(tiltY) > .01)
-        {
-            float ax = (float)(Math.Clamp(tiltX, -35, 35) * Math.PI / 180);
-            float ay = (float)(Math.Clamp(tiltY, -25, 25) * Math.PI / 180);
-            var matrix = SKMatrix.CreateIdentity();
-            matrix.ScaleX = (float)Math.Cos(ax);
-            matrix.ScaleY = (float)Math.Cos(ay);
-            matrix.Persp0 = (float)Math.Sin(ax) / Math.Max(w, h) * .55f;
-            matrix.Persp1 = (float)Math.Sin(ay) / Math.Max(w, h) * .55f;
-            canvas.Translate(w / 2, h / 2); canvas.Concat(ref matrix); canvas.Translate(-w / 2, -h / 2);
-        }
-        double shadowStrength = s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0;
-        if (shadowStrength > .01)
-        {
-            using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(210 * shadowStrength)), IsAntialias = true };
-            using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .018f * (float)(.6 + shadowStrength * .6)));
-            shadow.MaskFilter = blur;
-            var r = frameBox; r.Offset(0, unit * .014f); canvas.DrawRoundRect(r, radius, radius, shadow);
-        }
-        if (mockup == "dark")
-        {
-            using var bezel = new SKPaint { Color = new SKColor(28, 30, 35), IsAntialias = true };
-            var r = box; r.Inflate(unit * .011f, unit * .011f); canvas.DrawRoundRect(r, radius + unit * .011f, radius + unit * .011f, bezel);
-        }
-        else if (mockup == "window")
-        {
-            using var winClip = new SKPath(); winClip.AddRoundRect(frameBox, radius, radius);
-            canvas.Save(); canvas.ClipPath(winClip, SKClipOperation.Intersect, true);
-            using var barFill = new SKPaint { Color = new SKColor(246, 247, 249), IsAntialias = true };
-            canvas.DrawRect(SKRect.Create(frameBox.Left, frameBox.Top, frameBox.Width, titleBarH), barFill);
-            float dotR = Math.Max(2.2f, titleBarH * .18f);
-            float dotY = frameBox.Top + titleBarH * .5f;
-            SKColor[] dots = [new(255, 95, 86), new(255, 189, 46), new(39, 201, 63)];
-            for (int i = 0; i < 3; i++)
+            // Interpolate the rendered pointer across cuts without changing click times or the camera target.
+            double sinceCut = (source - clip.Start) / clip.Speed;
+            if (clipIndex > 0 && !clip.Frozen && p.Visible && sinceCut < .18)
             {
-                using var dp = new SKPaint { Color = dots[i], IsAntialias = true };
-                canvas.DrawCircle(frameBox.Left + titleBarH * .55f + i * dotR * 3.1f, dotY, dotR, dp);
+                var prev = project.Clips[clipIndex - 1];
+                var end = Math.Max(prev.Start, prev.End - .001);
+                var lastScene = project.SceneAt(prev, end);
+                var before = Pointer(prev).At(prev.Sample(end) + lastScene.CursorOffset).P;
+                if (before.Visible && lastScene.Cursor != "Hidden" && (prev.SourceId != clip.SourceId || Math.Abs(prev.End - clip.Start) > .002))
+                {
+                    double ease = Smoothstep(sinceCut / .18);
+                    p = p with { X = Lerp(before.X, p.X, ease), Y = Lerp(before.Y, p.Y, ease) };
+                }
             }
-            using var lineP = new SKPaint { Color = new SKColor(0, 0, 0, 18), StrokeWidth = 1 };
-            canvas.DrawLine(frameBox.Left, frameBox.Top + titleBarH, frameBox.Right, frameBox.Top + titleBarH, lineP);
+
+            float pad = (float)Math.Clamp(s.Padding, 0, .35) * unit;
+            double openingDur = Math.Clamp(s.OpeningDuration, .2, 4);
+            double intro = s.Intro ? CubicBezierEase((source - project.EffectStart(EffectKind.Motion, clip, source)) / clip.Speed / openingDur) : 1;
+            var crop = SourceCrop(s);
+            string mockup = !string.IsNullOrEmpty(s.MockupStyle) ? s.MockupStyle : (s.Frame ? "dark" : "");
+            bool window = mockup is "window" or "windowDark" or "browser" or "browserDark" or "windows";
+            float frameScale = (float)Math.Clamp(s.FrameScale, .4, 2);
+            float titleBarH = window ? Math.Max(9, unit * (mockup.StartsWith("browser") ? .053f : .036f) * frameScale) : 0;
+            double fit = Math.Min((w - pad * 2) / (screenWidth * crop.Width), Math.Max(1, h - pad * 2 - titleBarH) / (screenHeight * crop.Height))
+                * (.9 + .1 * intro) * Math.Clamp(s.ContentScale, .1, 4);
+            float sw = (float)(screenWidth * crop.Width * fit), sh = (float)(screenHeight * crop.Height * fit);
+            float offsetX = s.Intro && s.OpeningPreset == "sideSlide" ? (float)((1 - intro) * w * .08) : 0;
+            float offsetY = s.Intro && s.OpeningPreset == "converge" ? (float)((1 - intro) * h * .05) : 0;
+            var frameBox = SKRect.Create((float)Math.Clamp(s.ContentX, 0, 1) * w - sw / 2 + offsetX,
+                (float)Math.Clamp(s.ContentY, 0, 1) * h - (sh + titleBarH) / 2 + offsetY, sw, sh + titleBarH);
+            var box = SKRect.Create(frameBox.Left, frameBox.Top + titleBarH, sw, sh);
+            float radius = (float)Math.Clamp(s.Radius, 0, .35) * unit;
+            if (mockup is "phone" or "tablet") radius = Math.Max(radius, Math.Min(sw, sh) * (mockup == "phone" ? .095f : .045f));
+            canvas.Save();
+            double tiltX = camTiltX + (s.Intro && s.OpeningPreset == "light3D" ? (1 - intro) * -14 : 0);
+            double tiltY = camTiltY;
+            if (Math.Abs(tiltX) > .01 || Math.Abs(tiltY) > .01)
+            {
+                float ax = (float)(Math.Clamp(tiltX, -35, 35) * Math.PI / 180);
+                float ay = (float)(Math.Clamp(tiltY, -25, 25) * Math.PI / 180);
+                var matrix = SKMatrix.CreateIdentity();
+                matrix.ScaleX = (float)Math.Cos(ax);
+                matrix.ScaleY = (float)Math.Cos(ay);
+                matrix.Persp0 = (float)Math.Sin(ax) / Math.Max(w, h) * .55f;
+                matrix.Persp1 = (float)Math.Sin(ay) / Math.Max(w, h) * .55f;
+                canvas.Translate(w / 2, h / 2); canvas.Concat(ref matrix); canvas.Translate(-w / 2, -h / 2);
+            }
+            double shadowStrength = s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0;
+            if (shadowStrength > .01)
+            {
+                using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(210 * shadowStrength)), IsAntialias = true };
+                using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .018f * (float)(.6 + shadowStrength * .6)));
+                shadow.MaskFilter = blur;
+                var r = frameBox; r.Offset(0, unit * .014f); canvas.DrawRoundRect(r, radius, radius, shadow);
+            }
+            if (mockup is "dark" or "phone" or "tablet")
+            {
+                float inset = unit * frameScale * (mockup == "tablet" ? .026f : .011f);
+                using var bezel = new SKPaint { Color = new SKColor(23, 23, 25), IsAntialias = true };
+                var r = box; r.Inflate(inset, inset); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
+                bezel.Style = SKPaintStyle.Stroke; bezel.StrokeWidth = Math.Max(1, inset * .21f);
+                bezel.Color = new SKColor(100, 100, 103); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
+            }
+            else if (window) WindowDecoration(canvas, frameBox, radius, titleBarH, mockup, s.FrameTitle);
+            using var clipPath = new SKPath();
+            if (window)
+            {
+                using var rrect = new SKRoundRect();
+                rrect.SetRectRadii(box, [new(0, 0), new(0, 0), new(radius, radius), new(radius, radius)]);
+                clipPath.AddRoundRect(rrect);
+            }
+            else clipPath.AddRoundRect(box, radius, radius);
+            canvas.Save();
+            canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
+            var src = SKRect.Create((crop.Left + (float)x * crop.Width) * screen.Width, (crop.Top + (float)y * crop.Height) * screen.Height,
+                (float)span * crop.Width * screen.Width, (float)span * crop.Height * screen.Height);
+            float px = box.Left + (float)((p.X * screen.Width - src.Left) / src.Width) * sw;
+            float py = box.Top + (float)((p.Y * screen.Height - src.Top) / src.Height) * sh;
+            if (s.FocusBlur)
+            {
+                float sigma = Math.Max(1, unit * .01f * (float)Math.Clamp(s.FocusStrength, .05, 1));
+                using var blur = SKImageFilter.CreateBlur(sigma, sigma);
+                paint.ImageFilter = blur; canvas.DrawBitmap(screen, src, box, paint); paint.ImageFilter = null;
+                canvas.Save(); using var focus = new SKPath(); focus.AddCircle(p.Visible && (s.AutoZoom || s.FollowCursor) ? px : box.MidX, p.Visible && (s.AutoZoom || s.FollowCursor) ? py : box.MidY, unit * (float)Math.Clamp(s.FocusRadius, .03, .7));
+                canvas.ClipPath(focus, SKClipOperation.Intersect, true);
+                canvas.DrawBitmap(screen, src, box, paint); canvas.Restore();
+            }
+            else canvas.DrawBitmap(screen, src, box, paint);
+            if (p.Visible && s.Cursor != "Hidden" && (!s.HideIdle || idle < Math.Clamp(s.IdleDelay, .1, 10)))
+            {
+                if (s.Clicks && click < .42) ClickFeedback(canvas, s, px, py, unit, click / .42);
+                double down = s.PressOnClick && click < .2 ? 1 - .16 * Math.Sin(Math.PI * click / .2) : 1;
+                float cursorPx = Math.Max(10, unit * .037f * (float)(Math.Clamp(s.CursorScale, .25, 4) * down));
+                DrawCursor(canvas, px, py, cursorPx, s.Cursor == "Recorded" ? p.Shape : s.Cursor);
+            }
+            if (mockup == "phone")
+            {
+                using var island = new SKPaint { Color = SKColors.Black, IsAntialias = true };
+                float a = Math.Min(sw, sh) * .22f, b = a * .25f;
+                canvas.DrawRoundRect(SKRect.Create(box.MidX - a / 2, box.Top + b * .35f, a, b), b / 2, b / 2, island);
+            }
+            canvas.Restore();
+            if (s.BorderWidth > .05)
+            {
+                if (!SKColor.TryParse(s.BorderColor, out var bc)) bc = SKColors.White;
+                using var bp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = (float)s.BorderWidth * unit / 600f, Color = bc.WithAlpha(220), IsAntialias = true };
+                canvas.DrawRoundRect(frameBox, radius, radius, bp);
+            }
             canvas.Restore();
         }
-        using var clipPath = new SKPath();
-        if (mockup == "window")
-        {
-            var rrect = new SKRoundRect();
-            rrect.SetRectRadii(box, [new(0, 0), new(0, 0), new(radius, radius), new(radius, radius)]);
-            clipPath.AddRoundRect(rrect);
-        }
-        else clipPath.AddRoundRect(box, radius, radius);
-        canvas.Save();
-        canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
-        var src = SKRect.Create((float)x * screen.Width, (float)y * screen.Height, (float)span * screen.Width, (float)span * screen.Height);
-        float px = box.Left + (float)((p.X - x) / span) * sw, py = box.Top + (float)((p.Y - y) / span) * sh;
-        if (s.FocusBlur)
-        {
-            using var blur = SKImageFilter.CreateBlur(Math.Max(1, unit * .005f), Math.Max(1, unit * .005f));
-            paint.ImageFilter = blur; canvas.DrawBitmap(screen, src, box, paint); paint.ImageFilter = null;
-            canvas.Save(); using var focus = new SKPath(); focus.AddCircle(p.Visible ? px : box.MidX, p.Visible ? py : box.MidY, unit * .20f);
-            canvas.ClipPath(focus, SKClipOperation.Intersect, true);
-            canvas.DrawBitmap(screen, src, box, paint); canvas.Restore();
-        }
-        else canvas.DrawBitmap(screen, src, box, paint);
-        if (p.Visible && s.Cursor != "Hidden" && (!s.HideIdle || idle < 1.5))
-        {
-            if (s.Clicks && click < .42)
-            {
-                if (!SKColor.TryParse(s.ClickColor, out var cc)) cc = new SKColor(91, 219, 242);
-                using var ring = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = unit * .004f, Color = cc.WithAlpha((byte)(210 * (1 - click / .42))), IsAntialias = true };
-                canvas.DrawCircle(px, py, unit * (.012f + .055f * (float)(click / .42)), ring);
-            }
-            float cursorPx = Math.Max(10, unit * .037f * (float)Math.Clamp(s.CursorScale, .25, 4));
-            DrawCursor(canvas, px, py, cursorPx, s.Cursor == "Recorded" ? p.Shape : s.Cursor);
-        }
-        canvas.Restore();
-        if (s.BorderWidth > .05)
-        {
-            if (!SKColor.TryParse(s.BorderColor, out var bc)) bc = SKColors.White;
-            using var bp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = (float)s.BorderWidth * unit / 600f, Color = bc.WithAlpha(220), IsAntialias = true };
-            canvas.DrawRoundRect(frameBox, radius, radius, bp);
-        }
-        canvas.Restore();
+        DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct);
         if (camera != null && !s.CameraHidden && s.CameraSize > 0)
         {
-            float cw = w * (float)s.CameraSize;
-            float ch = s.CameraShape == "circle" ? cw : cw * camera.Height / camera.Width;
-            float gap = unit * .035f;
-            float cx = s.CameraCorner.EndsWith("L") ? gap : w - gap - cw, cy = s.CameraCorner.StartsWith("T") ? gap : h - gap - ch;
-            if (s.CameraIntro) cy += (float)(1 - Smoothstep((source - project.EffectStart(EffectKind.Camera, clip, source)) / clip.Speed / .45)) * ch;
-            var r = SKRect.Create(cx, cy, cw, ch);
-            float camRadius = s.CameraShape == "circle" ? cw / 2 : (float)(Math.Min(cw, ch) * .5 * Math.Clamp(s.CameraRoundness, 0, 1));
+            var pose = CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height);
+            var r = pose.Box;
+            float camRadius = pose.Radius;
+            using var opacity = pose.Opacity < .999f ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(255 * pose.Opacity)) } : null;
+            if (opacity != null) canvas.SaveLayer(opacity);
             using var mask = new SKPath(); mask.AddRoundRect(r, camRadius, camRadius);
+            if (!s.CameraFullscreen && s.CameraShadow > 0)
+            {
+                using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .014f));
+                using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(200 * Math.Clamp(s.CameraShadow, 0, 1))), IsAntialias = true };
+                var shadowBox = r; shadowBox.Offset(0, unit * .01f);
+                canvas.DrawRoundRect(shadowBox, camRadius, camRadius, shadow);
+            }
             canvas.Save(); canvas.ClipPath(mask, SKClipOperation.Intersect, true);
             if (s.CameraMirror) { canvas.Translate(r.MidX, 0); canvas.Scale(-1, 1); canvas.Translate(-r.MidX, 0); }
-            float fill = Math.Max(r.Width / camera.Width, r.Height / camera.Height);
-            var camDst = SKRect.Create(r.MidX - camera.Width * fill / 2, r.MidY - camera.Height * fill / 2, camera.Width * fill, camera.Height * fill);
-            canvas.DrawBitmap(camera, camDst, paint);
+            var camDst = Cover(r, camera.Width, camera.Height, s.CameraZoom, s.CameraPanX, s.CameraPanY);
+            using var camPaint = new SKPaint { IsAntialias = true, FilterQuality = paint.FilterQuality };
+            float light = (float)Math.Clamp(s.CameraLight, 0, 1);
+            float gain = 1 - light * .16f, lift = light * 46;
+            using var brighten = light > .001f ? SKColorFilter.CreateColorMatrix([
+                gain,0,0,0,lift, 0,gain,0,0,lift, 0,0,gain,0,lift, 0,0,0,1,0]) : null;
+            camPaint.ColorFilter = brighten;
+            canvas.DrawBitmap(camera, camDst, camPaint);
+            if (s.CameraBeauty > 0 && !fastQuality)
+            {
+                float sigma = Math.Max(1, unit * .0028f);
+                using var blur = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
+                camPaint.ImageFilter = blur;
+                camPaint.Color = SKColors.White.WithAlpha((byte)(Math.Clamp(s.CameraBeauty, 0, 1) * 155));
+                canvas.DrawBitmap(camera, camDst, camPaint);
+            }
             canvas.Restore();
+            if (!s.CameraFullscreen && s.CameraBorder > 0)
+            {
+                using var border = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke,
+                    StrokeWidth = (float)Math.Clamp(s.CameraBorder, 0, 24) * unit / 1000 };
+                canvas.DrawRoundRect(r, camRadius, camRadius, border);
+            }
+            if (opacity != null) canvas.Restore();
         }
         var stickerImg = CachedRawImage(project.Asset(s.Sticker));
         if (stickerImg != null)
@@ -454,6 +525,8 @@ internal sealed class Composer : IDisposable
             float scale = Math.Min(w * portion / stickerImg.Width, h * portion / stickerImg.Height);
             canvas.DrawBitmap(stickerImg, SKRect.Create((float)s.StickerX * (w - stickerImg.Width * scale), (float)s.StickerY * (h - stickerImg.Height * scale), stickerImg.Width * scale, stickerImg.Height * scale), paint);
         }
+        DrawLayers(canvas, output, timeline, false, renderFps, fastQuality, ct);
+        DrawCaptions(canvas, w, h, timeline);
         canvas.Flush();
     }
     static void DrawCursor(SKCanvas c, float x, float y, float size, string? shape)
@@ -463,8 +536,13 @@ internal sealed class Composer : IDisposable
         if (shape == "Dot") { c.DrawCircle(0, 0, 5, pen); pen.Color = SKColors.Black; c.DrawCircle(0, 0, 3, pen); }
         else if (shape == "text" || shape == "cross")
         {
-            c.DrawLine(0, -8, 0, 8, pen);
-            if (shape == "cross") c.DrawLine(-8, 0, 8, 0, pen); else { c.DrawLine(-4, -8, 4, -8, pen); c.DrawLine(-4, 8, 4, 8, pen); }
+            foreach (var color in new[] { SKColors.White, SKColors.Black })
+            {
+                pen.Color = color; pen.StrokeWidth = color == SKColors.White ? 3 : 1.3f;
+                c.DrawLine(0, -8, 0, 8, pen);
+                if (shape == "cross") c.DrawLine(-8, 0, 8, 0, pen);
+                else { c.DrawLine(-4, -8, 4, -8, pen); c.DrawLine(-4, 8, 4, 8, pen); }
+            }
         }
         else
         {
@@ -475,5 +553,5 @@ internal sealed class Composer : IDisposable
         }
         c.Restore();
     }
-    public void Dispose() { paint.Dispose(); }
+    public void Dispose() { paint.Dispose(); DisposeLayers(); }
 }

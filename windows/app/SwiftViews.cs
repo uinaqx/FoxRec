@@ -15,7 +15,7 @@ namespace DogSC;
 
 // Swift evaluates the original views at build time. The Windows backend handles
 // measurement, drawing, accessibility, input and binding to the running project.
-internal sealed class ViewNode
+internal sealed record ViewNode
 {
     public string Kind { get; init; } = "";
     public string? Value { get; init; }
@@ -50,14 +50,14 @@ internal sealed class SwiftViews
     public static Brush ColorBrush(string hex) => (Brush)new BrushConverter().ConvertFromInvariantString(hex)!;
     static readonly Dictionary<string, Brush> tones = new()
     {
-        ["ink"]=ColorBrush("#1A1A1A"), ["primary"]=ColorBrush("#1A1A1A"), ["secondary"]=ColorBrush("#5C5C5C"),
-        ["tertiary"]=ColorBrush("#858585"), ["muted"]=ColorBrush("#5C5C5C"), ["faint"]=ColorBrush("#808080"),
-        ["well"]=ColorBrush("#0E000000"), ["accent"]=ColorBrush("#1F1F1F"), ["recording"]=ColorBrush("#FF453B"),
-        ["hover"]=ColorBrush("#0C000000"), ["stage"]=ColorBrush("#ECEDEF"), ["panel"]=ColorBrush("#FDFDFE"), ["rule"]=ColorBrush("#10000000"), ["white"]=Brushes.White, ["clear"]=Brushes.Transparent
+        ["ink"]=Appearance.PublicInk, ["primary"]=Appearance.PublicInk, ["secondary"]=Appearance.PublicMuted,
+        ["tertiary"]=Appearance.PublicFaint, ["muted"]=Appearance.PublicMuted, ["faint"]=Appearance.PublicFaint,
+        ["well"]=Appearance.PublicWell, ["accent"]=Appearance.PublicInk, ["recording"]=ColorBrush("#FF453B"),
+        ["hover"]=Appearance.PublicWell, ["stage"]=Appearance.Ground, ["panel"]=Appearance.PublicPanel, ["rule"]=ColorBrush("#151C1C1B"), ["white"]=Appearance.PublicOnInk, ["clear"]=Brushes.Transparent
     };
     public static Border Surface(UIElement child, double radius = 24) => new()
     {
-        Background = ColorBrush("#FDFDFE"), CornerRadius = new CornerRadius(radius), Child = child
+        Background = Appearance.PublicPanel, CornerRadius = new CornerRadius(radius), Child = child
     };
     public static Button Hit(string name, string id, object? content, Action<Button> action)
     {
@@ -69,7 +69,7 @@ internal sealed class SwiftViews
     }
     public static string Local(string name) => L.Text(name, name switch
     {
-        "画面"=>"Canvas", "开场"=>"Opening", "运镜"=>"Motion", "声音"=>"Audio",
+        "投屏窗口"=>"Mirroring", "仅摄像头"=>"Camera only", "画面"=>"Canvas", "开场"=>"Opening", "运镜"=>"Motion", "声音"=>"Audio",
         "布局"=>"Layout", "样机"=>"Mockup", "背景"=>"Background", "区域"=>"Area",
         "保存与录制配置"=>"Recording settings", "拖动录制条"=>"Drag recorder", _=>name
     });
@@ -139,7 +139,7 @@ internal sealed class SwiftViews
             case "primaryPill":
                 ink=Brushes.White;
                 var action=(Button)Only(); var face=action.Content as UIElement; action.Content=null;
-                action.Content=new Border{Background=tones["accent"],CornerRadius=new CornerRadius(20),Padding=new Thickness(14,0,14,0),Height=32,Child=face,VerticalAlignment=VerticalAlignment.Center};
+                action.Content=new Border{Background=DS.Highlight,CornerRadius=new CornerRadius(8),Padding=new Thickness(14,0,14,0),Height=32,Child=face,VerticalAlignment=VerticalAlignment.Center};
                 result=action;break;
             case "frame":
                 result=new Grid { Children={Only()}, Width=n.N("width",double.NaN), Height=n.N("height",double.NaN),
@@ -172,7 +172,7 @@ internal sealed class SwiftViews
             case "opacity":
                 result=Only(); result.Opacity=n.N("amount",1); break;
             case "ink": case "fill":
-                ink=tones[n.Value!]; result=Only(); break;
+                ink=n.Value=="white" && id=="recorder.start" ? Brushes.White : tones[n.Value!]; result=Only(); break;
             case "font":
                 fontSize=n.N("size",13); weight=n.Value switch{"semibold"=>FontWeights.SemiBold,"bold"=>FontWeights.Bold,"medium"=>FontWeights.Medium,_=>FontWeights.Normal};
                 result=Only(); break;

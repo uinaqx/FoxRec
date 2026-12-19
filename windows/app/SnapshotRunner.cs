@@ -15,28 +15,15 @@ internal static class SnapshotRunner
         Directory.CreateDirectory(outDir);
         int exitCode = 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        L.Init();
-        var dict = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-<Style x:Key="SourceButton" TargetType="Button"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="hit" CornerRadius="16" Background="{TemplateBinding Background}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/></Border></ControlTemplate></Setter.Value></Setter></Style>
-</ResourceDictionary>
-""");
-        app.Resources = dict;
-        var fontDir = Path.Combine(AppContext.BaseDirectory, "Fonts");
-        if (Directory.Exists(fontDir))
-        {
-            var families = Fonts.GetFontFamilies(new Uri(fontDir + Path.DirectorySeparatorChar));
-            var chosen = families.FirstOrDefault(f => f.Source.Contains("55", StringComparison.OrdinalIgnoreCase)) ?? families.FirstOrDefault();
-            if (chosen != null) typeof(App).GetProperty("InterfaceFont", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)?.SetValue(null, chosen);
-        }
+        App.LoadResources(app);
 
         void RenderVisual(FrameworkElement root, int width, int height, double dpi, string file)
         {
             root.Measure(new Size(width, height));
             root.Arrange(new Rect(0, 0, width, height));
             root.UpdateLayout();
-            int pxW = Math.Max(1, (int)Math.Round(width * dpi / 96.0));
-            int pxH = Math.Max(1, (int)Math.Round(height * dpi / 96.0));
+            int pxW = Math.Max(1, (int)Math.Round((root.ActualWidth + root.Margin.Left + root.Margin.Right) * dpi / 96.0));
+            int pxH = Math.Max(1, (int)Math.Round((root.ActualHeight + root.Margin.Top + root.Margin.Bottom) * dpi / 96.0));
             var rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
             rtb.Render(root);
             var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(rtb));
@@ -62,10 +49,35 @@ internal static class SnapshotRunner
                 var drawLanes = typeof(Editor).GetMethod("DrawLanes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 var inspectorHost = (System.Windows.Controls.DockPanel)typeof(Editor).GetField("inspectorHost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(ed)!;
 
-                setTime?.Invoke(ed, [1.65, true]);
+                var current = (Project)typeof(Editor).GetField("doc", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(ed)!;
+                double sampleTime = current.Captions.FirstOrDefault() is { } cue ? (cue.Start + cue.End) * .5 : Math.Min(1.65, current.Length * .5);
+                setTime?.Invoke(ed, [sampleTime, true]);
                 queueStill?.Invoke(ed, [true]);
-                await Task.Delay(500);
+                var stillJob = typeof(Editor).GetField("stillTask", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                await Task.Delay(350);
 
+                ed.Width = 1600; ed.Height = 950;
+                await Task.Delay(600);
+                RenderVisual((FrameworkElement)ed.Content, 1600, 950, 96, "snap-editor-wide.png");
+                ed.Width = 1280; ed.Height = 760;
+                await Task.Delay(250);
+                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-overview.png");
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var side = typeof(Editor).GetMethod("OpenSide", flags)!;
+                Appearance.Apply("dark");
+                await Task.Delay(200);
+                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-dark.png");
+                Appearance.Apply("light");
+                side.Invoke(ed, ["captions"]);
+                await Task.Delay(200);
+                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-captions.png");
+                side.Invoke(ed, ["ai"]);
+                await Task.Delay(200);
+                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-assistant.png");
+                side.Invoke(ed, ["media"]);
+                typeof(Editor).GetField("sidebarOpen", flags)!.SetValue(ed, null);
+                typeof(Editor).GetField("overview", flags)!.SetValue(ed, false);
                 setMat?.SetValue(ed, "动效");
                 inspect?.Invoke(ed, [false]);
                 await Task.Delay(350);
@@ -112,12 +124,25 @@ internal static class SnapshotRunner
                 island.Show();
                 await Task.Delay(200);
                 RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 144, "snap-recorder-island.png");
+                RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 384, "snap-toolbar.png");
+                typeof(RecorderIsland).GetField("mode", flags)!.SetValue(island, "camera");
+                island.RefreshFromSettings();
+                await Task.Delay(100);
+                RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 144, "snap-recorder-camera.png");
+                typeof(RecorderIsland).GetField("mode", flags)!.SetValue(island, "mirror");
+                island.RefreshFromSettings();
+                await Task.Delay(100);
+                RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 144, "snap-recorder-mirror.png");
                 island.Close();
 
                 var sw = new SettingsWindow(null, () => { }, () => { }) { Left = -4000, Top = -4000 };
                 sw.Show();
                 await Task.Delay(200);
                 RenderVisual((FrameworkElement)sw.Content, (int)Math.Ceiling(sw.ActualWidth), (int)Math.Ceiling(sw.ActualHeight), 144, "snap-settings.png");
+                typeof(SettingsWindow).GetField("section", flags)!.SetValue(sw, "recording");
+                typeof(SettingsWindow).GetMethod("Render", flags | System.Reflection.BindingFlags.DeclaredOnly)!.Invoke(sw, null);
+                await Task.Delay(500);
+                RenderVisual((FrameworkElement)sw.Content, (int)Math.Ceiling(sw.ActualWidth), (int)Math.Ceiling(sw.ActualHeight), 144, "snap-settings-recording.png");
                 sw.Close();
 
                 ed.Close();

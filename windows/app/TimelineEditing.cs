@@ -1,0 +1,343 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    Clip? copiedClip;
+    Caption? copiedCue;
+    Layer? copiedLayer;
+    EffectSpan[] copiedSpans = [];
+    bool rangeTool, selectingRange;
+    double rangeStart, rangeEnd;
+    readonly Border rangeHighlight = new()
+    {
+        Background = SwiftViews.ColorBrush("#25C4633F"), BorderBrush = DS.Highlight,
+        BorderThickness = new Thickness(1, 0, 1, 0), IsHitTestVisible = false
+    };
+    (double Start, double End)? Range => Math.Abs(rangeStart - rangeEnd) >= .02 ? (Math.Min(rangeStart, rangeEnd), Math.Max(rangeStart, rangeEnd)) : null;
+    void DrawRange()
+    {
+        if (doc == null || Range is not { } range)
+        {
+            rangeHighlight.Visibility = Visibility.Collapsed; return;
+        }
+        if (!timelineOverlay.Children.Contains(rangeHighlight)) timelineOverlay.Children.Insert(0, rangeHighlight);
+        rangeHighlight.Visibility = Visibility.Visible;
+        rangeHighlight.Width = Math.Max(1, (range.End - range.Start) / doc.Length * TrackWidth());
+        rangeHighlight.Height = Math.Max(92, filmTracks.ActualHeight);
+        Canvas.SetLeft(rangeHighlight, range.Start / doc.Length * TrackWidth());
+        Canvas.SetTop(rangeHighlight, 0);
+    }
+    void ClearRange() { rangeStart = rangeEnd = 0; selectingRange = false; DrawRange(); }
+    void BeginRange(MouseEventArgs e)
+    {
+        if (doc == null) return;
+        PausePlayer(); ClearSecondarySelection();
+        isTimelineDragging = selectingRange = true;
+        ruler.CaptureMouse();
+        rangeStart = rangeEnd = Math.Clamp(e.GetPosition(ruler).X / TrackWidth(), 0, 1) * doc.Length;
+        SetTime(rangeStart, true); DrawRange(); RenderScrubPreview(true);
+    }
+    void UpdateRange(MouseEventArgs e)
+    {
+        if (doc == null || !selectingRange) return;
+        rangeEnd = Math.Clamp(e.GetPosition(ruler).X / TrackWidth(), 0, 1) * doc.Length;
+        DrawRange();
+        ShowDragHud(rangeEnd / doc.Length * TrackWidth(), 0, $"{Math.Abs(rangeStart - rangeEnd):0.00}s");
+    }
+    void CopySelection()
+    {
+        if (doc == null || Index < 0) return;
+        copiedClip = null; copiedCue = null; copiedLayer = null; copiedEffect = null; copied = null;
+        if (ActiveCue is { } cue) copiedCue = cue with { };
+        else if (ActiveLayer is { } layer) copiedLayer = layer with { };
+        else if (ActiveEffect != null) { CopyEffects(); return; }
+        else
+        {
+            var c = doc.Clips[Index];
+            copiedClip = c with { Scene = c.Scene with { } };
+            copied = c.Scene with { };
+            copiedSpans = doc.Effects.Where(e => e.Group == c.Group && e.End > c.Start && e.Start < c.End)
+                .Select(e => e with { Scene = e.Scene with { } }).ToArray();
+        }
+        ShowToast(Text("已复制片段", "Clip copied"));
+    }
+    void PasteSelection()
+    {
+        if (doc == null) return;
+        if (copiedEffect != null) { PasteEffects(false); return; }
+        double at = seek.Value;
+        if (copiedClip != null)
+        {
+            ClearSecondarySelection();
+            Change(() => doc.PasteClip(at, copiedClip, copiedSpans));
+        }
+        else if (copiedCue != null || copiedLayer != null)
+        {
+            if (doc.Length - at < .02) { ShowToast(Text("请将播放头移到片尾前。", "Move the playhead before the end.")); return; }
+            ClearSecondarySelection();
+            if (copiedCue is { } cue)
+            {
+                var copy = cue with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + cue.End - cue.Start) };
+                selectedCue = copy.Id;
+                Change(() => { doc.Captions.Add(copy); doc.Captions.Sort((a, b) => a.Start.CompareTo(b.Start)); });
+            }
+            else if (copiedLayer is { } l)
+            {
+                var copy = l with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + l.End - l.Start), DetachedAudio = null };
+                selectedLayer = copy.Id;
+                Change(() => doc.Layers.Add(copy));
+            }
+        }
+        else PasteEffects(false);
+    }
+    void SplitSelection()
+    {
+        if (doc == null) return;
+        double t = seek.Value;
+        if (ActiveLayer is { } layer)
+        {
+            if (t - layer.Start < .03 || layer.End - t < .03) return;
+            Change(() =>
+            {
+                var right = layer with { Id = Guid.NewGuid(), Offset = layer.Sample(t), Start = t, DetachedAudio = null };
+                layer.End = t; doc.Layers.Add(right); selectedLayer = right.Id;
+            });
+        }
+        else if (ActiveCue is { } cue)
+        {
+            if (t - cue.Start < .03 || cue.End - t < .03) return;
+            Change(() =>
+            {
+                int i = doc.Captions.IndexOf(cue);
+                var (left, right) = Subtitles.Divide(cue, t);
+                doc.Captions[i] = left;
+                doc.Captions.Add(right); doc.Captions.Sort((a, b) => a.Start.CompareTo(b.Start)); selectedCue = right.Id;
+            });
+        }
+        else if (ActiveEffect is { } e)
+        {
+            var (i, at) = doc.Map(t);
+            if (doc.Clips[i].Group != e.Group || at - e.Start < .03 || e.End - at < .03) return;
+            Change(() =>
+            {
+                var tail = e with { Start = at, Scene = e.Scene with { }, Id = Guid.NewGuid() };
+                e.End = at; doc.Effects.Add(tail); selectedEffect = tail.Id;
+            });
+        }
+        else Change(() => doc.Split(t));
+    }
+    void FreezeSelection()
+    {
+        if (doc == null) return;
+        if (ActiveLayer is { Kind: "video", Frozen: false } video)
+        {
+            if (seek.Value < video.Start || seek.Value > video.End) return;
+            Change(() => { doc.FreezeLayer(video, seek.Value, 2); selectedLayer = null; }, retime: false);
+        }
+        else
+        {
+            ClearSecondarySelection();
+            Change(() => doc.Freeze(seek.Value));
+        }
+    }
+    bool DeleteSecondary()
+    {
+        if (doc == null) return false;
+        if (Range is { } range)
+        {
+            ClearRange();
+            Change(() => doc.RemoveRange(range.Start, range.End));
+            SetTime(Math.Min(range.Start, doc.Length), true); QueueStill(true);
+            return true;
+        }
+        if (ActiveCue is { } cue)
+        {
+            Change(() => { doc.Captions.Remove(cue); selectedCue = null; }); return true;
+        }
+        if (ActiveLayer is { } layer)
+        {
+            Change(() =>
+            {
+                doc.Layers.Remove(layer);
+                foreach (var other in doc.Layers.Where(l => l.DetachedAudio == layer.Id)) other.DetachedAudio = null;
+                selectedLayer = null;
+            });
+            return true;
+        }
+        return false;
+    }
+
+    void DrawAttachedLanes()
+    {
+        attachedTracks.Children.Clear(); attachedLabels.Children.Clear(); lowerTracks.Children.Clear(); lowerLabels.Children.Clear();
+        if (doc == null) return;
+        var d = doc;
+        var lanes = new List<(string Name, string Icon, Brush Fill, List<(Caption? Cue, Layer? Item)> Entries)>();
+        if (d.Captions.Count > 0) lanes.Add((Text("字幕", "Captions"), "list", Appearance.Caption,
+            d.Captions.Select(c => ((Caption?)c, (Layer?)null)).ToList()));
+        foreach (bool audio in new[] { false, true })
+        {
+            var rows = new List<List<(Caption? Cue, Layer? Item)>>();
+            foreach (var item in d.Layers.Where(l => (l.Kind == "audio") == audio).OrderBy(l => l.Start))
+            {
+                var row = rows.Find(r => r[^1].Item!.End <= item.Start + .000001);
+                if (row == null) { row = []; rows.Add(row); }
+                row.Add((null, item));
+            }
+            for (int i = 0; i < rows.Count; i++)
+            {
+                string name = !audio ? Text("叠加", "Layer") :
+                    rows[i].All(e => e.Item?.AudioRole == "voice") ? Text("人声", "Voice") :
+                    rows[i].All(e => e.Item?.AudioRole == "effect") ? Text("音效", "SFX") : Text("音频", "Audio");
+                lanes.Add((rows.Count > 1 ? $"{name} {i + 1}" : name, audio ? "waveform" : "layers",
+                    audio ? Appearance.Audio : Appearance.Overlay, rows[i]));
+            }
+        }
+        foreach (var (name, icon, fill, entries) in lanes)
+        {
+            var lane = new Canvas { Height = 33, Width = TrackWidth(), Background = Brushes.Transparent };
+            var bars = new List<(Border Pill, double Begin, double End)>();
+            bool above = icon == "list";
+            (above ? attachedLabels : lowerLabels).Children.Add(LaneLabel(icon, name, 33));
+            (above ? attachedTracks : lowerTracks).Children.Add(lane);
+            laneLayouts.Add((lane, bars));
+            lane.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.OriginalSource != lane) return;
+                PausePlayer(); ClearSecondarySelection();
+                SetTime(Math.Clamp(e.GetPosition(lane).X / TrackWidth(), 0, 1) * d.Length, true);
+                if (e.ClickCount == 2 && icon == "list") NewCaption();
+                else { Inspect(); QueueStill(true); }
+            };
+            foreach (var (cue, item) in entries)
+            {
+                double start = cue?.Start ?? item!.Start, end = cue?.End ?? item!.End;
+                string title = cue?.Text.Split('\n')[0] ?? LayerName(item!);
+                bool selected = cue != null ? cue.Id == selectedCue : item!.Id == selectedLayer;
+                var label = DS.Text(title, 10.5, DS.SecondaryText, FontWeights.Medium);
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(5), Padding = new Thickness(7, 0, 7, 0),
+                    Child = item?.Kind == "audio" ? AudioStrip(label, d, item, (int)((end - start) / d.Length * TrackWidth())) : label,
+                    Height = 26, Background = fill, BorderThickness = new Thickness(selected ? 1.6 : 0),
+                    BorderBrush = DS.Highlight, Width = Math.Max(12, (end - start) / d.Length * TrackWidth() - 2),
+                    ToolTip = $"{title}\n{Timecode(start)} – {Timecode(end)}", Cursor = Cursors.Hand
+                };
+                Canvas.SetLeft(pill, start / d.Length * TrackWidth()); Canvas.SetTop(pill, 3);
+                bars.Add((pill, start, end)); lane.Children.Add(pill);
+                double anchor = 0, a = start, b = end;
+                int edge = 0;
+                bool moved = false;
+                int Edge(double x) => x <= Math.Min(8, pill.ActualWidth / 4) ? -1 : x >= pill.ActualWidth - Math.Min(8, pill.ActualWidth / 4) ? 1 : 0;
+                void Select()
+                {
+                    if (cue != null) SelectCue(cue); else SelectLayer(item!);
+                }
+                pill.MouseLeftButtonDown += (_, e) =>
+                {
+                    e.Handled = true;
+                    if (operation != null) return;
+                    PausePlayer();
+                    if (e.ClickCount == 2)
+                    {
+                        if (cue != null) EditCaption(cue, false);
+                        else if (item?.Kind == "title") EditLayerText(item);
+                        return;
+                    }
+                    anchor = e.GetPosition(lane).X; edge = Edge(e.GetPosition(pill).X);
+                    pill.CaptureMouse(); isTimelineDragging = true;
+                };
+                pill.MouseMove += (_, e) =>
+                {
+                    if (!pill.IsMouseCaptured) { pill.Cursor = Edge(e.GetPosition(pill).X) == 0 ? Cursors.Hand : Cursors.SizeWE; return; }
+                    double x = e.GetPosition(lane).X;
+                    if (!moved && Math.Abs(x - anchor) < 4) return;
+                    moved = true;
+                    double delta = (x - anchor) / TrackWidth() * d.Length;
+                    double Snap(double value)
+                    {
+                        if (!snapEnabled) return value;
+                        var targets = d.Clips.Select((_, i) => d.Begin(i)).Append(d.Length).Append(seek.Value)
+                            .Concat(bars.Where(r => r.Pill != pill).SelectMany(r => new[] { r.Begin, r.End }));
+                        double best = targets.MinBy(n => Math.Abs(n - value));
+                        if (Math.Abs(best - value) * TrackWidth() / d.Length > 7) return value;
+                        ShowSnapGuide(best / d.Length * TrackWidth()); return best;
+                    }
+                    HideSnapGuide();
+                    double min = Math.Min(.05, end - start);
+                    if (edge == -1)
+                    {
+                        double lo = item is { Kind: "video" or "audio", Frozen: false } ? Math.Max(0, start - item.Offset / item.Speed) : 0;
+                        a = Math.Clamp(Snap(start + delta), lo, Math.Max(lo, end - min));
+                    }
+                    else if (edge == 1)
+                    {
+                        double hi = d.Length;
+                        if (item is { Kind: "video" or "audio", Frozen: false } && d.AssetById(item.AssetId) is { } asset)
+                            hi = Math.Min(hi, start + (asset.Duration - item.Offset) / item.Speed);
+                        b = Math.Clamp(Snap(end + delta), start + min, Math.Max(start + min, hi));
+                    }
+                    else
+                    {
+                        double left = Snap(start + delta);
+                        if (left == start + delta) left = Snap(end + delta) - (end - start);
+                        a = Math.Clamp(left, 0, Math.Max(0, d.Length - (end - start))); b = a + end - start;
+                    }
+                    Canvas.SetLeft(pill, a / d.Length * TrackWidth());
+                    pill.Width = Math.Max(12, (b - a) / d.Length * TrackWidth() - 2);
+                    pill.BorderThickness = new Thickness(1.6);
+                    ShowDragHud(x, 2, $"{Timecode(a)} – {Timecode(b)}");
+                };
+                pill.LostMouseCapture += (_, _) => { isTimelineDragging = false; HideDragHud(); HideSnapGuide(); };
+                pill.MouseLeftButtonUp += (_, e) =>
+                {
+                    if (!pill.IsMouseCaptured) return;
+                    pill.ReleaseMouseCapture(); e.Handled = true;
+                    if (!moved) { Select(); return; }
+                    ClearSecondarySelection();
+                    Change(() =>
+                    {
+                        if (cue != null)
+                        {
+                            selectedCue = cue.Id;
+                            d.Captions[d.Captions.IndexOf(cue)] = cue with { Start = a, End = b, Edited = true };
+                            d.Captions.Sort((x, y) => x.Start.CompareTo(y.Start));
+                        }
+                        else if (item != null)
+                        {
+                            selectedLayer = item.Id;
+                            if (edge == -1 && !item.Frozen) item.Offset = Math.Max(0, item.Offset + (a - start) * item.Speed);
+                            item.Start = a; item.End = b;
+                        }
+                    });
+                };
+                pill.MouseRightButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    if (cue != null) SelectCue(cue, false); else SelectLayer(item!);
+                    var menu = new ContextMenu();
+                    void Add(string label, Action action) { var entry = new MenuItem { Header = label }; entry.Click += (_, _) => action(); menu.Items.Add(entry); }
+                    if (cue != null) Add(Text("编辑字幕", "Edit caption"), () => EditCaption(cue, false));
+                    if (item?.Kind == "title") Add(Text("编辑文字", "Edit text"), () => EditLayerText(item));
+                    if (item is { Kind: "video", Frozen: false }) Add(Text("定格帧", "Freeze frame"), FreezeSelection);
+                    if (item is { Kind: "video" or "audio", Frozen: false })
+                        foreach (var speed in new[] { .5, 1, 1.5, 2 }) Add($"{speed:0.##}×", () => LayerSpeed(item, speed));
+                    Add(Text("分割", "Split"), SplitSelection);
+                    Add(Text("复制", "Copy"), CopySelection);
+                    Add(Text("删除", "Delete"), Delete);
+                    menu.IsOpen = true;
+                };
+            }
+        }
+    }
+}

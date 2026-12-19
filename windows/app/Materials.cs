@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SkiaSharp;
+using static DogSC.L;
 
 namespace DogSC;
 
@@ -65,14 +66,16 @@ internal sealed partial class Editor
     static readonly Dictionary<string, BitmapSource> materialThumbs = [];
     FrameworkElement FrameNavigation()
     {
-        var navEl = views.Draw(views.FrameNav[frameKey], new() { Invoke = (name, _, _) => { frameKey = name; Inspect(); } });
+        var navEl = DS.Segmented([("背景", Text("背景", "Background"), "layers"), ("布局", Text("布局", "Layout"), "layout"),
+            ("样机", Text("样机", "Mockup"), "window")], frameKey, name => { frameKey = name; Inspect(); });
         navEl.Margin = new Thickness(0, 0, 0, 12);
         return navEl;
     }
     UIElement MaterialPicker(Scene scene, Action<Action> edit)
     {
         var wrap = new StackPanel();
-        var navEl = views.Draw(views.MaterialNav[materialKey], new() { Invoke = (name, _, _) => { materialKey = name; Inspect(); } });
+        var navEl = DS.Segmented<string>([("壁纸", Text("壁纸", "Wall"), null), ("网格", Text("网格", "Grid"), null),
+            ("动效", Text("动效", "Motion"), null), ("自定", Text("自定", "Custom"), null)], materialKey, name => { materialKey = name; Inspect(); });
         navEl.Margin = new Thickness(0, 0, 0, 10);
         wrap.Children.Add(navEl);
 

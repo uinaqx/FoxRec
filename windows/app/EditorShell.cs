@@ -1,0 +1,271 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    readonly ColumnDefinition leftColumn = new(), rightColumn = new();
+    readonly RowDefinition trackRow = new();
+    readonly DockPanel sidePanel = new() { Background = DS.PanelSurface };
+    readonly StackPanel attachedTracks = new(), attachedLabels = new(), lowerTracks = new(), lowerLabels = new();
+    bool? sidebarOpen;
+    bool overview = true;
+    double? timelineHeight;
+
+    FrameworkElement ProjectButtons()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(FolderMenuButton());
+        row.Children.Add(Tool("layout", Text("素材、字幕与 AI", "Media, captions and AI"), _ =>
+        {
+            sidebarOpen = leftColumn.ActualWidth < 50;
+            ArrangeWorkspace(); RenderSidePanel();
+        }));
+        return row;
+    }
+
+    void MountWorkspace(FrameworkElement title)
+    {
+        foreach (var host in new FrameworkElement[] { stageHost, inspectorHost, sidePanel, filmHost })
+            if (host.Parent is Border b) b.Child = null;
+        workspaceRoot.ColumnDefinitions.Clear(); workspaceRoot.RowDefinitions.Clear();
+        workspaceRoot.Background = DS.PanelSurface;
+        workspaceRoot.ColumnDefinitions.Add(leftColumn);
+        workspaceRoot.ColumnDefinitions.Add(new());
+        workspaceRoot.ColumnDefinitions.Add(rightColumn);
+        workspaceRoot.RowDefinitions.Add(new() { Height = new GridLength(46) });
+        workspaceRoot.RowDefinitions.Add(new() { MinHeight = 200 });
+        workspaceRoot.RowDefinitions.Add(new() { Height = new GridLength(5) });
+        workspaceRoot.RowDefinitions.Add(trackRow);
+        void Add(FrameworkElement content, int row, int col, int span, Thickness edges)
+        {
+            var border = new Border { BorderThickness = edges, BorderBrush = DS.Hairline, Child = content, ClipToBounds = true };
+            Grid.SetColumn(border, col); Grid.SetRow(border, row); Grid.SetColumnSpan(border, span);
+            workspaceRoot.Children.Add(border);
+        }
+        Add(title, 0, 0, 3, new Thickness(0, 0, 0, 1));
+        Add(sidePanel, 1, 0, 1, new Thickness(0, 0, 1, 0));
+        Add(stageHost, 1, 1, 1, new Thickness());
+        Add(inspectorHost, 1, 2, 1, new Thickness(1, 0, 0, 0));
+        var divider = new GridSplitter
+        {
+            Background = DS.Hairline, ResizeDirection = GridResizeDirection.Rows, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            VerticalAlignment = VerticalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Cursor = System.Windows.Input.Cursors.SizeNS, ShowsPreview = true, Height = 4
+        };
+        divider.DragCompleted += (_, _) => { timelineHeight = trackRow.ActualHeight; ArrangeWorkspace(); };
+        divider.MouseDoubleClick += (_, _) => { timelineHeight = null; ArrangeWorkspace(); };
+        Grid.SetColumnSpan(divider, 3); Grid.SetRow(divider, 2);
+        workspaceRoot.Children.Add(divider);
+        Add(filmHost, 3, 0, 3, new Thickness());
+        ArrangeWorkspace();
+        RenderSidePanel();
+    }
+
+    void ArrangeWorkspace()
+    {
+        double width = ActualWidth > 0 ? ActualWidth : Width, height = ActualHeight > 0 ? ActualHeight : Height;
+        if (!double.IsFinite(width) || !double.IsFinite(height)) return;
+        bool displaySide = sidebarOpen ?? width >= 1150;
+        leftColumn.Width = new GridLength(displaySide ? Math.Clamp(width * .215, 210, 326) : 0);
+        sidePanel.Visibility = displaySide ? Visibility.Visible : Visibility.Collapsed;
+        rightColumn.Width = new GridLength(Math.Clamp(width * .235, width < 980 ? 270 : 290, 344));
+        trackRow.MinHeight = 150;
+        trackRow.MaxHeight = Math.Max(155, height - 316);
+        trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? height * .29, 165, Math.Max(165, Math.Min(trackRow.MaxHeight, timelineHeight.HasValue ? height : 330))));
+        timelineLeftTools.LayoutTransform = width < 1000 ? new ScaleTransform(.83, .83) : Transform.Identity;
+        if (timelineZoomSlider != null) timelineZoomSlider.Width = width < 1000 ? 46 : 86;
+        if (displaySide && sidePanel.Children.Count == 0) RenderSidePanel();
+    }
+
+    FrameworkElement LaneLabel(string icon, string label, double height)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(views.Icon(icon, 12, DS.SecondaryText));
+        var name = DS.Text(label, 11, DS.SecondaryText, FontWeights.Medium);
+        name.TextTrimming = TextTrimming.CharacterEllipsis; name.MaxWidth = 56; name.Margin = new Thickness(6, 0, 0, 0);
+        row.Children.Add(name);
+        return new Border { Height = height, Margin = new Thickness(4, 0, 0, 0), Child = row, ToolTip = label };
+    }
+
+    void ShowInspector(string tab, string? sub = null)
+    {
+        ClearSecondarySelection();
+        overview = false; tabKey = tab;
+        if (sub != null) frameKey = sub;
+        RefreshClipSelectionVisuals(); Inspect(); DrawLanes();
+    }
+    void InspectorOverview(Clip c)
+    {
+        if (doc == null) return;
+        tabStrip.Content = null;
+        var s = c.Scene;
+        var heading = DS.Text(Text("全片设置", "Project settings"), 20, DS.PrimaryText, FontWeights.SemiBold);
+        heading.Margin = new Thickness(2, 8, 0, 2);
+        inspector.Children.Add(heading);
+        var detail = DS.Text(doc.Clips.Count == 1 ? Text("当前为整段录制", "One recording") :
+            Text($"当前为第 {Index + 1} 段，共 {doc.Clips.Count} 段", $"Clip {Index + 1} of {doc.Clips.Count}"), 11.5, DS.TertiaryText);
+        detail.Margin = new Thickness(2, 0, 2, 8);
+        inspector.Children.Add(detail);
+        if (doc.Clips.Count > 1)
+        {
+            var segment = new StackPanel();
+            segment.Children.Add(DS.Text(Text($"第 {Index + 1} 段", $"Clip {Index + 1}"), 13, DS.PrimaryText, FontWeights.SemiBold));
+            var interval = DS.Text($"{Timecode(doc.Begin(Index))}   –   {Timecode(doc.Begin(Index) + c.Length)}", 11.5, DS.SecondaryText);
+            interval.Margin = new Thickness(0, 4, 0, 6); segment.Children.Add(interval);
+            segment.ToolTip = doc.Source(c)?.Name ?? doc.DisplayTitle;
+            segment.Children.Add(DS.Text(Text("所选片段的设置可单独修改。", "Edit this clip independently."), 11, DS.Highlight));
+            inspector.Children.Add(DS.Section(null, [segment]));
+        }
+        void Row(string icon, string label, string value, string tab, string? sub = null, bool enabled = true)
+        {
+            var row = new DockPanel { Height = 30, Margin = new Thickness(3, 0, 3, 0) };
+            var arrow = views.Icon("chevron", 10, DS.TertiaryText);
+            DockPanel.SetDock(arrow, Dock.Right); row.Children.Add(arrow);
+            var glyph = views.Icon(icon, 14, DS.SecondaryText); glyph.Margin = new Thickness(0, 0, 10, 0);
+            row.Children.Add(glyph);
+            row.Children.Add(DS.Text(label, 13, DS.PrimaryText, FontWeights.Medium));
+            var val = DS.Text(value, 11.5, DS.TertiaryText);
+            val.TextAlignment = TextAlignment.Right; val.TextTrimming = TextTrimming.CharacterEllipsis;
+            val.Margin = new Thickness(5, 0, 7, 0); row.Children.Add(val);
+            var b = SwiftViews.Hit(label, "editor.workspace.tool." + (sub ?? tab), row, _ => ShowInspector(tab, sub));
+            b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.IsEnabled = enabled;
+            inspector.Children.Add(b);
+        }
+        void Rule() => inspector.Children.Add(new Border { Background = DS.Hairline, Height = 1, Margin = new Thickness(3, 4, 3, 4) });
+        Row("layers", Text("背景", "Background"), doc.VideoBackground(s.BackgroundImage) != null ? Text("视频", "Video") : s.BackgroundImage != null ? Text("图片", "Image") :
+            s.Material != null ? Text("纹理与动效", "Texture / motion") : s.Background, "画面", "背景");
+        Row("layout", Text("布局", "Layout"), Text($"边距 {s.Padding * 100:0.#}% · 圆角 {s.Radius * 100:0.#}%", $"Inset {s.Padding * 100:0.#}% · Radius {s.Radius * 100:0.#}%"), "画面", "布局");
+        Row("window", Text("样机", "Mockup"), s.MockupStyle switch
+        {
+            "windows" => "Windows", "window" => Text("简洁窗框", "Window"), "windowDark" => Text("深色窗框", "Dark window"),
+            "browser" => Text("浏览器", "Browser"), "browserDark" => Text("深色浏览器", "Dark browser"),
+            "phone" => Text("手机", "Phone"), "tablet" => Text("平板", "Tablet"),
+            _ => s.Frame || s.MockupStyle == "dark" ? Text("深色样机", "Dark") : Text("无", "None")
+        }, "画面", "样机");
+        Rule();
+        bool pointer = File.Exists(doc.Track(c, "pointer.csv")), camera = File.Exists(doc.Track(c, "camera.mp4"));
+        bool audio = File.Exists(doc.Track(c, "system.wav")) || File.Exists(doc.Track(c, "mic.wav"));
+        string missing = Text("没有素材", "No media");
+        Row("cursor", Text("光标", "Cursor"), pointer ? Text($"系统 · {s.CursorScale:0.##}×", $"System · {s.CursorScale:0.##}×") : missing, "光标", enabled: pointer);
+        Row("camera", Text("摄像头", "Camera"), camera ? s.CameraHidden ? Text("已隐藏", "Hidden") : $"{s.CameraSize * 100:0}%" : missing, "摄像头", enabled: camera);
+        double clipStart = doc.Begin(Index);
+        var tracks = doc.Layers.Where(l => l.Start < clipStart + c.Length && l.End > clipStart && !l.Frozen && !l.Muted &&
+            l.Volume > 0 && l.Kind is "video" or "audio" && doc.AssetById(l.AssetId)?.HasAudio == true).ToList();
+        bool mic = File.Exists(doc.Track(c, "mic.wav")) && !s.MicMuted && s.MicVolume > .001;
+        bool system = File.Exists(doc.Track(c, "system.wav")) && !s.SystemMuted && s.SystemVolume > .001;
+        string summary = system ? Text($"原声 {s.SystemVolume:P0}", $"System {s.SystemVolume:P0}") :
+            mic ? Text($"麦克风 {s.MicVolume:P0}", $"Mic {s.MicVolume:P0}") : audio ? Text("原声静音", "Source muted") : missing;
+        if (tracks.Count > 0)
+        {
+            string layerAudio = tracks.Count == 1 && tracks[0].AudioRole == "voice" ? Text("旁白", "Voice") : Text($"{tracks.Count} 条音轨", $"{tracks.Count} tracks");
+            summary = system || mic ? summary + " + " + layerAudio : audio ? summary + " · " + layerAudio : layerAudio;
+        }
+        Row("speaker", Text("声音", "Audio"), summary, "声音", enabled: audio || tracks.Count > 0);
+        Rule();
+        Row("opening", Text("开场", "Opening"), s.Intro ? $"{s.OpeningDuration:0.##} s" : Text("未启用", "Off"), "开场");
+        int count = doc.Effects.Count(e => e.Kind == EffectKind.Motion && e.Group == c.Group && e.Start < c.End && e.End > c.Start);
+        Row("target", Text("运镜", "Motion"), count > 0 ? Text($"{count} 段", $"{count} clips") : s.AutoZoom ? Text("自动", "Automatic") : Text("手动", "Manual"), "运镜");
+    }
+
+    internal static string Timecode(double t)
+    {
+        var span = TimeSpan.FromSeconds(Math.Max(0, t));
+        var hours = (long)span.TotalHours;
+        return (hours > 0 ? $"{hours}:" : "") + span.ToString(@"mm\:ss\.ff");
+    }
+
+    static string RulerTime(double t, bool tenths)
+    {
+        var label = Timecode(t);
+        if (t < 600) label = label[1..];
+        return tenths ? label[..^1] : label[..^3];
+    }
+
+    void GoBack()
+    {
+        ClearSecondarySelection(); overview = true; RefreshClipSelectionVisuals(); Inspect(); DrawLanes();
+    }
+    void InspectorBackButton()
+    {
+        var back = DS.PillButton(Text("全片设置", "Project settings"), GoBack, "chevronLeft", id: "inspector.back");
+        back.HorizontalAlignment = HorizontalAlignment.Left; back.Margin = new Thickness(0, 4, 0, 8);
+        if (doc?.Clips.Count > 1 && ActiveLayer == null && ActiveCue == null)
+        {
+            var bar = new DockPanel { LastChildFill = false };
+            var apply = DS.PillButton(Text("应用到全片", "Apply to all"), ApplyPane, id: "inspector.applyAll");
+            apply.Margin = new Thickness(0, 4, 0, 8);
+            apply.ToolTip = Text("复制此页设置到每个主片段，保留独立效果轨。", "Copy this pane to all clips. Keep independent effects.");
+            DockPanel.SetDock(apply, Dock.Right);
+            bar.Children.Add(apply); bar.Children.Add(back);
+            inspector.Children.Add(bar);
+        }
+        else inspector.Children.Add(back);
+    }
+
+    void ApplyPane()
+    {
+        if (doc == null || Index < 0 || operation != null) return;
+        var s = ActiveEffect?.Scene ?? doc.Clips[Index].Scene;
+        string pane = tabKey == "画面" ? frameKey : tabKey;
+        Scene CopyTo(Scene target) => pane switch
+        {
+            "背景" => target with { Background = s.Background, BackgroundImage = s.BackgroundImage, BackgroundBlur = s.BackgroundBlur,
+                Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity },
+            "布局" => target with { ScreenHidden = s.ScreenHidden, Radius = s.Radius, Padding = s.Padding, Crop = s.Crop, CropLeft = s.CropLeft, CropTop = s.CropTop,
+                CropRight = s.CropRight, CropBottom = s.CropBottom, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength,
+                BorderColor = s.BorderColor, BorderWidth = s.BorderWidth, ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
+                Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
+            "样机" => target with { Frame = s.Frame, FrameScale = s.FrameScale, FrameTitle = s.FrameTitle, MockupStyle = s.MockupStyle },
+            "开场" => target with { Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
+            "运镜" => new EffectSpan { Kind = EffectKind.Motion, Scene = s }.Apply(target) with
+                { Intro = target.Intro, OpeningPreset = target.OpeningPreset, OpeningDuration = target.OpeningDuration },
+            "光标" => new EffectSpan { Kind = EffectKind.Pointer, Scene = s }.Apply(target),
+            "摄像头" => new EffectSpan { Kind = EffectKind.Camera, Scene = s }.Apply(target) with { CameraLead = target.CameraLead },
+            "声音" => target with { SystemMuted = s.SystemMuted, SystemVolume = s.SystemVolume, MicMuted = s.MicMuted, MicVolume = s.MicVolume },
+            _ => target
+        };
+        Change(() =>
+        {
+            for (int i = 0; i < doc.Clips.Count; i++)
+            {
+                var clip = doc.Clips[i];
+                doc.Clips[i] = clip with { Scene = CopyTo(clip.Scene) };
+            }
+        }, retime: false);
+        ShowToast(Text($"已将{pane}设置应用到 {doc.Clips.Count} 段，保留独立效果", $"Applied {SwiftViews.Local(pane)} to {doc.Clips.Count} clips. Separate effects kept."));
+    }
+    void Shortcuts()
+    {
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        void Row(string keys, string label)
+        {
+            var row = new DockPanel { Height = 29 };
+            var key = DS.Text(keys, 12, DS.PrimaryText, FontWeights.SemiBold);
+            DockPanel.SetDock(key, Dock.Right);
+            row.Children.Add(key); row.Children.Add(DS.Text(label, 12, DS.SecondaryText)); panel.Children.Add(row);
+        }
+        Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
+        Row("Space", Text("播放或暂停", "Play or pause"));
+        Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));
+        Row("S   ·   F", Text("分割、定格", "Split, freeze"));
+        Row("Shift + " + Text("拖动标尺", "drag ruler"), Text("选择时间范围", "Select a time range"));
+        Row("Delete", Text("删除选中内容并合拢主轨", "Delete selection and close the gap"));
+        Row("Ctrl + C / V", Text("复制、粘贴片段", "Copy or paste clip"));
+        Row("Ctrl + Shift + V", Text("仅粘贴属性", "Paste properties only"));
+        Row("Ctrl + Z / Y", Text("撤销、重做", "Undo, redo"));
+        Row("Ctrl + K", Text("剪辑助手", "Editing assistant"));
+        Row("Ctrl + Alt + M / P / S", Text("录制标记、暂停、停止", "Recording marker, pause, stop"));
+        Row("Ctrl + /", Text("快捷键速查", "Shortcuts"));
+        var win = Dialog(this, Text("快捷键速查", "Shortcuts"), panel);
+        win.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) win.Close(); };
+        win.ShowDialog();
+    }
+}

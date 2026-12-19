@@ -2,16 +2,22 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><Nullable>enable</Nullable>
-    <ImplicitUsings>disable</ImplicitUsings><RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImplicitUsings>disable</ImplicitUsings><RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <NativeSubfolder Condition="'$(RuntimeIdentifier)' == 'win-arm64'">arm64/</NativeSubfolder>
     <ApplicationManifest>app.manifest</ApplicationManifest><AssemblyName>FoxRec</AssemblyName>
     <ApplicationIcon>FoxRec.ico</ApplicationIcon>
     <Product>FoxRec</Product>
+    <Version>0.3.1-windows-preview</Version>
+    <SatelliteResourceLanguages>zh-Hans;zh-Hant;en</SatelliteResourceLanguages>
     <Description>FoxRec - Windows 11 screen recorder and motion editor adapted from DogSC</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SkiaSharp" Version="2.88.9"/>
-    <Content Include="../native/out/FoxRec.Capture.exe" Link="FoxRec.Capture.exe" CopyToOutputDirectory="PreserveNewest"/>
-    <Content Include="../vendor/*" Link="tools/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <PackageReference Include="System.Speech" Version="10.0.16"/>
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.8"/>
+    <PackageReference Include="PuppeteerSharp" Version="25.19.0"/>
+    <Content Include="../native/out/$(NativeSubfolder)FoxRec.Capture.exe" Link="FoxRec.Capture.exe" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Condition="'$(IncludeVendor)' != 'false'" Include="../vendor/$(NativeSubfolder)*.exe;../vendor/$(NativeSubfolder)*.dll;../vendor/$(NativeSubfolder)*.onnx;../vendor/$(NativeSubfolder)*-tokens.txt;../vendor/$(NativeSubfolder)*.fst;../vendor/$(NativeSubfolder)melo-lexicon.txt" Link="tools/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../Resources/en.lproj/Localizable.strings" Link="en.strings" CopyToOutputDirectory="PreserveNewest"/>
     <EmbeddedResource Include="../source-ui/Views.json" LogicalName="DogSC.Views.json" />
     <Content Include="../../Resources/Fonts/*.otf;../../Resources/Fonts/LICENSE.txt" Link="Fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>

@@ -10,7 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
-using Rectangle = System.Windows.Shapes.Rectangle;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace DogSC;
@@ -25,48 +25,80 @@ internal static class Desktop
     [DllImport("user32")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorCallback fn, IntPtr p);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr h, ref MonitorInfo info);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder buffer, int n);
+    [DllImport("user32")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
+    [DllImport("dwmapi", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmWindowBounds(IntPtr hwnd, int attr, out Rect bounds, int size);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd, out Rect r);
+    [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32")] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
     [DllImport("user32")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mod, uint key);
     [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32")] public static extern short GetAsyncKeyState(int vKey);
-    public sealed record Source(string Name, string Kind, IntPtr Handle, Rect Bounds) { public override string ToString() => Name; }
+    public sealed record Source(string Name, string Kind, IntPtr Handle, Rect Bounds, uint ProcessId = 0) { public override string ToString() => Name; }
+    public static bool StillAvailable(Source source)
+    {
+        if (source.Kind == "camera") return true;
+        if (source.Kind == "window")
+            return GetWindowThreadProcessId(source.Handle, out uint pid) != 0 && pid == source.ProcessId && IsWindowVisible(source.Handle) && !IsIconic(source.Handle);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        return GetMonitorInfo(source.Handle, ref info) && info.Monitor.Equals(source.Bounds);
+    }
     public static List<Source> Sources()
     {
-        var list = new List<Source>(); bool Monitor(IntPtr h, IntPtr dc, ref Rect r, IntPtr arg) { var m = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() }; GetMonitorInfo(h, ref m); list.Add(new($"▣   {m.Name.Replace(@"\\.\", "")}    {r.R - r.L} × {r.B - r.T}", "monitor", h, r)); return true; }
+        var list = new List<Source>();
+        bool Monitor(IntPtr h, IntPtr dc, ref Rect r, IntPtr arg)
+        {
+            var m = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(h, ref m) && r.R > r.L && r.B > r.T)
+                list.Add(new($"{m.Name.Replace(@"\\.\", "")}    {r.R - r.L} × {r.B - r.T}", "monitor", h, r));
+            return true;
+        }
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, Monitor, IntPtr.Zero);
         EnumWindows((h, _) =>
         {
             GetWindowThreadProcessId(h, out uint pid);
-            if (pid == Environment.ProcessId || !IsWindowVisible(h) || !GetWindowRect(h, out var r) || r.R - r.L < 4 || r.B - r.T < 4) return true;
+            if (pid == Environment.ProcessId || !IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h, out var r) || r.R - r.L < 4 || r.B - r.T < 4) return true;
             if (DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked != 0) return true;
-            var title = new StringBuilder(512); GetWindowText(h, title, 512); if (title.Length > 0 && title.ToString() != "Program Manager") list.Add(new("▢   " + title, "window", h, r)); return true;
+            if (DwmWindowBounds(h, 9, out var precise, Marshal.SizeOf<Rect>()) == 0 && precise.R > precise.L && precise.B > precise.T) r = precise;
+            var title = new StringBuilder(512); GetWindowText(h, title, 512);
+            if (title.Length > 0 && title.ToString() != "Program Manager") list.Add(new(title.ToString(), "window", h, r, pid));
+            return true;
         }, IntPtr.Zero); return list;
     }
-    public static Rect? SelectArea(Window owner, Source display)
+    public static void PositionOverlay(Window window, Source source, bool upperRight = false)
     {
-        var r = display.Bounds; var win = new Window { Owner = owner, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = new SolidColorBrush(Color.FromArgb(105, 0, 0, 0)), Topmost = true, ShowInTaskbar = false, Cursor = System.Windows.Input.Cursors.Cross };
-        var canvas = new Canvas(); win.Content = canvas;
-        var border = new Rectangle { Stroke = Brushes.Turquoise, StrokeThickness = 2, Fill = new SolidColorBrush(Color.FromArgb(30, 0, 255, 220)) };
-        canvas.Children.Add(border); Point? start = null; Rect? result = null;
-        win.SourceInitialized += (_, _) => SetWindowPos(new WindowInteropHelper(win).Handle, new IntPtr(-1), r.L, r.T, r.R - r.L, r.B - r.T, 0);
-        win.MouseLeftButtonDown += (_, e) => { start = e.GetPosition(canvas); canvas.CaptureMouse(); };
-        win.MouseMove += (_, e) => { if (start is not Point a) return; var b = e.GetPosition(canvas); Canvas.SetLeft(border, Math.Min(a.X, b.X)); Canvas.SetTop(border, Math.Min(a.Y, b.Y)); border.Width = Math.Abs(a.X - b.X); border.Height = Math.Abs(a.Y - b.Y); };
-        win.MouseLeftButtonUp += (_, e) =>
+        var hwnd = new WindowInteropHelper(window).Handle;
+        var monitor = source.Kind == "monitor" ? source.Handle : MonitorFromWindow(source.Kind == "window" ? source.Handle : hwnd, 2);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref info)) { RecorderIsland.Locate(window); return; }
+        void Position()
         {
-            if (start is not Point a) return; var b = e.GetPosition(canvas);
-            int X(double x) => (int)Math.Clamp(Math.Round(x * (r.R - r.L) / canvas.ActualWidth), 0, r.R - r.L);
-            int Y(double y) => (int)Math.Clamp(Math.Round(y * (r.B - r.T) / canvas.ActualHeight), 0, r.B - r.T);
-            var box = new Rect { L = X(Math.Min(a.X, b.X)), T = Y(Math.Min(a.Y, b.Y)), R = X(Math.Max(a.X, b.X)), B = Y(Math.Max(a.Y, b.Y)) };
-            if (box.R - box.L >= 4 && box.B - box.T >= 4) result = box; win.Close();
-        };
-        win.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) win.Close(); };
-        win.ShowDialog(); return result;
+            if (!window.IsLoaded || !GetWindowRect(hwnd, out var rect)) return;
+            var area = info.Work;
+            int gap = (int)(24 * Math.Max(1, GetDpiForWindow(hwnd) / 96d));
+            int w = rect.R - rect.L, h = rect.B - rect.T;
+            int x = upperRight ? area.R - w - gap : (area.L + area.R - w) / 2;
+            int y = upperRight ? area.T + gap : area.B - h - gap;
+            SetWindowPos(hwnd, new IntPtr(-1), Math.Max(area.L, x), Math.Max(area.T, y), 0, 0, 0x11);
+        }
+        Position();
+        // The first move can generate WM_DPICHANGED. Re-read physical size.
+        window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)Position);
     }
+    public static void Place(Window window, Rect r) =>
+        SetWindowPos(new WindowInteropHelper(window).Handle, new IntPtr(-1), r.L, r.T, r.R - r.L, r.B - r.T, 0);
+    public static void CenterOn(Window window, Rect bounds)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (GetWindowRect(handle, out var rect))
+            SetWindowPos(handle, new IntPtr(-1), (bounds.L + bounds.R - rect.R + rect.L) / 2,
+                         (bounds.T + bounds.B - rect.B + rect.T) / 2, 0, 0, 1);
+    }
+
 }
 
 internal sealed class RecordingBar : Window
@@ -77,7 +109,7 @@ internal sealed class RecordingBar : Window
     readonly System.Windows.Shapes.Ellipse statusDot = new() { Fill = DS.Recording, Width = 8, Height = 8, Margin = new Thickness(0, 0, 9, 0) };
     readonly TextBlock markerBadge = new() { FontSize = 9, FontWeight = FontWeights.Bold, Foreground = DS.PrimaryText, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 4, 0), Visibility = Visibility.Collapsed };
     readonly Button pauseBtn;
-    readonly bool manualMotion = SettingsStore.ManualMotionMode;
+    readonly bool manualMotion;
     readonly (uint Mod, uint Vk, string Label) focusKey = SettingsStore.ManualFocusHotkeySpec();
     readonly List<(double Start, double End)> manualFocusSpans = [];
     double? manualFocusStart;
@@ -86,7 +118,14 @@ internal sealed class RecordingBar : Window
     Border? focusPill;
     TextBlock? focusPillText;
     ContentControl? focusIconHost;
-    Window? notes; bool finished, isPaused, stopPending;
+    Window? notes;
+    readonly Desktop.Source target;
+    readonly CameraMonitor? preview;
+    bool finished, isPaused, stopPending, acknowledgedPause, affinityOk;
+    long logLength;
+    double acknowledgedSeconds;
+    TextBlock? notification;
+    readonly long startup = Stopwatch.GetTimestamp();
     string exitAction = "complete"; // "complete" | "discard" | "restart"
     long epoch;
     double pausedSeconds;
@@ -96,16 +135,27 @@ internal sealed class RecordingBar : Window
     public Action? Discarded;
     public Action? RestartRequested;
 
-    public RecordingBar(string dir, Desktop.Source source, Desktop.Rect? crop, int fps, int mask)
+    public RecordingBar(string dir, Desktop.Source source, Desktop.Rect? crop, int fps, int mask,
+        bool? compatibility = null, bool? hevc = null, bool? manual = null)
     {
+        target = source;
         folder = dir; Directory.CreateDirectory(dir);
+        manualMotion = source.Kind != "camera" && (manual ?? SettingsStore.ManualMotionMode);
         if (manualMotion)
         {
             try { File.WriteAllText(Path.Combine(folder, "manual-focus.txt"), "# manual" + Environment.NewLine); } catch { }
         }
-        Title = "FoxRec"; RecorderIsland.Configure(this); Loaded += (_, _) => RecorderIsland.Locate(this);
+        Title = "FoxRec"; RecorderIsland.Configure(this); Loaded += (_, _) => Desktop.PositionOverlay(this, source);
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Height = 48, Margin = new Thickness(16, 0, 6, 0) };
-        Content = RecorderIsland.Shell(panel);
+        var controls = new StackPanel();
+        notification = DS.Text("", 11, DS.DestructiveInk);
+        notification.Margin = new Thickness(20, 8, 20, 0);
+        notification.TextWrapping = TextWrapping.Wrap;
+        notification.MaxWidth = 310;
+        notification.Visibility = Visibility.Collapsed;
+        controls.Children.Add(notification);
+        controls.Children.Add(panel);
+        Content = RecorderIsland.Shell(controls);
         panel.Children.Add(statusDot);
         clock.MinWidth = 56; clock.FontSize = 15; clock.Margin = new Thickness(0, 0, 8, 0); panel.Children.Add(clock);
 
@@ -167,14 +217,29 @@ internal sealed class RecordingBar : Window
         panel.Children.Add(SwiftViews.Shared.Draw(FindGrip(grip), new() { Drag = DragMove }));
 
         var r = crop ?? default;
-        var psi = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FoxRec.Capture.exe")) { UseShellExecute = false, CreateNoWindow = true };
-        foreach (var v in new[] { dir, source.Kind, source.Handle.ToInt64().ToString(), r.L.ToString(), r.T.ToString(), (r.R - r.L).ToString(), (r.B - r.T).ToString(), fps.ToString(), mask.ToString(), Environment.ProcessId.ToString() }) psi.ArgumentList.Add(v);
-        capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable");
+        var psi = new ProcessStartInfo(CaptureDevices.Helper) { UseShellExecute = false, CreateNoWindow = true };
+        string backend = source.Kind == "monitor" && (compatibility ?? SettingsStore.CompatibilityCapture) ? "desktop" : source.Kind;
+        foreach (var v in new[] { dir, backend, source.Handle.ToInt64().ToString(), r.L.ToString(), r.T.ToString(), (r.R - r.L).ToString(), (r.B - r.T).ToString(), fps.ToString(), mask.ToString(), Environment.ProcessId.ToString(),
+            SettingsStore.Device(1), SettingsStore.Device(2), SettingsStore.Device(4),
+            (hevc ?? SettingsStore.CaptureHevc) ? "hevc" : "h264", SettingsStore.CompactWindow ? "1" : "0" }) psi.ArgumentList.Add(v);
+        if ((mask & 4) != 0)
+        {
+            try { preview = new CameraMonitor(); psi.ArgumentList.Add(preview.Name); }
+            catch (Exception ex) { Warn(ex.Message); }
+        }
+        try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
+        catch { preview?.Dispose(); throw; }
+        if (preview != null && SettingsStore.ShowCameraPreview)
+            Loaded += (_, _) => { if (!preview.Show(source)) Warn(L.Text("摄像头预览无法排除，已隐藏。", "Camera preview hidden. Exclusion unavailable.")); };
         SourceInitialized += (_, _) =>
         {
             var h = new WindowInteropHelper(this).Handle;
-            Desktop.SetWindowDisplayAffinity(h, 0x11);
-            Desktop.RegisterHotKey(h, 1, 3, 0x4D);
+            affinityOk = Desktop.SetWindowDisplayAffinity(h, 0x11);
+            if (!affinityOk) Warn(L.Text("无法排除悬浮窗，请将录制条移出录制区域。", "Move this bar outside the capture area. Overlay exclusion failed."));
+            if (!Desktop.RegisterHotKey(h, 1, 0x4003, 0x4D))
+                Warn(L.Text("标记快捷键被占用，请点击标记按钮。", "Marker shortcut is in use. Use the marker button."));
+            Desktop.RegisterHotKey(h, 3, 0x4003, 0x50);
+            Desktop.RegisterHotKey(h, 4, 0x4003, 0x53);
             if (manualMotion)
             {
                 focusHotkeyRegistered = Desktop.RegisterHotKey(h, 2, focusKey.Mod | 0x4000u, focusKey.Vk);
@@ -187,6 +252,7 @@ internal sealed class RecordingBar : Window
             }
             HwndSource.FromHwnd(h)?.AddHook(Hook);
         };
+        if (source.Kind == "camera") Loaded += (_, _) => { if (affinityOk) Notes(); };
         Closing += (_, e) => { if (!finished) { e.Cancel = true; Stop("complete"); } };
         timer.Tick += (_, _) => Tick(); timer.Start(); clock.Text = L.Text("正在准备…", "Preparing…");
     }
@@ -214,17 +280,39 @@ internal sealed class RecordingBar : Window
             if (MessageBox.Show(L.Text("将这次录制移到回收站并返回录制条？", "Move this recording to the Recycle Bin and return to setup?"), "FoxRec", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
                 Stop("discard");
         };
+        if (preview != null)
+        {
+            var toggle = new MenuItem { Header = L.Text("摄像头预览", "Camera preview"), IsChecked = preview.Visible, IsCheckable = true };
+            toggle.Click += (_, _) =>
+            {
+                if (preview.Visible) preview.Hide();
+                else if (!preview.Show(target)) Warn(L.Text("无法排除摄像头预览。", "Cannot exclude camera preview."));
+            };
+            menu.Items.Add(toggle);
+        }
+        menu.Opened += (_, _) =>
+        {
+            if (PresentationSource.FromVisual(menu) is HwndSource window) Desktop.SetWindowDisplayAffinity(window.Handle, 0x11);
+        };
         menu.Items.Add(restart); menu.Items.Add(discard);
         menu.IsOpen = true;
     }
 
+    internal bool IsPaused => isPaused;
+    internal bool Saving => stopPending || finished;
+    internal bool ReadyForCommands => !Saving && epoch != 0;
+    internal void TrayPause() { if (ReadyForCommands) TogglePause(); }
+    internal void TrayMark() { if (ReadyForCommands) Mark(); }
+    internal void TrayStop() { if (!Saving) Stop("complete"); }
+
     void TogglePause()
     {
-        if (epoch == 0 || File.Exists(Path.Combine(folder, ".stop"))) return;
+        if (epoch == 0 || stopPending || File.Exists(Path.Combine(folder, ".stop"))) return;
         string pFile = Path.Combine(folder, ".pause");
         if (!isPaused)
         {
-            File.WriteAllText(pFile, "");
+            try { File.WriteAllText(pFile, ""); }
+            catch (Exception e) { Warn(e.Message); return; }
             isPaused = true; pauseStartedTicks = Stopwatch.GetTimestamp();
             statusDot.Fill = SwiftViews.ColorBrush("#F5AD47");
             clock.Foreground = DS.SecondaryText;
@@ -234,7 +322,8 @@ internal sealed class RecordingBar : Window
         }
         else
         {
-            if (File.Exists(pFile)) File.Delete(pFile);
+            try { File.Delete(pFile); }
+            catch (Exception e) { Warn(e.Message); return; }
             pausedSeconds += (Stopwatch.GetTimestamp() - pauseStartedTicks) / (double)Stopwatch.Frequency;
             isPaused = false;
             statusDot.Fill = DS.Recording;
@@ -252,6 +341,8 @@ internal sealed class RecordingBar : Window
             int id = w.ToInt32();
             if (id == 1) { Mark(); handled = true; }
             else if (id == 2) { ToggleManualFocus(); handled = true; }
+            else if (id == 3) { TogglePause(); handled = true; }
+            else if (id == 4) { Stop("complete"); handled = true; }
         }
         return IntPtr.Zero;
     }
@@ -312,7 +403,7 @@ internal sealed class RecordingBar : Window
     }
     void Mark()
     {
-        if (epoch <= 0) return;
+        if (epoch <= 0 || stopPending || isPaused) return;
         File.AppendAllText(Path.Combine(folder, "markers.txt"), Tools.N(Elapsed()) + Environment.NewLine);
         markerCount++;
         markerBadge.Text = markerCount.ToString();
@@ -320,41 +411,60 @@ internal sealed class RecordingBar : Window
     }
     double Elapsed()
     {
+        ReadClock();
         double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency - epoch / 1e7;
         double livePause = isPaused ? (Stopwatch.GetTimestamp() - pauseStartedTicks) / (double)Stopwatch.Frequency : 0;
         return Math.Max(0, now - pausedSeconds - livePause);
     }
+    void Warn(string message)
+    {
+        if (notification == null) return;
+        notification.Text = message;
+        notification.Visibility = Visibility.Visible;
+    }
     void Notes()
     {
         if (notes != null) { notes.Activate(); return; }
-        notes = new Window
+        var prompt = new Teleprompter();
+        prompt.Closed += (_, _) => notes = null;
+        notes = prompt;
+        prompt.Show();
+        if (!prompt.Excluded)
         {
-            Title = L.Text("悬浮提词器", "Floating notes"), Topmost = true, Width = 410, Height = 200,
-            Background = DS.PanelSurface, FontFamily = App.InterfaceFont,
-            Content = new TextBox
-            {
-                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = 17, Padding = new Thickness(14),
-                BorderThickness = new Thickness(0), Background = DS.PanelSurface, Foreground = DS.PrimaryText
-            }
-        };
-        notes.SourceInitialized += (_, _) => Desktop.SetWindowDisplayAffinity(new WindowInteropHelper(notes).Handle, 0x11);
-        notes.Closed += (_, _) => notes = null; notes.Show();
+            prompt.Close();
+            Warn(L.Text("无法从录制中排除提词器，已关闭。", "Unable to exclude the teleprompter. It was closed."));
+        }
+    }
+    void ReadClock()
+    {
+        // The local stopwatch gives immediate feedback. Reconcile it with
+        // capture acknowledgements before persisting markers or focus spans.
+        var path = Path.Combine(folder, "clock.txt");
+        if (acknowledgedPause == isPaused && acknowledgedSeconds == pausedSeconds) return;
+        try
+        {
+            using var input = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            string[] parts = input.ReadToEnd().Split(' ');
+            if (parts.Length != 2 || !long.TryParse(parts[0], out long total) || !long.TryParse(parts[1], out long pausedAt)) return;
+            if (isPaused != (pausedAt > 0)) return;
+            acknowledgedPause = isPaused;
+            acknowledgedSeconds = pausedSeconds = total / 1e7;
+            if (isPaused) pauseStartedTicks = (long)(pausedAt / 1e7 * Stopwatch.Frequency);
+        }
+        catch (IOException) { }
     }
     void Stop(string mode)
     {
+        if (stopPending) return;
         FinishManualFocusSpan();
         exitAction = mode;
-        string pFile = Path.Combine(folder, ".pause");
-        try { if (File.Exists(pFile)) File.Delete(pFile); } catch { }
         string sFile = Path.Combine(folder, ".stop");
-        if (!stopPending)
-        {
-            stopPending = true;
-            stopRequestedTicks = Stopwatch.GetTimestamp();
-            statusDot.Fill = DS.SecondaryText;
-            pauseBtn.IsEnabled = false;
-        }
-        try { if (!File.Exists(sFile)) File.WriteAllText(sFile, ""); } catch { }
+        stopPending = true;
+        stopRequestedTicks = Stopwatch.GetTimestamp();
+        statusDot.Fill = DS.SecondaryText;
+        pauseBtn.IsEnabled = false;
+        try { File.WriteAllText(sFile, ""); }
+        catch (Exception e) { Warn(e.Message); }
         clock.Text = L.Text("正在保存…", "Saving…");
     }
     void Tick()
@@ -366,8 +476,10 @@ internal sealed class RecordingBar : Window
             timer.Stop(); finished = true;
             var hwnd = new WindowInteropHelper(this).Handle;
             Desktop.UnregisterHotKey(hwnd, 1);
+            Desktop.UnregisterHotKey(hwnd, 3);
+            Desktop.UnregisterHotKey(hwnd, 4);
             if (focusHotkeyRegistered) { Desktop.UnregisterHotKey(hwnd, 2); focusHotkeyRegistered = false; }
-            notes?.Close(); capture.Dispose(); Close();
+            notes?.Close(); preview?.Dispose(); capture.Dispose(); Close();
             if (exitAction is "discard" or "restart")
             {
                 try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(folder, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); }
@@ -381,19 +493,36 @@ internal sealed class RecordingBar : Window
         if (stopPending)
         {
             double waitSec = (Stopwatch.GetTimestamp() - stopRequestedTicks) / (double)Stopwatch.Frequency;
-            if (waitSec > 12.0)
+            if (waitSec > 20.0)
             {
-                try { File.AppendAllText(Path.Combine(folder, "capture.log"), "Capture finalize timed out; recovered recording." + Environment.NewLine); } catch { }
+                try { File.AppendAllText(Path.Combine(folder, "capture.log"), "Capture finalize timed out. Check the recovered recording." + Environment.NewLine); } catch { }
                 try { capture.Kill(entireProcessTree: true); } catch { }
             }
             return;
         }
         var path = Path.Combine(folder, "epoch.txt");
         if (epoch == 0 && File.Exists(path)) { try { long.TryParse(File.ReadAllText(path), out epoch); } catch (IOException) { } }
+        if (epoch == 0 && Stopwatch.GetElapsedTime(startup).TotalSeconds > 24)
+        {
+            Warn(L.Text("录制初始化超时，请检查设备与系统权限。", "Capture timed out. Check your device and Windows permissions."));
+            Stop("complete");
+        }
+        try
+        {
+            var log = new FileInfo(Path.Combine(folder, "capture.log"));
+            if (log.Exists && log.Length > logLength)
+            {
+                using var reader = new StreamReader(new FileStream(log.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                var message = reader.ReadToEnd().Trim().Split('\n').LastOrDefault();
+                if (!string.IsNullOrEmpty(message)) Warn(CaptureMessages.Explain(message));
+                logLength = log.Length;
+            }
+        }
+        catch (IOException) { }
         if (epoch > 0)
         {
-            var span = TimeSpan.FromSeconds(Elapsed());
-            clock.Text = span.TotalHours >= 1 ? span.ToString(@"h\:mm\:ss") : span.ToString(@"mm\:ss");
+            ReadClock();
+            clock.Text = Editor.Timecode(Elapsed())[..^3];
         }
     }
 }

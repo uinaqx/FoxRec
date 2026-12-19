@@ -1,0 +1,360 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    // Drive controls on the real WPF dispatcher. Always edit a private copy.
+    internal static int VerifyUi(Application app, string projectPath, string outDir)
+    {
+        if (Directory.Exists(outDir) || !File.Exists(projectPath)) return 2;
+        Directory.CreateDirectory(outDir);
+        string report = Path.Combine(outDir, "editor.txt");
+        void Log(string s) => File.AppendAllText(report, s + Environment.NewLine);
+        int exit = 1;
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        app.DispatcherUnhandledException += (_, e) => { Log("DISPATCHER " + e.Exception); app.Shutdown(1); };
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                var original = Project.Open(projectPath);
+                var media = Path.Combine(outDir, "项目 test");
+                Media.ExportRaw(original, media, CancellationToken.None, _ => { });
+                var editor = new Editor(null) { Width = 1420, Height = 880, WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = -4000 };
+                app.MainWindow = editor;
+                editor.Show();
+                editor.Load(Project.Open(Path.Combine(media, "project.foxrec")));
+                await editor.ExerciseUi(Log, outDir);
+                editor.Close();
+                Log("PASS WPF workflow");
+                exit = 0;
+            }
+            catch (Exception e) { Log("FAILED " + e); }
+            finally { app.Shutdown(exit); }
+        };
+        return app.Run();
+    }
+
+    static IEnumerable<Button> Buttons(DependencyObject root)
+    {
+        if (root is Button b) yield return b;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
+            foreach (var child in Buttons(VisualTreeHelper.GetChild(root, i))) yield return child;
+    }
+    static Button ClickUi(FrameworkElement root, string id)
+    {
+        root.UpdateLayout();
+        var b = Buttons(root).FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == id && b.IsEnabled);
+        if (b == null) throw new Exception("Missing enabled control " + id + " " + string.Join(", ", Buttons(root).Select(AutomationProperties.GetAutomationId)));
+        b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        root.UpdateLayout();
+        return b;
+    }
+    static void CaptureUi(FrameworkElement element, string path)
+    {
+        element.UpdateLayout();
+        int w = (int)Math.Ceiling(element.ActualWidth + element.Margin.Left + element.Margin.Right);
+        int h = (int)Math.Ceiling(element.ActualHeight + element.Margin.Top + element.Margin.Bottom);
+        var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(element);
+        var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(path);
+        png.Save(file);
+    }
+    async Task ExerciseUi(Action<string> log, string output)
+    {
+        void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
+        async Task Ready(bool film = false)
+        {
+            for (int n = 0; n < 400 && (stillTask != null || film && thumbs != null || operation != null); ++n) await Task.Delay(50);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert(still.Source != null && stillTask == null, "frame did not become ready");
+        }
+        void Capture(string name) => CaptureUi((FrameworkElement)Content, Path.Combine(output, name + ".png"));
+        void Click(string id) => ClickUi(this, id);
+        var d = doc!;
+        await Ready(true);
+        Assert(Timecode(90061.51) == "25:01:01.51" && RulerTime(3600, false) == "1:00:00" &&
+            RulerTime(12.54, true) == "0:12.5", "hour-scale timeline");
+        using (var icon = new WindowsTray(this))
+        {
+            var actions = TrayCommands().Where(c => c.Enabled).Select(c => c.Name).ToList();
+            Assert(actions.SequenceEqual(["show", "record", "settings", "projects", "exports", "exit"]), "tray actions");
+        }
+        log("PASS Windows notification icon lifecycle and idle menu");
+        foreach (var mode in new[] { "display", "mirror" })
+        {
+            Appearance.Apply(mode == "display" ? "light" : "dark");
+            var surface = (SolidColorBrush)DS.PanelSurface;
+            var ink = (SolidColorBrush)DS.PrimaryText;
+            Assert(!surface.IsFrozen && !ink.IsFrozen && (ink.Color.R > surface.Color.R) == (mode == "mirror"),
+                "theme palette was frozen or failed to switch");
+            Exception? issue = null;
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                var popup = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+                try
+                {
+                    Assert(popup != null, "source picker");
+                    CaptureUi((FrameworkElement)popup!.Content, Path.Combine(output, mode + "-picker.png"));
+                    ClickUi(popup, "recorder.cancel");
+                }
+                catch (Exception e) { issue = e; popup?.Close(); }
+            }));
+            Assert(PickSource(this, mode, 30) == null, "cancel picker");
+            if (issue != null) throw issue;
+        }
+        Appearance.Apply(SettingsStore.Appearance);
+        log("PASS monitor map, mirroring picker and cancel");
+        Assert(clipViews.Count == d.Clips.Count && clipViews.All(view => view.Thumb.Source != null), "filmstrip not loaded");
+        Assert(sourcePictures.TryGetValue(Guid.Empty, out var cover) && cover.Background is ImageBrush, "recording preview missing");
+        Capture("overview");
+        SetTime(.65, true);
+        Assert(Math.Abs(elapsedBar.Width / positionBar.ActualWidth - seek.Value / d.Length) < .0001, "preview progress");
+        Click("media.take." + Guid.Empty.ToString("N"));
+        Assert(seek.Value == 0, "locate recording");
+        int previousAssets = d.Assets.Count;
+        AddRecording(ProjectRecordings(d).First(), true);
+        await Ready();
+        Assert(ActiveLayer is { Kind: "video" } take && d.LayerFile(take) == d.Media, "linked recording layer");
+        Assert(Media.TryFastStill(d, seek.Value, SettingsStore.PreviewHeight) != null, "overlay cache failed");
+        Capture("recording-overlay");
+        Undo();
+        Assert(d.Assets.Count == previousAssets && d.Layers.Count == 0, "undo recording layer");
+        log("PASS recording card, progress, linked overlay, preview cache and undo");
+        Click("editor.workspace.tool.背景");
+        Assert(frameKey == "背景" && !overview, "inspector navigation");
+        double otherZoom = d.Clips[1].Scene.Zoom;
+        CommitScene(() => d.Clips[0].Scene.Background = "#775588");
+        Click("inspector.applyAll");
+        Assert(d.Clips[1].Scene.Background == "#775588" && d.Clips[1].Scene.Zoom == otherZoom, "copy pane without overwriting zoom");
+        Undo(); Undo();
+        log("PASS apply background across clips without overwriting motion, undo");
+        Click("inspector.back");
+        Click("editor.workspace.tool.运镜");
+        SetTime(.8, true);
+        var count = d.Effects.Count;
+        Click("effect.add.Motion");
+        Assert(d.Effects.Count == count + 1 && ActiveEffect?.Kind == EffectKind.Motion, "new motion");
+        Undo(); Assert(d.Effects.Count == count, "undo motion");
+        Redo(); Assert(d.Effects.Count == count + 1, "redo motion");
+        Undo(); GoBack();
+        int before = d.Clips.Count;
+        SetTime(.8, true);
+        Click(Text("分割", "Split"));
+        Assert(d.Clips.Count == before + 1, "split");
+        CopySelection(); SetTime(.1, true); PasteSelection();
+        Assert(d.Clips.Count == before + 3, "insert paste");
+        Undo(); Undo();
+        SetTime(.65, true);
+        Click(Text("定格帧", "Freeze frame"));
+        Assert(d.Clips.Any(c => c.Frozen), "freeze");
+        Undo();
+        log("PASS overview, inspector, motion, split, clip copy and insert, hold, undo/redo");
+
+        var captions = new List<Caption> { new(.12, 1.25, "打开项目，调整画面\nOpen the project and frame the shot"), new(1.35, 2.5, "剪辑与运镜") };
+        Change(() => d.Captions = captions);
+        Click("editor.side.captions");
+        Click("caption." + captions[0].Id);
+        Assert(ActiveCue != null, "cue selection");
+        SetTime(.55, false); Click("caption.split");
+        Assert(d.Captions.Count == 3 && d.Captions[0].Text.StartsWith("打开项目，\n") &&
+            d.Captions[1].Text.StartsWith("调整画面\n"), "bilingual split");
+        SelectCue(d.Captions[0]); Click("caption.join");
+        Assert(d.Captions.Count == 2 && d.Captions[0].Edited &&
+            d.Captions[0].Text == "打开项目，调整画面\nOpen the project and frame the shot", "merge translated cues");
+        Undo(); Undo(); await Ready(); Capture("captions");
+        log("PASS bilingual split, merge and undo");
+        Click("editor.side.ai"); Capture("assistant");
+        Click("editor.side.media");
+        Exception? audioFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(async () =>
+        {
+            var panel = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(panel != null, "sound dialog");
+                CaptureUi((FrameworkElement)panel!.Content, Path.Combine(output, "sound.png"));
+                ClickUi(panel, "sound.add");
+                for (int n = 0; n < 120 && panel.IsVisible; ++n) await Task.Delay(50);
+                Assert(!panel.IsVisible, "failed to add sound");
+            }
+            catch (Exception e) { audioFailure = e; }
+            finally { if (panel?.IsVisible == true) panel.Close(); }
+        }));
+        Click("media.sound");
+        if (audioFailure != null) throw audioFailure;
+        Assert(d.Layers.Single().AudioRole == "effect" && File.Exists(d.LayerFile(d.Layers[0])), "synthesized audio layer");
+        Undo(); Assert(d.Layers.Count == 0, "undo sound");
+        log("PASS sound generation dialog, timeline insertion and undo");
+        NewLayer("spotlight");
+        Assert(ActiveLayer?.Kind == "spotlight", "new layer");
+        CopySelection(); SetTime(1.8); PasteSelection();
+        Assert(d.Layers.Count == 2, "layer copy");
+        Delete(); Assert(d.Layers.Count == 1, "layer delete");
+        SelectLayer(d.Layers[0]); await Ready(); Capture("selected-layer");
+        var bounds = LayerRect(d.Layers[0]);
+        Assert(layerOutline.IsVisible && !bounds.IsEmpty && Math.Abs(selectionBox.Width - bounds.Width) < .1 &&
+            CornerAt(bounds, bounds.BottomRight) == 3, "selection handles");
+        Assert(EvenGap([(0, 110), (290, 320)], 199, 40, 400) is { Center: 200, Left: 110, Right: 290 } &&
+            EvenGap([(0, 110), (290, 320)], 212, 40, 400) == null, "equal spacing");
+        var resized = d.Layers[0] with { Shape = "rect", Size = .3, Height = .2 };
+        ScaleLayer(resized, resized.Size, resized.Height, 1.2);
+        Assert(Math.Abs(resized.Size - .36) < .00001 && Math.Abs(resized.Height - .24) < .00001, "scale mask");
+        log("PASS selection handles, aspect-preserving resize and equal spacing");
+        GoBack();
+        double length = d.Length;
+        rangeStart = 1.25; rangeEnd = 1.65; Delete();
+        Assert(Math.Abs(d.Length - length + .4) < 1e-6, "ripple");
+        Undo(); Assert(Math.Abs(d.Length - length) < 1e-6, "undo ripple");
+        Assert(FlushSave(true), "save");
+        var reopened = Project.Open(d.ProjectFile);
+        Assert(reopened.Captions.Count == 2 && reopened.Layers.Count == 1 && reopened.Clips.Count == before, "save/reopen");
+        log("PASS caption, assistant and media panels, layer edit, ripple delete and reopen");
+        SetTime(.4); Play();
+        for (int i = 0; i < 160 && playing && seek.Value < .75; ++i) await Task.Delay(50);
+        Assert(seek.Value >= .75, "playhead failed to advance"); PausePlayer();
+        await Ready();
+        log("PASS playback advanced to " + Timecode(seek.Value));
+        var mixFile = cachedPreviewMix;
+        Assert(mixFile != null && File.Exists(mixFile), "missing playback mix");
+        CommitScene(() => d.Clips[0].Scene.Radius = .131);
+        Assert(await PreviewMix(d.Snapshot(), CancellationToken.None) == mixFile, "visual edit forced a remix");
+        Undo();
+        var silent = d.Snapshot();
+        silent.Clips[0].Scene.MicMuted = !silent.Clips[0].Scene.MicMuted;
+        Assert(AudioMix.PreviewKey(silent) != AudioMix.PreviewKey(d), "audio edit kept stale samples");
+        log("PASS hour-scale timecodes, reuse across visual edits and audio cache invalidation");
+        // Exercise a cut and cancel while the producer can be blocked on its
+        // buffer budget. Older tasks must never paint over the next position.
+        double cutAt = d.Clips[0].Length;
+        SetTime(Math.Max(0, cutAt - .22)); Play();
+        for (int i = 0; i < 240 && playing && seek.Value < cutAt + .15; ++i) await Task.Delay(50);
+        Assert(seek.Value >= cutAt + .15, "playback stopped at the clip boundary");
+        PausePlayer();
+        SetTime(.32); Play(); await Task.Delay(35); PausePlayer();
+        SetTime(.52); Play(); await Task.Delay(35); PausePlayer();
+        SetTime(.61, true); await Task.Delay(180);
+        Assert(!playing && Math.Abs(seek.Value - .61) < .001, "a cancelled player moved the playhead");
+        log("PASS playback across cuts, repeated stop/start and cancellation isolation");
+        Exception? dialogFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(dialog != null, "export window");
+                CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "export.png"));
+                Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == "HEVC"), "export codec");
+                Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == Text("极致", "Maximum")), "export quality");
+            }
+            catch (Exception e) { dialogFailure = e; }
+            finally { dialog?.Close(); }
+        }));
+        ExportDialog();
+        if (dialogFailure != null) throw dialogFailure;
+        Width = 840; Height = 600; sidebarOpen = null; ArrangeWorkspace();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert(leftColumn.ActualWidth == 0 && stageHost.ActualWidth > 320, "compact workspace");
+        Capture("compact");
+        Click("editor.save");
+        log("PASS export panel, compact workspace and save button");
+        var parsed = CaptureDevices.Parse("mic\tendpoint-1\t话筒\r\ncamera\tuvc\tUSB Camera\r\nbad\r\n");
+        Assert(parsed.Count == 2 && parsed[0].Bit == 2 && parsed[0].Label == "话筒", "device names");
+        var box = AreaGeometry.Fit(-1, 101, 765, 401, 1920, 1080, 16, 9);
+        Assert(box.L == 0 && (box.R - box.L) * 9 == (box.B - box.T) * 16 && (box.B - box.T) % 2 == 0, "capture area");
+        const string unavailable = "Windows Graphics Capture unavailable";
+        Assert(CaptureMessages.MayOfferDesktopRetry("monitor", false, false, unavailable) &&
+            !CaptureMessages.MayOfferDesktopRetry("window", false, false, unavailable) &&
+            !CaptureMessages.MayOfferDesktopRetry("monitor", false, true, unavailable) &&
+            !CaptureMessages.MayOfferDesktopRetry("monitor", true, false, unavailable), "capture retry scope");
+        CameraMonitor.CheckFrameProtocol();
+        log("PASS device parsing, physical region geometry, preview size changes and torn-frame rejection");
+        bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
+        try
+        {
+            var data = await LocalBridge.Request("""{"name":"read_timeline","arguments":{}}""");
+            Assert(data.Contains(revision) && !data.Contains(".mp4"), "local timeline");
+            string message = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                name = "propose_edits", arguments = new { revision, summary = "Review", operations = new[] { new { kind = "level" } } }
+            });
+            await LocalBridge.Request(message);
+            Assert(proposal != null && !d.NormalizeVoice, "proposal requires review");
+            Click("assistant.selectNone");
+            Assert(skippedEdits.Count == 1 && !Buttons(this).Any(b => b.IsEnabled &&
+                AutomationProperties.GetAutomationId(b) == "assistant.apply"), "empty review selection");
+            Click("assistant.selectAll");
+            Click("assistant.apply");
+            Assert(d.NormalizeVoice && CanUndoProposal, "apply proposal");
+            Capture("assistant-applied");
+            Click("assistant.undo");
+            Assert(!d.NormalizeVoice, "undo proposal");
+            string fresh = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                name = "propose_edits", arguments = new { revision, summary = "Review", operations = new[] { new { kind = "level" } } }
+            });
+            await LocalBridge.Request(fresh);
+            Click("assistant.apply");
+            bool oldVisibility = d.CaptionStyle.Visible;
+            CommitScene(() => d.CaptionStyle.Visible = !oldVisibility);
+            Assert(!CanUndoProposal, "assistant could discard later edits");
+            UndoProposal();
+            Assert(d.NormalizeVoice && d.CaptionStyle.Visible != oldVisibility, "manual edit lost");
+            Undo(); Undo();
+            Assert(!d.NormalizeVoice && d.CaptionStyle.Visible == oldVisibility, "manual undo stack");
+            log("PASS review choices, one-step assistant undo and later manual edit protection");
+            try { await LocalBridge.Request(message); throw new Exception("stale plan accepted"); }
+            catch (InvalidDataException) { }
+        }
+        finally { bridge.Dispose(); bridge = null; }
+        log("PASS same-user MCP read, review, apply, undo and stale revision rejection");
+    }
+}
+
+
+internal sealed partial class CameraMonitor
+{
+    // Exercise the public shared-memory layout without requesting a camera.
+    internal static void CheckFrameProtocol()
+    {
+        using var monitor = new CameraMonitor();
+        using var writer = MemoryMappedFile.OpenExisting(monitor.Name, MemoryMappedFileRights.Write);
+        using var view = writer.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Write);
+        view.Write(0, 1);
+        view.Write(4, 3); view.Write(8, 2);
+        byte[] pixels = [
+            211, 10, 19, 255, 59, 78, 245, 255, 29, 100, 100, 255,
+            100, 72, 43, 255, 217, 24, 19, 255, 1, 78, 80, 255
+        ];
+        view.WriteArray(16, pixels, 0, pixels.Length);
+        monitor.Next();
+        if (monitor.bitmap != null) throw new InvalidDataException("Accepted camera frame while writer was updating it");
+        view.Write(0, 2);
+        monitor.Next();
+        byte[] copy = new byte[pixels.Length];
+        monitor.bitmap?.CopyPixels(copy, 12, 0);
+        if (!copy.SequenceEqual(pixels)) throw new InvalidDataException("Incorrect camera preview pixels");
+        view.Write(0, 3); view.Write(4, 10000); view.Write(0, 4);
+        monitor.Next();
+        if (monitor.bitmap?.PixelWidth != 3) throw new InvalidDataException("Invalid preview bounds accepted");
+        view.Write(0, 5); view.Write(4, 2); view.Write(8, 3); view.Write(0, 6);
+        monitor.Next();
+        if (monitor.bitmap?.PixelHeight != 3 || monitor.bitmap.PixelWidth != 2)
+            throw new InvalidDataException("Camera format change ignored");
+    }
+}

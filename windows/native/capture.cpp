@@ -1,4 +1,5 @@
 #include "media.h"
+#include "software.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
@@ -11,136 +12,317 @@ using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
 
 struct Target {
     HWND window{}; HMONITOR monitor{};
-    int x{},y{},width{},height{};
+    int x{}, y{}, width{}, height{};
     RECT bounds() const {
         RECT r{};
-        if(window) {
-            if(FAILED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,&r,sizeof(r)))) GetWindowRect(window,&r);
-        } else {MONITORINFO m{sizeof(m)};GetMonitorInfoW(monitor,&m);r=m.rcMonitor;}
+        if (window) {
+            if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))))
+                GetWindowRect(window, &r);
+        } else {
+            MONITORINFO m{sizeof(m)};
+            if (GetMonitorInfoW(monitor, &m)) r = m.rcMonitor;
+        }
         return r;
     }
 };
-std::string cursorName(HCURSOR c){
-    static auto hand=LoadCursorW(nullptr,IDC_HAND),ibeam=LoadCursorW(nullptr,IDC_IBEAM),cross=LoadCursorW(nullptr,IDC_CROSS);
-    return c==hand?"hand":c==ibeam?"text":c==cross?"cross":"arrow";
+
+std::string cursorName(HCURSOR c) {
+    static auto hand = LoadCursorW(nullptr, IDC_HAND), ibeam = LoadCursorW(nullptr, IDC_IBEAM),
+                cross = LoadCursorW(nullptr, IDC_CROSS);
+    return c == hand ? "hand" : c == ibeam ? "text" : c == cross ? "cross" : "arrow";
 }
-void record(Target t,int fps,int mask,HANDLE parent){
-    DWORD originalPID=0;
-    if(t.window) GetWindowThreadProcessId(t.window,&originalPID);
-    auto api=winrt::get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>();
-    GraphicsCaptureItem item{nullptr};
-    if(t.window) check_hresult(api->CreateForWindow(t.window,winrt::guid_of<GraphicsCaptureItem>(),winrt::put_abi(item)));
-    else check_hresult(api->CreateForMonitor(t.monitor,winrt::guid_of<GraphicsCaptureItem>(),winrt::put_abi(item)));
-    com_ptr<ID3D11Device> gpu; com_ptr<ID3D11DeviceContext> context;
-    check_hresult(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,gpu.put(),nullptr,context.put()));
-    winrt::com_ptr<::IInspectable> inspect;
-    check_hresult(CreateDirect3D11DeviceFromDXGIDevice(gpu.as<IDXGIDevice>().get(),inspect.put()));
-    auto device=inspect.as<IDirect3DDevice>();
-    auto size=item.Size();
-    int w=(t.width>0?t.width:size.Width)&~1,h=(t.height>0?t.height:size.Height)&~1;
-    if(w<2 || h<2 || t.x<0 || t.y<0 || t.x+w>size.Width || t.y+h>size.Height) throw std::runtime_error("Invalid source rectangle");
-    auto pool=Direct3D11CaptureFramePool::CreateFreeThreaded(device,DirectXPixelFormat::B8G8R8A8UIntNormalized,3,size);
-    auto session=pool.CreateCaptureSession(item);
-    session.IsCursorCaptureEnabled(false);
-    std::atomic_bool closed=false;
-    auto closedHandler=item.Closed(winrt::auto_revoke,[&](auto&&,auto&&){closed=true;});
-    D3D11_TEXTURE2D_DESC desc{}; desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=1;
-    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-    com_ptr<ID3D11Texture2D> staging;check_hresult(gpu->CreateTexture2D(&desc,nullptr,staging.put()));
-    Movie movie(folder/L"screen.mp4",w,h,fps);
-    session.StartCapture();
-    std::ofstream csv(folder/L"pointer.csv");csv<<"time,x,y,buttons,visible,shape\n"<<std::fixed<<std::setprecision(6);
-    long long epoch=clock100(),pts=0;
+
+bool shouldStop(HANDLE parent) {
+    if (parent && WaitForSingleObject(parent, 0) == WAIT_OBJECT_0) {
+        report("Editor closed. Recording saved.");
+        return true;
+    }
+    std::error_code ec;
+    return fs::exists(folder / L".stop", ec);
+}
+
+// One clock drives screen, WASAPI, camera, markers and manual focus. Publish
+// only acknowledged changes, so short pauses cannot accumulate UI clock drift.
+struct Take {
+    long long epoch{}, pauseStart{}, nextClockRetry{};
+    bool clockPending{};
+    unsigned clockFailures{};
     std::vector<std::thread> tracks;
-    if(mask&1) tracks.emplace_back(audioTrack,true,epoch);
-    if(mask&2) tracks.emplace_back(audioTrack,false,epoch);
-    if(mask&4) tracks.emplace_back(cameraTrack,epoch);
-    std::exception_ptr failure;
-    long long frames=0,received=0;
-    try {
-        std::ofstream(folder/L"epoch.txt")<<epoch;
-        std::vector<BYTE> pixels(static_cast<size_t>(w)*h*4);
-        long long pauseStart=0;
-        std::error_code fsEc;
-        while(!closed&&!fs::exists(folder/L".stop",fsEc)){
-            if(parent && WaitForSingleObject(parent,0)==WAIT_OBJECT_0){report("Editor closed. Recording saved.");break;}
-            DWORD pid=0;
-            if(t.window && (!IsWindow(t.window) || !GetWindowThreadProcessId(t.window,&pid) || pid!=originalPID)){closed=true;break;}
-            bool wantPause=fs::exists(folder/L".pause",fsEc);
-            if(wantPause){
-                if(!paused.load()){pauseStart=clock100();paused.store(true);}
-                while(auto drop=pool.TryGetNextFrame()){}
-                Sleep(15);continue;
-            } else if(paused.load()){
-                pausedTotal100.fetch_add(clock100()-pauseStart);
-                paused.store(false);
-            }
-            auto now=clock100(); auto elapsed=now-epoch-pausedTotal100.load();
-            if(elapsed<pts){Sleep(1);continue;}
-            auto latest=pool.TryGetNextFrame();
-            if(latest){
-                for(int i=0;i<2;i++){
-                    auto next=pool.TryGetNextFrame();
-                    if(!next) break;
-                    latest=std::move(next);
-                }
-                com_ptr<ID3D11Texture2D> tex;check_hresult(latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()->GetInterface(__uuidof(ID3D11Texture2D),tex.put_void()));
-                auto content=latest.ContentSize();
-                if(t.window && (content.Width!=size.Width || content.Height!=size.Height)){
-                    report("Window resized. Recording saved at its original dimensions.");break;
-                }
-                D3D11_BOX box{(UINT)t.x,(UINT)t.y,0,(UINT)(t.x+w),(UINT)(t.y+h),1};
-                context->CopySubresourceRegion(staging.get(),0,0,0,0,tex.get(),0,&box);
-                D3D11_MAPPED_SUBRESOURCE map{};
-                check_hresult(context->Map(staging.get(),0,D3D11_MAP_READ,0,&map));
-                for(int y=0;y<h;y++) memcpy(pixels.data()+static_cast<size_t>(y)*w*4,(BYTE*)map.pData+y*map.RowPitch,w*4);
-                context->Unmap(staging.get(),0);received++;
-            }
-            if(!received && elapsed>30000000) throw std::runtime_error("No frames from Windows Graphics Capture");
-            com_ptr<IMFMediaBuffer> buffer;check_hresult(MFCreateMemoryBuffer((DWORD)pixels.size(),buffer.put()));
-            BYTE* dest;check_hresult(buffer->Lock(&dest,nullptr,nullptr));memcpy(dest,pixels.data(),pixels.size()); buffer->Unlock(); buffer->SetCurrentLength((DWORD)pixels.size());
-            com_ptr<IMFSample> sample;check_hresult(MFCreateSample(sample.put()));sample->AddBuffer(buffer.get());
-            auto frame=std::max(frames,elapsed*fps/10000000);
-            pts=frame*10000000/fps;
-            movie.write(sample.get(),pts,10000000/fps);
-            CURSORINFO ci{sizeof(ci)};GetCursorInfo(&ci);
-            RECT r=t.bounds();
-            double px=(ci.ptScreenPos.x-r.left-t.x)/(double)w,py=(ci.ptScreenPos.y-r.top-t.y)/(double)h;
-            int buttons=((GetAsyncKeyState(VK_LBUTTON)&0x8000)?1:0)|((GetAsyncKeyState(VK_RBUTTON)&0x8000)?2:0);
-            bool visible=(ci.flags&CURSOR_SHOWING)&&px>=0&&px<1&&py>=0&&py<1;
-            if(!visible){px=0;py=0;buttons=0;}
-            csv<<elapsed/1e7<<','<<px<<','<<py<<','<<buttons<<','<<visible<<','<<cursorName(ci.hCursor)<<'\n';
-            frames=frame+1;pts=frames*10000000/fps;
-            if(received==1&&!fs::exists(folder/L".ready",fsEc))std::ofstream(folder/L".ready")<<w<<" "<<h;
+    void prepareAudio(int mask, HANDLE parent) {
+        if (mask & 1) tracks.emplace_back(audioTrack, true);
+        if (mask & 2) tracks.emplace_back(audioTrack, false);
+        // Start WASAPI in parallel before accepting the first video frame.
+        // A slow or absent input must not hold up the screen indefinitely.
+        const auto deadline = clock100() + 18000000;
+        while (audioReady.load() < static_cast<int>(tracks.size()) && !shouldStop(parent) && clock100() < deadline) Sleep(5);
+    }
+    void start(int mask, long long now) {
+        epoch = now;
+        audioEpoch.store(epoch);
+        if ((mask & 4) && !cameraOnly) tracks.emplace_back(cameraTrack, epoch);
+    }
+    bool checkPause() {
+        std::error_code ec;
+        bool requested = fs::exists(folder / L".pause", ec);
+        if (!ec && requested != paused.load()) {
+            const auto now = clock100();
+            if (requested) pauseStart = now;
+            else pausedTotal100.fetch_add(now - pauseStart);
+            paused.store(requested);
+            clockPending = true;
+            nextClockRetry = 0;
+            clockFailures = 0;
         }
-        if(paused.load()){
-            pausedTotal100.fetch_add(clock100()-pauseStart);
-            paused.store(false);
+
+        // A file scanner or another reader may briefly block replacement.
+        // Retry publishing the last acknowledged timestamp on later ticks,
+        // without ever changing the actual pause time or blocking capture.
+        if (clockPending && clock100() >= nextClockRetry) {
+            auto tmp = folder / L"clock.tmp";
+            std::ofstream output(tmp);
+            output << pausedTotal100.load() << " " << (paused.load() ? pauseStart : 0);
+            output.close();
+            if (output && MoveFileExW(tmp.c_str(), (folder / L"clock.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                clockPending = false;
+            } else {
+                if (++clockFailures == 50) report("Pause clock file is busy. Capture timing is preserved.");
+                nextClockRetry = clock100() + (clockFailures < 50 ? 200000 : 2500000);
+            }
         }
-        if(closed) report("Source window closed. Recording saved.");
-    }catch(...){failure=std::current_exception();}
-    stopping=true;
-    session.Close();pool.Close();
-    csv.flush();csv.close();
-    try{ movie.close(frames>0); }catch(...){ if(!failure) failure=std::current_exception(); }
-    for(auto& thread:tracks)thread.join();
-    if(failure)std::rethrow_exception(failure);
+        return paused.load();
+    }
+    void stop() {
+        if (!stopping.load()) {
+            endTime100.store(paused.load() ? pauseStart : clock100());
+            stopping.store(true);
+        }
+        for (auto& thread : tracks) if (thread.joinable()) thread.join();
+    }
+    ~Take() { stop(); }
+};
+
+void recordCamera(int mask, HANDLE parent) {
+    Take take;
+    take.prepareAudio(mask, parent);
+    take.tracks.emplace_back([] { cameraTrack(0); cameraDone.store(true); });
+    auto deadline = clock100() + 150000000;
+    while (!cameraDone.load() && !shouldStop(parent)) {
+        if (!take.epoch) {
+            if (auto epoch = cameraEpoch.load()) take.start(mask, epoch);
+            else if (clock100() > deadline) throw std::runtime_error("No frames from the camera");
+        }
+        if (take.epoch) take.checkPause();
+        Sleep(8);
+    }
+    take.stop();
+    if (!cameraEpoch.load() || !fs::exists(folder / L"screen.mp4"))
+        throw std::runtime_error("No camera recording was produced");
 }
-int wmain(int argc,wchar_t** argv){
-    if(argc!=10&&argc!=11)return 2;
-    folder=argv[1];
+
+void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
+    DWORD originalPID = 0;
+    if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
+    GraphicsCaptureItem item{nullptr};
+    com_ptr<ID3D11Device> gpu;
+    com_ptr<ID3D11DeviceContext> context;
+    IDirect3DDevice device{nullptr};
+    Direct3D11CaptureFramePool pool{nullptr};
+    GraphicsCaptureSession session{nullptr};
+    winrt::Windows::Graphics::SizeInt32 size{};
+    auto closed = std::make_shared<std::atomic_bool>(false);
+    GraphicsCaptureItem::Closed_revoker handler;
+    RECT originalBounds = t.bounds();
+    if (compatibility) {
+        if (t.window || !t.monitor) throw std::runtime_error("Compatibility mode requires a monitor.");
+        size.Width = originalBounds.right - originalBounds.left;
+        size.Height = originalBounds.bottom - originalBounds.top;
+    } else {
+        if (!GraphicsCaptureSession::IsSupported()) throw std::runtime_error("Windows Graphics Capture unavailable. Select compatibility mode for monitor or region capture.");
+        auto api = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        if (t.window) check_hresult(api->CreateForWindow(t.window, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
+        else check_hresult(api->CreateForMonitor(t.monitor, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
+        auto createDevice = [&](D3D_DRIVER_TYPE type) {
+            gpu = nullptr; context = nullptr;
+            return D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                     D3D11_SDK_VERSION, gpu.put(), nullptr, context.put());
+        };
+        if (FAILED(createDevice(D3D_DRIVER_TYPE_HARDWARE))) check_hresult(createDevice(D3D_DRIVER_TYPE_WARP));
+        winrt::com_ptr<::IInspectable> inspect;
+        check_hresult(CreateDirect3D11DeviceFromDXGIDevice(gpu.as<IDXGIDevice>().get(), inspect.put()));
+        device = inspect.as<IDirect3DDevice>();
+        size = item.Size();
+        pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
+        session = pool.CreateCaptureSession(item);
+        session.IsCursorCaptureEnabled(false);
+        handler = item.Closed(winrt::auto_revoke, [closed](auto&&, auto&&) { *closed = true; });
+    }
+    int w = (t.width > 0 ? t.width : size.Width) & ~1;
+    int h = (t.height > 0 ? t.height : size.Height) & ~1;
+    if (w < 2 || h < 2 || w > 16384 || h > 16384 || t.x < 0 || t.y < 0 || t.x > size.Width - w || t.y > size.Height - h)
+        throw std::runtime_error("Invalid source rectangle");
+
+    std::unique_ptr<DesktopCopy> desktop;
+    if (compatibility) desktop = std::make_unique<DesktopCopy>();
+    FrameLayout layout;
+    com_ptr<ID3D11Texture2D> staging;
+    const bool region = t.width > 0 || t.height > 0;
+    auto prepare = [&] {
+        int sw = region ? w : (size.Width & ~1);
+        int sh = region ? h : (size.Height & ~1);
+        if (sw < 2 || sh < 2 || t.x > size.Width - sw || t.y > size.Height - sh)
+            throw std::runtime_error("Region no longer fits this display");
+        if (compatibility) { layout.reset(sw, sh, w, h); return; }
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = sw; desc.Height = sh; desc.MipLevels = 1; desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        staging = nullptr;
+        check_hresult(gpu->CreateTexture2D(&desc, nullptr, staging.put()));
+        layout.reset(sw, sh, w, h);
+    };
+    prepare();
+    ScreenOutput movie(w, h, fps, compatibility);
+    std::ofstream csv(folder / L"pointer.csv");
+    csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
+    const size_t byteCount = static_cast<size_t>(w) * h * 4;
+    std::vector<BYTE> pixels(compatibility ? 0 : byteCount);
+    Take take;
+    take.prepareAudio(mask, parent);
+    long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
+    if (session) session.StartCapture();
+    auto deadline = clock100() + 80000000;
+    while (!closed->load() && !shouldStop(parent)) {
+        DWORD pid = 0;
+        if (t.window && (!IsWindow(t.window) || !GetWindowThreadProcessId(t.window, &pid) || pid != originalPID)) {
+            *closed = true;
+            break;
+        }
+        if (!take.epoch && clock100() > deadline) throw std::runtime_error("No frames from Windows Graphics Capture");
+        if (take.epoch && take.checkPause()) {
+            if (pool) for (int i = 0; i < 3 && pool.TryGetNextFrame(); ++i) {}
+            Sleep(10);
+            continue;
+        }
+        auto now = clock100();
+        auto elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
+        if (elapsed < nextDue) { Sleep(1); continue; }
+        std::shared_ptr<BYTE> surface;
+        if (desktop) {
+            auto bounds = t.bounds();
+            if (!EqualRect(&originalBounds, &bounds)) {
+                report("Monitor layout changed. Recording stopped and saved."); break;
+            }
+            surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h);
+            if (!take.epoch) take.start(mask, now);
+        } else if (auto latest = pool.TryGetNextFrame()) {
+            for (int i = 0; i < 2; i++) {
+                auto next = pool.TryGetNextFrame();
+                if (!next) break;
+                latest = std::move(next);
+            }
+            auto content = latest.ContentSize();
+            if (content.Width > 1 && content.Height > 1 && (content.Width != size.Width || content.Height != size.Height)) {
+                // A growing window may have been clipped to the old pool. Drop
+                // that frame, release all surfaces, then request its new size.
+                latest.Close(); latest = nullptr;
+                size = content;
+                prepare();
+                pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
+                continue;
+            }
+            if (content.Width >= t.x + layout.srcW && content.Height >= t.y + layout.srcH) {
+                com_ptr<ID3D11Texture2D> tex;
+                check_hresult(latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
+                    ->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void()));
+                D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
+                context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+                D3D11_MAPPED_SUBRESOURCE map{};
+                check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
+                layout.copy(pixels.data(), static_cast<const BYTE*>(map.pData), map.RowPitch);
+                context->Unmap(staging.get(), 0);
+                if (!take.epoch) take.start(mask, now);
+            }
+        }
+        // Start the clock on the first real frame, never write a black lead-in.
+        if (!take.epoch) { Sleep(2); continue; }
+        auto frame = std::max(frames, elapsed * fps / 10000000);
+        long long pts = frame * 10000000 / fps;
+        nextDue = (frame + 1) * 10000000 / fps;
+        movie.write(pixels, std::move(surface), byteCount, pts, nextDue - pts);
+        ++samples;
+        if (!frames) signalReady(take.epoch, w, h);
+        frames = frame + 1;
+
+        CURSORINFO ci{sizeof(ci)};
+        bool visible = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
+        RECT r = t.bounds();
+        double sx = ci.ptScreenPos.x - r.left - t.x, sy = ci.ptScreenPos.y - r.top - t.y;
+        visible = visible && sx >= 0 && sx < layout.srcW && sy >= 0 && sy < layout.srcH && (!t.window || !IsIconic(t.window));
+        int buttons = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? 1 : 0) | ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) ? 2 : 0);
+        csv << elapsed / 1e7 << ',' << (visible ? layout.x(sx) : 0) << ',' << (visible ? layout.y(sy) : 0)
+            << ',' << (visible ? buttons : 0) << ',' << visible << ',' << cursorName(ci.hCursor) << '\n';
+        if (elapsed - lastFlush > 10000000) {
+            lastFlush = elapsed;
+            csv.flush();
+            if (!csv) throw std::runtime_error("Unable to save pointer data. Check disk space.");
+            std::error_code ec;
+            if (auto space = fs::space(folder, ec); !ec && space.available < 64ULL * 1024 * 1024) {
+                report("Low disk space. Recording stopped and saved.");
+                break;
+            }
+        }
+    }
+    take.stop();
+    if (session) session.Close();
+    if (pool) pool.Close();
+    csv.close();
+    movie.close(samples, nextDue, fps, compatibility);
+    if (closed->load()) report("Capture source closed. Recording saved.");
+    if (!frames) throw std::runtime_error("No screen frames were recorded.");
+}
+
+int wmain(int argc, wchar_t** argv) {
+    bool devices = argc == 2 && std::wstring(argv[1]) == L"--devices";
+    if (!devices && (argc < 10 || argc > 17)) return 2;
+    if (!devices) folder = argv[1];
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        winrt::init_apartment();check_hresult(MFStartup(MF_VERSION));
-        Target t;auto handle=std::stoull(argv[3]);
-        if(std::wstring(argv[2])==L"window")t.window=(HWND)handle;else t.monitor=(HMONITOR)handle;
-        t.x=_wtoi(argv[4]);t.y=_wtoi(argv[5]);t.width=_wtoi(argv[6]);t.height=_wtoi(argv[7]);
-        auto rate=_wtoi(argv[8]);if(rate!=30 && rate!=60)throw std::runtime_error("Unsupported capture rate");
+        winrt::init_apartment();
+        check_hresult(MFStartup(MF_VERSION));
+        if (devices) { listDevices(); MFShutdown(); return 0; }
+        // Every take must start in a new folder. Never truncate existing footage.
+        for (const auto name : {L"screen.mp4", L"pointer.csv", L"system.wav", L"mic.wav", L"camera.mp4", L"camera-recording.mp4"})
+            if (fs::exists(folder / name)) throw std::runtime_error("This recording folder already contains media.");
+        Target t;
+        auto handle = std::stoull(argv[3]);
+        auto kind = std::wstring(argv[2]);
+        if (kind == L"window") t.window = reinterpret_cast<HWND>(handle);
+        else if (kind == L"monitor" || kind == L"desktop") t.monitor = reinterpret_cast<HMONITOR>(handle);
+        else if (kind == L"camera") cameraOnly = true;
+        else return 2;
+        t.x = _wtoi(argv[4]); t.y = _wtoi(argv[5]); t.width = _wtoi(argv[6]); t.height = _wtoi(argv[7]);
+        auto rate = _wtoi(argv[8]);
+        if (rate != 30 && rate != 60) throw std::runtime_error("Unsupported capture rate");
         winrt::handle parent;
-        if(argc==11){parent.attach(OpenProcess(SYNCHRONIZE,FALSE,std::stoul(argv[10])));if(!parent) return 1;}
-        record(t,rate,_wtoi(argv[9]),parent.get());
-        MFShutdown();return 0;
-    } catch(winrt::hresult_error const& e){report(winrt::to_string(e.message())+" HRESULT "+std::to_string(e.code().value));}
-      catch(std::exception const& e){report(e.what());}
+        if (argc >= 11) {
+            parent.attach(OpenProcess(SYNCHRONIZE, FALSE, std::stoul(argv[10])));
+            if (!parent) throw std::runtime_error("Recording controller unavailable");
+        }
+        if (argc >= 12) renderId = argv[11];
+        if (argc >= 13) micId = argv[12];
+        if (argc >= 14) cameraId = argv[13];
+        useHevc = argc >= 15 && std::wstring(argv[14]) == L"hevc";
+        compactWindow = t.window && argc >= 16 && _wtoi(argv[15]);
+        cameraFps = cameraOnly ? rate : 30;
+        if (argc >= 17 && std::wstring_view(argv[16]).starts_with(L"Local\\FoxRec-preview-")) previewMap = argv[16];
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+        if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
+        else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop");
+        SetThreadExecutionState(ES_CONTINUOUS);
+        MFShutdown();
+        return 0;
+    } catch (winrt::hresult_error const& e) {
+        if (!devices) report(winrt::to_string(e.message()) + " HRESULT " + std::to_string(e.code().value));
+    } catch (std::exception const& e) { if (!devices) report(e.what()); }
     return 1;
 }
