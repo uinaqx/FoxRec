@@ -10,6 +10,55 @@ namespace DogSC;
 
 internal static partial class Verification
 {
+    static void VerifyCameraTransitions(string folder, CancellationToken ct)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(folder, "camera-transitions")).FullName;
+        var camera = Path.Combine(dir, "camera.mp4");
+        // White turns gray while hidden. Resuming a stale decoder would bring back white.
+        Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i",
+            "nullsrc=size=64x64:rate=30:duration=2,geq=lum='if(lt(N,30),235,126)':cb=128:cr=128",
+            "-c:v", "libx264", "-crf", "0", camera], ct);
+        File.Copy(camera, Path.Combine(dir, "screen.mp4"));
+        var p = Project.Create(dir);
+        var scene = new Scene { ScreenHidden = true, Background = "#000000", CameraFullscreen = true, CameraIntro = false };
+        var clip = new Clip(0, 2, 1, scene);
+        p.Clips = [clip];
+        p.Effects =
+        [
+            new() { Kind = EffectKind.Camera, Start = .2, End = 1.4,
+                Scene = scene with { CameraHidden = true, CameraEnterDuration = .4, CameraExitDuration = .2 } },
+            new() { Kind = EffectKind.Camera, Start = 1.6, End = 1.8, Scene = scene with { CameraHidden = true } },
+            new() { Kind = EffectKind.Camera, Start = 1.9, End = 2, Scene = scene with { CameraOpacity = 0 } }
+        ];
+        p.Save();
+
+        static int Level(SKBitmap frame) => frame.GetPixel(32, 32).Red;
+        var playback = new List<int>();
+        using (var composer = new Composer(p))
+            Media.Frames(p, clip, 0, 60, 64, 64, 30, composer, ct, (frame, _) => playback.Add(Level(frame)));
+        Check(playback.Count == 60, "camera playback frame count");
+        for (int i = 7; i <= 18; i++) Check(playback[i] < playback[i - 1], $"camera fade out at frame {i}");
+        for (int i = 37; i <= 42; i++) Check(playback[i] > playback[i - 1], $"camera fade in at frame {i}");
+        // Check absolute levels too: preview and export share the same streaming sampler.
+        foreach (var (i, expected) in new[] { (5, 255), (6, 255), (12, 127), (18, 0), (30, 0), (36, 0),
+            (39, 64), (42, 128), (47, 128), (48, 0), (53, 0), (54, 128), (57, 0) })
+        {
+            using var still = Media.RenderStillBitmap(p, i / 30d, 64, ct);
+            Check(Math.Abs(Level(still) - expected) <= 3 && Math.Abs(playback[i] - Level(still)) <= 1,
+                $"camera frame {i}: expected {expected}, still {Level(still)}, playback {playback[i]}");
+        }
+        var file = Path.Combine(dir, "fades.mp4");
+        Media.Export(p, file, 64, 30, false, ct, _ => { });
+        using var movie = new Decoder(file, 0, 64, 64, 30, ct);
+        for (int i = 0; i < playback.Count; i++)
+            Check(movie.Next() && Math.Abs(Level(movie.Frame) - playback[i]) <= 5, $"camera export mismatch at frame {i}");
+
+        p.Effects.Clear();
+        scene.CameraHidden = true;
+        using var hidden = Media.RenderStillBitmap(p, .4, 64, ct);
+        Check(Level(hidden) == 0, "fully hidden clip leaked a cached camera frame");
+    }
+
     // This suite is also runnable against the Windows assembly using a Linux
     // .NET host with native Skia and FFmpeg. It does not initialize WPF or WGC.
     internal static int Workflow(string example, string folder)
@@ -35,6 +84,9 @@ internal static partial class Verification
             }
             using (view) Check(view.GetPixel(111, 33) == SKColors.Lime, "frame was released before the draw");
             Pass("shared immutable frame survives cache eviction without copying pixels");
+
+            VerifyCameraTransitions(folder, ct);
+            Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
 
             var original = Project.Open(Path.Combine(example, "project.dogscwin"));
             var files = new[] { "screen.mp4", "system.wav", "pointer.csv" };

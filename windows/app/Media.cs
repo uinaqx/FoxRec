@@ -363,7 +363,7 @@ internal static partial class Media
         var screen = hide ? null : local ?? sequence!.Get(input.Media, at, sw, sh, fps / clip.Speed, count, ct);
         var camera = Path.Combine(input.Folder, "camera.mp4");
         var offset = Offset(input);
-        double cameraEnd = File.Exists(camera) ? Tools.Probe(camera).Seconds : 0;
+        var cameraInfo = File.Exists(camera) ? Tools.Probe(camera) : default;
         Decoder? cam = null;
         double lastCamera = double.NegativeInfinity, priorRate = 0;
         using var output = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
@@ -377,7 +377,9 @@ internal static partial class Media
                 var scene = p.SceneAt(clip, source);
                 var adjustment = p.CameraCorrection(clip.SourceId, clip.Sample(source));
                 double cameraTime = clip.Sample(source) - offset + scene.CameraLead + adjustment.Shift;
-                bool show = !scene.CameraHidden && adjustment.Rate > .0001 && cameraTime >= 0 && cameraTime < cameraEnd;
+                // A hidden target can still contribute pixels during entry and return.
+                bool show = adjustment.Rate > .0001 && cameraTime >= 0 && cameraTime < cameraInfo.Seconds &&
+                    scene.CameraSize > 0 && CameraLayout.At(p, clip, source, width, height, cameraInfo.W / (double)cameraInfo.H).Opacity > 0;
                 if (show)
                 {
                     double step = clip.Frozen ? 0 : clip.Speed * adjustment.Rate / fps;
