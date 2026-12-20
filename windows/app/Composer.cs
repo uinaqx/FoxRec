@@ -476,9 +476,9 @@ internal sealed partial class Composer : IDisposable
             canvas.Restore();
         }
         DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct);
-        if (camera != null && !s.CameraHidden && s.CameraSize > 0)
+        if (camera != null && s.CameraSize > 0 &&
+            CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height) is { Opacity: > 0 } pose)
         {
-            var pose = CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height);
             var r = pose.Box;
             float camRadius = pose.Radius;
             using var opacity = pose.Opacity < .999f ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(255 * pose.Opacity)) } : null;
