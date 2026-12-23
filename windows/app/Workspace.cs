@@ -486,7 +486,7 @@ internal sealed partial class Editor
             cLbl.Margin = new Thickness(5, 0, 0, 0); cropInner.Children.Add(cLbl);
             var cropBtn = SwiftViews.Hit(Text("裁切", "Crop"), "hud.crop",
                 new Border { Padding = new Thickness(8, 0, 8, 0), Height = 30, Child = cropInner },
-                _ => ShowInspector("画面", "布局"));
+                _ => OpenCrop());
             stageHudRow.Children.Add(cropBtn);
 
             var addBtn = Tool("plus", Text("添加到画面", "Add to canvas"), b => Menu(b, [

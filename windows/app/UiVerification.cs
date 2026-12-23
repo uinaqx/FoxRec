@@ -160,6 +160,25 @@ internal sealed partial class Editor
         Undo();
         Assert(d.Assets.Count == previousAssets && d.Layers.Count == 0, "undo recording layer");
         log("PASS recording card, progress, linked overlay, preview cache and undo");
+        var initialScene = d.Clips[0].Scene with { };
+        Click("hud.crop");
+        Assert(cropSurface != null && cropSurface.Source.Width == d.Width, "crop source dimensions");
+        Click("crop.ratio.4");
+        Assert(Math.Abs(cropSurface!.Selection.Width - cropSurface.Selection.Height) <= 1, "square crop");
+        Click("crop.cancel");
+        Assert(cropSurface == null && d.Clips[0].Scene == initialScene, "cancel crop");
+        Click("hud.crop");
+        Click("crop.ratio.3");
+        for (int n = 0; n < 200 && !Buttons(this).Any(b => AutomationProperties.GetAutomationId(b) == "crop.apply" && b.IsEnabled); ++n)
+            await Task.Delay(50);
+        Assert(Math.Abs(cropSurface!.Selection.Width / cropSurface.Selection.Height - 9d/16) < .01, "portrait crop");
+        cropSurface.SetPixels(-15, 0, 420, 220, false);
+        Assert(cropSurface.Selection.Left == 0 && cropSurface.Selection.Bottom <= d.Height, "constrained crop");
+        Capture("crop");
+        Click("crop.apply");
+        Assert(cropSurface == null && d.Clips[0].Scene.CropRight > .2, "apply crop");
+        Undo(); Assert(d.Clips[0].Scene == initialScene, "crop undo");
+        log("PASS source crop, locked 9:16 and 1:1, boundary, cancellation, apply and undo");
         Click("editor.workspace.tool.背景");
         Assert(frameKey == "背景" && !overview, "inspector navigation");
         double otherZoom = d.Clips[1].Scene.Zoom;

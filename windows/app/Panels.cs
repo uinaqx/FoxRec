@@ -129,6 +129,7 @@ internal sealed partial class Editor
                 FrameworkElement Percent(string title, double value, double max, Action<double> update) =>
                     DS.BarSlider(title, value, 0, max, .005, v => $"{v * 100:0.#}%", v => Edit(() => update(v)), onPreview: v => Live(() => update(v)));
                 inspector.Children.Add(DS.Section(Text("裁切边缘", "Crop edges"), [
+                    DS.PillButton(Text("在画布上裁切", "Crop on canvas"), OpenCrop, "crop", id: "inspector.crop"),
                     Percent(Text("左", "Left"), s.CropLeft, Math.Max(.01, .98 - s.CropRight), v => s.CropLeft = v),
                     Percent(Text("右", "Right"), s.CropRight, Math.Max(.01, .98 - s.CropLeft), v => s.CropRight = v),
                     Percent(Text("上", "Top"), s.CropTop, Math.Max(.01, .98 - s.CropBottom), v => s.CropTop = v),

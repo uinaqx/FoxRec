@@ -772,6 +772,7 @@ internal sealed partial class Editor : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
+        if (cropSurface != null) return;
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
