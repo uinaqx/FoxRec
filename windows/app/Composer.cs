@@ -180,16 +180,9 @@ internal sealed partial class Composer : IDisposable
             var still = FramedViewport(PoseForScene(effectiveScene, 0, .5, .5, smoothX, smoothY));
             return (still.Left, still.Top, still.Span, effectiveScene.Tilt, effectiveScene.TiltY);
         }
-        var motionSpans = project.Effects
-            .Where(e => e.Group == clip.Group && e.Kind == EffectKind.Motion && e.End > e.Start + 0.01)
-            .OrderBy(e => e.Start)
-            .ToList();
-
-        int activeIdx = -1;
-        for (int i = motionSpans.Count - 1; i >= 0; i--)
-        {
-            if (source >= motionSpans[i].Start && source < motionSpans[i].End) { activeIdx = i; break; }
-        }
+        var track = Group(clip.Group);
+        var motionSpans = track?.Motion ?? Array.Empty<EffectSpan>();
+        int activeIdx = track?.ActiveMotion(source) ?? -1;
 
         // Case 1: Inside a Motion effect span
         if (activeIdx >= 0)
@@ -200,7 +193,7 @@ internal sealed partial class Composer : IDisposable
 
             EffectSpan? prevSpan = activeIdx > 0 && Math.Abs(motionSpans[activeIdx - 1].End - cur.Start) <= adjTol
                 ? motionSpans[activeIdx - 1] : null;
-            bool touchesNext = activeIdx + 1 < motionSpans.Count && Math.Abs(cur.End - motionSpans[activeIdx + 1].Start) <= adjTol;
+            bool touchesNext = activeIdx + 1 < motionSpans.Length && Math.Abs(cur.End - motionSpans[activeIdx + 1].Start) <= adjTol;
 
             double rel = (source - cur.Start) / clip.Speed;
             double dur = Math.Max(.05, (cur.End - cur.Start) / clip.Speed);
@@ -224,7 +217,7 @@ internal sealed partial class Composer : IDisposable
                 {
                     var prevClip = project.Clips[clipIndex - 1];
                     double prevEndSample = Math.Max(prevClip.Start, prevClip.End - 0.005);
-                    var prevScene = project.SceneAt(prevClip, prevEndSample);
+                    var prevScene = SceneAt(prevClip, prevEndSample);
                     var prevPtr = Pointer(prevClip).At(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
                     var prevSmooth = Pointer(prevClip).SmoothCursorAt(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
                     fromPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY, prevSmooth.X, prevSmooth.Y);
@@ -249,9 +242,17 @@ internal sealed partial class Composer : IDisposable
         var curBasePose = PoseForScene(effectiveScene, autoZoom, autoFx, autoFy, smoothX, smoothY);
         if (clipIndex > 0)
         {
+            double clipRel = (source - clip.Start) / clip.Speed;
+            double transDur = Math.Clamp(effectiveScene.EnterDuration > .05 ? effectiveScene.EnterDuration : .7,
+                .15, Math.Max(.15, clip.Length * .85));
+            if (clipRel < 0 || clipRel >= transDur)
+            {
+                var settled = FramedViewport(curBasePose);
+                return (settled.Left, settled.Top, settled.Span, curBasePose.Tilt, curBasePose.TiltY);
+            }
             var prevClip = project.Clips[clipIndex - 1];
             double prevEndSample = Math.Max(prevClip.Start, prevClip.End - 0.005);
-            var prevScene = project.SceneAt(prevClip, prevEndSample);
+            var prevScene = SceneAt(prevClip, prevEndSample);
             var prevPtr = Pointer(prevClip).At(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
             var prevSmooth = Pointer(prevClip).SmoothCursorAt(prevClip.Sample(prevEndSample) + prevScene.CursorOffset);
             var prevPose = PoseForScene(prevScene, prevPtr.Zoom, prevPtr.FocusX, prevPtr.FocusY, prevSmooth.X, prevSmooth.Y);
@@ -263,19 +264,7 @@ internal sealed partial class Composer : IDisposable
                 Math.Abs(prevPose.Tilt - curBasePose.Tilt) > 0.2 ||
                 Math.Abs(prevPose.TiltY - curBasePose.TiltY) > 0.2;
 
-            if (differs)
-            {
-                double clipRel = (source - clip.Start) / clip.Speed;
-                double transDur = Math.Clamp(
-                    effectiveScene.EnterDuration > 0.05 ? effectiveScene.EnterDuration : 0.7,
-                    0.15,
-                    Math.Max(0.15, clip.Length * 0.85));
-                if (clipRel >= 0 && clipRel < transDur)
-                {
-                    double p = CubicBezierEase(clipRel / transDur);
-                    return InterpolatePoses(prevPose, curBasePose, p);
-                }
-            }
+            if (differs) return InterpolatePoses(prevPose, curBasePose, CubicBezierEase(clipRel / transDur));
         }
         else if (curBasePose.Zoom > 1.02)
         {
@@ -298,7 +287,7 @@ internal sealed partial class Composer : IDisposable
     {
         var (clipIndex, source) = project.Map(timeline);
         var clip = project.Clips[clipIndex];
-        var scene = project.SceneAt(clip, source);
+        var scene = SceneAt(clip, source);
         var pointer = Pointer(clip);
         var ptr = pointer.At(clip.Sample(source) + scene.CursorOffset);
         var smooth = pointer.SmoothCursorAt(clip.Sample(source) + scene.CursorOffset);
@@ -323,10 +312,10 @@ internal sealed partial class Composer : IDisposable
     public void Draw(SKBitmap output, SKBitmap screen, SKBitmap? camera, Clip clip, double source, int clipIndex = -1, bool fastQuality = false, int renderFps = 0, System.Threading.CancellationToken ct = default)
     {
         if (clipIndex < 0) clipIndex = project.Clips.IndexOf(clip);
-        var s = project.SceneAt(clip, source);
+        var s = SceneAt(clip, source);
         var pointer = Pointer(clip);
         double sample = clip.Sample(source);
-        double timeline = project.Begin(Math.Max(0, clipIndex)) + (source - clip.Start) / clip.Speed;
+        double timeline = ClipStart(clipIndex) + (source - clip.Start) / clip.Speed;
         paint.FilterQuality = fastQuality ? SKFilterQuality.Low : SKFilterQuality.Medium;
         float w = output.Width, h = output.Height, unit = Math.Min(w, h);
         using var canvas = new SKCanvas(output);
@@ -336,7 +325,7 @@ internal sealed partial class Composer : IDisposable
         if (movie is { Duration: > 0 })
         {
             var layer = new Layer { Id = movie.Id, AssetId = movie.Id, Kind = "video", Muted = true, Frozen = clip.Frozen };
-            double when = (clip.Frozen ? project.Begin(clipIndex) : timeline) % movie.Duration;
+            double when = (clip.Frozen ? ClipStart(clipIndex) : timeline) % movie.Duration;
             if (clip.Frozen) layer.Offset = when;
             scaledBg = VideoLayer(layer, movie, when, output.Width, renderFps, fastQuality, ct);
         }
@@ -359,7 +348,7 @@ internal sealed partial class Composer : IDisposable
             {
                 var prev = project.Clips[clipIndex - 1];
                 var end = Math.Max(prev.Start, prev.End - .001);
-                var lastScene = project.SceneAt(prev, end);
+                var lastScene = SceneAt(prev, end);
                 var before = Pointer(prev).Display(prev.Sample(end) + lastScene.CursorOffset, lastScene).Sample;
                 if (before.Visible && lastScene.Cursor != "Hidden" && (prev.SourceId != clip.SourceId || Math.Abs(prev.End - clip.Start) > .002))
                 {

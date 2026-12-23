@@ -97,6 +97,8 @@ internal static partial class Verification
             Pass(CheckVersions(p, folder));
             CheckPointerMotion(folder);
             Pass("cursor click anchoring, 240 Hz spring, direction, idle jump, four motion styles and 17 cursor glyphs");
+            CheckSchedule(p);
+            Pass("indexed cuts and overlap precedence match reference over 1024 clips, 800 effects and three sources");
             CheckLayerMotion(p);
             Pass("source-locked privacy mask through crop, tilt and zoom, keyframes, transitions and continuous suppression");
             VerifyDelivery(p, folder, ct);

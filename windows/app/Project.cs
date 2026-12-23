@@ -128,7 +128,15 @@ public sealed partial class Project
         foreach (var e in Effects) if (clip.Group == e.Group && source >= e.Start && source < e.End) scene = e.Apply(scene);
         return scene;
     }
-    public EffectSpan? EffectAt(EffectKind kind, double t, Guid group = default) => Effects.FindLast(e => e.Group == group && e.Kind == kind && t >= e.Start && t < e.End);
+    public EffectSpan? EffectAt(EffectKind kind, double t, Guid group = default)
+    {
+        for (int i = Effects.Count - 1; i >= 0; --i)
+        {
+            var e = Effects[i];
+            if (e.Group == group && e.Kind == kind && t >= e.Start && t < e.End) return e;
+        }
+        return null;
+    }
     public double EffectStart(EffectKind kind, Clip clip, double t) => EffectAt(kind, t, clip.Group)?.Start ?? clip.Start;
     public List<double> Markers { get; set; } = [];
     [JsonIgnore] public string Folder { get; private set; } = "";
@@ -136,7 +144,7 @@ public sealed partial class Project
     [JsonIgnore] public string ProjectFile => Path.Combine(Folder, ProjectFileName);
     [JsonIgnore] public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? Path.GetFileName(Folder) : Title!;
     [JsonIgnore] public string Media => Path.Combine(Folder, "screen.mp4");
-    [JsonIgnore] public double Length => Clips.Sum(c => c.Length);
+    [JsonIgnore] public double Length => Begin(Clips.Count);
     internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     public static Project Create(string folder)
     {
@@ -226,7 +234,7 @@ public sealed partial class Project
     }
     public (int Index, double Source) Map(double time)
     {
-        var t = Math.Clamp(time, 0, Length);
+        var t = Math.Max(time, 0);
         for (int i = 0; i < Clips.Count; i++)
         {
             var c = Clips[i]; if (t < c.Length || i == Clips.Count - 1) return (i, Math.Clamp(c.Start + t * c.Speed, c.Start, c.End));
@@ -234,7 +242,13 @@ public sealed partial class Project
         }
         throw new InvalidDataException();
     }
-    public double Begin(int i) => Clips.Take(i).Sum(c => c.Length);
+    public double Begin(int i)
+    {
+        int end = Math.Min(i, Clips.Count);
+        double total = 0;
+        for (int j = 0; j < end; j++) total += Clips[j].Length;
+        return total;
+    }
     public void Split(double t)
     {
         var (i, s) = Map(t); var c = Clips[i];

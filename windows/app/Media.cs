@@ -412,7 +412,14 @@ internal static partial class Media
                 if (i > 0 && hold) { visit(owned!, i); continue; }
                 var source = Math.Min(clip.End - .0000001, start + i * clip.Speed / fps);
                 if (i == 0 || !clip.Frozen) screen?.Next();
-                var scene = p.SceneAt(clip, source);
+                if (cameraInfo.Seconds <= 0)
+                {
+                    var frame = owned ?? acquire!();
+                    composer.Draw(frame, screen?.Frame ?? blank!, null, clip, source, clipIndex, renderFps: fps, ct: ct);
+                    visit(frame, i);
+                    continue;
+                }
+                var scene = p.EffectAt(EffectKind.Camera, source, clip.Group)?.Scene ?? clip.Scene;
                 var adjustment = p.CameraCorrection(clip.SourceId, clip.Sample(source));
                 double cameraTime = clip.Sample(source) - offset + scene.CameraLead + adjustment.Shift;
                 // A hidden target can still contribute pixels during entry and return.

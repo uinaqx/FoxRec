@@ -56,6 +56,10 @@ jobs:
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 8
         run: ./windows/qa/CheckCharts.ps1
+      - name: Drive the standard app via desktop UI Automation
+        timeout-minutes: 5
+        shell: powershell
+        run: ./windows/qa/HostedJourney.ps1 -Exe "$env:FOXREC_APP/FoxRec.exe" -Output "$env:RUNNER_TEMP/journey"
       - name: Measure preview and 1080p delivery
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         run: |

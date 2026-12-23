@@ -31,7 +31,7 @@ foreach ($run in 1..3) {
         }
     }
 }
-$summary = foreach ($metric in @('Cached 720p','Scrub 720p','Composite 1080p','Aurora 1080p','screen','hold','example')) {
+$summary = foreach ($metric in @('Cached 720p','Scrub 720p','Composite 1080p','Aurora 1080p','Dense 3000 cuts','screen','hold','example')) {
     if ($measurements.old[$metric].Count -ne 3 -or $measurements.new[$metric].Count -ne 3) { throw "Missing result for $metric" }
     $old = ($measurements.old[$metric] | Sort-Object)[1]
     $new = ($measurements.new[$metric] | Sort-Object)[1]

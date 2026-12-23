@@ -63,6 +63,25 @@ internal static partial class Verification
             Measure("Composite 1080p", 60, i => renderer.Draw(canvas, source, null, clip, i / 30d, 0, renderFps: 30));
             clip.Scene.Material = "auroraFluid";
             Measure("Aurora 1080p", 60, i => renderer.Draw(canvas, source, null, clip, i / 30d, 0, renderFps: 30));
+            // A bounded compositing case isolates timeline overhead from 4K
+            // memory bandwidth. Both programs receive exactly the same edit.
+            var dense = p.Snapshot();
+            var recording = new Scene { AutoZoom = false, Shadow = false, Cursor = "Hidden", Material = null, Padding = .08 };
+            dense.Clips = Enumerable.Range(0, 3000).Select(_ => new Clip(0, 3, 1, recording)).ToList();
+            dense.Effects = Enumerable.Range(0, 750).Select(i => new EffectSpan
+            {
+                Kind = EffectKind.Motion, Start = i * .1, End = i * .1 + .095,
+                Scene = new Scene { Zoom = 1.3, FocusX = .4, FocusY = .5 }
+            }).ToList();
+            dense.Captions = Enumerable.Range(0, 3000).Select(i => new Caption(i * 3, (i + 1) * 3, "在长项目中复核字幕和缩放效果\nReview captions and zoom in a long project")).ToList();
+            dense.CaptionStyle = new CaptionAppearance();
+            using (var footage = new SKBitmap(320, 180, SKColorType.Bgra8888, SKAlphaType.Opaque))
+            using (var result = new SKBitmap(320, 180, SKColorType.Bgra8888, SKAlphaType.Opaque))
+            using (var many = new Composer(dense))
+            {
+                footage.Erase(SKColors.White);
+                Measure("Dense 3000 cuts", 200, i => many.Draw(result, footage, null, dense.Clips[^1], (i % 85) / 30d, 2999, renderFps: 30));
+            }
             clip.Scene.Material = null;
             clip.Scene.Zoom = 1;
             clip.Scene.FocusX = .5;
