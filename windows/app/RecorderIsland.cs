@@ -27,6 +27,7 @@ internal sealed class RecorderIsland : Window
     static readonly string[] modes = [.. views.Modes, "camera", "mirror"];
     string mode;
     Popup? popover;
+    GuidedTour? guide;
     public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null)
     {
         this.importVideo = importVideo; this.importDog = importDog; this.sample = sample;
@@ -36,9 +37,38 @@ internal sealed class RecorderIsland : Window
         Configure(this); Title = "FoxRec";
         Loaded += (_, _) => Locate(this);
         Closed += (_, _) => Dismiss();
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { if (popover?.IsOpen == true) Dismiss(); else Close(); e.Handled = true; } };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.F1) { Dismiss(); StartGuide(); e.Handled = true; }
+            else if (e.Key == Key.Escape)
+            {
+                if (guide?.Open == true) guide.Stop();
+                else if (popover?.IsOpen == true) Dismiss();
+                else Close();
+                e.Handled = true;
+            }
+        };
         Render();
     }
+    internal void StartGuide(bool remember = true)
+    {
+        UpdateLayout();
+        if (FindButton(this, "recorder.source") is not Button source ||
+            FindButton(this, "microphone") is not Button inputs || FindButton(this, "destination") is not Button save) return;
+        (guide ??= new(this)).Start([
+            new(source, "film", Text("选择录制范围", "Choose what to capture"),
+                Text("单击这里或滚动鼠标，在显示器、窗口、区域、仅摄像头和投屏窗口之间切换。",
+                    "Click or scroll here for a display, window, region, camera or mirrored mobile window."), PlacementMode.Top),
+            new(inputs, "microphone", Text("选择声音与摄像头", "Choose inputs"),
+                Text("每个输入都能单独开启和选设备。系统声音会录下所选输出设备播放的全部声音。",
+                    "Choose each device independently. System audio includes everything playing on the selected output."), PlacementMode.Top),
+            new(save, "folder", Text("设置保存位置", "Set the project folder"),
+                Text("打开设置选择保存位置和帧率，也可试用示例副本。点红色按钮开始录制，按 F1 重看引导。",
+                    "Choose a project folder, adjust frame rate or try a sample. The red button starts recording. F1 replays this tour."), PlacementMode.Top)
+        ], remember ? () => SettingsStore.FinishTour(true) : null);
+    }
+    internal GuidedTour? ActiveGuide => guide;
+
     public static void Configure(Window window)
     {
         window.FontFamily = App.InterfaceFont; window.WindowStyle = WindowStyle.None; window.AllowsTransparency = true; window.Background = Brushes.Transparent;
@@ -75,7 +105,7 @@ internal sealed class RecorderIsland : Window
         var setup = mode is "camera" or "mirror" ? ExtraSource(views.Setup["display"][mode == "camera" ? Inputs | 4 : Inputs]) : views.Setup[mode][Inputs];
         Content = Shell(views.Draw(setup, new() { Invoke = Act, Drag = DragMove }));
     }
-    void Dismiss() { if (popover != null) popover.IsOpen = false; popover = null; }
+    void Dismiss() { guide?.Stop(); if (popover != null) popover.IsOpen = false; popover = null; }
     void Act(string id, Button anchor, int step)
     {
         Dismiss();
@@ -166,6 +196,7 @@ internal sealed class RecorderIsland : Window
             AddItem("film", Text("最近项目", "Recent projects"), () => { showLibrary(); Close(); });
             AddItem("folder", Text("打开录制目录", "Open recordings folder"), () => FileLocations.OpenFolder(SettingsStore.ProjectsFolder));
             AddItem("settings", Text("设置…", "Settings…"), () => openSettings());
+            AddItem("info", Text("录制分步引导   F1", "Recorder tour   F1"), () => StartGuide());
             AddItem("globe", English ? "简体中文" : "English", () => { Toggle(); Render(); });
             panel.Children.Add(new Border { Height = 1, Background = DS.Hairline, Margin = new Thickness(4, 4, 4, 4) });
             AddItem("close", Text("关闭", "Close"), Close);
@@ -176,7 +207,7 @@ internal sealed class RecorderIsland : Window
         popover = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Top, VerticalOffset = -2, StaysOpen = false, AllowsTransparency = true, Child = shell };
         popover.IsOpen = true;
     }
-    static Button? FindButton(DependencyObject root, string id)
+    internal static Button? FindButton(DependencyObject root, string id)
     {
         if (root is Button b && AutomationProperties.GetAutomationId(b) == id) return b;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
@@ -202,7 +233,11 @@ internal sealed partial class Editor
             catch (Exception ex) { MessageBox.Show(owner, ex.Message, "FoxRec"); return false; }
         }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample);
         island.Closed += (_, _) => { island = null; if (!recording && !IsVisible) { if (doc == null) Close(); else { Show(); Activate(); } } };
-        island.Show();
+        var current = island;
+        current.Show();
+        if (interactive && !SettingsStore.TourSeen(true))
+            current.Dispatcher.InvokeAsync(() => { if (current == island && current.IsVisible) current.StartGuide(); },
+                System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
     bool StartTake(RecorderIsland owner, string mode, int fps, int mask)
     {

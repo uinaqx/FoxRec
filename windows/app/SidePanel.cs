@@ -89,7 +89,7 @@ internal sealed partial class Editor
         if (sidePanel.Visibility != Visibility.Visible) return;
         FrameworkElement? mediaFooter = null;
         var bar = new DockPanel { Margin = new Thickness(8, 5, 6, 5) };
-        var hide = Tool("layout", Text("收起侧栏", "Collapse sidebar"), _ => { sidebarOpen = false; ArrangeWorkspace(); });
+        var hide = Tool("layout", Text("收起侧栏", "Collapse sidebar"), _ => { sidebarOpen = false; ArrangeWorkspace(); RememberPanes(); });
         DockPanel.SetDock(hide, Dock.Right); bar.Children.Add(hide);
         if (sideMode == "media" && doc != null)
         {

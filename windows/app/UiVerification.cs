@@ -117,6 +117,27 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        var tutorial = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => { });
+        tutorial.Show();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        tutorial.StartGuide(false);
+        if (tutorial.ActiveGuide is not { Open: true, Surface: { } welcome }) throw new Exception("Recorder tour did not open");
+        CaptureUi(welcome, Path.Combine(output, "recorder-tour.png"));
+        ClickUi(welcome, "tour.next");
+        ClickUi(tutorial.ActiveGuide.Surface!, "tour.back");
+        ClickUi(tutorial.ActiveGuide.Surface!, "tour.skip");
+        Assert(!tutorial.ActiveGuide.Open, "recorder tour did not close");
+        tutorial.Close();
+        GuideEditor();
+        if (guide is not { Open: true, Surface: { } help }) throw new Exception("Editor tour did not open");
+        CaptureUi(help, Path.Combine(output, "editor-tour.png"));
+        for (int step = 0; step < 5; step++)
+        {
+            if (guide.Surface == null) throw new Exception("Missing editor tour step " + step);
+            ClickUi(guide.Surface, "tour.next");
+        }
+        Assert(!guide.Open, "editor guide did not close");
+        log("PASS three-step recorder tour, keyboard-accessible buttons, skip and five editor anchors");
         await CheckMotionControls(output, false);
         log("PASS template selection, isolated draft, motion selection and inline text");
         Assert(Timecode(90061.51) == "25:01:01.51" && RulerTime(3600, false) == "1:00:00" &&

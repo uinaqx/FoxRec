@@ -19,6 +19,17 @@ internal sealed partial class Editor
     bool overview = true;
     double? timelineHeight, mediaWidth, inspectorWidth;
     Border? mediaResize;
+    void RememberPanes()
+    {
+        if (interactive) SettingsStore.SaveWorkspace(mediaWidth, inspectorWidth, timelineHeight, sidebarOpen);
+    }
+    void ResetPanes()
+    {
+        mediaWidth = inspectorWidth = timelineHeight = null;
+        sidebarOpen = null;
+        ArrangeWorkspace(); RememberPanes();
+    }
+
     void ResizeSidebar(bool media)
     {
         var grip = new Border
@@ -38,6 +49,7 @@ internal sealed partial class Editor
             if (e.ClickCount >= 2)
             {
                 if (media) mediaWidth = null; else inspectorWidth = null;
+                RememberPanes();
                 ArrangeWorkspace();
                 return;
             }
@@ -54,7 +66,7 @@ internal sealed partial class Editor
             ArrangeWorkspace();
         };
         grip.MouseLeftButtonUp += (_, e) => { grip.ReleaseMouseCapture(); e.Handled = true; };
-        grip.LostMouseCapture += (_, _) => grip.Background = Brushes.Transparent;
+        grip.LostMouseCapture += (_, _) => { grip.Background = Brushes.Transparent; RememberPanes(); };
         Grid.SetRow(grip, 1); Grid.SetColumn(grip, media ? 0 : 2); workspaceRoot.Children.Add(grip);
     }
 
@@ -65,6 +77,7 @@ internal sealed partial class Editor
         row.Children.Add(Tool("layout", Text("素材、字幕与 AI", "Media, captions and AI"), _ =>
         {
             sidebarOpen = leftColumn.ActualWidth < 50;
+            RememberPanes();
             ArrangeWorkspace(); RenderSidePanel();
         }));
         return row;
@@ -102,8 +115,8 @@ internal sealed partial class Editor
             VerticalAlignment = VerticalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch,
             Cursor = System.Windows.Input.Cursors.SizeNS, ShowsPreview = true, Height = 4
         };
-        divider.DragCompleted += (_, _) => { timelineHeight = trackRow.ActualHeight; ArrangeWorkspace(); };
-        divider.MouseDoubleClick += (_, _) => { timelineHeight = null; ArrangeWorkspace(); };
+        divider.DragCompleted += (_, _) => { timelineHeight = trackRow.ActualHeight; ArrangeWorkspace(); RememberPanes(); };
+        divider.MouseDoubleClick += (_, _) => { timelineHeight = null; ArrangeWorkspace(); RememberPanes(); };
         Grid.SetColumnSpan(divider, 3); Grid.SetRow(divider, 2);
         workspaceRoot.Children.Add(divider);
         Add(filmHost, 3, 0, 3, new Thickness());
@@ -138,11 +151,13 @@ internal sealed partial class Editor
         if (!double.IsFinite(height)) return;
         trackRow.MinHeight = 150;
         trackRow.MaxHeight = Math.Max(165, height - 316);
+        // Match DogSC's 228–300 point automatic budget. The client area
+        // already reflects the current Windows monitor's per-monitor DPI.
+        double compression = Math.Clamp(Math.Max((1440 - workspaceRoot.ActualWidth) / 360, (820 - height) / 220), 0, 1);
         double fitPrimary = 144 + attachedTracks.Children.Count * 33;
         double below = lowerTracks.Children.Count * 33 + effectLanes.Children.Count * 32;
-        double room = Math.Max(fitPrimary, height * .365);
-        double preferred = Math.Min(Math.Max(height * .29, Math.Min(fitPrimary + below, room)), Math.Min(412, height * .45));
-        trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? preferred, 165, trackRow.MaxHeight));
+        double preferred = Math.Min(Math.Max(Math.Min(fitPrimary + below, height * .34), 300 - 72 * compression), Math.Max(170, height * .4));
+        trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? preferred, 150, trackRow.MaxHeight));
     }
 
     FrameworkElement LaneLabel(string icon, string label, double height)
@@ -335,6 +350,7 @@ internal sealed partial class Editor
         Row("Ctrl + Z / Y", Text("撤销、重做", "Undo, redo"));
         Row("Ctrl + K", Text("剪辑助手", "Editing assistant"));
         Row("Ctrl + Alt + M / P / S", Text("录制标记、暂停、停止", "Recording marker, pause, stop"));
+        Row("F1", Text("分步引导", "Guided tour"));
         Row("Ctrl + /", Text("快捷键速查", "Shortcuts"));
         var win = Dialog(this, Text("快捷键速查", "Shortcuts"), new ScrollViewer { Content = panel,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(200, SystemParameters.WorkArea.Height - 84) });

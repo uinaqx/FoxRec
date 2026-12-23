@@ -115,8 +115,11 @@ internal sealed partial class Editor : Window
         catch (Exception ex) { dirty = true; saveError = ex.Message; SaveStatus(); Error(ex); return false; }
     }
 
-    public Editor(string? file)
+    readonly bool interactive;
+    public Editor(string? file, bool interactive = false)
     {
+        this.interactive = interactive;
+        if (interactive) (mediaWidth, inspectorWidth, timelineHeight, sidebarOpen) = SettingsStore.Workspace;
         Title = "FoxRec";
         Width = Math.Min(1260, SystemParameters.WorkArea.Width - 24);
         Height = Math.Min(800, SystemParameters.WorkArea.Height - 24);
@@ -227,6 +230,9 @@ internal sealed partial class Editor : Window
         while (stage.Children.Count > 2) stage.Children.RemoveAt(stage.Children.Count - 1);
         SetTime(0);
         Refresh(structural: true);
+        if (interactive && !SettingsStore.TourSeen(false))
+            Dispatcher.InvokeAsync(() => { if (IsVisible && doc == p && !playing && operation == null) GuideEditor(); },
+                System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
     void Error(Exception e) { ShowToast(e.Message); MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning); }
@@ -791,6 +797,7 @@ internal sealed partial class Editor : Window
         if (cropSurface != null) return;
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
+        if (e.Key == Key.F1 && doc != null) { e.Handled = true; GuideEditor(); return; }
         if (e.Key == Key.F11) { e.Handled = true; FullScreenReview(); return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (e.Key == Key.System && e.SystemKey is Key.Left or Key.Right && CanMoveGroup())

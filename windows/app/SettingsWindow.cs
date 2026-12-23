@@ -15,6 +15,12 @@ internal sealed class AppSettingsData
     public string? ExportFolder { get; set; }
     public string Appearance { get; set; } = "system";
     public bool MediaList { get; set; }
+    public double? LibraryWidth { get; set; }
+    public double? InspectorWidth { get; set; }
+    public double? TimelineHeight { get; set; }
+    public bool? LibraryVisible { get; set; }
+    public bool RecorderTourSeen { get; set; }
+    public bool EditorTourSeen { get; set; }
     public int MediaSize { get; set; } = 108;
     public bool DarkStage { get; set; }
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
@@ -78,6 +84,27 @@ internal static class SettingsStore
         }
         catch { }
     }
+    internal static (double? Library, double? Inspector, double? Timeline, bool? Visible) Workspace =>
+        (data.LibraryWidth, data.InspectorWidth, data.TimelineHeight, data.LibraryVisible);
+
+    internal static void SaveWorkspace(double? library, double? inspector, double? timeline, bool? visible)
+    {
+        if (Workspace == (library, inspector, timeline, visible)) return;
+        data.LibraryWidth = library;
+        data.InspectorWidth = inspector;
+        data.TimelineHeight = timeline;
+        data.LibraryVisible = visible;
+        Save();
+    }
+
+    internal static bool TourSeen(bool recorder) => recorder ? data.RecorderTourSeen : data.EditorTourSeen;
+    internal static void FinishTour(bool recorder)
+    {
+        if (TourSeen(recorder)) return;
+        if (recorder) data.RecorderTourSeen = true; else data.EditorTourSeen = true;
+        Save();
+    }
+
     public static string ProjectsFolder
     {
         get => !string.IsNullOrWhiteSpace(data.ProjectsFolder) ? data.ProjectsFolder! : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "FoxRec");
