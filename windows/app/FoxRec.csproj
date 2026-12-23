@@ -7,7 +7,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest><AssemblyName>FoxRec</AssemblyName>
     <ApplicationIcon>FoxRec.ico</ApplicationIcon>
     <Product>FoxRec</Product>
-    <Version>0.3.1-windows-preview</Version>
+    <Version>0.4.0</Version>
     <SatelliteResourceLanguages>zh-Hans;zh-Hant;en</SatelliteResourceLanguages>
     <Description>FoxRec - Windows 11 screen recorder and motion editor adapted from DogSC</Description>
   </PropertyGroup>

@@ -303,7 +303,7 @@ internal sealed class SettingsWindow : Window
             hero.Children.Add(new Image { Source = Owner?.Icon, Width = 58, Height = 58, Margin = new Thickness(0, 0, 0, 10) });
             var name = DS.Text("FoxRec", 17, DS.PrimaryText, FontWeights.SemiBold); name.HorizontalAlignment = HorizontalAlignment.Center;
             string arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString();
-            var ver = DS.Text($"0.3.1 Windows Preview  ·  Windows 11 {arch}", 11.5, DS.SecondaryText); ver.HorizontalAlignment = HorizontalAlignment.Center; ver.Margin = new Thickness(0, 3, 0, 0);
+            var ver = DS.Text($"{typeof(App).Assembly.GetName().Version?.ToString(3)}  ·  Windows 11 {arch}", 11.5, DS.SecondaryText); ver.HorizontalAlignment = HorizontalAlignment.Center; ver.Margin = new Thickness(0, 3, 0, 0);
             hero.Children.Add(name); hero.Children.Add(ver);
             page.Children.Add(hero);
             page.Children.Add(DS.InfoNote("info", Text("桌面采集采用 Windows Graphics Capture / D3D11 与 WASAPI，合成渲染与导出由 SkiaSharp 与 FFmpeg 驱动。", "Captured via Windows Graphics Capture / D3D11 & WASAPI; compositing and export powered by SkiaSharp & FFmpeg.")));

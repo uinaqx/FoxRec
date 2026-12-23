@@ -51,27 +51,11 @@ jobs:
       - name: Verify offline HTML rendering and transparent video
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 5
-        run: |
-          $dest = "$env:RUNNER_TEMP/motion"
-          $app = Start-Process "$env:FOXREC_APP/FoxRec.exe" -Wait -PassThru -ArgumentList @('--verify-html',('"{0}"' -f $dest))
-          Get-Content "$dest/motion.txt"
-          if ($app.ExitCode -ne 0) { throw 'HTML check failed' }
-          $project = (Resolve-Path "$env:FOXREC_APP/../Demo/project.foxrec").Path
-          $dest = "$env:RUNNER_TEMP/motion-ui"
-          $app = Start-Process "$env:FOXREC_APP/FoxRec.exe" -Wait -PassThru -ArgumentList @('--verify-motion-ui',('"{0}"' -f $project),('"{0}"' -f $dest))
-          Get-Content "$dest/editor.txt"
-          if ($app.ExitCode -ne 0) { throw 'HTML element editor failed' }
+        run: ./windows/qa/CheckMotion.ps1
       - name: Test capture on synthetic chart
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 8
-        run: |
-          if ('${{ matrix.arch }}' -eq 'arm64') {
-            & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture window -Output "$env:RUNNER_TEMP/window-check"
-            & ./windows/qa/ChartDesktop.cmd
-            if ($LASTEXITCODE) { throw "Isolated desktop verification failed ($LASTEXITCODE)" }
-          } else {
-            & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,wgc,window -Output "$env:RUNNER_TEMP/chart"
-          }
+        run: ./windows/qa/CheckCharts.ps1
       - name: Measure preview and 1080p delivery
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         run: |

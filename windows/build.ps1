@@ -23,7 +23,6 @@ if ($Arch -eq 'arm64') {
     $native = Join-Path $native 'arm64'
     $dist = Join-Path $dist 'arm64'
     $machine = 43620
-    if ($Installer) { throw 'Use -Arch arm64 -Zip for a native ARM64 portable build. The NSIS installer targets x64.' }
 }
 if ($Compact) { $dist = Join-Path $dist 'compact' }
 $packageName = if ($Compact) { "FoxRec-Windows-$Arch-compact.zip" } else { "FoxRec-Windows-$Arch.zip" }
@@ -136,7 +135,7 @@ try {
     if ($Zip) { Write-PortableZip }
     if ($Installer) {
         $setupName = $packageName.Replace('.zip', '-Setup.exe')
-        & (Join-Path $win 'build-installer.ps1') -MakeNSIS $MakeNSIS -Stage $stage -Output (Join-Path $release $setupName)
+        & (Join-Path $win 'build-installer.ps1') -MakeNSIS $MakeNSIS -Arch $Arch -Stage $stage -Output (Join-Path $release $setupName)
     }
     foreach ($item in Get-ChildItem -LiteralPath $stage) {
         $destination = Join-Path $dist $item.Name
