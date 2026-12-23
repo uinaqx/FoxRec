@@ -925,13 +925,32 @@ internal sealed partial class Editor
         Assert(!cameraSetup.Accepted && !cameraSetup.IsVisible, "studio cancellation");
         CameraMonitor.CheckFrameProtocol();
         log("PASS device parsing, physical region geometry, preview size changes and torn-frame rejection");
-        bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
+        bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task.Unwrap());
         try
         {
             await Verification.CheckStdioTools(revision);
             log("PASS MCP subprocess initialize, tools/list and tools/call against the active project");
             var data = await LocalBridge.Request("""{"name":"read_timeline","arguments":{}}""");
             Assert(data.Contains(revision) && !data.Contains(".mp4"), "local timeline");
+            const string pointerQuery = """{"name":"pointer_events","arguments":{"limit":2}}""";
+            try { await LocalBridge.Request(pointerQuery); throw new Exception("pointer sharing enabled by default"); }
+            catch (InvalidDataException e) { Assert(e.Message.Contains("sharing is off"), "unrelated pointer error"); }
+            sharePointer = true;
+            string points = await LocalBridge.Request(pointerQuery);
+            sharePointer = false;
+            Assert(points.Contains(revision) && !points.Contains("pointer.csv") && points.Contains("items"), "pointer disclosure");
+            bool secondary = d.CaptionStyle.ShowTranslation;
+            await LocalBridge.Request(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                name = "subtitles_style", arguments = new { revision, showsSecondary = !secondary }
+            }));
+            Assert(d.CaptionStyle.ShowTranslation == secondary && proposal?.Operations.Single().Kind == "setting",
+                "caption style changed before review");
+            Click("assistant.apply");
+            Assert(d.CaptionStyle.ShowTranslation != secondary && CanUndoProposal, "style review");
+            Click("assistant.undo");
+            Assert(d.CaptionStyle.ShowTranslation == secondary, "style undo");
+            log("PASS cursor permission, output-time page and reviewed subtitle style with undo");
             string message = System.Text.Json.JsonSerializer.Serialize(new
             {
                 name = "propose_edits", arguments = new { revision, summary = "Review", operations = new[] { new { kind = "level" } } }
@@ -964,7 +983,7 @@ internal sealed partial class Editor
             try { await LocalBridge.Request(message); throw new Exception("stale plan accepted"); }
             catch (InvalidDataException) { }
         }
-        finally { bridge.Dispose(); bridge = null; }
+        finally { bridge.Dispose(); bridge = null; sharePointer = false; }
         log("PASS same-user MCP read, review, apply, undo and stale revision rejection");
         Width = 1440; Height = 900; ArrangeWorkspace();
         OpenSide("ai");

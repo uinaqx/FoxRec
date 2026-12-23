@@ -96,7 +96,7 @@ internal sealed class LocalBridge : IDisposable
             [
               {"name":"read_timeline","description":"Read the active FoxRec timeline, segment and caption times, playhead and revision. No file paths or media.",
                "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-              {"name":"propose_edits","description":"Send an edit proposal for human review. The editor applies nothing until confirmed. Use the revision from read_timeline. All times are seconds on the unedited timeline. For sound, use text click/pop/chime/typing/whoosh/rise/bell/shutter, start, end and amount for pitch. Narrate speaks plain text at start. For editable graphics use kind graphic with start, end (0.4 to 20 s), style and title in text. Optional subtitle, badge, #RRGGBB accent. No scripts.",
+              {"name":"propose_edits","description":"Send an edit proposal for human review. The editor applies nothing until confirmed. Use the revision from read_timeline. All times are seconds on the unedited timeline. For sound, use text click/tick/pop/ding/whoosh/swoosh_down/riser/hit/boom/glitch/chime/shimmer/tone/typing/shutter/rise/bell, start, end and amount for pitch. Narrate speaks plain text at start. For editable graphics use kind graphic with start, end (0.4 to 20 s), style and title in text. Optional subtitle, badge, #RRGGBB accent. No scripts.",
                "inputSchema":{"type":"object","required":["revision","summary","operations"],"properties":{
                  "revision":{"type":"string"},"summary":{"type":"string"},
                  "operations":{"type":"array","items":{"type":"object","required":["kind"],"properties":{
@@ -154,23 +154,24 @@ internal sealed class LocalBridge : IDisposable
 internal sealed partial class Editor
 {
     LocalBridge? bridge;
+    bool sharePointer;
     string revision = Guid.NewGuid().ToString("N");
 
     void ToggleBridge(bool enable)
     {
-        bridge?.Dispose(); bridge = null;
+        bridge?.Dispose(); bridge = null; sharePointer = false;
         if (enable)
         {
             try
             {
-                bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
+                bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task.Unwrap());
                 ShowToast(Text("已允许本机会话访问时间线。", "Local timeline sharing enabled."));
             }
             catch (Exception e) { Error(e); }
         }
         RenderSidePanel();
     }
-    string HandleBridge(string request)
+    async Task<string> HandleBridge(string request)
     {
         if (bridge == null || doc == null || operation != null || recording || pendingUndo != null || timelineDrag != null)
             throw new InvalidOperationException("Editor is not ready.");
@@ -178,8 +179,19 @@ internal sealed partial class Editor
         string tool = message.RootElement.GetProperty("name").GetString() ?? "";
         var args = message.RootElement.TryGetProperty("arguments", out var options) ? options : JsonSerializer.SerializeToElement(new { });
         if (tool is not ("read_timeline" or "propose_edits")) BridgeCatalog.CheckArguments(tool, args);
+        if (tool == "pointer_events")
+        {
+            if (!sharePointer) throw new InvalidOperationException("Cursor sharing is off. Enable it separately in the MCP section.");
+            var active = bridge;
+            string current = revision;
+            var contents = await BridgeCatalog.Pointers(doc, current, args);
+            if (!sharePointer || !ReferenceEquals(active, bridge) || current != revision || operation != null ||
+                pendingUndo != null || timelineDrag != null || recording)
+                throw new InvalidDataException("Project or sharing permissions changed. Request a new page.");
+            return contents;
+        }
         if (tool is "read_timeline" or "project_summary" or "timeline_get" or "timeline_inspect" or
-            "subtitles_get" or "settings_get" or "media_list")
+            "subtitles_get" or "settings_get" or "media_list" or "app_help" or "template_read")
             return BridgeCatalog.Read(tool, args, doc, revision, seek.Value);
         if (args.GetProperty("revision").GetString() != revision) throw new InvalidDataException("Timeline changed. Read the timeline again.");
         if (proposal != null) throw new InvalidOperationException("A proposal is already pending review.");

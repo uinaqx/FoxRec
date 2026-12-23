@@ -85,6 +85,61 @@ internal static partial class Verification
             Check(p.Effects[^1].Scene.Zoom == 1.75, "zoom scale");
         }
         p.Validate();
+        var studio = p.Snapshot();
+        Check(Read("app_help", new { topic = "motion" }).GetProperty("instructions").GetString()!.Contains("html_create"),
+            "no template help");
+        Check(Read("template_read", new { }).GetProperty("templates").GetArrayLength() == 10, "template catalog");
+        var template = Read("template_read", new { path = "step", includeSource = true });
+        Check(template.GetProperty("fields").TryGetProperty("title", out _) &&
+            template.GetProperty("source").GetString()!.Contains("dogsc-params"), "no packaged template details");
+        Reject(() => Read("template_read", new { path = "..\\secret.html" }));
+        var design = Plan("html_create", new { revision, templatePath = "step", start = .2, duration = .8, name = "</script>Plain title" });
+        Check(!MotionTemplate.Design(design.Operations.Single(), true).Source.Contains("</script>Plain title"), "unescaped graphic");
+        Reject(() => Plan("html_create", new { revision, templatePath = "step", start = 0, name = "Title", html = "script" }));
+        Reject(() => Plan("html_create", new { revision, templatePath = "missing", start = 0, name = "Title" }));
+        Reject(() => Plan("settings_set", new { revision, patch = new { projectFolder = "C:" } }));
+        Reject(() => Plan("settings_set", new { revision, patch = new { ratio = "9:0" } }));
+        Reject(() => Plan("settings_set", new { revision, patch = new { captions = "false" } }));
+        Reject(() => Plan("subtitles_style", new { revision, bottomMargin = 1.05 }));
+        Reject(() => Plan("subtitles_style", new { revision }));
+        var settings = Plan("settings_set", new { revision, patch = new { ratio = "9:16", normalizeVoice = true,
+            captions = true, duckMusic = true } });
+        Check(settings.Operations.Count == 4 && studio.Ratio == p.Ratio, "setting before approval");
+        settings.Apply(studio);
+        Check(studio.Ratio == "9:16" && studio.NormalizeVoice && studio.DuckMusic && studio.CaptionStyle.Visible, "project patch");
+        var custom = studio.CaptionStyle.Color = "#3584E4";
+        Plan("subtitles_style", new { revision, fontScale = .037, backgroundOpacity = .23, bottomMargin = .06,
+            showsSecondary = false }).Apply(studio);
+        Check(Math.Abs(studio.CaptionStyle.Scale * .046 - .037) < 1e-8 && studio.CaptionStyle.Backdrop == .23 &&
+            studio.CaptionStyle.Color == custom && studio.CaptionStyle.BottomAligned && !studio.CaptionStyle.ShowTranslation &&
+            Math.Abs(studio.CaptionStyle.Y - .94) < 1e-8, "lost custom style");
+        var fixedCue = p.Captions[0];
+        Reject(() => Plan("subtitles_set", new { revision, cues = new[] { new { start = fixedCue.Start, end = fixedCue.End, text = "changed" } } }));
+        Reject(() => Plan("subtitles_set", new { revision, cues = new[] { new { start = .3, end = .2, text = "bad" } } }));
+        Reject(() => Plan("subtitles_set", new { revision, cues = new[] { new { id = Guid.NewGuid(), start = .3, end = .5, text = "bad" } } }));
+        Plan("subtitles_set", new { revision, cues = new[] { new { start = .01, end = .35, text = "开始", secondary = "Start" } } }).Apply(studio);
+        Check(studio.Captions.Count == 2 && studio.Captions[0].Text == "开始\nStart" && studio.Captions[1] == fixedCue,
+            "manual cue not retained during replacement");
+        Check(Read("media_list", new { kind = "audio" }).GetProperty("items").EnumerateArray()
+            .All(el => el.GetProperty("kind").ValueEquals("audio")), "media filter");
+        Reject(() => Plan("sound_create", new { revision, name = "test", events = new[] { new { type = "tone", pitch = 9 } } }));
+        Reject(() => Plan("sound_create", new { revision, name = "test", events = new[] { new { type = "click", path = "audio" } } }));
+        Reject(() => Plan("sound_create", new { revision, name = "../test", events = new[] { new { type = "click" } } }));
+        Reject(() => Plan("sound_create", new { revision, name = "test", start = p.Length - .01, events = new[] { new { type = "boom" } } }));
+        using (var batch = new Imports(studio, CancellationToken.None))
+        {
+            var count = studio.Layers.Count;
+            var events = new[] { new { type = "hit", at = 0.0, pan = -.8 }, new { type = "chime", at = .2, pan = .7 } };
+            Plan("sound_create", new { revision, name = "Chord", events }).Apply(studio, batch);
+            Check(studio.Layers.Count == count && studio.Assets[^1].Name == "Chord.wav", "bin-only sound");
+            Plan("sound_create", new { revision, name = "Sequence", events, start = .15, volume = .6 }).Apply(studio, batch);
+            Check(studio.Layers.Count == count + 1 && studio.Layers[^1] is { Start: .15, AudioRole: "effect", Volume: .6 } &&
+                Math.Abs(studio.Layers[^1].End - 2.2) < 1e-6, "sound placement");
+            studio.Validate();
+        }
+        CheckPointerPages(source.Snapshot(), revision);
+        Reject(() => EditPlan.Parse("""{"summary":"x","operations":[{"kind":"setting","option":{"key":"ratio","ratio":"1:1"}}]}""", p));
+
         p.Captions = Enumerable.Range(0, 50000).Select(i => new Caption(i * .25, i * .25 + .2, $"长字幕 {i}\nTest {i}")).ToList();
         Check(Read("read_timeline", new { }).GetProperty("paged").GetBoolean(), "large timeline needs paging");
         var tail = Read("subtitles_get", new { offset = 49998, limit = 10, revision });
@@ -93,6 +148,48 @@ internal static partial class Verification
         p.Captions = Enumerable.Range(0, 200).Select(i => new Caption(i, i + .5, new string('片', 5000))).ToList();
         int next = Read("subtitles_get", new { limit = 200, revision }).GetProperty("nextOffset").GetInt32();
         Check(next is > 0 and < 200, "oversized page not split");
+    }
+
+    static void CheckPointerPages(Project p, string revision)
+    {
+        string csv = Path.Combine(p.Folder, "pointer.csv");
+        using (var f = new StreamWriter(new FileStream(csv, FileMode.CreateNew, FileAccess.Write)))
+        {
+            f.WriteLine("time,x,y,buttons,visible,shape");
+            f.WriteLine("0,0.1,0.1,0,1,arrow");
+            f.WriteLine("0.4,0.3,0.4,0,1,arrow");
+            f.WriteLine("0.5,0.3,0.4,1,1,hand");
+            f.WriteLine("0.6,0.3,0.4,0,1,arrow");
+            f.WriteLine("0.9,0.9,0.9,1,0,hand");
+            f.WriteLine("1.0,0,0,0,0,hand");
+            f.WriteLine("1.25,0.8,0.2,1,1,hand");
+        }
+        try
+        {
+            p.Clips = [new(0, 1, 2, new()), new Clip(0, .5, 1, new()) { FreezeFrame = .5 },
+                new(.25, 2, 1, new() { CursorOffset = .25 })];
+            JsonElement Page(object options)
+            {
+                var args = JsonSerializer.SerializeToElement(options);
+                BridgeCatalog.CheckArguments("pointer_events", args);
+                var json = BridgeCatalog.Pointers(p, revision, args).GetAwaiter().GetResult();
+                Check(!json.Contains("pointer.csv") && !json.Contains("hand"), "unneeded pointer metadata");
+                return JsonSerializer.Deserialize<JsonElement>(json);
+            }
+            var result = Page(new { revision, limit = 2 });
+            var events = result.GetProperty("items");
+            Check(events.GetArrayLength() == 2 && result.GetProperty("nextOffset").GetInt32() == 2 &&
+                events[0].GetProperty("time").GetDouble() == .25 && events[1].GetProperty("time").GetDouble() == 1,
+                "click retime, duplication or hold");
+            var end = Page(new { revision, offset = 2 }).GetProperty("items");
+            Check(end.GetArrayLength() == 1 && end[0].GetProperty("time").GetDouble() == 1.75, "second pointer page");
+            var moves = Page(new { revision, from = .1, to = .25, kinds = new[] { "move", "click" } }).GetProperty("items");
+            Check(moves.GetArrayLength() == 1 && moves[0].GetProperty("time").GetDouble() == .2 &&
+                moves[0].GetProperty("kind").ValueEquals("move"), "movement bounds");
+            try { Page(new { revision = "old" }); throw new Exception("stale cursor page"); }
+            catch (InvalidDataException) { }
+        }
+        finally { Composer.ReleasePointer(p.Folder); File.Delete(csv); }
     }
 
     internal static async Task CheckStdioTools(string revision)
@@ -121,7 +218,8 @@ internal static partial class Verification
             var tools = (await Call(2, "tools/list", new { })).GetProperty("tools").EnumerateArray()
                 .Select(tool => tool.GetProperty("name").GetString()).ToArray();
             Check(tools.Distinct().Count() == 2 + BridgeCatalog.Definitions.Count &&
-                tools.Contains("timeline_insert_black") && tools.Contains("read_timeline"), "incomplete MCP tools");
+                tools.Contains("timeline_insert_black") && tools.Contains("read_timeline") && tools.Contains("pointer_events") &&
+                tools.Contains("sound_create") && tools.Contains("html_create") && tools.Contains("subtitles_set"), "incomplete MCP tools");
             var result = await Call(3, "tools/call", new { name = "project_summary", arguments = new { } });
             Check(result.GetProperty("content")[0].GetProperty("text").GetString()!.Contains(revision), "bridge selected wrong timeline");
             controller.StandardInput.Close();

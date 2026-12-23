@@ -27,13 +27,14 @@ internal static partial class BridgeCatalog
     } };
 
     internal static readonly Dictionary<string, JsonElement> Definitions =
-        Tools().ToDictionary(tool => tool.GetProperty("name").GetString()!, StringComparer.Ordinal);
+        Tools().Concat(StudioTools()).ToDictionary(tool => tool.GetProperty("name").GetString()!, StringComparer.Ordinal);
+
+    static JsonElement Spec(string name, string description, object properties, params string[] required) =>
+        JsonSerializer.SerializeToElement(new { name, description,
+            inputSchema = new { type = "object", properties, required, additionalProperties = false } });
 
     static IEnumerable<JsonElement> Tools()
     {
-        static JsonElement Spec(string name, string description, object properties, params string[] required) =>
-            JsonSerializer.SerializeToElement(new { name, description,
-                inputSchema = new { type = "object", properties, required, additionalProperties = false } });
         const string edit = " Submit for user review using the current project revision. Times are seconds. No direct edits.";
         var page = new { offset = Offset, limit = Limit, revision = StringSchema };
         yield return Spec("project_summary", "Read the playhead, canvas size, counts, duration and revision.", new { });
@@ -42,7 +43,9 @@ internal static partial class BridgeCatalog
         yield return Spec("timeline_inspect", "Page through main clips, layers, captions and source-time effects. Optionally filter by IDs.",
             new { offset = Offset, limit = Limit, revision = StringSchema, ids = Ids });
         yield return Spec("subtitles_get", "Read a page of captions, secondary text and edited flags with stable IDs.", page);
-        yield return Spec("media_list", "Read project-bin IDs, types and dimensions for placement. No paths, names or file contents.", page);
+        yield return Spec("media_list", "Read project-bin IDs, types and dimensions for placement. No paths, names or file contents.",
+            new { offset = Offset, limit = Limit, revision = StringSchema, scope = new { type = "string", @enum = new[] { "project" } },
+                kind = new { type = "string", @enum = new[] { "video", "image", "audio", "html", "animation" } } });
         yield return Spec("timeline_cut", "Remove non-overlapping output ranges." + edit,
             new { revision = StringSchema, ranges = TimeRanges }, "revision", "ranges");
         yield return Spec("timeline_remove", "Remove selected primary clip IDs from timeline_get." + edit,
@@ -126,10 +129,15 @@ internal static partial class BridgeCatalog
                 effects = project.Effects.Count, media = project.Assets.Count(a => a.InBin) } };
         switch (name)
         {
+            case "app_help": return Help(args);
+            case "template_read": return Templates(args);
             case "project_summary": return JsonSerializer.Serialize(overview);
             case "settings_get": return JsonSerializer.Serialize(new { revision, ratio = project.Ratio,
                 captions = project.CaptionStyle.Visible, showTranslation = project.CaptionStyle.ShowTranslation,
-                normalizeVoice = project.NormalizeVoice, duckMusic = project.DuckMusic });
+                normalizeVoice = project.NormalizeVoice, duckMusic = project.DuckMusic,
+                captionStyle = new { fontScale = project.CaptionStyle.Scale * .046, showsSecondary = project.CaptionStyle.ShowTranslation,
+                    backgroundOpacity = project.CaptionStyle.Backdrop, bottomAligned = project.CaptionStyle.BottomAligned,
+                    bottomMargin = project.CaptionStyle.BottomAligned ? (double?)(1 - project.CaptionStyle.Y) : null } });
             case "timeline_get":
             case "timeline_inspect":
                 var ids = args.TryGetProperty("ids", out var list) ? Selection(list) : null;
@@ -140,10 +148,12 @@ internal static partial class BridgeCatalog
                 {
                     var parts = c.Text.Split('\n', 2);
                     return new { id = c.Id, cue = index + 1, start = c.Start, end = c.End, text = parts[0],
-                        secondary = parts.Length > 1 ? parts[1] : "", edited = c.Edited };
+                        secondary = parts.Length > 1 ? parts[1] : "", edited = c.Edited, segmentationReview = Subtitles.NeedsReview(c) };
                 }));
             case "media_list":
-                return Page(args, revision, project.Assets.Where(a => a.InBin).Select(a =>
+                var kind = args.TryGetProperty("kind", out var filter) ? filter.GetString() : null;
+                if (kind == "animation") kind = "html";
+                return Page(args, revision, project.Assets.Where(a => a.InBin && (kind == null || a.Kind == kind)).Select(a =>
                     new { id = a.Id, kind = a.Kind, duration = a.Duration, width = a.Width, height = a.Height, hasAudio = a.HasAudio }));
             case "read_timeline":
                 // Retain the v1 response for small projects. Never return

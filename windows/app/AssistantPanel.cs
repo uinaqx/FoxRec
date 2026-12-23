@@ -50,6 +50,8 @@ internal sealed partial class Editor
     }
     static string EditLabel(string kind) => kind switch
     {
+        "setting" => Text("工程设置", "Project setting"), "score" => Text("合成音效", "Synthesize sound"),
+        "captionList" => Text("替换字幕", "Replace captions"),
         "solid" => Text("插入色卡", "Colour card"),
         "asset" => Text("放置素材", "Place asset"),
         "graphic" => Text("生成动效", "Graphic"), "marker" => Text("标记", "Marker"), "3d" => Text("屏幕 3D", "Screen 3D"),
@@ -64,7 +66,7 @@ internal sealed partial class Editor
     double gapThreshold = .9;
     void ResetAssistant()
     {
-        bridge?.Dispose(); bridge = null;
+        bridge?.Dispose(); bridge = null; sharePointer = false;
         revision = Guid.NewGuid().ToString("N");
         history = doc == null ? null : new AssistantHistory(doc.ProjectFile);
         shownTurn = null; showAssistantTools = false;
@@ -157,6 +159,19 @@ internal sealed partial class Editor
                     content.Margin = new Thickness(18, 0, 0, 3);
                     summary.Children.Add(content);
                 }
+                if (entry.Captions != null || entry.Score != null)
+                {
+                    summary.Children.Add(DS.Disclosure(Text("查看明细", "Show details"), "", () =>
+                    {
+                        var lines = entry.Captions != null
+                            ? entry.Captions.Select(c => $"{Timecode(c.Start)} – {Timecode(c.End)}\n{c.Text}")
+                            : entry.Score!.Events.Select(e => $"{e.At:0.000} s   {e.Type}   {e.Length:0.00} s   {e.Volume:P0}   " +
+                                $"{e.Pitch ?? SoundSynth.Frequency(e.Type):0.##} Hz   {Text("声像", "Pan")} {e.Pan:+0.00;-0.00;0}");
+                        return new TextBox { Text = string.Join("\n\n", lines), IsReadOnly = true,
+                            MaxHeight = 230, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            Background = DS.PanelSurface, Foreground = DS.PrimaryText, Padding = new Thickness(6) };
+                    }));
+                }
             }
             var options = new List<FrameworkElement>();
             var meter = new DockPanel();
@@ -231,8 +246,12 @@ internal sealed partial class Editor
                 provider, key => { provider = key; RenderSidePanel(); }),
             configure
         ]));
+        var allowPointer = DS.ToggleRow(Text("共享录屏的光标与点击位置", "Share recorded pointer positions"), sharePointer,
+            value => sharePointer = value && bridge != null);
+        allowPointer.Visibility = bridge == null ? Visibility.Collapsed : Visibility.Visible;
         body.Children.Add(DS.Section("MCP", [
             DS.ToggleRow(Text("允许本机 MCP 协作", "Allow local MCP"), bridge != null, ToggleBridge),
+            allowPointer,
             DS.InfoNote("shield", Text("仅当前项目。本机同用户进程可读字幕、时间线和素材编号、类型、尺寸。修改需在此确认。",
                 "Local processes running as you can read this project's captions, timing, asset IDs, types and dimensions. Edits require review.")),
             DS.PillButton(Text("复制 MCP 配置", "Copy MCP config"), () =>
@@ -333,7 +352,7 @@ internal sealed partial class Editor
         try
         {
             PausePlayer();
-            if (plan.Operations.Any(o => o.Kind is "sound" or "narrate" or "graphic" or "solid"))
+            if (plan.Operations.Any(o => o.Kind is "sound" or "score" or "narrate" or "graphic" or "solid"))
             {
                 operation = src;
                 assistantMessage = plan.Operations.Any(o => o.Kind is "graphic" or "solid") ?

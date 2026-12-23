@@ -12,13 +12,57 @@ internal static partial class BridgeCatalog
     internal static void CheckArguments(string name, JsonElement args)
     {
         if (!Definitions.TryGetValue(name, out var spec)) throw new InvalidDataException("Unknown tool.");
-        if (args.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected an arguments object.");
-        var schema = spec.GetProperty("inputSchema");
-        foreach (var key in schema.GetProperty("required").EnumerateArray())
-            if (!args.TryGetProperty(key.GetString()!, out _)) throw new InvalidDataException("Missing " + key.GetString());
-        foreach (var param in args.EnumerateObject())
-            if (!schema.GetProperty("properties").TryGetProperty(param.Name, out _))
-                throw new InvalidDataException("Unexpected tool argument. Use only the fields in tools/list.");
+        ValidateArguments(spec.GetProperty("inputSchema"), args);
+    }
+
+    // Check the same nested shapes exposed to clients by tools/list.
+    static void ValidateArguments(JsonElement schema, JsonElement value)
+    {
+        static InvalidDataException Bad() => new("Invalid tool arguments. See tools/list for supported fields, types and limits.");
+        switch (schema.GetProperty("type").GetString())
+        {
+            case "object":
+                if (value.ValueKind != JsonValueKind.Object) throw Bad();
+                var fields = schema.GetProperty("properties");
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var input in value.EnumerateObject())
+                {
+                    if (!names.Add(input.Name) || !fields.TryGetProperty(input.Name, out var sub)) throw Bad();
+                    ValidateArguments(sub, input.Value);
+                }
+                if (schema.TryGetProperty("required", out var required))
+                    foreach (var key in required.EnumerateArray())
+                        if (!names.Contains(key.GetString()!)) throw new InvalidDataException("Missing " + key.GetString());
+                if (schema.TryGetProperty("minProperties", out var minFields) && names.Count < minFields.GetInt32()) throw Bad();
+                break;
+            case "array":
+                if (value.ValueKind != JsonValueKind.Array ||
+                    schema.TryGetProperty("minItems", out var min) && value.GetArrayLength() < min.GetInt32() ||
+                    schema.TryGetProperty("maxItems", out var max) && value.GetArrayLength() > max.GetInt32()) throw Bad();
+                var items = schema.GetProperty("items");
+                HashSet<string>? unique = schema.TryGetProperty("uniqueItems", out var dedup) && dedup.GetBoolean() ? new() : null;
+                foreach (var child in value.EnumerateArray())
+                {
+                    ValidateArguments(items, child);
+                    if (unique != null && !unique.Add(child.GetString()!)) throw Bad();
+                }
+                break;
+            case "string":
+                if (value.ValueKind != JsonValueKind.String || schema.TryGetProperty("enum", out var choices) &&
+                    !choices.EnumerateArray().Any(k => k.GetString() == value.GetString())) throw Bad();
+                break;
+            case "boolean":
+                if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw Bad();
+                break;
+            case "integer":
+            case "number":
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out double n) || !double.IsFinite(n) ||
+                    schema.GetProperty("type").ValueEquals("integer") && !value.TryGetInt32(out _) ||
+                    schema.TryGetProperty("minimum", out var lo) && n < lo.GetDouble() ||
+                    schema.TryGetProperty("maximum", out var hi) && n > hi.GetDouble()) throw Bad();
+                break;
+            default: throw Bad();
+        }
     }
 
     internal static EditPlan Propose(string name, JsonElement args, Project p)
@@ -33,6 +77,32 @@ internal static partial class BridgeCatalog
         string summary;
         switch (name)
         {
+            case "settings_set":
+            case "subtitles_style":
+                var options = name == "settings_set" ? args.GetProperty("patch") : args;
+                foreach (var option in options.EnumerateObject())
+                    if (option.Name != "revision") commands.Add(Setting(option));
+                if (commands.Count == 0) throw new InvalidDataException("Provide at least one setting.");
+                summary = name == "settings_set" ? Text("修改当前工程的设置", "Change project settings") :
+                    Text("调整字幕样式", "Adjust subtitle appearance");
+                break;
+            case "subtitles_set":
+                summary = Text("整组替换自动字幕，保留人工修订", "Replace automatic captions and retain manual edits");
+                commands.Add(ReplaceCaptions(args.GetProperty("cues"), p));
+                break;
+            case "html_create":
+                var template = MotionTemplate.All(English).FirstOrDefault(t => t.Key == Option("templatePath", ""))
+                    ?? throw new InvalidDataException("Unknown packaged template.");
+                summary = Text("添加可编辑的模板动效", "Add an editable template");
+                commands.Add(new("graphic", start, start + Get("duration", template.Duration), Option("name", ""), Style: template.Key,
+                    Subtitle: Option("subtitle", ""), Badge: args.TryGetProperty("badge", out var badge) ? badge.GetString() : null,
+                    Accent: args.TryGetProperty("accent", out var accent) ? accent.GetString() : null));
+                break;
+            case "sound_create":
+                summary = args.TryGetProperty("start", out _) ? Text("合成音效并加入时间线", "Create and place a sound") :
+                    Text("合成音效并保存到项目素材", "Create a sound in the project bin");
+                commands.Add(Sound(args));
+                break;
             case "timeline_insert_black":
                 summary = Text("在主轨插入黑场", "Insert black on the main track");
                 commands.Add(new("solid", start, Amount: Get("duration", 2), Accent: "#000000"));
