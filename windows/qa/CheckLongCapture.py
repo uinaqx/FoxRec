@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from fractions import Fraction
 import json
 from pathlib import Path
 import subprocess
@@ -35,8 +36,23 @@ def verify(folder, seconds, tools=None):
     ]))["streams"]
     check(len(metadata) == 1, "expected only screen, no audio")
     stream = metadata[0]
-    check((stream["width"], stream["height"], stream["avg_frame_rate"], stream["codec_name"]) ==
-          (640, 360, "30/1", "h264"), "stream format")
+    check((stream["width"], stream["height"], stats["targetFps"], stream["codec_name"]) ==
+          (640, 360, 30, "h264"), "stream format")
+    # Media Foundation retains source timestamps. A dropped screen sample
+    # must not shift all later transitions by treating the file as CFR.
+    variable = stats.get("writer") == "media-foundation"
+    if variable:
+        pts_output = subprocess.check_output([
+            probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "frame=best_effort_timestamp_time", "-of", "csv=p=0", movie
+        ], text=True)
+        pts = [float(line.split(",")[0]) for line in pts_output.splitlines() if line and line[0].isdigit()]
+        gaps = [b - a for a, b in zip(pts, pts[1:])]
+        check(pts and gaps and min(gaps) > 0 and max(gaps) < .5, "non-monotonic or stalled video")
+        check(abs(float(Fraction(stream["avg_frame_rate"])) - 30) < .3, "unexpected average frame rate")
+        print(f"Media Foundation max presentation gap {max(gaps):.4f} s")
+    else:
+        check(stream["avg_frame_rate"] == "30/1", "software encoder rate")
     duration = float(stream["duration"])
     check(abs(duration - seconds) < 0.25, "video drift or pause leakage")
     # Each decoded frame has a solid-color center. No red frames should be
@@ -46,13 +62,18 @@ def verify(folder, seconds, tools=None):
         "-vf", "crop=64:64,scale=1:1,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"
     ])
     count = len(pixels) // 3
-    check(abs(count / 30 - duration) < 0.034, "incomplete decode")
+    check(len(pixels) == count * 3, "partial frame")
+    if variable:
+        check(count == len(pts) == stats["submitted"] and pts[0] < .1 and abs(pts[-1] - duration) < .25,
+              "incomplete decode or missing timestamps")
+    else:
+        check(abs(count / 30 - duration) < 0.034, "incomplete decode")
     switches, green = [], False
     for frame in range(count):
         r, g, b = pixels[frame * 3: frame * 3 + 3]
         check(r < 110 and abs(g - b) > 65, f"unexpected or paused color at frame {frame}: {r, g, b}")
         if (g > b) != green:
-            switches.append(frame / 30)
+            switches.append(pts[frame] if variable else frame / 30)
             green = not green
     expected = list(range(5, seconds, 5))
     # Finishing just beyond a 5 s boundary can record the first changed frame.
