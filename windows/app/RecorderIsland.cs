@@ -229,8 +229,9 @@ internal sealed class RecorderIsland : Window
         popover = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Top, VerticalOffset = -2, StaysOpen = false, AllowsTransparency = true, Child = shell };
         popover.IsOpen = true;
     }
-    internal static Button? FindButton(DependencyObject root, string id)
+    internal static Button? FindButton(DependencyObject? root, string id)
     {
+        if (root == null) return null;
         if (root is Button b && AutomationProperties.GetAutomationId(b) == id) return b;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
             if (FindButton(VisualTreeHelper.GetChild(root, i), id) is { } found) return found;

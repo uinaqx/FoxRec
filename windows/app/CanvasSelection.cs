@@ -25,6 +25,7 @@ internal sealed partial class Editor
             handles.Add(handle);
         }
         stageHost.Children.Add(layerOutline);
+        quickBar.Child = quickContents;
         quickHost.Children.Add(quickBar);
         stageHost.Children.Add(quickHost);
         // Letterboxing and sidebar visibility can change the image origin,

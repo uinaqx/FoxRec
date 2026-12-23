@@ -78,8 +78,9 @@ internal sealed partial class Editor
         if (Directory.GetFiles(store).Length != 0) throw new Exception("History not removed");
     }
 
-    static IEnumerable<Button> Buttons(DependencyObject root)
+    static IEnumerable<Button> Buttons(DependencyObject? root)
     {
+        if (root == null) yield break;
         if (root is Button b) yield return b;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
             foreach (var child in Buttons(VisualTreeHelper.GetChild(root, i))) yield return child;

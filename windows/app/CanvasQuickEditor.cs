@@ -17,6 +17,9 @@ internal sealed partial class Editor
 {
     readonly Canvas quickHost = new() { ClipToBounds = true, Visibility = Visibility.Hidden };
     readonly Viewbox quickBar = new() { StretchDirection = StretchDirection.DownOnly };
+    // Clearing Viewbox.Child can leave a null slot in its ContainerVisual.
+    // Keep the viewbox attached and replace only the contents of a decorator.
+    readonly Border quickContents = new();
     object? quickTarget;
     (string? Kind, string? Entrance, bool Flag, double A, double B) quickState;
     bool quickSliding;
@@ -34,7 +37,7 @@ internal sealed partial class Editor
         if (quickTarget == null) return;
         quickHost.Visibility = Visibility.Hidden;
         quickTarget = null;
-        quickBar.Child = null;
+        quickContents.Child = null;
     }
 
     void ShowQuickEditor(Rect box, Point origin)
@@ -76,7 +79,7 @@ internal sealed partial class Editor
         if (!ReferenceEquals(target, quickTarget) || state != quickState)
         {
             quickTarget = target; quickState = state;
-            quickBar.Child = MakeQuickEditor(layer, motion);
+            quickContents.Child = MakeQuickEditor(layer, motion);
         }
         quickBar.MaxWidth = area.Width - 16;
         quickBar.Measure(new Size(quickBar.MaxWidth, area.Height - 16));

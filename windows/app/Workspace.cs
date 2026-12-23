@@ -655,11 +655,13 @@ internal sealed partial class Editor
         {
             hudRatioText.Text = doc.Ratio == "Source" ? Text("原始", "Auto") : doc.Ratio;
         }
-        UpdateToolbarButtonStates(workspaceRoot);
+        UpdateToolbarButtonStates(toolbarRoot);
     }
 
-    void UpdateToolbarButtonStates(DependencyObject root)
+    FrameworkElement? toolbarRoot;
+    void UpdateToolbarButtonStates(DependencyObject? root)
     {
+        if (root == null) return;
         if (root is Button b)
         {
             string id = AutomationProperties.GetAutomationId(b);
@@ -694,6 +696,7 @@ internal sealed partial class Editor
             return host;
         }
         var title = views.Draw(views.Workspace.Children[0].Children[0], new() { Slot = Slot, Invoke = ToolbarCommand, Available = ToolbarEnabled });
+        toolbarRoot = title;
         MountWorkspace(title);
         RefreshTransport(); EditTools();
     }
