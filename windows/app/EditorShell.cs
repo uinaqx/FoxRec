@@ -253,6 +253,8 @@ internal sealed partial class Editor
             row.Children.Add(key); row.Children.Add(DS.Text(label, 12, DS.SecondaryText)); panel.Children.Add(row);
         }
         Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
+        Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
+        Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
         Row("Space", Text("播放或暂停", "Play or pause"));
         Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));
         Row("S   ·   F", Text("分割、定格", "Split, freeze"));

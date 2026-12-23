@@ -767,7 +767,7 @@ internal sealed partial class Editor : Window
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (ctrl && e.Key == Key.O) Pick();
         else if (ctrl && e.Key == Key.S) { if (FlushSave(true)) ShowToast(Text("项目已保存", "Saved")); }
-        else if (ctrl && e.Key == Key.E) ExportDialog();
+        else if (ctrl && e.Key == Key.E) ExportDialog(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? "frame" : "video");
         else if (ctrl && e.Key == Key.OemComma) OpenSettings();
         else if (ctrl && (e.Key == Key.Y || e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) Redo();
         else if (ctrl && e.Key == Key.Z) Undo();
@@ -777,6 +777,15 @@ internal sealed partial class Editor : Window
         else if (ctrl && e.Key == Key.OemQuestion) Shortcuts();
         else if (ctrl && e.Key == Key.K) OpenSide("ai");
         else if (ctrl && e.Key == Key.I) PickAssets();
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null)
+        {
+            var previous = Range;
+            rangeStart = e.Key == Key.I ? seek.Value : previous?.Start ?? 0;
+            rangeEnd = e.Key == Key.O ? seek.Value : previous?.End ?? doc.Length;
+            if (rangeEnd <= rangeStart) { if (e.Key == Key.O) rangeStart = 0; else rangeEnd = doc.Length; }
+            DrawRange();
+            if (Range is { } part) ShowToast($"{Timecode(part.Start)} – {Timecode(part.End)}   ·   {Timecode(part.End - part.Start)}");
+        }
         else if (e.Key == Key.Escape) { ClearRange(); GoBack(); }
         else if (e.Key == Key.F && !ctrl) FreezeSelection();
         else if (e.Key == Key.Delete) Delete();

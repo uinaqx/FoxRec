@@ -21,7 +21,7 @@ internal static class AudioMix
         if (Math.Abs(value - 1) > .00000001) filters.Add("atempo=" + N(value));
         return filters.Count == 0 ? "" : string.Join(",", filters) + ",";
     }
-    internal static bool NeedsMix(Project p) => p.NormalizeVoice || p.DuckMusic ||
+    internal static bool NeedsMix(Project p) => p.NormalizeVoice || p.DuckMusic || p.MicrophoneAnchors.Count != 0 ||
         p.Clips.Any(c => c.Scene.MicVolume > 1 || c.Scene.SystemVolume > 1 || Math.Abs(c.Speed - 1) > .000001 && !c.Frozen) ||
         p.Layers.Any(l => l.Kind is "audio" or "video" && !l.Muted && !l.Frozen && p.AssetById(l.AssetId)?.HasAudio == true);
 
@@ -39,7 +39,7 @@ internal static class AudioMix
         }
         return System.Text.Json.JsonSerializer.Serialize(new
         {
-            project.DuckMusic, project.NormalizeVoice,
+            project.DuckMusic, project.NormalizeVoice, project.MicrophoneAnchors,
             clips = project.Clips.Select(c => new
             {
                 c.Start, c.End, c.Speed, c.Frozen, c.Scene.MicMuted, c.Scene.MicVolume, c.Scene.SystemMuted, c.Scene.SystemVolume,
@@ -54,19 +54,47 @@ internal static class AudioMix
         });
     }
 
-    internal static void Render(Project p, string output, string work, double duration, CancellationToken ct)
+    // Partition on the original microphone clock. The system track always
+    // uses the uncorrected time, including after a ripple, split or retime.
+    static IEnumerable<Clip> Slices(Project p, double start, double end)
     {
-        var parts = new List<string>();
         double head = 0;
-        for (int first = 0; first < p.Clips.Count;)
+        var points = p.MicrophoneAnchors.ToLookup(a => a.SourceId);
+        foreach (var clip in p.Clips)
+        {
+            if (head >= end) yield break;
+            double from = clip.Start + Math.Max(0, start - head) * clip.Speed;
+            double to = Math.Min(clip.End, clip.Start + (end - head) * clip.Speed);
+            head += clip.Length;
+            if (to - from < .000001) continue;
+            if (!clip.Frozen)
+                foreach (var anchor in points[clip.SourceId])
+                {
+                    if (anchor.Time <= from + .000001 || anchor.Time >= to - .000001) continue;
+                    yield return clip with { Start = from, End = anchor.Time };
+                    from = anchor.Time;
+                }
+            yield return clip with { Start = from, End = to };
+        }
+    }
+
+    internal static void Render(Project p, string output, string work, double duration, CancellationToken ct, double start = 0)
+    {
+        ct.ThrowIfCancellationRequested();
+        var clips = Slices(p, start, start + duration).ToList();
+        if (clips.Count == 0) throw new InvalidDataException("Empty audio interval");
+        var parts = new List<string>();
+        bool pcm = output.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
+        double head = start;
+        for (int first = 0; first < clips.Count;)
         {
             ct.ThrowIfCancellationRequested();
             int stop = first;
             double end = head;
             long argsLength = 0;
-            while (stop < p.Clips.Count && stop - first < 32)
+            while (stop < clips.Count && stop - first < 32)
             {
-                var clip = p.Clips[stop];
+                var clip = clips[stop];
                 argsLength += p.SourceFolder(clip.SourceId).Length * 2L + 160;
                 if (argsLength > 16000 && stop > first) break;
                 end += clip.Length; stop++;
@@ -83,7 +111,7 @@ internal static class AudioMix
             }
             void AddTrack(string path, string label, double at, double seconds, double speed, double gain, long samples)
             {
-                if (gain < .001 || !File.Exists(path) || at + seconds <= 0)
+                if (gain < .001 || !File.Exists(path) || at + seconds <= 0 || speed <= .000001 || seconds <= .000001)
                 {
                     graph.Add($"anullsrc=r={Rate}:cl=stereo,atrim=end_sample={samples},asetpts=PTS-STARTPTS[{label}]");
                     return;
@@ -97,16 +125,19 @@ internal static class AudioMix
             string refs = "";
             for (int i = first; i < stop; ++i)
             {
-                var c = p.Clips[i]; var s = c.Scene;
+                var c = clips[i]; var s = c.Scene;
                 double lead = p.Source(c)?.AudioLead ?? p.AudioLead;
                 long samples = Math.Max(1, Samples(begin + c.Length) - Samples(begin));
                 AddTrack(p.Track(c, "system.wav"), $"s{i}", c.Start + lead, c.End - c.Start, c.Speed, c.Frozen || s.SystemMuted ? 0 : s.SystemVolume, samples);
-                AddTrack(p.Track(c, "mic.wav"), $"m{i}", c.Start + lead, c.End - c.Start, c.Speed, c.Frozen || s.MicMuted ? 0 : s.MicVolume, samples);
+                var (shift, rate) = p.MicCorrection(c.SourceId, c.Start);
+                AddTrack(p.Track(c, "mic.wav"), $"m{i}", c.Start + lead + shift, (c.End - c.Start) * rate,
+                    c.Speed * rate, c.Frozen || s.MicMuted ? 0 : s.MicVolume, samples);
                 refs += $"[s{i}][m{i}]";
                 begin += c.Length;
             }
             graph.Add($"{refs}concat=n={stop-first}:v=0:a=2[system][mic]");
-            long batchSamples = Math.Max(1, Samples(end) - Samples(head));
+            bool single = first == 0 && stop == clips.Count;
+            long batchSamples = Math.Max(1, single ? Samples(duration) : Samples(end) - Samples(head));
             string beds = "[system]", voices = "[mic]";
             int count = 1, voiceCount = 1, overlay = 0;
             foreach (var layer in p.Layers)
@@ -146,8 +177,15 @@ internal static class AudioMix
             graph.Add($"[under][voice]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.96:latency=1,apad,atrim=end_sample={batchSamples}[mix]");
             string filter = Path.Combine(work, "mix.txt");
             File.WriteAllText(filter, string.Join(";\n", graph));
-            args.AddRange(["-filter_complex_script", filter, "-map", "[mix]", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-rf64", "auto", file]);
+            args.AddRange(["-filter_complex_script", filter, "-map", "[mix]", "-ac", "2", "-ar", "48000"]);
+            // The common case needs no intermediate WAV and no second
+            // process to concatenate a single file.
+            if (single && !pcm)
+                args.AddRange(["-c:a", "aac", "-b:a", ExportProfile.AudioRate.ToString(), "-movflags", "+faststart"]);
+            else args.AddRange(["-c:a", "pcm_s16le", "-rf64", "auto"]);
+            args.Add(single ? output : file);
             Run(args, ct);
+            if (single) return;
             parts.Add($"file '{name}'");
             first = stop; head = end;
         }

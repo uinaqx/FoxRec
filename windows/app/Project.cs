@@ -205,7 +205,7 @@ public sealed partial class Project
         Markers = [.. Markers],
         Sources = Sources.Select(a => a with { Markers = [.. a.Markers] }).ToList(),
         Captions = Captions.Select(a => a with { }).ToList(),
-        CaptionStyle = CaptionStyle with { }, CameraAnchors = [.. CameraAnchors],
+        CaptionStyle = CaptionStyle with { }, CameraAnchors = [.. CameraAnchors], MicrophoneAnchors = [.. MicrophoneAnchors],
         Assets = Assets.Select(a => a with { Fields = a.Fields == null ? null : new(a.Fields) }).ToList(),
         Layers = Layers.Select(a => a with { }).ToList(),
         DuckMusic = DuckMusic, NormalizeVoice = NormalizeVoice

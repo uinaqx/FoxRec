@@ -450,7 +450,7 @@ internal sealed partial class Editor
                     DS.BarSlider(Text("提亮", "Brighten"), s.CameraLight, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraLight = v)),
                     DS.BarSlider(Text("摄像头提前", "Camera advance"), s.CameraLead, -2, 2, .01, v => $"{v * 1000:+0;-0;0} ms", v => Edit(() => s.CameraLead = v))
                 ]));
-                CameraSyncSettings(c);
+                TrackSyncSettings(c);
             }
         }
         else
@@ -482,6 +482,7 @@ internal sealed partial class Editor
                     else doc.Sources[doc.Sources.IndexOf(inputSource)] = inputSource with { AudioLead = v };
                 }))));
 
+            if (hasMic) TrackSyncSettings(c, microphone: true);
             var markers = MarkerTimes().ToArray();
             if (markers.Length > 0)
             {
@@ -521,14 +522,33 @@ internal sealed partial class Editor
         win.ShowDialog();
     }
 
-    void ExportDialog()
+    void ExportDialog(string initialKind = "video")
     {
-        if (doc == null || operation != null) return; PausePlayer(); if (!FlushSave()) return;
+        if (doc == null || operation != null) return;
+        var selected = Range;
+        PausePlayer(); if (!FlushSave()) return;
         var d = doc.Snapshot();
-        var profile = new ExportProfile(SettingsStore.ExportHevc, SettingsStore.ExportQuality);
-        string outputKind = "video"; // "video" | "audio" | "source"
-        int resolutionIndex = 1; // 0=Source, 1=1080p, 2=1440p, 3=4K
-        int fpsValue = 30;
+        var profile = new ExportProfile(SettingsStore.ExportHevc, SettingsStore.ExportQuality, SettingsStore.HardwareExport);
+        string outputKind = initialKind;
+        int resolutionIndex = initialKind == "frame" ? 0 : 1;
+        int fpsValue = 30, gifFps = 15, gifHeight = 480;
+        double playhead = Math.Clamp(seek.Value, 0, d.Length);
+        var clipIndex = d.Map(playhead).Index;
+        double clipStart = d.Begin(clipIndex);
+        var ranges = new List<(string, string, string?)>
+        {
+            ("all", Text("全片", "All"), null), ("clip", Text("当前片段", "Current clip"), null)
+        };
+        if (selected.HasValue) ranges.Add(("selection", Text("选区", "Selection"), null));
+        string scope = selected.HasValue ? "selection" : "all";
+        ExportInterval CurrentRange() => outputKind == "source" ? new(0, d.Length) : scope switch
+        {
+            "clip" => new(clipStart, clipStart + d.Clips[clipIndex].Length),
+            "selection" when selected is { } part => new(part.Start, part.End),
+            _ => new(0, d.Length)
+        };
+        int HeightPx() => outputKind == "gif" ? gifHeight : new[] { 0, 1080, 1440, 2160, 720 }[resolutionIndex];
+        string Extension() => outputKind switch { "audio" => ".m4a", "frame" => ".png", "gif" => ".gif", "video" => ".mp4", _ => "" };
         string folder = SettingsStore.ExportFolder;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
             folder = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
@@ -567,14 +587,20 @@ internal sealed partial class Editor
         cols.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         var leftHost = new StackPanel();
         var rightHost = new Border { Background = DS.CardFill, CornerRadius = new CornerRadius(16), Padding = new Thickness(14), VerticalAlignment = VerticalAlignment.Top };
-        Grid.SetColumn(leftHost, 0); Grid.SetColumn(rightHost, 2);
-        cols.Children.Add(leftHost); cols.Children.Add(rightHost);
+        cols.Height = Math.Clamp(SystemParameters.WorkArea.Height - 218, 225, 538);
         var optionsScroll = new ScrollViewer
         {
-            MaxHeight = Math.Max(230, SystemParameters.WorkArea.Height - 220),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = cols
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = leftHost, Padding = new Thickness(0, 0, 6, 0)
         };
-        root.Children.Add(optionsScroll);
+        var summaryScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = rightHost
+        };
+        Grid.SetColumn(summaryScroll, 2);
+        cols.Children.Add(optionsScroll); cols.Children.Add(summaryScroll);
+        root.Children.Add(cols);
 
         var footerHost = new Border { MinHeight = 80, Margin = new Thickness(24, 0, 24, 16) };
         root.Children.Add(footerHost);
@@ -610,7 +636,8 @@ internal sealed partial class Editor
             Detach(progressPct);
             leftHost.Children.Clear();
             leftHost.IsEnabled = localCts == null;
-            string ext = outputKind == "audio" ? ".m4a" : outputKind == "video" ? ".mp4" : "";
+            string ext = Extension();
+            var interval = CurrentRange();
 
             // Destination card
             var destCard = new StackPanel();
@@ -637,18 +664,24 @@ internal sealed partial class Editor
 
             leftHost.Children.Add(DS.Section(Text("导出内容", "Output"), [
                 DS.Segmented(
-                    [("video", Text("视频成片", "Video"), "film"), ("audio", Text("仅音频", "Audio"), "waveform"), ("source", Text("原始素材", "Raw"), "folder")],
+                    [("video", Text("视频", "Video"), (string?)null), ("audio", Text("音频", "Audio"), null), ("gif", "GIF", null),
+                        ("frame", "PNG", null), ("source", Text("原始素材", "Raw"), null)],
                     outputKind, v => { outputKind = v; completedPath = null; Rebuild(); }, insideTile: true)
             ], boxed: false));
+            if (outputKind is "video" or "audio" or "gif")
+                leftHost.Children.Add(DS.Section(Text("范围", "Range"), [
+                    DS.Segmented(ranges.ToArray(), scope, v => { scope = v; completedPath = null; Rebuild(); }, insideTile: true)
+                ], boxed: false));
 
+            if (outputKind is "video" or "frame")
+                leftHost.Children.Add(DS.Section(Text("分辨率", "Resolution"), [
+                    DS.Segmented([(0, Text("原始", "Source"), (string?)null), (4, "720p", null), (1, "1080p", null), (2, "1440p", null), (3, "4K", null)],
+                        resolutionIndex, v => { resolutionIndex = v; completedPath = null; Rebuild(); }, insideTile: true)
+                ], boxed: false));
             if (outputKind == "video")
             {
-                var resLbl = DS.Text(Text("分辨率", "Resolution"), 12, DS.SecondaryText); resLbl.Margin = new Thickness(2, 0, 0, 4);
-                var fpsLbl = DS.Text(Text("帧率", "Frame rate"), 12, DS.SecondaryText); fpsLbl.Margin = new Thickness(2, 6, 0, 4);
-                leftHost.Children.Add(DS.Section(Text("规格", "Specifications"), [
-                    resLbl,
-                    DS.Segmented([(0, Text("原始素材", "Source"), (string?)null), (1, "1080p", (string?)null), (2, "1440p", (string?)null), (3, "4K", (string?)null)],
-                        resolutionIndex, v => { resolutionIndex = v; completedPath = null; Rebuild(); }, insideTile: true),
+                var fpsLbl = DS.Text(Text("帧率", "Frame rate"), 12, DS.SecondaryText);
+                leftHost.Children.Add(DS.Section("", [
                     fpsLbl,
                     DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
                         fpsValue, v => { fpsValue = v; completedPath = null; Rebuild(); }, insideTile: true),
@@ -657,8 +690,25 @@ internal sealed partial class Editor
                         profile.Hevc, v => { profile = profile with { Hevc = v }; SettingsStore.ExportHevc = v; completedPath = null; Rebuild(); }, insideTile: true),
                     DS.Text(Text("画质", "Quality"), 12, DS.SecondaryText),
                     DS.Segmented([(0, Text("体积优先", "Compact"), (string?)null), (1, Text("高质量", "High"), (string?)null), (2, Text("极致", "Maximum"), (string?)null)],
-                        profile.Quality, v => { profile = profile with { Quality = v }; SettingsStore.ExportQuality = v; completedPath = null; Rebuild(); }, insideTile: true)
+                        profile.Quality, v => { profile = profile with { Quality = v }; SettingsStore.ExportQuality = v; completedPath = null; Rebuild(); }, insideTile: true),
+                    DS.ToggleRow(Text("优先硬件编码", "Prefer hardware encoding"), profile.Hardware, v =>
+                    { profile = profile with { Hardware = v }; SettingsStore.HardwareExport = v; completedPath = null; }),
+                    DS.Text(Text("硬件不可用时自动使用软件编码。", "Falls back to software if unavailable."), 11, DS.TertiaryText)
                 ]));
+            }
+            else if (outputKind == "gif")
+            {
+                leftHost.Children.Add(DS.Section(Text("循环动图", "Looping GIF"), [
+                    DS.Segmented([(360, "360p", (string?)null), (480, "480p", null), (720, "720p", null)], gifHeight,
+                        v => { gifHeight = v; completedPath = null; Rebuild(); }, insideTile: true),
+                    DS.Segmented([(10, "10 FPS", (string?)null), (15, "15 FPS", null), (20, "20 FPS", null)], gifFps,
+                        v => { gifFps = v; completedPath = null; Rebuild(); }, insideTile: true)
+                ]));
+                leftHost.Children.Add(DS.InfoNote("info", Text("GIF 不含声音。建议用 I 和 O 选取关键几秒，减小体积。", "GIFs are silent. Mark a few seconds with I and O to keep the file small.")));
+            }
+            else if (outputKind == "frame")
+            {
+                leftHost.Children.Add(DS.InfoNote("camera", Text("保存播放头处的完整画面，包含字幕与画中画。", "Save the frame at the playhead with captions and overlays.")));
             }
             else if (outputKind == "audio")
             {
@@ -687,7 +737,7 @@ internal sealed partial class Editor
             else previewBox.Child = new Image { Source = still.Source, Stretch = Stretch.Uniform };
             summary.Children.Add(previewBox);
 
-            int heightPx = new[] { 0, 1080, 1440, 2160 }[resolutionIndex];
+            int heightPx = HeightPx();
             var (outW, outH) = d.Size(heightPx);
             void Row(string k, string v)
             {
@@ -696,15 +746,24 @@ internal sealed partial class Editor
                 r.Children.Add(val); r.Children.Add(DS.Text(k, 12, DS.SecondaryText));
                 summary.Children.Add(r);
             }
-            Row(Text("格式", "Format"), outputKind == "video" ? (profile.Hevc ? "MP4 (HEVC / AAC)" : "MP4 (H.264 / AAC)") : outputKind == "audio" ? "M4A (AAC)" : Text("原始文件", "Source files"));
-            if (outputKind == "video")
+            Row(Text("格式", "Format"), outputKind switch
+            {
+                "video" => profile.Hevc ? "MP4 (HEVC / AAC)" : "MP4 (H.264 / AAC)", "audio" => "M4A (AAC)",
+                "gif" => "GIF", "frame" => "PNG", _ => Text("原始文件", "Source files")
+            });
+            if (outputKind is "video" or "gif" or "frame")
             {
                 Row(Text("分辨率", "Resolution"), $"{outW} × {outH}");
-                Row(Text("帧率", "Frame rate"), $"{fpsValue} fps");
-                Row(Text("目标码率", "Target bitrate"), $"{profile.VideoRate(outW, outH, fpsValue) / 1e6:0.##} Mbps");
+                if (outputKind != "frame") Row(Text("帧率", "Frame rate"), $"{(outputKind == "video" ? fpsValue : gifFps)} fps");
+                if (outputKind == "video") Row(Text("目标码率", "Target bitrate"), $"{profile.VideoRate(outW, outH, fpsValue) / 1e6:0.##} Mbps");
                 if (d.Captions.Count > 0) Row(Text("字幕", "Captions"), d.CaptionStyle.Visible ? Text("烧录到画面", "Burned in") : Text("已隐藏", "Hidden"));
             }
-            Row(Text("时长", "Duration"), Timecode(d.Length));
+            if (outputKind == "frame") Row(Text("播放头", "Playhead"), Timecode(playhead));
+            else
+            {
+                if (scope != "all" && outputKind != "source") Row(Text("范围", "Range"), $"{Timecode(interval.Start)} – {Timecode(interval.End)}");
+                Row(Text("时长", "Duration"), Timecode(interval.Duration));
+            }
             summary.Children.Add(DS.PillButton(Text("打开导出目录", "Open export folder"), () => FileLocations.OpenFolder(folder), "folder"));
             rightHost.Child = summary;
 
@@ -739,8 +798,8 @@ internal sealed partial class Editor
             }
             else
             {
-                double estMb = outputKind == "audio" ? d.Length * ExportProfile.AudioRate / 8e6 : d.Length * (profile.VideoRate(outW, outH, fpsValue) + ExportProfile.AudioRate) / 8e6;
-                var est = DS.Text(outputKind == "source" ? "" : Text($"预计大小 · 约 {Math.Max(0.1, estMb):0.0} MB", $"Estimated · ~{Math.Max(0.1, estMb):0.0} MB"), 11.5, DS.TertiaryText);
+                double estMb = outputKind == "audio" ? interval.Duration * ExportProfile.AudioRate / 8e6 : interval.Duration * (profile.VideoRate(outW, outH, fpsValue) + ExportProfile.AudioRate) / 8e6;
+                var est = DS.Text(outputKind is not ("video" or "audio") ? "" : Text($"预计大小 · 约 {Math.Max(0.1, estMb):0.0} MB", $"Estimated · ~{Math.Max(0.1, estMb):0.0} MB"), 11.5, DS.TertiaryText);
                 var btns = new StackPanel { Orientation = Orientation.Horizontal };
                 if (localCts == null)
                 {
@@ -764,12 +823,13 @@ internal sealed partial class Editor
         {
             if (localCts != null) return;
             bool audio = outputKind == "audio", raw = outputKind == "source";
-            string target = Path.Combine(folder, SanitizeFileName(baseName) + (raw ? "-original" : audio ? ".m4a" : ".mp4"));
+            var interval = CurrentRange();
+            string target = Path.Combine(folder, SanitizeFileName(baseName) + (raw ? "-original" : Extension()));
             if (Media.ProtectedFile(d, target))
             { Error(new IOException(Text("请选择其他文件名以保留项目素材。", "Choose another filename to preserve the source media."))); return; }
             if (!raw && File.Exists(target) && MessageBox.Show(win, Text($"替换已有文件 {Path.GetFileName(target)}？", $"Replace {Path.GetFileName(target)}?"),
                 "FoxRec", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            int heightPx = new[] { 0, 1080, 1440, 2160 }[resolutionIndex];
+            int heightPx = HeightPx();
             CancellationTokenSource? cts = null;
             try
             {
@@ -779,19 +839,26 @@ internal sealed partial class Editor
                 Rebuild();
 
                 var sw = Stopwatch.StartNew();
+                string encoder = "";
+                var activeEncoder = new Progress<string>(value => encoder = value);
                 var prog = new Progress<double>(p =>
                 {
                     double clamped = Math.Clamp(p, 0, 1);
                     progressPct.Text = $"{Math.Round(clamped * 100):0}%";
                     progressFill.Width = Math.Max(6, progressBar.ActualWidth * clamped);
-                    progressLabel.Text = Text($"正在导出…  已用 {sw.Elapsed:mm\\:ss}", $"Exporting…  {sw.Elapsed:mm\\:ss}");
+                    string eta = clamped is > .08 and < .97 && sw.Elapsed.TotalSeconds > 2
+                        ? Text("预计剩余 ", "Remaining ") + Timecode(sw.Elapsed.TotalSeconds * (1 - clamped) / clamped) : "";
+                    progressLabel.Text = Text("已用 ", "Elapsed ") + Timecode(sw.Elapsed.TotalSeconds) + "   " + eta + "  " + encoder;
                 });
                 Directory.CreateDirectory(folder);
                 await Task.Run(() =>
                 {
                     void Progress(double n) => ((IProgress<double>)prog).Report(n);
                     if (raw) Media.ExportRaw(d, target, cts.Token, Progress);
-                    else Media.ExportWithProfile(d, target, heightPx, fpsValue, audio, profile, cts.Token, Progress);
+                    else if (outputKind == "gif") Media.ExportGif(d, target, interval, heightPx, gifFps, cts.Token, Progress);
+                    else if (outputKind == "frame") Media.SaveFrame(d, target, playhead, heightPx, cts.Token);
+                    else Media.ExportWithProfile(d, target, heightPx, fpsValue, audio, profile, cts.Token, Progress, interval,
+                        name => ((IProgress<string>)activeEncoder).Report(name));
                 });
                 completedPath = target;
                 ShowToast(Text("导出完成", "Export complete"));

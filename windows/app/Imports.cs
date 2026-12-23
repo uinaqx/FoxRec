@@ -252,6 +252,8 @@ internal sealed class Imports : IDisposable
                 id = Guid.NewGuid(); sourceMap.Add(recording, id);
                 foreach (var point in incoming.CameraAnchors.Where(a => a.SourceId == recording))
                     p.SetAnchor(id, point.Time, point.Offset);
+                foreach (var point in incoming.MicrophoneAnchors.Where(a => a.SourceId == recording))
+                    p.SetAnchor(id, point.Time, point.Offset, microphone: true);
                 var reference = new Clip(0, 1, 1, new Scene()) { SourceId = recording };
                 var source = incoming.ForSource(reference);
                 string dest = SourceDir(id);

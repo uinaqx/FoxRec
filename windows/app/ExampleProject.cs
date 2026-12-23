@@ -53,20 +53,38 @@ internal static class ExportCommand
     {
         try
         {
-            if (args.Length is < 3 or > 7 || !Imports.IsProject(args[1]))
-                throw new ArgumentException("FoxRec.exe --export PROJECT OUTPUT [source|720|1080|1440|2160] [30|60] [h264|hevc] [small|standard|maximum]");
+            const string usage = "FoxRec.exe --export PROJECT OUTPUT [source|360|480|720|1080|1440|2160] [FPS] [h264|hevc] [small|standard|maximum] [--from SEC] [--to SEC] [--hardware]";
+            if (args.Length < 3 || !Imports.IsProject(args[1])) throw new ArgumentException(usage);
             var target = Path.GetFullPath(args[2]);
             if (File.Exists(target) || Directory.Exists(target)) throw new IOException("Output exists. Choose a new file.");
             string extension = Path.GetExtension(target).ToLowerInvariant();
-            if (extension is not (".mp4" or ".m4a")) throw new ArgumentException("Use .mp4 or .m4a");
-            int height = args.Length >= 4 && args[3] != "source" ? int.Parse(args[3]) : 0;
-            int fps = args.Length >= 5 ? int.Parse(args[4]) : 30;
-            string codec = args.Length >= 6 ? args[5] : "h264";
-            int quality = args.Length >= 7 ? args[6] switch { "small" => 0, "standard" => 1, "maximum" => 2, _ => -1 } : 1;
-            if (height is not (0 or 720 or 1080 or 1440 or 2160) || fps is not (30 or 60) ||
-                codec is not ("h264" or "hevc") || quality < 0) throw new ArgumentException("Unsupported export options");
+            if (extension is not (".mp4" or ".m4a" or ".png" or ".gif")) throw new ArgumentException("Use .mp4, .m4a, .png or .gif");
             var project = Project.Open(args[1]);
-            Media.ExportWithProfile(project, target, height, fps, extension == ".m4a", new(codec == "hevc", quality), CancellationToken.None, _ => { });
+            double start = 0, end = project.Length;
+            bool hardware = false;
+            var options = new System.Collections.Generic.List<string>();
+            for (int i = 3; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--from" when i + 1 < args.Length: start = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--to" when i + 1 < args.Length: end = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--hardware": hardware = true; break;
+                    default: options.Add(args[i]); break;
+                }
+            }
+            bool gif = extension == ".gif";
+            int height = options.Count > 0 ? options[0] == "source" ? 0 : int.Parse(options[0]) : gif ? 480 : 0;
+            int fps = options.Count > 1 ? int.Parse(options[1]) : gif ? 15 : 30;
+            string codec = options.Count > 2 ? options[2] : "h264";
+            int quality = options.Count > 3 ? options[3] switch { "small" => 0, "standard" => 1, "maximum" => 2, _ => -1 } : 1;
+            if (options.Count > 4 || height is not (0 or 360 or 480 or 720 or 1080 or 1440 or 2160) ||
+                codec is not ("h264" or "hevc") || quality < 0) throw new ArgumentException(usage);
+            var ct = CancellationToken.None;
+            if (extension == ".png") Media.SaveFrame(project, target, start, height, ct);
+            else if (gif) Media.ExportGif(project, target, new(start, end), height, fps, ct, _ => { });
+            else Media.ExportWithProfile(project, target, height, fps, extension == ".m4a", new(codec == "hevc", quality, hardware),
+                ct, _ => { }, new(start, end));
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }

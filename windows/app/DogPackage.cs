@@ -92,7 +92,8 @@ internal static class DogPackage
         var notes = new HashSet<string>();
         try
         {
-            var cameraAnchors = new List<CameraAnchor>();
+            var cameraAnchors = new List<SyncAnchor>();
+            var micAnchors = new List<SyncAnchor>();
             void ConvertTracks(JsonElement media, string dir, Guid recording)
             {
                 Directory.CreateDirectory(dir);
@@ -128,7 +129,7 @@ internal static class DogPackage
                     {
                         if (camera)
                             cameraAnchors.Add(new(recording, point.Num("sourceTime"), point.Num("offset") / rate));
-                        else notes.Add(Text("麦克风的多点校时需复核。", "Review piecewise microphone sync."));
+                        else micAnchors.Add(new(recording, point.Num("sourceTime"), point.Num("offset") / rate));
                     }
                 }
                 string events = media.Get("pointerEvents").Str("relativePath", "events/pointer.jsonl");
@@ -155,7 +156,8 @@ internal static class DogPackage
                 var info = Tools.Probe(Path.Combine(dir, "screen.mp4"));
                 p.Sources.Add(new(id, source.Str("name"), info.W, info.H, info.Seconds, 0, Markers(id)));
             }
-            p.CameraAnchors = cameraAnchors;
+            p.CameraAnchors = cameraAnchors.OrderBy(a => a.Time).ToList();
+            p.MicrophoneAnchors = micAnchors.OrderBy(a => a.Time).ToList();
             using var batch = new Imports(p, token);
             var localAssets = new Dictionary<string, ProjectAsset>(StringComparer.OrdinalIgnoreCase);
             ProjectAsset Media(string relative)

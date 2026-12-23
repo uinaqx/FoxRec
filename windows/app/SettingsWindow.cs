@@ -25,6 +25,7 @@ internal sealed class AppSettingsData
     public string RenderDevice { get; set; } = "";
     public string MicDevice { get; set; } = "";
     public string CameraDevice { get; set; } = "";
+    public bool HardwareExport { get; set; } = true;
     public bool ExportHevc { get; set; }
     public int ExportQuality { get; set; } = 1;
     public int DefaultFps { get; set; } = 30;
@@ -94,6 +95,7 @@ internal static class SettingsStore
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
     public static bool CompatibilityCapture { get => data.CompatibilityCapture; set { data.CompatibilityCapture = value; Save(); } }
     public static bool CompactWindow { get => data.CompactWindow; set { data.CompactWindow = value; Save(); } }
+    public static bool HardwareExport { get => data.HardwareExport; set { data.HardwareExport = value; Save(); } }
     public static bool ExportHevc { get => data.ExportHevc; set { data.ExportHevc = value; Save(); } }
     public static int ExportQuality { get => Math.Clamp(data.ExportQuality, 0, 2); set { data.ExportQuality = value; Save(); } }
     public static string Device(int bit) => (bit switch { 1 => data.RenderDevice, 2 => data.MicDevice, _ => data.CameraDevice }) ?? "";

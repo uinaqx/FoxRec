@@ -94,6 +94,10 @@ internal static partial class Verification
             var p = Project.Create(folder);
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
+            VerifyDelivery(p, folder, ct);
+            Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and cancellation");
+            VerifyMicSync(p, folder, ct);
+            Pass("microphone sync anchors, offset interpolation, range mix and exact sample count");
             var samples = Subtitles.Parse("\uFEFF1\r\n00:00:00,100 --> 00:00:01,050\r\n开始录制\r\nStart recording\r\n\r\n2\n00:00:02.000 --> 00:00:04.5\n继续编辑\n", 4);
             var roundTrip = Subtitles.Parse(Subtitles.Format(samples), 4);
             Check(samples.Count == 2 && roundTrip.Count == 2 && roundTrip[0].Text == "开始录制\nStart recording" && roundTrip[1].End == 4, "bilingual SRT");
@@ -283,7 +287,7 @@ internal static partial class Verification
                 {"version":28,"title":"DogSC 多段工程","media":{"screen":{"relativePath":"take.mp4"},
                 "camera":{"relativePath":"take.mp4","sourceStartTime":0.1,"startOffset":0.15,
                     "syncAnchors":[{"sourceTime":0.5,"offset":0.05},{"sourceTime":1.2,"offset":0.02}]},
-                "microphone":{"relativePath":"take.mp4","startOffset":0.08},"pointerEvents":{"relativePath":"points.jsonl"}},
+                "microphone":{"relativePath":"take.mp4","startOffset":0.08,"syncAnchors":[{"sourceTime":0.7,"offset":0.02}]},"pointerEvents":{"relativePath":"points.jsonl"}},
                 "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54},
                 "cursorStyle":{"size":1.1,"clickEffectStyle":"glow"},"recordingMarkers":[{"sourceTime":0.25}],
                 "timeline":{"sourceSequence":{"kind":"edited","segments":[{"sourceStart":0,"sourceDuration":0.6,"playbackRate":1},
@@ -301,6 +305,7 @@ internal static partial class Verification
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&
                 File.Exists(Path.Combine(converted.Folder, "mic.wav")) && File.Exists(Path.Combine(converted.Folder, "camera.mp4")) &&
                 File.ReadAllText(manifestPath) == manifest, "DogSC conversion");
+            Check(Math.Abs(converted.MicCorrection(Guid.Empty, .35).Shift - .01) < .0001, "DogSC microphone sync");
             var shift = converted.CameraCorrection(Guid.Empty, .25);
             Check(Math.Abs(shift.Shift - .025) < .0001 && Math.Abs(shift.Rate - 1.1) < .0001 &&
                 Math.Abs(converted.CameraCorrection(Guid.Empty, 1.3).Shift - .02) < .0001, "camera sync anchors");

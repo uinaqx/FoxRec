@@ -263,6 +263,12 @@ internal sealed partial class Editor
                 CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "export.png"));
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == "HEVC"), "export codec");
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == Text("极致", "Maximum")), "export quality");
+                ClickUi(dialog, "GIF");
+                ClickUi(dialog, "15 FPS");
+                ClickUi(dialog, Text("当前片段", "Current clip"));
+                CaptureUi((FrameworkElement)dialog.Content, Path.Combine(output, "gif.png"));
+                ClickUi(dialog, "PNG");
+                ClickUi(dialog, "720p");
             }
             catch (Exception e) { dialogFailure = e; }
             finally { dialog?.Close(); }
