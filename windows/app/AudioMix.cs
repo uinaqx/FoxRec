@@ -21,7 +21,7 @@ internal static class AudioMix
         if (Math.Abs(value - 1) > .00000001) filters.Add("atempo=" + N(value));
         return filters.Count == 0 ? "" : string.Join(",", filters) + ",";
     }
-    internal static bool NeedsMix(Project p) => p.NormalizeVoice || p.DuckMusic || p.MicrophoneAnchors.Count != 0 ||
+    internal static bool NeedsMix(Project p) => p.Voice?.Enabled == true || p.NormalizeVoice || p.DuckMusic || p.MicrophoneAnchors.Count != 0 ||
         p.Clips.Any(c => c.Scene.MicVolume > 1 || c.Scene.SystemVolume > 1 || Math.Abs(c.Speed - 1) > .000001 && !c.Frozen) ||
         p.Layers.Any(l => l.Kind is "audio" or "video" or "html" && !l.Muted && !l.Frozen && p.AssetById(l.AssetId)?.HasAudio == true);
 
@@ -40,6 +40,7 @@ internal static class AudioMix
         return System.Text.Json.JsonSerializer.Serialize(new
         {
             project.DuckMusic, project.NormalizeVoice, project.MicrophoneAnchors,
+            speech = project.Voice?.Enabled == true ? project.Voice : null,
             clips = project.Clips.Select(c => new
             {
                 c.Start, c.End, c.Speed, c.Frozen, c.Scene.MicMuted, c.Scene.MicVolume, c.Scene.SystemMuted, c.Scene.SystemVolume,
@@ -183,7 +184,7 @@ internal static class AudioMix
             }
             graph.Add($"{beds}amix=inputs={count}:duration=first:normalize=0[bed]");
             graph.Add($"{voices}amix=inputs={voiceCount}:duration=first:normalize=0[spoken]");
-            string voice = p.NormalizeVoice ? "dynaudnorm=f=100:g=5:p=0.92:m=6" : "anull";
+            string voice = VoiceProcessing.Filters(p.Voice, p.NormalizeVoice, batchSamples);
             if (p.DuckMusic)
             {
                 graph.Add($"[spoken]{voice},asplit=2[voice][key]");

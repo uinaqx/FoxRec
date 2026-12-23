@@ -465,6 +465,7 @@ internal sealed partial class Editor
                 DS.ToggleRow(Text("人声响度自适应", "Level microphone speech"), doc.NormalizeVoice, v => Edit(() => doc.NormalizeVoice = v)),
                 DS.ToggleRow(Text("说话时压低背景声", "Duck background under speech"), doc.DuckMusic, v => Edit(() => doc.DuckMusic = v))
             ]));
+            VoiceControls(doc);
             inspector.Children.Add(DS.Disclosure(Text("音画同步", "Audio sync"), $"{lead * 1000:+0;-0;0} ms", () =>
                 DS.BarSlider(Text("声音提前（秒）", "Audio advance (s)"), lead, -1, 1, .005, v => $"{v * 1000:+0;-0;0} ms", v => Edit(() =>
                 {

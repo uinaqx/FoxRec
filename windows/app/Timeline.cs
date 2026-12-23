@@ -103,6 +103,7 @@ public sealed partial class Project
     public CaptionAppearance CaptionStyle { get; set; } = CaptionAppearance.Standard();
     public bool DuckMusic { get; set; }
     public bool NormalizeVoice { get; set; }
+    public VoiceProcessing? Voice { get; set; }
     internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json", "mic-stats.json", "system-stats.json"];
 
     public string SourceFolder(Guid id) => id == Guid.Empty ? Folder : Path.Combine(Folder, "Sources", id.ToString("N"));
@@ -195,6 +196,7 @@ public sealed partial class Project
                 throw new InvalidDataException("Invalid HTML motion edits");
         }
         Opening = Opening?.Normalize();
+        Voice = Voice?.Normalize();
         foreach (var clip in Clips) clip.Scene.ZoomEasing = clip.Scene.ZoomEasing?.Normalize();
         foreach (var effect in Effects)
         {
@@ -216,7 +218,7 @@ public sealed partial class Project
     {
         Opening = state.Opening; Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
         Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;
-        CameraAnchors = state.CameraAnchors; MicrophoneAnchors = state.MicrophoneAnchors; CaptionStyle = state.CaptionStyle; DuckMusic = state.DuckMusic; NormalizeVoice = state.NormalizeVoice;
+        CameraAnchors = state.CameraAnchors; MicrophoneAnchors = state.MicrophoneAnchors; CaptionStyle = state.CaptionStyle; DuckMusic = state.DuckMusic; NormalizeVoice = state.NormalizeVoice; Voice = state.Voice;
     }
 
     internal IEnumerable<double> CutTimes()

@@ -244,7 +244,7 @@ public sealed partial class Project
         Assets = Assets.Select(a => a with { Fields = a.Fields == null ? null : new(a.Fields),
             ElementEdits = a.ElementEdits == null ? null : new(a.ElementEdits) }).ToList(),
         Layers = Layers.Select(a => a with { }).ToList(),
-        DuckMusic = DuckMusic, NormalizeVoice = NormalizeVoice
+        DuckMusic = DuckMusic, NormalizeVoice = NormalizeVoice, Voice = Voice
     };
     public void Save()
     {

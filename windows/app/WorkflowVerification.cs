@@ -95,6 +95,7 @@ internal static partial class Verification
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             Pass(CheckVersions(p, folder));
+            Pass(CheckVoiceProcessing(p, folder, ct));
             CheckZoom(p, folder);
             Pass("six zoom curves, custom tangent fallback, asymmetric exit, editable click groups, stop button, speed and cut continuity");
             CheckPointerMotion(folder);

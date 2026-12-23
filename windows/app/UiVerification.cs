@@ -388,6 +388,19 @@ internal sealed partial class Editor
         GoBack();
         log("PASS opening presets, curve selection, element reordering and undo");
 
+        Click("editor.workspace.tool.声音");
+        var previousEnhancement = d.Voice;
+        CommitScene(() => d.Voice = VoiceProcessing.Speech, true);
+        Click(Text("会议", "Meeting"));
+        Click("disclosure." + Text("人声细调", "Fine-tune voice"));
+        Assert(d.Voice == VoiceProcessing.Meeting && showVoiceDetails, "voice preset and parameters");
+        var details = RecorderIsland.FindButton(this, "disclosure." + Text("人声细调", "Fine-tune voice"))!;
+        details.BringIntoView(); UpdateLayout(); Capture("voice");
+        Undo(); Undo();
+        Assert(d.Voice == previousEnhancement, "voice undo");
+        GoBack();
+        log("PASS voice presets, detailed controls and undo");
+
         var captions = new List<Caption> { new(.12, 1.25, "打开项目，调整画面\nOpen the project and frame the shot"), new(1.35, 2.5, "剪辑与运镜") };
         Change(() => d.Captions = captions);
         Click("editor.side.captions");
