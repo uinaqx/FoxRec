@@ -1,4 +1,5 @@
 #include "media.h"
+#include "status.h"
 #include "software.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
@@ -269,6 +270,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         nextDue = (frame + 1) * 10000000 / fps;
         movie.write(pixels, std::move(surface), byteCount, pts, nextDue - pts);
         ++samples;
+        liveStatus.frame();
         if (!frames) signalReady(take.epoch, w, h);
         frames = frame + 1;
 
@@ -285,9 +287,12 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             csv.flush();
             if (!csv) throw std::runtime_error("Unable to save pointer data. Check disk space.");
             std::error_code ec;
-            if (auto space = fs::space(folder, ec); !ec && space.available < 64ULL * 1024 * 1024) {
-                report("Low disk space. Recording stopped and saved.");
-                break;
+            if (auto space = fs::space(folder, ec); !ec) {
+                liveStatus.storage(space.available);
+                if (space.available < 64ULL * 1024 * 1024) {
+                    report("Low disk space. Recording stopped and saved.");
+                    break;
+                }
             }
         }
     }
@@ -302,7 +307,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
 
 int wmain(int argc, wchar_t** argv) {
     bool devices = argc == 2 && std::wstring(argv[1]) == L"--devices";
-    if (!devices && (argc < 10 || argc > 17)) return 2;
+    if (!devices && (argc < 10 || argc > 18)) return 2;
     if (!devices) folder = argv[1];
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -334,6 +339,7 @@ int wmain(int argc, wchar_t** argv) {
         compactWindow = t.window && argc >= 16 && _wtoi(argv[15]);
         cameraFps = cameraOnly ? rate : 30;
         if (argc >= 17 && std::wstring_view(argv[16]).starts_with(L"Local\\FoxRec-preview-")) previewMap = argv[16];
+        if (argc >= 18) liveStatus.connect(argv[17]);
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
         else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop");

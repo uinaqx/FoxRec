@@ -52,6 +52,14 @@ int wmain(int argc, wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
+    struct Meter {
+        HANDLE mapping{};
+        const volatile LONG* slots{};
+        ~Meter() {
+            if (slots) UnmapViewOfFile(const_cast<const LONG*>(slots));
+            if (mapping) CloseHandle(mapping);
+        }
+    } status;
     fs::path dest;
     try {
         const fs::path app = fs::absolute(argv[1]);
@@ -70,9 +78,16 @@ int wmain(int argc, wchar_t** argv) {
         if (!window) throw std::runtime_error("Could not create chart");
         UpdateWindow(window);
         draw(window, 0, false);
+        std::wstring statusName = L"Local\\FoxRec-status-qa-" + std::to_wstring(GetCurrentProcessId());
+        status.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 32, statusName.c_str());
+        if (!status.mapping || GetLastError() == ERROR_ALREADY_EXISTS) throw std::runtime_error("Status mapping unavailable");
+        status.slots = static_cast<const volatile LONG*>(MapViewOfFile(status.mapping, FILE_MAP_READ, 0, 0, 32));
+        if (!status.slots) throw std::runtime_error("Status view unavailable");
+        LONG systemPeak = 0, micPeak = 0;
         auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + (wgc ? L"\" monitor " : L"\" desktop ") +
             std::to_wstring(reinterpret_cast<uintptr_t>(display)) + L" " + std::to_wstring(x) + L" " +
-            std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId());
+            std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId()) +
+            L" \"\" \"\" \"\" h264 0 \"\" " + statusName;
         STARTUPINFOW start{sizeof(start)};
         if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                 nullptr, app.parent_path().c_str(), &start, &process)) throw std::runtime_error("Could not launch recorder");
@@ -92,6 +107,8 @@ int wmain(int argc, wchar_t** argv) {
                 throw std::runtime_error("Test interrupted");
             if (WaitForSingleObject(process.hProcess, 10) != WAIT_TIMEOUT) throw std::runtime_error("Recorder exited early");
             const auto now = tick();
+            systemPeak = std::max<LONG>(systemPeak, static_cast<LONG>(status.slots[2]));
+            micPeak = std::max<LONG>(micPeak, static_cast<LONG>(status.slots[3]));
             if (!epoch) {
                 if (fs::exists(dest / L".ready")) std::ifstream(dest / L"epoch.txt") >> epoch;
                 if (now - begin > 25 * scale) throw std::runtime_error("First frame timeout");
@@ -144,6 +161,14 @@ int wmain(int argc, wchar_t** argv) {
         if (WaitForSingleObject(process.hProcess, 25000) != WAIT_OBJECT_0 ||
             !GetExitCodeProcess(process.hProcess, &exitCode) || exitCode != 0)
             throw std::runtime_error("Failed to finalize video");
+        auto m = status.slots;
+        if (m[0] != 0x46525831 || m[1] < seconds || m[7] == 0 || m[6] <= 0)
+            throw std::runtime_error("No live frame or storage data");
+        std::cout << "Live frames " << m[1] << ", disk reports " << m[7] <<
+            ", system peak " << systemPeak << ", mic peak " << micPeak <<
+            ", packets " << m[4] << "/" << m[5] << "\n";
+        if (!useAudio && (systemPeak || micPeak || m[4] || m[5]))
+            throw std::runtime_error("Disabled audio emitted a meter sample");
         DestroyWindow(window);
         CloseHandle(process.hProcess);
         std::cout << "Finalized " << seconds << " active seconds, " << pauses << " pauses. Check with CheckLongCapture.py.\n";

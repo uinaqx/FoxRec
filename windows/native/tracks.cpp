@@ -1,4 +1,5 @@
 #include "media.h"
+#include "status.h"
 #include "audio_clock.h"
 #include <cstring>
 #include <cwctype>
@@ -172,6 +173,7 @@ void audioTrack(bool loopback) {
                 if (!wave) wave = std::make_unique<Wave>(folder / (label + ".wav"));
                 if (failures) report(label + ": device reconnected.");
                 AudioClock clock;
+                PeakMeter meter;
                 std::vector<std::int16_t> adjusted;
                 std::vector<char> packet;
                 ready();
@@ -203,6 +205,7 @@ void audioTrack(bool loopback) {
                         std::memcpy(packet.data(), data + alignment.skip * 4, packet.size());
                     }
                     check_hresult(input->ReleaseBuffer(count));
+                    meter.submit(loopback, silent ? nullptr : packet.data(), alignment.input, now);
                     if (alignment.silence) wave->append(nullptr, alignment.silence);
                     if (alignment.output) wave->append(silent ? nullptr : stretchStereo(packet.data(),
                         alignment.input, alignment.output, adjusted), alignment.output);
@@ -493,6 +496,19 @@ void cameraTrack(long long epoch) {
             if (pts <= lastPts || std::abs(pts - wall) > 2500000) pts = wall;
             pts = std::max(lastPts + 1, pts);
             movie->write(copySample.get(), pts, 10000000LL / rate);
+            if (cameraOnly) {
+                liveStatus.frame();
+                if (lastPts < 0 || pts / 10000000 != lastPts / 10000000) {
+                    std::error_code error;
+                    if (auto space = fs::space(folder, error); !error) {
+                        liveStatus.storage(space.available);
+                        if (space.available < 64ULL * 1024 * 1024 && lastPts >= 0) {
+                            report("Low disk space. Recording stopped and saved.");
+                            break;
+                        }
+                    }
+                }
+            }
             if (lastPts < 0 && cameraOnly) {
                 signalReady(received, w, h);
                 cameraEpoch.store(received);

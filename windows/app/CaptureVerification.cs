@@ -130,6 +130,9 @@ internal sealed partial class Editor
                 }
                 await Until(() => File.Exists(Path.Combine(output, ".ready")), "waiting for first frame");
                 await Task.Delay(650);
+                Require(bar.Statistics is { Available: true, Frames: > 0, MicSamples: 0, SystemSamples: 0 }, "live frame and disabled audio reporting");
+                bar.SetStopTimer(12);
+                Require(bar.StopTime is > 12 and < 17, "active time limit");
                 var commands = WindowsTray.WhileRecording(bar).ToList();
                 Require(commands.Count == 3 && commands.All(c => c.Enabled), "Tray capture actions");
                 commands.Single(c => c.Name == "mark").Run();
@@ -149,7 +152,15 @@ internal sealed partial class Editor
                 ClickUi(bar, "recorder.recording.manual-focus");
                 ClickUi(bar, "recorder.recording.marker");
                 await Task.Delay(670);
-                ClickUi(bar, "recorder.stop");
+                Require(bar.Statistics!.FreeMiB > 0, "free space reporting");
+                Log($"Live stats {bar.Statistics.Frames} frames, {bar.Statistics.FreeMiB} MiB free, no inactive audio data");
+                if (mode == "gdi-hevc") bar.SetStopTimer(.12);
+                else
+                {
+                    bar.SetStopTimer(0);
+                    Require(bar.StopTime == null, "cancel time limit");
+                    ClickUi(bar, "recorder.stop");
+                }
                 await completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 view.Close();
 

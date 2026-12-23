@@ -121,6 +121,10 @@ internal sealed class RecordingBar : Window
     Window? notes;
     readonly Desktop.Source target;
     readonly CameraMonitor? preview;
+    readonly CaptureStatus? stats;
+    internal CaptureStatus? Statistics => stats;
+    bool spaceWarned;
+    double? stopAt;
     bool finished, isPaused, stopPending, acknowledgedPause, affinityOk;
     long logLength;
     double acknowledgedSeconds;
@@ -158,6 +162,16 @@ internal sealed class RecordingBar : Window
         Content = RecorderIsland.Shell(controls);
         panel.Children.Add(statusDot);
         clock.MinWidth = 56; clock.FontSize = 15; clock.Margin = new Thickness(0, 0, 8, 0); panel.Children.Add(clock);
+        try { stats = new CaptureStatus(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Warn(e.Message); }
+        if (stats != null)
+        {
+            stats.Attach(panel, mask);
+            controls.Children.Add(stats.Report);
+            clock.Cursor = Cursors.Hand;
+            clock.ToolTip = L.Text("点击查看实际帧率和磁盘余量", "Click for frame rate and free disk space");
+            clock.MouseLeftButtonUp += (_, _) => { stats.Visible = !stats.Visible; stats.Update(epoch == 0 ? 0 : Elapsed(), isPaused, stopAt); };
+        }
 
         if (manualMotion)
         {
@@ -224,11 +238,13 @@ internal sealed class RecordingBar : Window
             (hevc ?? SettingsStore.CaptureHevc) ? "hevc" : "h264", SettingsStore.CompactWindow ? "1" : "0" }) psi.ArgumentList.Add(v);
         if ((mask & 4) != 0)
         {
-            try { preview = new CameraMonitor(); psi.ArgumentList.Add(preview.Name); }
+            try { preview = new CameraMonitor(); }
             catch (Exception ex) { Warn(ex.Message); }
         }
+        psi.ArgumentList.Add(preview?.Name ?? "");
+        psi.ArgumentList.Add(stats?.Name ?? "");
         try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
-        catch { preview?.Dispose(); throw; }
+        catch { preview?.Dispose(); stats?.Dispose(); throw; }
         if (preview != null && SettingsStore.ShowCameraPreview)
             Loaded += (_, _) => { if (!preview.Show(source)) Warn(L.Text("摄像头预览无法排除，已隐藏。", "Camera preview hidden. Exclusion unavailable.")); };
         SourceInitialized += (_, _) =>
@@ -268,6 +284,26 @@ internal sealed class RecordingBar : Window
     void ShowMoreMenu(Button anchor)
     {
         var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Top };
+        var duration = new MenuItem { Header = L.Text("定时停止", "Stop after"), IsEnabled = ReadyForCommands };
+        foreach (int minutes in new[] { 0, 1, 5, 10, 15, 30, 60, 90, 120 })
+        {
+            var opt = new MenuItem { Header = minutes == 0 ? L.Text("不限时", "No time limit") : L.Text($"再录 {minutes} 分钟", $"{minutes} more min") };
+            opt.Click += (_, _) => SetStopTimer(minutes * 60);
+            duration.Items.Add(opt);
+        }
+        duration.SubmenuOpened += (_, _) =>
+        {
+            if (PresentationSource.FromVisual((MenuItem)duration.Items[0]) is HwndSource flyout)
+                Desktop.SetWindowDisplayAffinity(flyout.Handle, 0x11);
+        };
+        menu.Items.Add(duration);
+        if (stats != null)
+        {
+            var details = new MenuItem { Header = L.Text("帧率和磁盘余量", "Frame rate and free space"), IsCheckable = true, IsChecked = stats.Visible };
+            details.Click += (_, _) => stats.Visible = details.IsChecked;
+            menu.Items.Add(details);
+        }
+        menu.Items.Add(new Separator());
         var restart = new MenuItem { Header = L.Text("重新录制…", "Restart recording…") };
         restart.Click += (_, _) =>
         {
@@ -297,6 +333,15 @@ internal sealed class RecordingBar : Window
         menu.Items.Add(restart); menu.Items.Add(discard);
         menu.IsOpen = true;
     }
+
+    internal void SetStopTimer(double activeSeconds)
+    {
+        if (!ReadyForCommands) return;
+        stopAt = activeSeconds > 0 ? Elapsed() + activeSeconds : null;
+        if (stats != null) stats.Visible = true;
+        if (stopAt == null && stats == null) Warn(L.Text("已取消定时停止", "Time limit cancelled"));
+    }
+    internal double? StopTime => stopAt;
 
     internal bool IsPaused => isPaused;
     internal bool Saving => stopPending || finished;
@@ -479,7 +524,7 @@ internal sealed class RecordingBar : Window
             Desktop.UnregisterHotKey(hwnd, 3);
             Desktop.UnregisterHotKey(hwnd, 4);
             if (focusHotkeyRegistered) { Desktop.UnregisterHotKey(hwnd, 2); focusHotkeyRegistered = false; }
-            notes?.Close(); preview?.Dispose(); capture.Dispose(); Close();
+            notes?.Close(); preview?.Dispose(); stats?.Dispose(); capture.Dispose(); Close();
             if (exitAction is "discard" or "restart")
             {
                 try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(folder, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); }
@@ -522,7 +567,15 @@ internal sealed class RecordingBar : Window
         if (epoch > 0)
         {
             ReadClock();
-            clock.Text = Editor.Timecode(Elapsed())[..^3];
+            double seconds = Elapsed();
+            clock.Text = Editor.Timecode(seconds)[..^3];
+            stats?.Update(seconds, isPaused, stopAt);
+            if (!spaceWarned && stats?.FreeMiB is >= 0 and < 1024)
+            {
+                spaceWarned = true;
+                Warn(L.Text("可用空间不足 1 GB，建议尽快保存。", "Less than 1 GB free. Save the take soon."));
+            }
+            if (!isPaused && stopAt is double limit && seconds >= limit) Stop("complete");
         }
     }
 }
