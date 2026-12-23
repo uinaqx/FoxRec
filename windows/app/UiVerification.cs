@@ -520,6 +520,9 @@ internal sealed partial class Editor
         log("PASS markers and chapter timestamps, virtual ruler, labels and blade");
         await CheckSkimming(output);
         log("PASS coalesced timeline skimming, playhead isolation, late seek cancellation, pointer split, Q/W ripple and undo");
+        log("PASS consecutive selection, adjacent clip joining, independent opening, middle and ending restoration");
+        await CheckPastedPicture();
+        log("PASS transparent clipboard PNG to editable overlay, timing, deduplication, redo and undo without system clipboard access");
         SetTime(.8, true);
         Click(Text("分割", "Split"));
         Assert(d.Clips.Count == before + 1, "split");

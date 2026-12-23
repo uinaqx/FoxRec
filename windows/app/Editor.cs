@@ -326,6 +326,7 @@ internal sealed partial class Editor : Window
 
     void RebuildPrimaryTrack()
     {
+        HideJunction();
         primaryTrack.Children.Clear();
         clipViews.Clear();
         if (doc == null || doc.Clips.Count == 0) return;
@@ -629,6 +630,8 @@ internal sealed partial class Editor : Window
                 if (doc == null || clipIdx >= doc.Clips.Count) return;
                 if (blade || Keyboard.Modifiers == ModifierKeys.Alt) { e.Handled = true; CutAt(e.GetPosition(primaryTrack).X); return; }
                 if (rangeTool) { BeginRange(e); e.Handled = true; return; }
+                if (Keyboard.Modifiers == ModifierKeys.Shift) { e.Handled = true; SelectClipRange(clipIdx); return; }
+                HideJunction();
                 PausePlayer();
                 double lx = e.GetPosition(card).X;
                 double edge = Math.Min(9, card.ActualWidth * 0.25);
@@ -714,6 +717,12 @@ internal sealed partial class Editor : Window
                 void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
                 AddM(Text("在播放头处定格 (F)", "Freeze at playhead (F)"), FreezeSelection);
+                foreach (int edge in new[] { clipIdx, clipIdx + 1 })
+                    if (doc.AtJunction(edge) is { } repair)
+                    {
+                        string side = edge == clipIdx ? Text("左侧", "Left") : Text("右侧", "Right");
+                        AddM(side + " · " + JunctionLabel(repair), () => RepairCut(repair));
+                    }
                 if (doc.Clips.Count > 1) AddM(Text("移至叠加轨", "Move to overlay"), () => Demote(clipIdx));
                 AddM(Text("复制片段", "Copy clip"), CopySelection);
                 if (copiedClip != null) AddM(Text("粘贴片段", "Paste clip"), PasteSelection);
@@ -926,7 +935,7 @@ internal sealed partial class Editor : Window
         }
         else if (ctrl && e.Key == Key.C && doc != null && Index >= 0) CopySelection();
         else if (ctrl && e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) PasteEffects(true);
-        else if (ctrl && e.Key == Key.V) PasteSelection();
+        else if (ctrl && e.Key == Key.V) PasteCommand();
         else if (ctrl && e.Key == Key.OemQuestion) Shortcuts();
         else if (ctrl && e.Key == Key.K) OpenSide("ai");
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.K && ActiveLayer is { } current) ToggleKey(current);

@@ -26,6 +26,17 @@ internal sealed partial class Editor
     HashSet<Target>? copiedItems;
 
     bool Selected(Part kind, Guid id) => group.Contains(new(kind, id));
+    void SelectClipRange(int to)
+    {
+        if (doc == null || Index < 0 || to < 0 || to >= doc.Clips.Count) return;
+        PausePlayer();
+        ClearSecondarySelection();
+        for (int i = Math.Min(Index, to); i <= Math.Max(Index, to); ++i)
+            group.Add(new(Part.Clip, doc.Clips[i].Lineage));
+        DrawGroup();
+        RefreshClipSelectionVisuals();
+        Inspect();
+    }
     void ClearGroup()
     {
         group.Clear();
@@ -239,6 +250,7 @@ internal sealed partial class Editor
     void CopyGroup()
     {
         if (doc == null) return;
+        MarkTimelineCopy();
         copiedGroup = doc.Snapshot(); copiedItems = new(group);
         copiedClip = null; copiedCue = null; copiedLayer = null; copiedEffect = null; copied = null;
         ShowToast(Text($"已复制 {group.Count} 项", $"Copied {group.Count} items"));

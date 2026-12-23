@@ -57,6 +57,7 @@ internal sealed partial class Editor
     void CopySelection()
     {
         if (doc == null || Index < 0) return;
+        MarkTimelineCopy();
         if (group.Count != 0) { CopyGroup(); return; }
         copiedGroup = null; copiedItems = null;
         copiedClip = null; copiedCue = null; copiedLayer = null; copiedEffect = null; copied = null;

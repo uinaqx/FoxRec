@@ -702,6 +702,7 @@ internal sealed partial class Editor
     void CopyEffects()
     {
         if (doc == null || Index < 0) return;
+        MarkTimelineCopy();
         copiedGroup = null; copiedItems = null;
         copiedClip = null; copiedCue = null; copiedLayer = null;
         var effect = ActiveEffect; copiedEffect = effect == null ? null : effect with { Scene = effect.Scene with { } };

@@ -339,6 +339,8 @@ internal sealed partial class Editor
         Row("M  ·  [ / ]", Text("添加、跳转标记", "Add or navigate markers"));
         Row("Ctrl + ＋ / − / 0", Text("时间线缩放、适应", "Timeline zoom and fit"));
         Row("Ctrl + " + Text("单击 / 框选", "click / drag"), Text("跨轨多选", "Select across tracks"));
+        Row("Shift + " + Text("单击", "click"), Text("连续选择主片段", "Select consecutive main clips"));
+        Row(Text("悬停剪切点", "Hover at cut"), Text("合并片段或还原缺口", "Join clips or restore a cut"));
         Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
@@ -352,7 +354,7 @@ internal sealed partial class Editor
         Row(Text("扫视", "Skim") + " · S / Q / W", Text("悬停预览并在指针处剪辑", "Preview and edit at the pointer"));
         Row("Shift + " + Text("拖动标尺", "drag ruler"), Text("选择时间范围", "Select a time range"));
         Row("D / Delete", Text("删除选中内容并合拢主轨", "Delete selection and close the gap"));
-        Row("Ctrl + C / V", Text("复制、粘贴片段", "Copy or paste clip"));
+        Row("Ctrl + C / V", Text("复制片段、粘贴片段或图片", "Copy clip, paste clip or image"));
         Row("Ctrl + Shift + V", Text("仅粘贴属性", "Paste properties only"));
         Row("Ctrl + Z / Y", Text("撤销、重做", "Undo, redo"));
         Row("Ctrl + K", Text("剪辑助手", "Editing assistant"));

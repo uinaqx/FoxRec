@@ -242,6 +242,11 @@ internal sealed partial class Editor
                 HoverTimeline(e.GetPosition(filmTracks).X);
         };
         filmTracks.MouseLeave += (_, _) => HoverTimeline(-1);
+        primaryTrack.MouseMove += (_, e) =>
+        {
+            if (e.LeftButton == MouseButtonState.Released) ShowJunction(e.GetPosition(primaryTrack).X);
+        };
+        primaryTrack.MouseLeave += (_, _) => HideJunction();
 
         // Smooth wheel zoom (Ctrl+Wheel) and horizontal scroll (Wheel) on timeline!
         timelineScroll.PreviewMouseWheel += (_, e) =>
@@ -431,6 +436,7 @@ internal sealed partial class Editor
 
     void ResizeFilm()
     {
+        HideJunction();
         if (doc == null) return;
         double width = TrackWidth();
         filmTracks.Width = width;
@@ -518,6 +524,7 @@ internal sealed partial class Editor
                 (Text("屏幕 3D 片段", "Screen 3D"), () => AddEffect(EffectKind.Motion, threeD: true)),
                 (Text("添加画面效果片段", "Add canvas effect"), () => AddEffect(EffectKind.Canvas)),
                 (Text("导入素材…", "Import media…"), () => PickAssets()),
+                (Text("粘贴图片    Ctrl+V", "Paste image    Ctrl+V"), () => PasteCommand(true)),
                 (Text("添加字幕", "Add caption"), NewCaption),
                 (Text("添加文字", "Add text"), () => NewLayer("title")),
                 (Text("动效模板…", "Motion templates…"), MotionGallery),

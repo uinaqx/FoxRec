@@ -74,15 +74,41 @@ internal sealed partial class Editor
         var count = p.Clips.Count;
         Aim(.9); KeyPress(Key.S);
         Check(p.Clips.Count == count + 1 && Math.Abs(p.Clips[0].End - .9) < 1e-6 && seek.Value == .35, "split at pointer");
+        UpdateLayout();
+        SelectClipRange(1);
+        Check(group.Count == 2 && p.Clips.Take(2).All(c => Selected(Part.Clip, c.Lineage)), "contiguous selection");
+        ClearSecondarySelection();
+        ShowJunction(p.Begin(1) / p.Length * TrackWidth());
+        Check(cutRepair?.Tag is Junction { Merge: true }, "missing join action");
+        ClickUi(this, "timeline.repair");
+        Check(p.Clips.Count == count && Math.Abs(p.Length - length) < .000001 && p.Clips[0].End == 4,
+            "join changed other cuts");
+        Undo();
+        Check(p.Clips.Count == count + 1, "undo join");
         Undo();
         Aim(1.3); KeyPress(Key.Q);
         Check(Math.Abs(p.Clips[0].Start - 1.3) < 1e-6 && Math.Abs(p.Length - length + 1.3) < 1e-6 &&
             seek.Value == 0, "ripple left");
+        ShowJunction(0);
+        ClickUi(this, "timeline.repair");
+        Check(p.Clips[0].Start == 0 && Math.Abs(p.Clips[0].End - 1.3) < 1e-6 &&
+            Math.Abs(p.Length - length) < .000001, "restore opening");
+        Undo();
         Undo();
         double left = p.Clips[0].Length;
         Aim(1.8); KeyPress(Key.W);
         Check(Math.Abs(p.Clips[0].End - 1.8) < 1e-6 && Math.Abs(p.Length - length + left - 1.8) < 1e-6 &&
             Math.Abs(seek.Value - 1.8) < 1e-6, "ripple right");
+        Undo();
+        ShowJunction(p.Begin(1) / p.Length * TrackWidth());
+        Check(cutRepair?.Tag is Junction { Merge: false, From: 4, To: 5 }, "missing restore action");
+        ClickUi(this, "timeline.repair");
+        Check(p.Clips.Count == count + 1 && p.Clips[1].Start == 4 && p.Clips[1].End == 5 &&
+            p.Clips[2].Speed == 1.5 && Math.Abs(p.Length - length - 1) < .000001, "restore middle");
+        Undo();
+        ShowJunction(TrackWidth());
+        ClickUi(this, "timeline.repair");
+        Check(p.Clips[^1].Start == 7 && p.Clips[^1].End == p.Duration && p.Clips[^1].Speed == 1, "restore ending");
         Undo();
         if (!initial) ClickUi(this, "timeline.skim");
         Check(bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(p, FastUndoJson)), "undo changed the initial project");
