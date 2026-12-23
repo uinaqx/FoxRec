@@ -1,0 +1,62 @@
+name: Windows extended recording
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/foxrec-windows-0.4.0]
+    paths: ['.github/workflows/windows-soak.yml', 'windows/qa/LongCapture.cpp']
+permissions:
+  contents: read
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [wgc, gdi]
+    name: 30 minute ${{ matrix.mode }} recording
+    runs-on: windows-2025
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile the recording engine and test chart
+        shell: pwsh
+        run: |
+          ./windows/native/build.cmd x64
+          if ($LASTEXITCODE) { throw 'Native compilation failed' }
+          ./windows/qa/BuildChecks.cmd
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          ./windows/prepare-tools.ps1 -Compact
+          New-Item -Type Directory -Force windows/native/out/tools | Out-Null
+          Copy-Item windows/vendor/*.exe,windows/vendor/*.dll windows/native/out/tools
+      - name: Exercise the capture and audio clocks
+        shell: pwsh
+        run: |
+          ./AudioClockTests.exe
+          if ($LASTEXITCODE) { throw 'Clock check failed' }
+          ./FrameLayoutTests.exe
+          if ($LASTEXITCODE) { throw 'Geometry check failed' }
+          ./RawStreamTests.exe "$env:RUNNER_TEMP/frames.mkv"
+          if ($LASTEXITCODE) { throw 'Color check failed' }
+      - name: Check every frame including pause boundaries
+        shell: pwsh
+        run: |
+          $opts = if ('${{ matrix.mode }}' -eq 'wgc') { @('--wgc') } else { @() }
+          $dir = "$env:RUNNER_TEMP/soak"
+          ./LongCapture.exe ./windows/native/out/FoxRec.Capture.exe $dir 1800 @opts
+          if ($LASTEXITCODE) { throw 'Recording interrupted' }
+          Get-Content "$dir/capture-stats.json"
+          if ((Get-Content "$dir/capture-stats.json" | ConvertFrom-Json).source -ne '${{ matrix.mode }}') { throw 'Unexpected recording backend' }
+          python windows/qa/CheckLongCapture.py $dir --tools windows/native/out/tools
+      - name: Verify window closure and capture-process interruption
+        if: ${{ !cancelled() && matrix.mode == 'wgc' }}
+        shell: pwsh
+        run: |
+          $env:Path = "$PWD/windows/native/out/tools;$env:Path"
+          ./windows/qa/CheckRecovery.ps1 -Output "$env:RUNNER_TEMP/recovery"
+      - name: Diagnostics
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:RUNNER_TEMP/soak/*log", "$env:RUNNER_TEMP/recovery/*/*log" -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.Name; Get-Content $_ -Tail 12 }

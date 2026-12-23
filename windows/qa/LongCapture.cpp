@@ -1,6 +1,6 @@
 // Interactive soak test. Run on a clean, unlocked test desktop.
 // Records a 640x360 region inside the test chart. Audio is off by default.
-// Usage: LongCapture.exe <FoxRec.Capture.exe> <new folder> [active seconds] [--audio]
+// Usage: LongCapture.exe <FoxRec.Capture.exe> <new folder> [active seconds] [--audio] [--wgc]
 // --audio explicitly enables the default system output and microphone.
 #define NOMINMAX
 #include <windows.h>
@@ -41,8 +41,14 @@ static void draw(HWND window, long long elapsed, bool pause) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc < 3 || argc > 5 || (argc == 5 && std::wstring(argv[4]) != L"--audio")) return 2;
-    const bool useAudio = argc == 5;
+    if (argc < 3 || argc > 6) return 2;
+    bool useAudio = false, wgc = false;
+    for (int i = 4; i < argc; ++i) {
+        const std::wstring option(argv[i]);
+        if (option == L"--audio") useAudio = true;
+        else if (option == L"--wgc") wgc = true;
+        else return 2;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
@@ -64,7 +70,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!window) throw std::runtime_error("Could not create chart");
         UpdateWindow(window);
         draw(window, 0, false);
-        auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + L"\" desktop " +
+        auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + (wgc ? L"\" monitor " : L"\" desktop ") +
             std::to_wstring(reinterpret_cast<uintptr_t>(display)) + L" " + std::to_wstring(x) + L" " +
             std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId());
         STARTUPINFOW start{sizeof(start)};
@@ -101,6 +107,9 @@ int wmain(int argc, wchar_t** argv) {
                     draw(window, now - epoch - paused, true);
                 } else if (state == State::red && now - redFrom >= scale) {
                     draw(window, at - epoch - paused, false);
+                    // Let the desktop compositor present the new color before
+                    // requesting any post-pause frame.
+                    Sleep(120);
                     fs::remove(dest / L".pause");
                     state = State::resuming;
                 } else if (state == State::resuming && at == 0 && total > paused) {
@@ -114,6 +123,7 @@ int wmain(int argc, wchar_t** argv) {
             if (elapsed / (scale / 8) != frame) {
                 frame = elapsed / (scale / 8);
                 draw(window, elapsed, false);
+                if (frame % 480 == 0) std::cout << elapsed / scale << " s / " << seconds << " s" << std::endl;
                 if (frame % 80 == 0 || elapsed >= seconds * scale)
                     log << elapsed / 1e7 << ',' << (now - epoch) / 1e7 << ',' << paused / 1e7 << ',' << pauses << std::endl;
             }
