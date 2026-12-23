@@ -25,6 +25,11 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: 2bf5deabc5ea4c38e7dea17e1e958497f1305967
+          path: reference
       - name: Compile the native recorder and moving chart
         shell: pwsh
         run: |
@@ -32,14 +37,27 @@ jobs:
           if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $arch) { throw 'Native host required' }
           ./windows/native/build.cmd $arch
           if ($LASTEXITCODE) { throw 'Native compilation failed' }
+          ./reference/windows/native/build.cmd $arch
+          if ($LASTEXITCODE) { throw 'Reference compilation failed' }
           ./windows/qa/BuildChecks.cmd $arch
           if ($LASTEXITCODE) { throw 'Test compilation failed' }
           ./windows/prepare-tools.ps1 -Arch $arch -Compact
           $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
           $bin = "$PWD/windows/native/out$part"
-          New-Item -Type Directory -Force "$bin/tools" | Out-Null
-          Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$bin/tools"
+          $reference = "$PWD/reference/windows/native/out$part"
+          foreach ($build in $bin,$reference) {
+            New-Item -Type Directory -Force "$build/tools" | Out-Null
+            Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$build/tools"
+          }
+          "REFERENCE_BIN=$reference" | Out-File $env:GITHUB_ENV -Append
           "CAPTURE_BIN=$bin" | Out-File $env:GITHUB_ENV -Append
+      - name: Measure the prior recorder on the same desktop
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP/reference-window"
+          ./DynamicCapture.exe "$env:REFERENCE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} 60
+          if ($LASTEXITCODE) { throw 'Reference recording failed' }
+          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 60 "$env:REFERENCE_BIN/tools"
       - name: Capture only the synthetic 1920 x 1080 window for 60 seconds
         shell: pwsh
         run: |

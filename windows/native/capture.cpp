@@ -132,6 +132,26 @@ void recordCamera(int mask, HANDLE parent) {
         throw std::runtime_error("No camera recording was produced");
 }
 
+// Sleep(1) can wake a full display tick late. Give this recorder a private
+// one-shot timer instead of changing the timer resolution of the desktop.
+// Values have the same 100 ns units as the capture clock.
+class FrameWait {
+    winrt::handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                               TIMER_MODIFY_STATE | SYNCHRONIZE)};
+public:
+    void untilNext(long long remaining) {
+        if (timer) {
+            LARGE_INTEGER delay{};
+            // Bound stop and pause response time even for a 30 Hz recording.
+            delay.QuadPart = -std::clamp<long long>(remaining, 1, 100000);
+            if (SetWaitableTimer(timer.get(), &delay, 0, nullptr, nullptr, FALSE) &&
+                WaitForSingleObject(timer.get(), 30) == WAIT_OBJECT_0) return;
+            timer.close();
+        }
+        Sleep(static_cast<DWORD>(std::clamp<long long>(remaining / 10000 - 2, 1, 6)));
+    }
+};
+
 void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     DWORD originalPID = 0;
     if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
@@ -199,13 +219,14 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
     const size_t byteCount = static_cast<size_t>(w) * h * 4;
     std::vector<BYTE> pixels(compatibility ? 0 : byteCount);
+    FrameWait wait;
     Take take;
     take.prepareAudio(mask, parent);
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
     if (session) session.StartCapture();
     auto deadline = clock100() + 80000000;
     bool resumeCapture = false;
-    long long delivered = 0, resized = 0;
+    long long delivered = 0, resized = 0, superseded = 0;
     while (!closed->load() && !shouldStop(parent)) {
         DWORD pid = 0;
         if (t.window && (!IsWindow(t.window) || !GetWindowThreadProcessId(t.window, &pid) || pid != originalPID)) {
@@ -241,9 +262,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         auto now = clock100();
         auto elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
         if (elapsed < nextDue) {
-            // Avoid polling two control files every millisecond while waiting
-            // for the next sample. Leave a short tail for tight frame timing.
-            Sleep(static_cast<DWORD>(std::clamp<long long>((nextDue - elapsed) / 10000 - 2, 1, 6)));
+            wait.untilNext(nextDue - elapsed);
             continue;
         }
         std::shared_ptr<BYTE> surface;
@@ -258,6 +277,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             for (int i = 0; i < 2; i++) {
                 auto next = pool.TryGetNextFrame();
                 if (!next) break;
+                ++superseded;
                 latest = std::move(next);
             }
             auto content = latest.ContentSize();
@@ -321,7 +341,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     if (session) session.Close();
     if (pool) pool.Close();
     csv.close();
-    movie.close(samples, nextDue, fps, compatibility, delivered, resized);
+    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded);
     if (closed->load()) report("Capture source closed. Recording saved.");
     if (!frames) throw std::runtime_error("No screen frames were recorded.");
 }

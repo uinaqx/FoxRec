@@ -33,6 +33,18 @@ def verify(folder, fps, seconds, tools):
     with (folder / "pointer.csv").open(newline="") as stream:
         pointer = [float(r["time"]) for r in csv.DictReader(stream)]
     check(len(pointer) == stats["samples"] and abs(pointer[-1] - seconds) < .5, "sample drift")
+    # pointer.csv carries the actual sample time before encoding, rounded to
+    # 1 microsecond. Assign each sample to the same grid as the C++ writer.
+    due = 0
+    late = []
+    for t in pointer:
+        slot = max(due, int((t + .000001) * fps))
+        late.append(max(0, t - slot / fps))
+        due = slot + 1
+    late.sort()
+    print(f"Sample timing p50 {late[len(late) // 2] * 1000:.3f} ms, "
+          f"p95 {late[int(.95 * len(late))] * 1000:.3f} ms, "
+          f"missed slots {due - len(pointer)}")
     probe = json.loads(subprocess.check_output([
         tools / "ffprobe.exe", "-v", "error", "-show_entries",
         "stream=width,height,duration,codec_name:frame=best_effort_timestamp_time", "-of", "json", path

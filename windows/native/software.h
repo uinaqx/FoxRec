@@ -205,7 +205,7 @@ public:
         check_hresult(sample->AddBuffer(buffer.get()));
         movie->write(sample.get(), pts, duration);
     }
-    void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized) {
+    void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded) {
         if (movie) movie->close(samples > 0);
         auto submitted = software && samples ? software->close() : samples;
         if (samples) std::ofstream(folder / L"capture-stats.json")
@@ -213,6 +213,7 @@ public:
             << "\",\"writer\":\"" << (software ? "ffmpeg" : "media-foundation")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
+            << ",\"superseded\":" << superseded
             << ",\"submitted\":" << submitted << ",\"seconds\":" << ticks / 1e7 << "}\n";
     }
 };
