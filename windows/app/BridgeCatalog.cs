@@ -11,8 +11,8 @@ namespace DogSC;
 internal static partial class BridgeCatalog
 {
     static readonly object Number = new { type = "number" };
-    static readonly object Text = new { type = "string" };
-    static readonly object Ids = new { type = "array", items = Text, minItems = 1, uniqueItems = true };
+    static readonly object StringSchema = new { type = "string" };
+    static readonly object Ids = new { type = "array", items = StringSchema, minItems = 1, uniqueItems = true };
     static readonly object Offset = new { type = "integer", minimum = 0 };
     static readonly object Limit = new { type = "integer", minimum = 1, maximum = 200 };
     static readonly object TimeRanges = new { type = "array", minItems = 1, items = new
@@ -22,7 +22,7 @@ internal static partial class BridgeCatalog
     } };
     static readonly object Patches = new { type = "array", minItems = 1, items = new
     {
-        type = "object", properties = new { id = Text, text = Text, secondary = Text },
+        type = "object", properties = new { id = StringSchema, text = StringSchema, secondary = StringSchema },
         required = new[] { "id" }, additionalProperties = false
     } };
 
@@ -35,38 +35,38 @@ internal static partial class BridgeCatalog
             JsonSerializer.SerializeToElement(new { name, description,
                 inputSchema = new { type = "object", properties, required, additionalProperties = false } });
         const string edit = " Submit for user review using the current project revision. Times are seconds. No direct edits.";
-        var page = new { offset = Offset, limit = Limit, revision = Text };
+        var page = new { offset = Offset, limit = Limit, revision = StringSchema };
         yield return Spec("project_summary", "Read the playhead, canvas size, counts, duration and revision.", new { });
         yield return Spec("settings_get", "Read active project presentation and mixing options. No machine settings.", new { });
         yield return Spec("timeline_get", "Page through primary clips in playback order. Use nextOffset and revision.", page);
         yield return Spec("timeline_inspect", "Page through main clips, layers, captions and source-time effects. Optionally filter by IDs.",
-            new { offset = Offset, limit = Limit, revision = Text, ids = Ids });
+            new { offset = Offset, limit = Limit, revision = StringSchema, ids = Ids });
         yield return Spec("subtitles_get", "Read a page of captions, secondary text and edited flags with stable IDs.", page);
         yield return Spec("media_list", "Read project-bin IDs, types and dimensions for placement. No paths, names or file contents.", page);
         yield return Spec("timeline_cut", "Remove non-overlapping output ranges." + edit,
-            new { revision = Text, ranges = TimeRanges }, "revision", "ranges");
+            new { revision = StringSchema, ranges = TimeRanges }, "revision", "ranges");
         yield return Spec("timeline_remove", "Remove selected primary clip IDs from timeline_get." + edit,
-            new { revision = Text, ids = Ids }, "revision", "ids");
+            new { revision = StringSchema, ids = Ids }, "revision", "ids");
         yield return Spec("timeline_insert_black", "Insert a black card, duration defaults to two seconds." + edit,
-            new { revision = Text, start = Number, duration = Number }, "revision", "start");
+            new { revision = StringSchema, start = Number, duration = Number }, "revision", "start");
         yield return Spec("subtitles_update_text", "Correct cues by ID, preserving manual edits and unspecified languages." + edit,
-            new { revision = Text, cues = Patches }, "revision", "cues");
-        var motion = new { revision = Text, start = Number, end = Number, x = Number, y = Number, scale = Number };
+            new { revision = StringSchema, cues = Patches }, "revision", "cues");
+        var motion = new { revision = StringSchema, start = Number, end = Number, x = Number, y = Number, scale = Number };
         yield return Spec("zoom_add", "Zoom at normalised x and y on the recording. Scale is 1 to 6." + edit,
             motion, "revision", "start", "end");
         yield return Spec("motion3d_add", "Add a 3D push towards normalised x and y. Scale is 1 to 6." + edit,
             motion, "revision", "start", "end");
         yield return Spec("highlight_add", "Apply spotlight, blur or pixelate. Normalised top left x, y and rectangle width, height." + edit,
-            new { revision = Text, start = Number, end = Number, x = Number, y = Number, width = Number, height = Number,
+            new { revision = StringSchema, start = Number, end = Number, x = Number, y = Number, width = Number, height = Number,
                 style = new { type = "string", @enum = new[] { "spotlight", "blur", "pixelate" } } },
             "revision", "start", "end", "x", "y", "width", "height");
-        var visual = new { revision = Text, assetId = Text, start = Number, end = Number, width = Number, x = Number, y = Number, opacity = Number };
+        var visual = new { revision = StringSchema, assetId = StringSchema, start = Number, end = Number, width = Number, x = Number, y = Number, opacity = Number };
         yield return Spec("timeline_add_sticker", "Place an existing image by media_list ID, normalised centre and width." + edit,
             visual, "revision", "assetId", "start", "end");
         yield return Spec("timeline_add_video", "Place an existing video by media_list ID as a muted overlay." + edit,
             visual, "revision", "assetId", "start", "end");
         yield return Spec("timeline_add_audio", "Place an existing audio asset by media_list ID. Volume is 0 to 2." + edit,
-            new { revision = Text, assetId = Text, start = Number, end = Number, volume = Number,
+            new { revision = StringSchema, assetId = StringSchema, start = Number, end = Number, volume = Number,
                 kind = new { type = "string", @enum = new[] { "music", "effect", "voice" } } },
             "revision", "assetId", "start", "end");
     }
