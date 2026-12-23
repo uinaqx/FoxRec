@@ -1,6 +1,7 @@
 #include "media.h"
 #include "audio_clock.h"
 #include <cstring>
+#include <cwctype>
 #include <propsys.h>
 #include <mferror.h>
 #include <iomanip>
