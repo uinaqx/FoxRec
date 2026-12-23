@@ -187,6 +187,19 @@ internal sealed class Imports : IDisposable
         return asset;
     }
 
+    internal ProjectAsset CreateScore(SoundScore score)
+    {
+        ct.ThrowIfCancellationRequested();
+        score.Validate();
+        string file = $"audio-{Guid.NewGuid():N}.wav";
+        string path = p.Asset(file)!;
+        created.Add(path);
+        SoundSynth.Write(path, score.Events, .05, ct);
+        var asset = new ProjectAsset(Guid.NewGuid(), score.Name + ".wav", file, "audio", score.Duration, 0, 0, true);
+        p.Assets.Add(asset);
+        return asset;
+    }
+
     internal ProjectAsset ImportAsset(string path, Guid? replace = null, Dictionary<string, string>? fields = null, bool deferMotion = false,
         Dictionary<string, MotionEdit>? elementEdits = null)
     {

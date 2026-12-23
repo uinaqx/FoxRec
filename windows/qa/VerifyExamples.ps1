@@ -31,13 +31,13 @@ foreach ($locale in 'zh','en') {
         if (Test-Path "$screens/error.txt") { Get-Content -LiteralPath "$screens/error.txt" }
         throw "UI snapshot failed for $locale"
     }
-    foreach ($state in 'completion','studio','prompter','recorder-island','settings') {
+    foreach ($state in 'completion','studio','prompter','recorder-island','settings','sound') {
         if ((Get-Item "$screens/snap-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
     }
     foreach ($state in 'overview','dark','motion-curve','color','small-200dpi','opening','assistant','sticker') {
         if ((Get-Item "$screens/snap-editor-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
     }
-    foreach ($state in 'studio','prompter','settings','settings-recording','recorder-island') {
+    foreach ($state in 'studio','prompter','settings','settings-recording','recorder-island','sound') {
         $bitmap = [System.Drawing.Bitmap]::new("$screens/snap-$state.png")
         try {
             $expected = if ($state -eq 'recorder-island') { 0 } else { 255 }

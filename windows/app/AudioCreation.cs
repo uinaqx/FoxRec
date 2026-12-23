@@ -12,14 +12,10 @@ using static DogSC.L;
 
 namespace DogSC;
 
-internal sealed record AudioCreation(string Kind, double Duration, double Pitch = 1, string Words = "", string Voice = "", int Rate = 0)
+internal sealed record AudioCreation(string Kind, double Duration, double Pitch = 1, string Words = "", string Voice = "", int Rate = 0, double Pan = 0)
 {
     internal const int SampleRate = 48000;
-    internal static (string Key, string Label)[] Styles => [
-        ("click", Text("轻触", "Click")), ("pop", Text("气泡", "Pop")), ("chime", Text("提示音", "Chime")),
-        ("whoosh", Text("掠过", "Whoosh")), ("rise", Text("上升", "Rise")), ("typing", Text("键盘", "Typing")),
-        ("shutter", Text("快门", "Shutter")), ("bell", Text("清铃", "Bell"))
-    ];
+    internal static (string Key, string Label)[] Styles => SoundSynth.Styles;
     internal string Name => Kind == "voice" ? Text("配音", "Narration") : Styles.First(s => s.Key == Kind).Label;
     internal void Validate()
     {
@@ -29,7 +25,7 @@ internal sealed record AudioCreation(string Kind, double Duration, double Pitch 
                 throw new InvalidDataException(Text("请填写 1 到 3000 个字符的旁白。", "Enter 1–3000 characters of narration."));
         }
         else if (!Styles.Any(s => s.Key == Kind) || !double.IsFinite(Duration) || Duration is < .04 or > 8 ||
-                 !double.IsFinite(Pitch) || Pitch is < .5 or > 2)
+                 !double.IsFinite(Pitch) || Pitch is < .5 or > 2 || Pan is not (>= -1 and <= 1))
             throw new InvalidDataException("Invalid sound effect");
     }
     // Pure synthesis at 48 kHz. No external clips or network requests.
@@ -47,39 +43,8 @@ internal sealed record AudioCreation(string Kind, double Duration, double Pitch 
             }
             finally { File.Delete(input); }
         }
-        int samples = (int)Math.Round(SampleRate * Duration);
-        using var file = new BinaryWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None));
-        file.Write("RIFF"u8); file.Write(36 + samples * 2); file.Write("WAVEfmt "u8);
-        file.Write(16); file.Write((short)1); file.Write((short)1);
-        file.Write(SampleRate); file.Write(SampleRate * 2); file.Write((short)2); file.Write((short)16);
-        file.Write("data"u8); file.Write(samples * 2);
-        var random = new Random(3857);
-        double band = 0, low = 0;
-        for (int i = 0; i < samples; ++i)
-        {
-            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-            double t = i / (double)SampleRate, u = t / Duration;
-            double noise = random.NextDouble() * 2 - 1;
-            band += (.02 + .25 * Math.Sin(Math.PI * u)) * (noise - band);
-            low += .016 * (band - low);
-            double Sin(double frequency, double at) => Math.Sin(Math.Tau * Pitch * frequency * at);
-            double Tap(double at, double freq) => at < 0 ? 0 : Math.Exp(-at * 145) * (.55 * noise + .65 * Sin(freq, at));
-            double Note(double at, double hz) => at < 0 ? 0 : Math.Exp(-at * 5.5) * (1 - Math.Exp(-at * 550)) *
-                (Sin(hz, at) + .25 * Sin(hz * 2.003, at) + .1 * Sin(hz * 3.006, at));
-            double value = Kind switch
-            {
-                "click" => Tap(t, 2200) + .62 * Tap(t - .026, 960),
-                "pop" => Math.Exp(-t * 21) * Math.Sin(Math.Tau * Pitch * (250 * t + 6200 * t * t)),
-                "chime" => .68 * Note(t, 659.25) + .72 * Note(t - Math.Min(Duration * .28, .115), 987.77),
-                "whoosh" => (band - low) * 2.1 * Math.Pow(Math.Sin(Math.PI * u), 2),
-                "rise" => (.75 * Math.Sin(Math.Tau * Pitch * (190 * t + 410 * u * t)) + band * .3) * Math.Sin(Math.PI * u),
-                "typing" => Tap(t % .093, 730 + 100 * ((int)(t / .093) % 3)) + .5 * Tap(t % .093 - .041, 1300),
-                "shutter" => Tap(t, 470) + .85 * Tap(t - .04, 260) + .9 * Tap(t - .12, 940) + .45 * Tap(t - .15, 550),
-                _ => .85 * Note(t, 1174.66) + .35 * Note(t, 1760)
-            };
-            double envelope = Math.Clamp(Math.Min(t * 1400, (samples - i - 1) / (SampleRate * .012)), 0, 1);
-            file.Write((short)Math.Round(24000 * Math.Tanh(value) * envelope));
-        }
+        var sound = new SoundEvent(Kind, Duration: Duration, Pitch: SoundSynth.Frequency(Kind) * Pitch, Pan: Pan);
+        SoundSynth.Write(path, [sound], 0, ct);
     }
 
     internal sealed record VoiceChoice(string Name, string Locale)

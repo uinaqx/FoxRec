@@ -273,6 +273,8 @@ internal static partial class Verification
             Check(part1.Text == "点击开始，\nClick to record," && Subtitles.Join(part1, part2).Text == originalCue.Text, "bilingual clause boundaries");
             Pass("timed Mandarin segmentation, long bilingual cue review and reversible clause edits");
 
+            CheckSoundScore(p, folder, ct);
+            Pass("17 stereo presets, overlapping events, 440/880 Hz hard pan, silence, limiter, reproducibility and preview cleanup");
             var narration = p.Snapshot();
             narration.Clips[0].Scene.SystemMuted = true;
             using (var media = new Imports(narration, ct))
@@ -281,7 +283,7 @@ internal static partial class Verification
                 {
                     var sound = media.CreateAudio(new(key, .35));
                     var bytes = File.ReadAllBytes(narration.Asset(sound.File)!);
-                    Check(bytes.Length == 44 + 2 * .35 * AudioCreation.SampleRate && bytes.Skip(44).Any(b => b != 0), "empty sound " + key);
+                    Check(bytes.Length == 44 + 4 * .35 * AudioCreation.SampleRate && bytes.Skip(44).Any(b => b != 0), "empty sound " + key);
                 }
                 var soundPlan = EditPlan.Parse("""
                     {"summary":"Audio test","operations":[
@@ -297,7 +299,7 @@ internal static partial class Verification
                 string transcript = string.Concat(detected.Select(s => s.Text));
                 Check(transcript.Contains("录制") || transcript.Contains("软件"), "could not re-transcribe narration " + transcript);
                 File.WriteAllText(Path.Combine(folder, "transcript.txt"), transcript);
-                Pass("eight generated effects, audio fades, offline Mandarin narration, speech mix and local ASR");
+                Pass("generated effects, audio fades, offline Mandarin narration, speech mix and local ASR");
                 VerifyLivePrompt(folder, ct);
                 Pass("on-device voice following from a growing simulated microphone track without replaying old audio");
             }

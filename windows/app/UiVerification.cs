@@ -676,6 +676,9 @@ internal sealed partial class Editor
             try
             {
                 Assert(panel != null, "sound dialog");
+                ClickUi(panel!, "sound.layer.add");
+                ClickUi(panel!, "sound.remove");
+                ClickUi(panel!, "sound.layer.add");
                 CaptureUi((FrameworkElement)panel!.Content, Path.Combine(output, "sound.png"));
                 ClickUi(panel, "sound.add");
                 for (int n = 0; n < 120 && panel.IsVisible; ++n) await Task.Delay(50);
@@ -687,8 +690,9 @@ internal sealed partial class Editor
         Click("media.sound");
         if (audioFailure != null) throw audioFailure;
         Assert(d.Layers.Single().AudioRole == "effect" && File.Exists(d.LayerFile(d.Layers[0])), "synthesized audio layer");
+        Assert(d.AssetById(d.Layers[0].AssetId)?.Name.Contains("2") == true, "multi-layer sound");
         Undo(); Assert(d.Layers.Count == 0, "undo sound");
-        log("PASS sound generation dialog, timeline insertion and undo");
+        log("PASS sound layers, add, remove, stereo generation, timeline insertion and undo");
         NewLayer("spotlight");
         Assert(ActiveLayer?.Kind == "spotlight", "new layer");
         CopySelection(); SetTime(1.8); PasteSelection();

@@ -21,7 +21,7 @@ with ZipFile("FoxRec-QA.zip", "a") as qa:
     for locale in ("zh", "en"):
         if qa.read(f"UI/{locale}/locale.txt").decode().strip() != locale:
             raise SystemExit("Wrong screenshot locale")
-        for name in ("completion", "studio", "prompter", "editor-overview", "editor-dark", "editor-color", "editor-motion-curve"):
+        for name in ("completion", "studio", "prompter", "sound", "editor-overview", "editor-dark", "editor-color", "editor-motion-curve"):
             if not qa.read(f"UI/{locale}/snap-{name}.png").startswith(b"\x89PNG\r\n\x1a\n"):
                 raise SystemExit(f"Invalid screenshot {locale}/{name}")
     if any(name.startswith("UI/") and not name.endswith((".png", "locale.txt", "/")) for name in qa.namelist()):

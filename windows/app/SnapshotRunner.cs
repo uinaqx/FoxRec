@@ -175,6 +175,12 @@ internal static class SnapshotRunner
                     RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-sticker.png");
                 }
 
+                var sounds = new SoundPalette();
+                sounds.AddPart();
+                var soundCard = new System.Windows.Controls.Border { Child = sounds, Padding = new Thickness(16), Background = DS.PanelSurface };
+                soundCard.Measure(new Size(420, double.PositiveInfinity));
+                RenderVisual(soundCard, 420, (int)Math.Ceiling(soundCard.DesiredSize.Height), 144, "snap-sound.png");
+
                 var island = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => { }) { Left = -4000, Top = -4000 };
                 island.Show();
                 await Task.Delay(200);
