@@ -38,12 +38,12 @@ public sealed record OpeningSequence
         string[] included = (Included ?? Elements).Where(Elements.Contains).Distinct().ToArray();
         var normalized = this with
         {
-            Duration = Math.Clamp(Duration, .4, 8),
+            Duration = double.IsFinite(Duration) ? Math.Clamp(Duration, .4, 8) : 2.2,
             Order = order, Included = included,
             Preset = Preset is "converge" or "sideSlide" ? Preset : "light3D",
             Curve = Curve is "smooth" or "gentle" ? Curve : "swift"
         };
-        return normalized with { Stagger = Math.Clamp(Stagger, 0, normalized.MaxGap(included.Length)) };
+        return normalized with { Stagger = Math.Clamp(double.IsFinite(Stagger) ? Stagger : .16, 0, normalized.MaxGap(included.Length)) };
     }
     internal string[] Participants(Project p)
     {

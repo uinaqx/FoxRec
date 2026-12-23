@@ -2,10 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
 using static DogSC.L;
 
 namespace DogSC;
@@ -39,69 +36,16 @@ internal sealed partial class Editor
                 ("gentle", Text("轻柔", "Gentle"), (string?)null)], style.Curve, value => Set(style with { Curve = value }), true)
         ], false));
         string[] members = style.Participants(project);
-        var graph = new Canvas { Background = DS.CardFill, Height = 27 + 33 * Math.Max(1, members.Length), ClipToBounds = true, Cursor = Cursors.SizeWE };
-        AutomationProperties.SetName(graph, Text("拖动条尾调整总时长，拖动后续元素的条头调整间隔", "Drag ends for duration, later starts for stagger"));
-        graph.ToolTip = AutomationProperties.GetName(graph);
-        double limit = Math.Clamp(Math.Ceiling(style.Duration * 1.3), 2, 8);
-        double Scale() => Math.Max(1, graph.ActualWidth - 70) / limit;
-        void Paint(OpeningSequence values)
+        void Finish(OpeningSequence values, string? focus)
         {
-            if (graph.ActualWidth <= 70) return;
-            graph.Children.Clear();
-            void Add(FrameworkElement e, double x, double y)
-            {
-                Canvas.SetLeft(e, x); Canvas.SetTop(e, y); e.IsHitTestVisible = false; graph.Children.Add(e);
-            }
-            for (int tick = 0; tick <= limit; tick += limit > 5 ? 2 : 1)
-            {
-                double at = 55 + tick * Scale();
-                Add(new Border { Width = 1, Height = graph.Height - 24, Background = DS.Hairline }, at, 18);
-                Add(DS.Text($"{tick}s", 10, DS.TertiaryText), at - 4, 3);
-            }
-            if (members.Length == 0) Add(DS.Text(Text("无参与元素", "No active elements"), 11, DS.SecondaryText), 12, 25);
-            for (int i = 0; i < members.Length; i++)
-            {
-                (var a, var b) = values.Window(i, members.Length);
-                double top = 23 + 33 * i, width = Math.Max(8, (b - a) * Scale());
-                var color = members[i] switch { "screen" => "#256F68", "camera" => "#73509C", _ => "#A05B35" };
-                Add(DS.Text(OpeningLabel(members[i]), 11, DS.SecondaryText), 7, top + 5);
-                var item = new Border { Background = SwiftViews.ColorBrush(color), Height = 24, Width = width, CornerRadius = new CornerRadius(6) };
-                item.Child = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = DS.Text($"{a:0.##}–{b:0.##}s", 10.5, Brushes.White), Margin = new Thickness(6,0,6,0) };
-                Add(item, 55 + a * Scale(), top);
-            }
+            if (doc != project || operation != null) return;
+            Set(values);
+            if (focus == null) return;
+            inspector.UpdateLayout();
+            RecorderIsland.FindButton(inspector, focus)?.Focus();
         }
-        graph.SizeChanged += (_, _) => Paint(project.OpeningStyle());
-        int row = -1;
-        double down = 0;
-        bool start = false, changed = false;
-        graph.MouseLeftButtonDown += (_, e) =>
-        {
-            var point = e.GetPosition(graph);
-            int at = (int)Math.Floor((point.Y - 23) / 33);
-            if (at < 0 || at >= members.Length || point.X < 49) return;
-            var (a,b) = style.Window(at, members.Length);
-            row = at; down = point.X; start = row > 0 && point.X < 55 + (a + b) / 2 * Scale();
-            changed = false;
-            graph.CaptureMouse(); e.Handled = true;
-        };
-        graph.MouseMove += (_, e) =>
-        {
-            if (!graph.IsMouseCaptured || row < 0) return;
-            double delta = (e.GetPosition(graph).X - down) / Scale();
-            var next = (start ? style with { Stagger = Math.Round(style.Stagger + delta / row, 2) }
-                : style with { Duration = Math.Round(style.Duration + delta, 2) }).Normalize();
-            changed = true;
-            PreviewScene(() => project.Opening = next);
-            Paint(next);
-            ShowToast(start ? $"{Text("间隔", "Gap")}  {next.Stagger:0.##} s" : $"{Text("总时长", "Duration")}  {next.Duration:0.##} s");
-        };
-        graph.MouseLeftButtonUp += (_, _) => { if (graph.IsMouseCaptured) graph.ReleaseMouseCapture(); };
-        graph.LostMouseCapture += (_, _) =>
-        {
-            row = -1;
-            if (changed && pendingUndo != null) CommitScene(() => { }, true);
-            changed = false;
-        };
+        var graph = new OpeningTimeline(style, members, OpeningLabel,
+            next => PreviewScene(() => project.Opening = next), Finish, ShowToast);
         inspector.Children.Add(DS.Section(Text("时序", "Timing"), [graph], false));
         inspector.Children.Add(DS.Disclosure(Text("数值", "Values"), $"{style.Duration:0.##} s  ·  {style.Stagger:0.##} s", () =>
         {
@@ -109,7 +53,7 @@ internal sealed partial class Editor
             {
                 var normalized = next.Normalize();
                 PreviewScene(() => project.Opening = normalized);
-                Paint(normalized);
+                graph.Paint(normalized);
             }
             var items = new List<UIElement>
             {

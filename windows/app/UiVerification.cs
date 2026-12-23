@@ -502,6 +502,24 @@ internal sealed partial class Editor
         Click("editor.workspace.tool.开场");
         var storedOpening = d.Opening;
         CommitScene(() => d.Opening = new OpeningSequence { Enabled = true }, true);
+        UpdateLayout();
+        var durationBar = RecorderIsland.FindButton(this, "opening.timing.screen") ?? throw new Exception("Missing opening rail");
+        var rightKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(durationBar)!, Environment.TickCount, System.Windows.Input.Key.Right)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        durationBar.RaiseEvent(rightKey);
+        Assert(rightKey.Handled && Math.Abs(d.Opening!.Duration - 2.3) < 1e-6, "opening timing keyboard adjustment");
+        Undo();
+        Assert(d.Opening!.Duration == 2.2, "opening timing keyboard undo");
+        var timing = d.Opening;
+        PreviewScene(() => d.Opening = OpeningTimeline.Adjust(timing, 1, true, .06));
+        PreviewScene(() => d.Opening = OpeningTimeline.Adjust(d.Opening!, 1, true, .08));
+        CommitScene(() => { }, true);
+        Assert(Math.Abs(d.Opening!.Stagger - .30) < 1e-6, "opening multiple drag samples");
+        Undo();
+        Assert(d.Opening!.Stagger == .16 && d.Opening.Duration == 2.2, "single undo for a continuous opening adjustment");
+        GoBack();
+        Click("editor.workspace.tool.开场");
         Click(Text("侧滑", "Slide"));
         Click(Text("轻柔", "Gentle"));
         Click("disclosure." + Text("元素与顺序", "Elements and order"));

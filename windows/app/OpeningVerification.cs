@@ -15,6 +15,20 @@ internal static partial class Verification
             "opening order and stagger limit");
         var interval = s.Window(2, 3);
         Check(Math.Abs(interval.Start - .22) < 1e-6 && interval.End == .4, "late opening interval");
+        var input = new OpeningSequence { Enabled = true, Duration = 2, Stagger = .15 };
+        Check(!OpeningTimeline.AdjustsGap(0, 2, 100) && OpeningTimeline.AdjustsGap(2, 83.9, 100) &&
+            !OpeningTimeline.AdjustsGap(2, 84, 100), "opening duration grip and stagger body");
+        var dragged = OpeningTimeline.Adjust(input, 2, true, .2);
+        var atEnd = OpeningTimeline.Adjust(dragged, 2, false, 12);
+        Check(dragged.Duration == 2 && dragged.Stagger == .25 && atEnd.Duration == 8 &&
+            OpeningTimeline.Adjust(atEnd, 0, false, -.25).Duration == 7.75 &&
+            OpeningTimeline.Adjust(input, 0, false, double.NaN) == input, "opening incremental drag, clamp and immediate reverse");
+        Check(OpeningTimeline.Nudge(input, 0, -1, true).Duration == 1.5 &&
+            OpeningTimeline.Nudge(input, 0, 1, false).Duration == 2.1 &&
+            OpeningTimeline.Nudge(input, 2, 1, true).Stagger == .35 &&
+            OpeningTimeline.Nudge(input, 2, 1, false).Stagger == .2, "opening keyboard steps");
+        Check((input with { Duration = double.NaN, Stagger = double.PositiveInfinity }).Normalize() is
+            { Duration: 2.2, Stagger: .16 }, "opening non-finite values");
         foreach (string style in new[] { "light3D", "converge", "sideSlide" })
         foreach (string curve in new[] { "swift", "gentle", "smooth" })
         {
