@@ -50,7 +50,16 @@ internal sealed partial class Editor
             bounds.Intersect(SkiaSharp.SKRect.Create(source.PixelWidth, source.PixelHeight));
             if (bounds.IsEmpty) return Rect.Empty;
         }
-        else bounds = Composer.MeasureLayer(item, doc.AssetById(item.AssetId), seek.Value, source.PixelWidth, source.PixelHeight).Bounds;
+        else
+        {
+            OpeningPose? opening = null;
+            if (item.Kind == "image" && doc.Opening?.Enabled == true)
+            {
+                using var context = new Composer(doc);
+                opening = context.StickerOpening(item, seek.Value);
+            }
+            bounds = Composer.MeasureLayer(item, doc.AssetById(item.AssetId), seek.Value, source.PixelWidth, source.PixelHeight, opening).Bounds;
+        }
         double sx = still.ActualWidth / source.PixelWidth, sy = still.ActualHeight / source.PixelHeight;
         return new Rect(bounds.Left * sx, bounds.Top * sy, bounds.Width * sx, bounds.Height * sy);
     }

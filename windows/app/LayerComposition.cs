@@ -46,7 +46,8 @@ internal sealed partial class Composer
         {
             if (item.Kind == "audio" || item.Start > time || item.End <= time ||
                 !item.HidesScreen && !item.HidesCamera && item.BackdropBlur <= 0) continue;
-            double alpha = item.AppearanceAt(time, item.Pose(time)).Alpha;
+            var opening = StickerOpening(item, time);
+            double alpha = item.AppearanceAt(time, item.Pose(time), opening != null).Alpha * (opening?.Opacity ?? 1);
             // If adjacent cards both require a treatment, hold it through
             // their join while the two cards animate independently.
             double Continued(Func<Layer, bool> needs)

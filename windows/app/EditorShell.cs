@@ -248,7 +248,8 @@ internal sealed partial class Editor
         }
         Row("speaker", Text("声音", "Audio"), summary, "声音", enabled: audio || tracks.Count > 0);
         Rule();
-        Row("opening", Text("开场", "Opening"), s.Intro ? $"{s.OpeningDuration:0.##} s" : Text("未启用", "Off"), "开场");
+        var opening = doc.OpeningStyle();
+        Row("opening", Text("开场", "Opening"), opening.Enabled ? $"{opening.Duration:0.##} s" : Text("未启用", "Off"), "开场");
         int count = doc.Effects.Count(e => e.Kind == EffectKind.Motion && e.Group == c.Group && e.Start < c.End && e.End > c.Start);
         Row("target", Text("运镜", "Motion"), count > 0 ? Text($"{count} 段", $"{count} clips") : s.AutoZoom ? Text("自动", "Automatic") : Text("手动", "Manual"), "运镜");
     }
@@ -275,7 +276,7 @@ internal sealed partial class Editor
     {
         var back = DS.PillButton(Text("全片设置", "Project settings"), GoBack, "chevronLeft", id: "inspector.back");
         back.HorizontalAlignment = HorizontalAlignment.Left; back.Margin = new Thickness(0, 4, 0, 8);
-        if (doc?.Clips.Count > 1 && ActiveLayer == null && ActiveCue == null)
+        if (doc?.Clips.Count > 1 && ActiveLayer == null && ActiveCue == null && tabKey != "开场")
         {
             var bar = new DockPanel { LastChildFill = false };
             var apply = DS.PillButton(Text("应用到全片", "Apply to all"), ApplyPane, id: "inspector.applyAll");
@@ -302,7 +303,6 @@ internal sealed partial class Editor
                 BorderColor = s.BorderColor, BorderWidth = s.BorderWidth, ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
                 Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
             "样机" => target with { Frame = s.Frame, FrameScale = s.FrameScale, FrameTitle = s.FrameTitle, MockupStyle = s.MockupStyle },
-            "开场" => target with { Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
             "运镜" => new EffectSpan { Kind = EffectKind.Motion, Scene = s }.Apply(target) with
                 { Intro = target.Intro, OpeningPreset = target.OpeningPreset, OpeningDuration = target.OpeningDuration },
             "光标" => new EffectSpan { Kind = EffectKind.Pointer, Scene = s }.Apply(target),

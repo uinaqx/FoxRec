@@ -181,10 +181,10 @@ internal sealed partial class Composer
 
     // The preview, hit tests and selection handles must use the same bounds
     // as export, including word wrap, aspect-ratio limits and entrance motion.
-    internal static LayerMetrics MeasureLayer(Layer layer, ProjectAsset? asset, double time, float w, float h)
+    internal static LayerMetrics MeasureLayer(Layer layer, ProjectAsset? asset, double time, float w, float h, OpeningPose? opening = null)
     {
         var pose = layer.Pose(time);
-        var action = layer.AppearanceAt(time, pose);
+        var action = layer.AppearanceAt(time, pose, opening != null);
         float width = w * (float)Math.Clamp(pose.Size, .002, layer.Kind == "image" ? 2 : 1);
         float height = h * (float)Math.Clamp(pose.Height, .002, 1);
         string[]? lines = null;
@@ -208,9 +208,16 @@ internal sealed partial class Composer
         float x = Center(pose.X, w, width) + w * (float)action.X;
         float y = Center(pose.Y, h, height) + h * (float)action.Y;
         width *= (float)action.Scale; height *= (float)action.Scale; fontSize *= (float)action.Scale;
-        return new(SKRect.Create(x - width / 2, y - height / 2, width, height), action.Alpha, lines, fontSize,
+        var box = SKRect.Create(x - width / 2, y - height / 2, width, height);
+        if (opening is { } intro) box = intro.Move(box, w, h);
+        return new(box, action.Alpha * (opening?.Opacity ?? 1), lines, fontSize,
             layer.IsMask ? 0 : pose.Rotation, Math.Clamp(pose.Opacity, 0, 1));
     }
+
+    internal OpeningPose? StickerOpening(Layer layer, double time) =>
+        layer.Kind == "image" && layer.Start <= .0001 && layer.End > .0001 &&
+        project.Opening is { Enabled: true } opening && opening.Included.Contains("stickers")
+        ? Entrance("stickers", time) : null;
 
     void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct)
     {
@@ -225,7 +232,7 @@ internal sealed partial class Composer
                 continue;
             }
             var asset = project.AssetById(layer.AssetId);
-            var measured = MeasureLayer(layer, asset, time, w, h);
+            var measured = MeasureLayer(layer, asset, time, w, h, StickerOpening(layer, time));
             float alpha = (float)(measured.Opacity * measured.Reveal);
             var rect = measured.Box;
             float width = rect.Width, height = rect.Height;

@@ -247,6 +247,24 @@ internal static class DogPackage
             var sequence = timeline.Get("sourceSequence");
             var segments = sequence.Items("segments");
             var opening = doc.Get("openingSequence");
+            if (opening.ValueKind == JsonValueKind.Object)
+            {
+                string[] Roster(string key)
+                {
+                    if (opening.Get(key).ValueKind != JsonValueKind.Array) return [..OpeningSequence.Elements];
+                    return opening.Items(key).Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() switch
+                    {
+                        "屏幕" or "screen" => "screen", "摄像头" or "camera" => "camera",
+                        "贴图" or "stickers" => "stickers", _ => ""
+                    }).ToArray();
+                }
+                p.Opening = new OpeningSequence
+                {
+                    Enabled = opening.Flag("isEnabled"), Duration = opening.Num("duration", 2.2), Stagger = opening.Num("stagger", .16),
+                    Curve = opening.Str("motionCurve", "swift"), Included = Roster("includedElements"), Order = Roster("elementOrder"),
+                    Preset = opening.Str("preset") switch { "侧滑" or "sideSlide" => "sideSlide", "聚拢" or "converge" => "converge", _ => "light3D" }
+                }.Normalize();
+            }
             Scene Appearance(JsonElement segment)
             {
                 var style = segment.Get("sceneStyle");
@@ -281,8 +299,6 @@ internal static class DogPackage
                     BackgroundBlur = Math.Clamp(screen.Num("backgroundBlur") / 50, 0, 1),
                     SystemVolume = audio.Num("systemVolume", .82), MicVolume = audio.Num("microphoneVolume", .9),
                     SystemMuted = audio.Flag("isSystemMuted"), MicMuted = audio.Flag("isMicrophoneMuted"),
-                    Intro = opening.Flag("isEnabled") && p.Clips.Count == 0, OpeningDuration = opening.Num("duration", .7),
-                    OpeningPreset = opening.Str("preset") switch { "侧滑" => "sideSlide", "轻 3D" => "light3D", _ => "converge" },
                     CameraFullscreen = camera.Flag("isFullscreen"), CameraHidden = camera.Flag("isHidden"), CameraMirror = camera.Flag("isMirrored", true),
                     CameraX = camera.Get("position").Num("x", .83), CameraY = camera.Get("position").Num("y", .72),
                     CameraSize = camera.Num("size", .29), CameraRoundness = camera.Num("roundness", .5),

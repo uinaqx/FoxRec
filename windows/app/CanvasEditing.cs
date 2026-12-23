@@ -106,6 +106,12 @@ internal sealed partial class Editor
                     }
                     pose = pose with { Opacity = 0 };
                 }
+                if (doc.Opening is { Enabled: true } opening && seek.Value < opening.Duration)
+                {
+                    var entry = opening.At("camera", opening.Participants(doc), seek.Value);
+                    pose = pose with { Box = entry.Move(pose.Box, (float)still.ActualWidth, (float)still.ActualHeight),
+                        Opacity = pose.Opacity * (float)entry.Opacity };
+                }
                 cameraX = pose.Box.MidX / Math.Max(1, still.ActualWidth);
                 cameraY = pose.Box.MidY / Math.Max(1, still.ActualHeight);
                 hitCamera = pose.Opacity > .001 && Near(pt, cameraX, cameraY, pose.Box.Width / Math.Max(1, still.ActualWidth),

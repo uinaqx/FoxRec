@@ -45,7 +45,8 @@ internal readonly record struct CameraLayout(SKRect Box, float Radius, float Opa
         var span = p.EffectAt(EffectKind.Camera, source, clip.Group);
         if (span == null)
         {
-            if (!clip.Scene.CameraIntro || clip.Scene.CameraFullscreen || clip.Frozen) return basis;
+            if (!clip.Scene.CameraIntro || clip.Scene.CameraFullscreen || clip.Frozen ||
+                p.Opening is { Enabled: true } opening && opening.Included.Contains("camera")) return basis;
             double u = Math.Clamp((source - clip.Start) / clip.Speed / .45, 0, 1);
             var rect = basis.Box;
             rect.Offset(0, (float)(1 - u * u * (3 - 2 * u)) * rect.Height);

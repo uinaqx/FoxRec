@@ -101,6 +101,8 @@ internal static partial class Verification
             Pass("DogSC motion sound envelopes, mono and stereo sample banks, timestamps, camera slot framing and adjacent cuts");
             CheckPresets(p);
             Pass("portable scene with embedded video and sticker, selected clips, preserved mix and sync, cancellation and rollback");
+            CheckOpening(p);
+            Pass("opening participants, 27 element/style/easing combinations, minimum duration and identical pixels after splitting");
             CheckSchedule(p);
             Pass("indexed cuts and overlap precedence match reference over 1024 clips, 800 effects and three sources");
             CheckLayerMotion(p);
@@ -323,6 +325,8 @@ internal static partial class Verification
                     "syncAnchors":[{"sourceTime":0.5,"offset":0.05},{"sourceTime":1.2,"offset":0.02}]},
                 "microphone":{"relativePath":"take.mp4","startOffset":0.08,"syncAnchors":[{"sourceTime":0.7,"offset":0.02}]},"pointerEvents":{"relativePath":"points.jsonl"}},
                 "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54},
+                "openingSequence":{"isEnabled":true,"preset":"侧滑","duration":2.4,"stagger":0.34,"motionCurve":"gentle",
+                    "includedElements":["摄像头","屏幕"],"elementOrder":["摄像头","屏幕","贴图"]},
                 "cursorStyle":{"size":1.1,"clickEffectStyle":"glow"},"recordingMarkers":[{"sourceTime":0.25}],
                 "timeline":{"sourceSequence":{"kind":"edited","segments":[{"sourceStart":0,"sourceDuration":0.6,"playbackRate":1},
                 {"sourceStart":0.8,"sourceDuration":0.6,"playbackRate":2}]},"subtitleCues":[{"timing":{"startTime":0.1,"duration":0.4},"text":"演示","secondaryText":"Demo"}],
@@ -341,6 +345,8 @@ internal static partial class Verification
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&
                 File.Exists(Path.Combine(converted.Folder, "mic.wav")) && File.Exists(Path.Combine(converted.Folder, "camera.mp4")) &&
                 File.ReadAllText(manifestPath) == manifest, "DogSC conversion");
+            Check(converted.Opening is { Enabled: true, Curve: "gentle", Duration: 2.4, Stagger: .34, Preset: "sideSlide" } &&
+                converted.Opening.Order[0] == "camera" && converted.Opening.Included.Length == 2, "imported opening timing");
             Check(converted.CaptionStyle is { ShowTranslation: false, BottomAligned: true, Bold: true, Entrance: "rise",
                 Font: "mono", FontFamily: "Consolas", Color: "#FFCC11" }, "DogSC imported caption style");
             Check(Math.Abs(converted.MicCorrection(Guid.Empty, .35).Shift - .01) < .0001, "DogSC microphone sync");

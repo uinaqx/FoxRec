@@ -120,6 +120,15 @@ public sealed partial class Project
     public double Duration { get; set; }
     public double AudioLead { get; set; }
     public string Ratio { get; set; } = "Source";
+    // null keeps the per-clip entrance used by earlier Windows projects.
+    public OpeningSequence? Opening { get; set; }
+    internal OpeningSequence OpeningStyle()
+    {
+        if (Opening != null) return Opening;
+        return Clips.FirstOrDefault()?.Scene is { Intro: true } legacy
+            ? new OpeningSequence { Enabled = true, Duration = legacy.OpeningDuration, Preset = legacy.OpeningPreset,
+                Included = ["screen"] }.Normalize() : new();
+    }
     public List<Clip> Clips { get; set; } = [];
     public List<EffectSpan> Effects { get; set; } = [];
     public Scene SceneAt(Clip clip, double source)
@@ -212,6 +221,7 @@ public sealed partial class Project
         Duration = Duration,
         AudioLead = AudioLead,
         Ratio = Ratio,
+        Opening = Opening == null ? null : Opening with { Order = [..Opening.Order], Included = [..Opening.Included] },
         Folder = Folder,
         ProjectFileName = ProjectFileName,
         Clips = Clips.Select(c => c with { Scene = c.Scene with { } }).ToList(),

@@ -13,7 +13,7 @@ internal static class ScenePreset
 {
     internal static string Library => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoxRec", "Scenes");
     internal const string Extension = ".foxrecscene";
-    sealed record Presentation(int Version, string Ratio);
+    sealed record Presentation(int Version, string Ratio, OpeningSequence? Opening);
 
     internal static string Named(string name, string? folder = null)
     {
@@ -56,7 +56,7 @@ internal static class ScenePreset
                 var copy = scene with { Sticker = Include(scene.Sticker, "sticker"), BackgroundImage = Include(scene.BackgroundImage, "background") };
                 using (var output = zip.CreateEntry("scene.json").Open()) JsonSerializer.Serialize(output, copy, Project.Json);
                 using (var output = zip.CreateEntry("presentation.json").Open())
-                    JsonSerializer.Serialize(output, new Presentation(2, project.Ratio), Project.Json);
+                    JsonSerializer.Serialize(output, new Presentation(2, project.Ratio, project.Opening), Project.Json);
             }
             ct.ThrowIfCancellationRequested();
             File.Move(temp, destination, replace);
@@ -90,10 +90,11 @@ internal static class ScenePreset
                 return JsonSerializer.Deserialize<T>(data) ?? throw new InvalidDataException("Invalid preset");
             }
             look = Read<Scene>(zip.GetEntry("scene.json") ?? throw new InvalidDataException("Missing scene.json"));
-            if (includeRatio && targets.Count == project.Clips.Count && zip.GetEntry("presentation.json") is { } layout)
+            if (targets.Count == project.Clips.Count && zip.GetEntry("presentation.json") is { } layout)
             {
                 var metadata = Read<Presentation>(layout);
-                if (metadata.Version == 2 && metadata.Ratio is { Length: > 0 and <= 40 }) project.Ratio = metadata.Ratio;
+                if (metadata.Version == 2 && metadata.Opening != null) project.Opening = metadata.Opening.Normalize();
+                if (includeRatio && metadata.Version == 2 && metadata.Ratio is { Length: > 0 and <= 40 }) project.Ratio = metadata.Ratio;
             }
             string? MediaFile(string? name, bool background)
             {

@@ -194,6 +194,7 @@ public sealed partial class Project
                     kv.Value.ImageId is Guid imageId && AssetById(imageId)?.Kind != "image") == true)
                 throw new InvalidDataException("Invalid HTML motion edits");
         }
+        Opening = Opening?.Normalize();
         if (Length > 1e7) throw new InvalidDataException("Invalid timeline duration");
         CompleteEdit();
         foreach (var clip in Clips.DistinctBy(c => c.SourceId))
@@ -207,7 +208,7 @@ public sealed partial class Project
 
     public void Restore(Project state)
     {
-        Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
+        Opening = state.Opening; Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
         Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;
         CameraAnchors = state.CameraAnchors; MicrophoneAnchors = state.MicrophoneAnchors; CaptionStyle = state.CaptionStyle; DuckMusic = state.DuckMusic; NormalizeVoice = state.NormalizeVoice;
     }

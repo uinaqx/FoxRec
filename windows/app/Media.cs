@@ -379,7 +379,8 @@ internal static partial class Media
     }
     // A freeze locks source time, but timed overlays, captions, intros or
     // effect spans can still change the visible result on the edit clock.
-    static bool CanHold(Project p, Clip clip) => clip.Frozen && !clip.Scene.Intro &&
+    static bool CanHold(Project p, Clip clip, double firstTime = 0) => clip.Frozen &&
+        (p.Opening is { } intro ? !intro.Enabled || firstTime >= intro.Duration : !clip.Scene.Intro) &&
         !p.Effects.Any(e => e.Group == clip.Group) && !p.Layers.Any(l => l.Kind != "audio") &&
         (!p.CaptionStyle.Visible || p.Captions.Count == 0);
 
@@ -403,7 +404,8 @@ internal static partial class Media
         Decoder? cam = null;
         double lastCamera = double.NegativeInfinity, priorRate = 0;
         using var owned = acquire == null ? new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque) : null;
-        bool hold = owned != null && CanHold(p, clip);
+        bool hold = owned != null && clip.Frozen && CanHold(p, clip,
+            composer.ClipStart(clipIndex < 0 ? p.Clips.IndexOf(clip) : clipIndex) + (start - clip.Start) / clip.Speed);
         try
         {
             for (int i = 0; i < count; i++)

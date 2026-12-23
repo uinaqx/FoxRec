@@ -112,10 +112,13 @@ internal static class SnapshotRunner
                 RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-cursor.png");
 
                 setTab?.SetValue(ed, "开场");
+                var previousOpening = current.Opening;
+                current.Opening = new OpeningSequence { Enabled = true };
                 inspect?.Invoke(ed, [false]);
                 await Task.Delay(200);
                 RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-opening.png");
 
+                current.Opening = previousOpening;
                 ed.Width = 840; ed.Height = 600;
                 await Task.Delay(250);
                 RenderVisual((FrameworkElement)ed.Content, 840, 600, 192, "snap-editor-small-200dpi.png");

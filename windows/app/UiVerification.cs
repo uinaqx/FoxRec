@@ -363,6 +363,22 @@ internal sealed partial class Editor
         Assert(beforeStyle.SequenceEqual(d.Clips.Select(c => c.Scene.Padding)), "undo scene preset");
         log("PASS scoped preset dialog, all-segment application and one-step undo");
 
+        GoBack();
+        Click("editor.workspace.tool.开场");
+        var storedOpening = d.Opening;
+        CommitScene(() => d.Opening = new OpeningSequence { Enabled = true }, true);
+        Click(Text("侧滑", "Slide"));
+        Click(Text("轻柔", "Gentle"));
+        Click("disclosure." + Text("元素与顺序", "Elements and order"));
+        Click("opening.order.camera.-1");
+        Assert(d.Opening is { Curve: "gentle", Preset: "sideSlide" } entry && entry.Order[0] == "camera", "opening inspector");
+        SetTime(.45); QueueStill(true); await Ready();
+        Capture("opening");
+        Undo(); Undo(); Undo(); Undo();
+        Assert(d.Opening == storedOpening, "restore legacy opening");
+        GoBack();
+        log("PASS opening presets, curve selection, element reordering and undo");
+
         var captions = new List<Caption> { new(.12, 1.25, "打开项目，调整画面\nOpen the project and frame the shot"), new(1.35, 2.5, "剪辑与运镜") };
         Change(() => d.Captions = captions);
         Click("editor.side.captions");

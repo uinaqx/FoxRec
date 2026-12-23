@@ -129,18 +129,18 @@ public sealed partial record Layer
         "slideTopRight" => "slideBottomLeft", "slideBottomLeft" => "slideTopRight", _ => preset
     };
 
-    internal (double Alpha, double Scale, double X, double Y) AppearanceAt(double t, LayerKey pose)
+    internal (double Alpha, double Scale, double X, double Y) AppearanceAt(double t, LayerKey pose, bool suppressEntry = false)
     {
         if (!Animated) return (1, 1, 0, 0);
         if (Entrance == null && Exit == null)
         {
-            double old = Composer.CubicBezierEase(Math.Min(t - Start, End - t) / Math.Max(.00001, Math.Min(.38, (End - Start) / 2)));
+            double old = Composer.CubicBezierEase((suppressEntry ? End - t : Math.Min(t - Start, End - t)) / Math.Max(.00001, Math.Min(.38, (End - Start) / 2)));
             return (old, 1, 0, (1 - old) * .04);
         }
         string enter = Entrance ?? "none", exit = Exit ?? Opposite(enter);
         double a = enter == "none" ? 0 : EnterDuration, b = exit == "none" ? 0 : ExitDuration;
         double factor = a + b <= End - Start ? 1 : (End - Start) / Math.Max(.00001, a + b);
-        double fi = a > 0 ? Math.Clamp((t - Start) / (a * factor), 0, 1) : 1;
+        double fi = !suppressEntry && a > 0 ? Math.Clamp((t - Start) / (a * factor), 0, 1) : 1;
         double fo = b > 0 ? Math.Clamp((End - t) / (b * factor), 0, 1) : 1;
         string mode = fi < fo ? enter : exit;
         double p = Ease(Math.Min(fi, fo), AnimationCurve);

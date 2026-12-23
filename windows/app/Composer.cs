@@ -332,10 +332,11 @@ internal sealed partial class Composer : IDisposable
         else scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
         Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample);
         var treatment = BackdropForLayers(timeline);
-        if (!s.ScreenHidden && treatment.HideScreen < 1)
+        var opening = Entrance("screen", timeline);
+        if (!s.ScreenHidden && treatment.HideScreen < 1 && opening.Opacity > 0)
         {
             screen = WithSourceMasks(screen, timeline);
-            using var screenTreatment = TreatmentPaint(1 - treatment.HideScreen, treatment.ScreenBlur, unit);
+            using var screenTreatment = TreatmentPaint(opening.Opacity * (1 - treatment.HideScreen), treatment.ScreenBlur, unit);
             if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
             var (_, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
             var (p, rotation) = pointer.Display(sample + s.CursorOffset, s);
@@ -357,7 +358,7 @@ internal sealed partial class Composer : IDisposable
                 }
             }
 
-            var layout = LayoutScreen(clip, source, s, w, h, camTiltX, camTiltY);
+            var layout = LayoutScreen(clip, source, s, w, h, camTiltX, camTiltY, opening);
             var (crop, mockup, window, frameScale, titleBarH, frameBox, box, radius, projection) = layout;
             float sw = box.Width, sh = box.Height;
             canvas.Save(); canvas.Concat(ref projection);
@@ -420,7 +421,7 @@ internal sealed partial class Composer : IDisposable
             if (s.BorderWidth > .05)
             {
                 if (!SKColor.TryParse(s.BorderColor, out var bc)) bc = SKColors.White;
-                using var bp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = (float)s.BorderWidth * unit / 600f, Color = bc.WithAlpha(220), IsAntialias = true };
+                using var bp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = (float)(s.BorderWidth * opening.Scale) * unit / 600f, Color = bc.WithAlpha(220), IsAntialias = true };
                 canvas.DrawRoundRect(frameBox, radius, radius, bp);
             }
             canvas.Restore();
@@ -431,11 +432,12 @@ internal sealed partial class Composer : IDisposable
             CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height) is { Opacity: > 0 } pose)
         {
             var frame = CameraFrame(project, timeline, w, h, pose, s);
-            var r = frame.Box;
-            float camRadius = frame.Radius;
+            var cameraOpening = Entrance("camera", timeline);
+            var r = cameraOpening.Move(frame.Box, w, h);
+            float camRadius = frame.Radius * (float)cameraOpening.Scale;
             using var cameraTransform = new SKAutoCanvasRestore(canvas);
             if (frame.Angle != 0) canvas.RotateDegrees(frame.Angle, r.MidX, r.MidY);
-            using var opacity = TreatmentPaint(pose.Opacity * (1 - treatment.HideCamera), treatment.CameraBlur, unit);
+            using var opacity = TreatmentPaint(pose.Opacity * cameraOpening.Opacity * (1 - treatment.HideCamera), treatment.CameraBlur, unit);
             if (opacity != null) canvas.SaveLayer(opacity);
             using var mask = new SKPath(); mask.AddRoundRect(r, camRadius, camRadius);
             if (!s.CameraFullscreen && s.CameraShadow > 0 && frame.Decoration > 0)
@@ -477,7 +479,11 @@ internal sealed partial class Composer : IDisposable
         {
             float portion = (float)Math.Clamp(s.StickerSize, .02, 1);
             float scale = Math.Min(w * portion / stickerImg.Width, h * portion / stickerImg.Height);
-            canvas.DrawBitmap(stickerImg, SKRect.Create((float)s.StickerX * (w - stickerImg.Width * scale), (float)s.StickerY * (h - stickerImg.Height * scale), stickerImg.Width * scale, stickerImg.Height * scale), paint);
+            var sticker = Entrance("stickers", timeline);
+            var rect = SKRect.Create((float)s.StickerX * (w - stickerImg.Width * scale), (float)s.StickerY * (h - stickerImg.Height * scale), stickerImg.Width * scale, stickerImg.Height * scale);
+            using var stickerPaint = new SKPaint { IsAntialias = true, FilterQuality = paint.FilterQuality,
+                Color = SKColors.White.WithAlpha((byte)(255 * sticker.Opacity)) };
+            canvas.DrawBitmap(stickerImg, sticker.Move(rect, w, h), stickerPaint);
         }
         DrawLayers(canvas, output, timeline, false, renderFps, fastQuality, ct);
         DrawCaptions(canvas, output.Width, output.Height, timeline);

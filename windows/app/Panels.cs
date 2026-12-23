@@ -45,6 +45,7 @@ internal sealed partial class Editor
             ? (ActiveEffect.Kind == EffectKind.Motion ? Text(s.MotionMode == "screen3D" ? "屏幕 3D 片段" : "缩放片段", s.MotionMode == "screen3D" ? "Screen 3D" : "Zoom clip") : Text("效果片段", "Effect clip"))
             : tabKey switch
             {
+                "开场" => Text("全片", "Project"),
                 "运镜" => Text(s.MotionMode == "screen3D" ? "屏幕 3D" : "缩放", s.MotionMode == "screen3D" ? "Screen 3D" : "Zoom"),
                 _ => doc.Clips.Count == 1 ? Text("全片", "Project") : Text($"第 {Index + 1} 段", $"Clip {Index + 1}")
             };
@@ -233,22 +234,7 @@ internal sealed partial class Editor
                 }
             }
         }
-        else if (tabKey == "开场")
-        {
-            var items = new List<UIElement>
-            {
-                DS.ToggleRow(Text("启用开场", "Enable opening"), s.Intro, v => Edit(() => s.Intro = v))
-            };
-            if (s.Intro)
-            {
-                items.Add(DS.Segmented(
-                    [("converge", Text("汇聚", "Converge"), "arrowDownRight"), ("sideSlide", Text("侧滑", "Slide"), "swap"), ("light3D", Text("轻 3D", "Light 3D"), "cube")],
-                    s.OpeningPreset, v => Edit(() => s.OpeningPreset = v), insideTile: true));
-                items.Add(DS.BarSlider(Text("总时长", "Duration"), s.OpeningDuration, .2, 3, .05, v => v.ToString("0.##") + "s", v => Edit(() => s.OpeningDuration = v)));
-                items.Add(DS.PillButton(Text("预览开场", "Preview opening"), () => { SetTime(0, true); if (!playing) Play(); }, icon: "play"));
-            }
-            inspector.Children.Add(DS.Section(Text("全局开场", "Opening sequence"), items.ToArray()));
-        }
+        else if (tabKey == "开场") OpeningControls(doc);
         else if (tabKey == "运镜")
         {
             void EditMotion(Action<Scene> fn, bool rebuild = true) => CommitScene(() => fn(EnsureMotionEffectForEdit().Scene), rebuildInspector: rebuild);
