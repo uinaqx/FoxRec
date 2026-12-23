@@ -322,6 +322,8 @@ internal sealed class Imports : IDisposable
             if (!sourceMap.TryGetValue(recording, out Guid id))
             {
                 id = Guid.NewGuid(); sourceMap.Add(recording, id);
+                foreach (var note in incoming.MarkerLabels.Where(a => a.SourceId == recording))
+                    p.LabelMarker(id, note.Time, note.Name);
                 foreach (var point in incoming.CameraAnchors.Where(a => a.SourceId == recording))
                     p.SetAnchor(id, point.Time, point.Offset);
                 foreach (var point in incoming.MicrophoneAnchors.Where(a => a.SourceId == recording))

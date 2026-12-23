@@ -1,0 +1,188 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using static DogSC.L;
+
+namespace DogSC;
+
+internal sealed partial class Editor
+{
+    bool blade, compactLabels;
+    readonly HashSet<string> hiddenRows = [];
+    readonly StackPanel trackGutter = new() { Margin = new Thickness(4, 0, 4, 0) };
+    readonly ScrollViewer labelsViewport = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, 0, 18) };
+
+    void Gutter()
+    {
+        trackGutter.Children.Clear();
+        var row = new DockPanel { Height = 24 };
+        var eye = Tool(hiddenRows.Count > 0 ? "eyeOff" : "eye", Text("显示或隐藏轨道", "Show or hide tracks"), TrackMenu);
+        AutomationProperties.SetAutomationId(eye, "timeline.visibility");
+        eye.Height = 22; eye.Width = 26; eye.MinWidth = 22;
+        var fold = Tool(compactLabels ? "chevron" : "chevronLeft", Text("收起或展开轨道名称", "Toggle track labels"), _ =>
+        {
+            compactLabels = !compactLabels; Gutter(); DrawLanes();
+        });
+        fold.MinWidth = 14; fold.Width = 18; fold.Height = 22;
+        AutomationProperties.SetAutomationId(fold, "timeline.labels");
+        DockPanel.SetDock(fold, Dock.Right); row.Children.Add(fold);
+        row.Children.Add(eye);
+        trackGutter.Children.Add(row);
+        trackGutter.Children.Add(attachedLabels);
+        trackGutter.Children.Add(LaneLabel("display", Text("主轨道", "Main"), 54));
+        trackGutter.Children.Add(lowerLabels);
+        trackGutter.Children.Add(effectGutter);
+        labelsViewport.Width = compactLabels ? 50 : 86;
+    }
+
+    void TrackMenu(Button anchor)
+    {
+        if (doc is not { } d) return;
+        var body = new StackPanel { Width = 236 };
+        var popup = CardPopup(anchor, body);
+        var showAll = Tool("eye", Text("显示全部", "Show all"), _ =>
+        {
+            hiddenRows.Clear(); Gutter(); DrawLanes(); popup.IsOpen = false;
+        });
+        body.Children.Add(Heading(Text("轨道显示", "Visible tracks"), showAll));
+        void Option(string key, string name, int count)
+        {
+            var opt = DS.ToggleRow($"{name}  ·  {count}", !hiddenRows.Contains(key), enabled =>
+            {
+                if (enabled) hiddenRows.Remove(key); else hiddenRows.Add(key);
+                DrawLanes();
+            });
+            opt.IsEnabled = count > 0 || hiddenRows.Contains(key);
+            opt.Margin = new Thickness(4, 5, 4, 5);
+            body.Children.Add(opt);
+        }
+        Option("captions", Text("字幕", "Captions"), d.Captions.Count);
+        Option("overlays", Text("画面叠加", "Overlays"), d.Layers.Count(l => l.Kind != "audio"));
+        Option("audio", Text("音频", "Audio"), d.Layers.Count(l => l.Kind == "audio"));
+        foreach (var kind in Enum.GetValues<EffectKind>())
+            Option(kind.ToString(), TrackName(kind), d.Effects.Count(e => e.Kind == kind) +
+                (kind == EffectKind.Motion ? d.Clips.Count(c => HasClipMotion(c.Scene)) : 0));
+        body.Children.Add(DS.InfoNote("info", Text("隐藏轨道只影响时间线显示，预览和导出仍会包含该轨。", "Hidden rows still appear in preview and export.")));
+        popup.Closed += (_, _) => Gutter();
+        popup.IsOpen = true;
+    }
+
+    void ChooseTimelineTool(string tool)
+    {
+        blade = tool == "cut";
+        rangeTool = tool == "range";
+        if (!rangeTool) ClearRange();
+        hoverGuide.Background = blade ? DS.Highlight : Appearance.Thumb;
+        EditTools();
+    }
+
+    void TimelineActions(Button anchor)
+    {
+        if (doc == null) return;
+        var options = new List<(string, Action)>
+        {
+            (Text("在播放头处分割    S", "Split at playhead    S"), SplitSelection),
+            (Text("定格帧    F", "Freeze frame    F"), FreezeSelection),
+            (Text("设置入点    I", "Mark in    I"), () => MarkRange(true)),
+            (Text("设置出点    O", "Mark out    O"), () => MarkRange(false)),
+            (Text("修剪左侧", "Trim left"), () => Trim(true)),
+            (Text("修剪右侧", "Trim right"), () => Trim(false)),
+            (Text("复制效果", "Copy effects"), CopyEffects),
+            (Text("粘贴效果", "Paste effects"), () => PasteEffects(false)),
+            (Text("恢复原片…", "Restore recording…"), () =>
+            {
+                if (MessageBox.Show(this, Text("恢复第一段完整录制并清除当前时间线的剪辑？可撤销。", "Reset the timeline to the first recording? You can undo this edit."),
+                    "FoxRec", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+                Change(() =>
+                {
+                    doc.Clips = [new(0, doc.Duration, 1, new Scene())];
+                    doc.Effects.Clear(); doc.Layers.Clear(); doc.Captions.Clear(); ClearSecondarySelection();
+                }, 0, retime: false);
+            })
+        };
+        Menu(anchor, options);
+    }
+
+    void MarkRange(bool start)
+    {
+        if (doc == null) return;
+        var previous = Range;
+        ClearSecondarySelection();
+        rangeStart = start ? seek.Value : previous?.Start ?? 0;
+        rangeEnd = start ? previous?.End ?? doc.Length : seek.Value;
+        if (rangeEnd <= rangeStart) { if (start) rangeEnd = doc.Length; else rangeStart = 0; }
+        DrawRange();
+        if (Range is { } part) ShowToast($"{Timecode(part.Start)} – {Timecode(part.End)}   ·   {Timecode(part.End - part.Start)}");
+    }
+
+    void CutAt(double x, Guid? layer = null, Guid? cue = null, Guid? effect = null)
+    {
+        if (doc == null || operation != null) return;
+        PausePlayer(); ClearSecondarySelection();
+        selectedCue = cue; selectedLayer = layer; selectedEffect = effect;
+        double t = doc.Length * Math.Clamp(x / TrackWidth(), 0, 1);
+        SetTime(t, true); SplitSelection(); QueueStill(true);
+    }
+
+    const double MaxZoom = 64;
+    double RulerPosition(MouseEventArgs e) => Math.Clamp(e.GetPosition(timelineScroll).X, 0, timelineScroll.ViewportWidth);
+    void ZoomAt(double scale, double? pivot = null)
+    {
+        scale = Math.Clamp(scale, 1, MaxZoom);
+        double viewport = timelineScroll.ViewportWidth;
+        double left = timelineScroll.HorizontalOffset;
+        double head = doc != null ? seek.Value * TrackWidth() / doc.Length - left : 0;
+        double anchor = pivot ?? (head >= 0 && head <= viewport ? head : viewport / 2);
+        double ratio = (left + anchor) / TrackWidth();
+        timelineZoom = scale;
+        double value = Math.Log2(scale);
+        if (timelineZoomSlider != null && Math.Abs(timelineZoomSlider.Value - value) > .00001)
+            timelineZoomSlider.Value = value;
+        ResizeFilm();
+        timelineScroll.ScrollToHorizontalOffset(Math.Max(0, ratio * TrackWidth() - anchor));
+    }
+
+    double rulerOrigin = double.NaN;
+    void RebuildRuler()
+    {
+        ruler.Children.Clear();
+        if (doc == null) return;
+        double length = doc.Length;
+        double width = TrackWidth();
+        double visible = Math.Max(320, timelineScroll.ViewportWidth);
+        rulerOrigin = timelineScroll.HorizontalOffset;
+        // Only construct ticks near the viewport. Zooming a long take to
+        // frame-level detail should not allocate thousands of WPF controls.
+        double left = Math.Max(0, rulerOrigin - visible * .55);
+        double right = Math.Min(width, rulerOrigin + visible * 1.55);
+        double raw = length * 78 / width;
+        double mag = Math.Pow(10, Math.Floor(Math.Log10(Math.Max(raw, .01))));
+        double norm = raw / mag;
+        double step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+        double dx = step * .5 / length * width;
+        double last = Math.Min(right, width);
+        for (int i = (int)Math.Floor(left / dx); i * dx <= last + 1e-6; i++)
+        {
+            double x = Math.Min(width - 1, i * dx);
+            bool major = i % 2 == 0;
+            if (major)
+            {
+                double t = i * step / 2;
+                var text = step < .1 ? Timecode(t) : RulerTime(t, step < 1);
+                var value = DS.Text(text, 10, DS.TertiaryText);
+                value.IsHitTestVisible = false;
+                Canvas.SetLeft(value, x + 3); Canvas.SetTop(value, 3); ruler.Children.Add(value);
+            }
+            var tick = new Border { Width = 1, Height = major ? 6 : 3, Background = major ? Appearance.Thumb : Appearance.Rail, IsHitTestVisible = false };
+            Canvas.SetLeft(tick, x); Canvas.SetTop(tick, major ? 17 : 20); ruler.Children.Add(tick);
+        }
+        DrawMarkers(width, length, left, right);
+    }
+}

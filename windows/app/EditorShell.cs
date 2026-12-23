@@ -91,7 +91,7 @@ internal sealed partial class Editor
         row.Children.Add(views.Icon(icon, 12, DS.SecondaryText));
         var name = DS.Text(label, 11, DS.SecondaryText, FontWeights.Medium);
         name.TextTrimming = TextTrimming.CharacterEllipsis; name.MaxWidth = 56; name.Margin = new Thickness(6, 0, 0, 0);
-        row.Children.Add(name);
+        if (!compactLabels) row.Children.Add(name);
         return new Border { Height = height, Margin = new Thickness(4, 0, 0, 0), Child = row, ToolTip = label };
     }
 
@@ -253,6 +253,9 @@ internal sealed partial class Editor
             row.Children.Add(key); row.Children.Add(DS.Text(label, 12, DS.SecondaryText)); panel.Children.Add(row);
         }
         Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
+        Row("V / B", Text("选择、切割工具", "Select, blade tools"));
+        Row("M  ·  [ / ]", Text("添加、跳转标记", "Add or navigate markers"));
+        Row("Ctrl + ＋ / − / 0", Text("时间线缩放、适应", "Timeline zoom and fit"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
         Row("Space", Text("播放或暂停", "Play or pause"));
@@ -266,7 +269,8 @@ internal sealed partial class Editor
         Row("Ctrl + K", Text("剪辑助手", "Editing assistant"));
         Row("Ctrl + Alt + M / P / S", Text("录制标记、暂停、停止", "Recording marker, pause, stop"));
         Row("Ctrl + /", Text("快捷键速查", "Shortcuts"));
-        var win = Dialog(this, Text("快捷键速查", "Shortcuts"), panel);
+        var win = Dialog(this, Text("快捷键速查", "Shortcuts"), new ScrollViewer { Content = panel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(200, SystemParameters.WorkArea.Height - 84) });
         win.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) win.Close(); };
         win.ShowDialog();
     }

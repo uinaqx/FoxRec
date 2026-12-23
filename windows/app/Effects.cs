@@ -260,6 +260,7 @@ internal sealed partial class Editor
         }
         foreach (var kind in kindsToShow)
         {
+            if (hiddenRows.Contains(kind.ToString())) continue;
             var spans = doc.Effects.Where(e => e.Kind == kind).ToArray();
             effectGutter.Children.Add(LaneLabel(TrackIcon(kind), TrackName(kind), 32));
 
@@ -359,9 +360,10 @@ internal sealed partial class Editor
             };
 
             var bars = new List<(Border Pill, double Begin, double End)>();
+            double laneTime = 0;
             for (int i = 0; i < doc.Clips.Count; i++)
             {
-                var c = doc.Clips[i]; var begin = doc.Begin(i);
+                var c = doc.Clips[i]; var begin = laneTime; laneTime += c.Length;
                 foreach (var span in spans)
                 {
                     if (span.Group != c.Group) continue;
@@ -544,6 +546,7 @@ internal sealed partial class Editor
 
                     pill.MouseLeftButtonDown += (_, e) =>
                     {
+                        if (blade) { e.Handled = true; CutAt(e.GetPosition(lane).X, effect: capturedSpan.Id); return; }
                         double lx = e.GetPosition(pill).X;
                         double edge = Math.Min(9, pill.ActualWidth * 0.25);
                         dragMode = lx <= edge ? 2 : lx >= pill.ActualWidth - edge ? 3 : 1;

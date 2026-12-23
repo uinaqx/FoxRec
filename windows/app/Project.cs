@@ -202,7 +202,7 @@ public sealed partial class Project
         ProjectFileName = ProjectFileName,
         Clips = Clips.Select(c => c with { Scene = c.Scene with { } }).ToList(),
         Effects = Effects.Select(e => e with { Scene = e.Scene with { } }).ToList(),
-        Markers = [.. Markers],
+        Markers = [.. Markers], MarkerLabels = [.. MarkerLabels],
         Sources = Sources.Select(a => a with { Markers = [.. a.Markers] }).ToList(),
         Captions = Captions.Select(a => a with { }).ToList(),
         CaptionStyle = CaptionStyle with { }, CameraAnchors = [.. CameraAnchors], MicrophoneAnchors = [.. MicrophoneAnchors],

@@ -182,10 +182,11 @@ internal sealed partial class Editor
         if (doc == null) return;
         var d = doc;
         var lanes = new List<(string Name, string Icon, Brush Fill, List<(Caption? Cue, Layer? Item)> Entries)>();
-        if (d.Captions.Count > 0) lanes.Add((Text("字幕", "Captions"), "list", Appearance.Caption,
+        if (!hiddenRows.Contains("captions") && d.Captions.Count > 0) lanes.Add((Text("字幕", "Captions"), "list", Appearance.Caption,
             d.Captions.Select(c => ((Caption?)c, (Layer?)null)).ToList()));
         foreach (bool audio in new[] { false, true })
         {
+            if (hiddenRows.Contains(audio ? "audio" : "overlays")) continue;
             var rows = new List<List<(Caption? Cue, Layer? Item)>>();
             foreach (var item in d.Layers.Where(l => (l.Kind == "audio") == audio).OrderBy(l => l.Start))
             {
@@ -206,7 +207,7 @@ internal sealed partial class Editor
         {
             var lane = new Canvas { Height = 33, Width = TrackWidth(), Background = Brushes.Transparent };
             var bars = new List<(Border Pill, double Begin, double End)>();
-            bool above = icon == "list";
+            bool above = icon != "waveform";
             (above ? attachedLabels : lowerLabels).Children.Add(LaneLabel(icon, name, 33));
             (above ? attachedTracks : lowerTracks).Children.Add(lane);
             laneLayouts.Add((lane, bars));
@@ -247,6 +248,8 @@ internal sealed partial class Editor
                 {
                     e.Handled = true;
                     if (operation != null) return;
+                    if (blade) { CutAt(e.GetPosition(lane).X, item?.Id, cue?.Id); return; }
+                    if (rangeTool) { BeginRange(e); return; }
                     PausePlayer();
                     if (e.ClickCount == 2)
                     {
@@ -267,7 +270,7 @@ internal sealed partial class Editor
                     double Snap(double value)
                     {
                         if (!snapEnabled) return value;
-                        var targets = d.Clips.Select((_, i) => d.Begin(i)).Append(d.Length).Append(seek.Value)
+                        var targets = d.CutTimes().Concat(d.MarkerTimes()).Append(seek.Value)
                             .Concat(bars.Where(r => r.Pill != pill).SelectMany(r => new[] { r.Begin, r.End }));
                         double best = targets.MinBy(n => Math.Abs(n - value));
                         if (Math.Abs(best - value) * TrackWidth() / d.Length > 7) return value;

@@ -217,6 +217,7 @@ internal sealed partial class Editor : Window
         undo.Clear(); redo.Clear(); pendingUndo = null;
         selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
         doc = p; selectedClipIndex = 0; timelineZoom = 1.0;
+        hiddenRows.Clear(); blade = rangeTool = false; EditTools(); Gutter();
         tabKey = "画面"; frameKey = "背景"; overview = true; ResetSidePanel();
         pointerAvailable = hasPointer;
         sourceFps = fps;
@@ -277,11 +278,13 @@ internal sealed partial class Editor : Window
         Canvas.SetTop(dropLine, 2);
         Panel.SetZIndex(dropLine, 120);
 
+        double clipHead = 0;
         for (int idx = 0; idx < doc.Clips.Count; idx++)
         {
             int clipIdx = idx;
             var c = doc.Clips[idx];
-            double leftX = doc.Begin(idx) / totalLen * trackW;
+            double leftX = clipHead / totalLen * trackW;
+            clipHead += c.Length;
             double clipW = Math.Max(14, c.Length / totalLen * trackW - 2);
 
             var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false };
@@ -483,9 +486,11 @@ internal sealed partial class Editor : Window
                     // Determine insertion slot directly from mouse cursor X (effortless for both long and short clips!)
                     targetInsert = doc.Clips.Count;
                     double dropX = w - 2;
+                    double slot = 0;
                     for (int k = 0; k < doc.Clips.Count; k++)
                     {
-                        double b = doc.Begin(k) / totalLen * w;
+                        double b = slot / totalLen * w;
+                        slot += doc.Clips[k].Length;
                         double mid = b + (doc.Clips[k].Length / totalLen * w) / 2;
                         if (clampedMouseX < mid) { targetInsert = k; dropX = b; break; }
                     }
@@ -524,6 +529,8 @@ internal sealed partial class Editor : Window
             card.MouseLeftButtonDown += (_, e) =>
             {
                 if (doc == null || clipIdx >= doc.Clips.Count) return;
+                if (blade) { e.Handled = true; CutAt(e.GetPosition(primaryTrack).X); return; }
+                if (rangeTool) { BeginRange(e); e.Handled = true; return; }
                 PausePlayer();
                 double lx = e.GetPosition(card).X;
                 double edge = Math.Min(9, card.ActualWidth * 0.25);
@@ -633,9 +640,11 @@ internal sealed partial class Editor : Window
         if (doc == null || doc.Length <= 0) return;
         double w = TrackWidth();
         double total = Math.Max(0.001, doc.Length);
+        double begin = 0;
         for (int i = 0; i < clipViews.Count && i < doc.Clips.Count; i++)
         {
-            double x = doc.Begin(i) / total * w;
+            double x = begin / total * w;
+            begin += doc.Clips[i].Length;
             double cw = Math.Max(14, doc.Clips[i].Length / total * w - 2);
             Canvas.SetLeft(clipViews[i].Card, x + 1);
             clipViews[i].Card.Width = cw;
@@ -784,20 +793,19 @@ internal sealed partial class Editor : Window
         else if (ctrl && e.Key == Key.OemQuestion) Shortcuts();
         else if (ctrl && e.Key == Key.K) OpenSide("ai");
         else if (ctrl && e.Key == Key.I) PickAssets();
-        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null)
-        {
-            var previous = Range;
-            rangeStart = e.Key == Key.I ? seek.Value : previous?.Start ?? 0;
-            rangeEnd = e.Key == Key.O ? seek.Value : previous?.End ?? doc.Length;
-            if (rangeEnd <= rangeStart) { if (e.Key == Key.O) rangeStart = 0; else rangeEnd = doc.Length; }
-            DrawRange();
-            if (Range is { } part) ShowToast($"{Timecode(part.Start)} – {Timecode(part.End)}   ·   {Timecode(part.End - part.Start)}");
-        }
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null) MarkRange(e.Key == Key.I);
+        else if (!ctrl && e.Key == Key.M) AddMarker();
+        else if (!ctrl && e.Key is Key.OemOpenBrackets or Key.OemCloseBrackets) MoveToMarker(e.Key == Key.OemOpenBrackets ? -1 : 1);
+        else if (!ctrl && e.Key is Key.B or Key.V) ChooseTimelineTool(e.Key == Key.B ? "cut" : "select");
+        else if (ctrl && e.Key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract)
+            ZoomAt(timelineZoom * (e.Key is Key.OemPlus or Key.Add ? 1.5 : 1 / 1.5));
+        else if (ctrl && e.Key == Key.D0) ZoomAt(1);
+        else if (!ctrl && e.Key is Key.Home or Key.End && doc != null) JumpTo(e.Key == Key.Home ? 0 : doc.Length);
         else if (e.Key == Key.Escape)
         {
             StopAudition();
             if (chosenAssets.Count > 0) { chosenAssets.Clear(); RenderSidePanel(); }
-            else { ClearRange(); GoBack(); }
+            else { ChooseTimelineTool("select"); GoBack(); }
         }
         else if (e.Key == Key.F && !ctrl) FreezeSelection();
         else if (e.Key == Key.Delete) Delete();

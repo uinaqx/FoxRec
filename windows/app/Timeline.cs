@@ -143,6 +143,7 @@ public sealed partial class Project
                 .DistinctBy(a => (a.SourceId, a.Time)).OrderBy(a => a.Time).ToList();
         CameraAnchors = Points(CameraAnchors);
         MicrophoneAnchors = Points(MicrophoneAnchors);
+        MarkerLabels = (MarkerLabels ?? []).Where(m => m != null && m.Time >= 0 && !string.IsNullOrWhiteSpace(m.Name)).ToList();
         Sources ??= []; Captions ??= []; Layers ??= []; Assets ??= []; CaptionStyle ??= new();
         static bool ValidSize(int width, int height, double duration) =>
             width is >= 2 and <= 32768 && height is >= 2 and <= 32768 && duration is > 0 and < 1e8;
@@ -171,8 +172,15 @@ public sealed partial class Project
     public void Restore(Project state)
     {
         Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
-        Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers;
+        Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;
         CameraAnchors = state.CameraAnchors; MicrophoneAnchors = state.MicrophoneAnchors; CaptionStyle = state.CaptionStyle; DuckMusic = state.DuckMusic; NormalizeVoice = state.NormalizeVoice;
+    }
+
+    internal IEnumerable<double> CutTimes()
+    {
+        double head = 0;
+        yield return head;
+        foreach (var c in Clips) { head += c.Length; yield return head; }
     }
 
     public IEnumerable<double> MarkerTimes()
