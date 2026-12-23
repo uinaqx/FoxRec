@@ -142,10 +142,12 @@ internal sealed partial class Editor
                 {
                     var a = capture.Frame.GetPixel(80, 26);
                     var b = capture.Frame.GetPixel(80, 64);
+                    if ((normal + reversed + invalid) % 6 == 0) Log($"Chart RGB {a.Red},{a.Green},{a.Blue} / {b.Red},{b.Green},{b.Blue}");
                     if (a.Blue > a.Green + 45 && b.Green > b.Blue + 45) normal++;
                     else if (b.Blue > b.Green + 45 && a.Green > a.Blue + 45) reversed++;
                     else invalid++;
                 }
+                if (File.Exists(Path.Combine(output, "capture-stats.json"))) Log(File.ReadAllText(Path.Combine(output, "capture-stats.json")));
                 Log($"Video {project.Width}x{project.Height} {project.Duration:F3}s, normal {normal}, reversed {reversed}, other {invalid}");
                 Log($"Markers {project.Markers[0]:F3}s and {project.Markers[1]:F3}s, pause {ClockState()[0] / 1e7:F3}s, pointer samples {times.Length}");
                 Require(normal > 3 && reversed > 3 && invalid == 0, "unexpected frame colors or paused frames");

@@ -191,6 +191,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
     if (session) session.StartCapture();
     auto deadline = clock100() + 80000000;
+    bool resumeCapture = false;
+    long long delivered = 0, resized = 0;
     while (!closed->load() && !shouldStop(parent)) {
         DWORD pid = 0;
         if (t.window && (!IsWindow(t.window) || !GetWindowThreadProcessId(t.window, &pid) || pid != originalPID)) {
@@ -199,9 +201,25 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         }
         if (!take.epoch && clock100() > deadline) throw std::runtime_error("No frames from Windows Graphics Capture");
         if (take.epoch && take.checkPause()) {
-            if (pool) for (int i = 0; i < 3 && pool.TryGetNextFrame(); ++i) {}
+            if (pool && !resumeCapture) {
+                // No frame from the pause interval may become the first
+                // frame after resume. Static windows do not send another
+                // image after a paused repaint, so restart the session too.
+                session.Close(); session = nullptr;
+                pool.Close(); pool = nullptr;
+                resumeCapture = true;
+            }
             Sleep(10);
             continue;
+        }
+        if (resumeCapture) {
+            auto current = item.Size();
+            if (current.Width > 1 && current.Height > 1) { size = current; prepare(); }
+            pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
+            session = pool.CreateCaptureSession(item);
+            session.IsCursorCaptureEnabled(false);
+            session.StartCapture();
+            resumeCapture = false;
         }
         auto now = clock100();
         auto elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
@@ -225,7 +243,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 // A growing window may have been clipped to the old pool. Drop
                 // that frame, release all surfaces, then request its new size.
                 latest.Close(); latest = nullptr;
-                size = content;
+                ++resized; size = content;
                 prepare();
                 pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
                 continue;
@@ -240,6 +258,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
                 layout.copy(pixels.data(), static_cast<const BYTE*>(map.pData), map.RowPitch);
                 context->Unmap(staging.get(), 0);
+                ++delivered;
                 if (!take.epoch) take.start(mask, now);
             }
         }
@@ -276,7 +295,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     if (session) session.Close();
     if (pool) pool.Close();
     csv.close();
-    movie.close(samples, nextDue, fps, compatibility);
+    movie.close(samples, nextDue, fps, compatibility, delivered, resized);
     if (closed->load()) report("Capture source closed. Recording saved.");
     if (!frames) throw std::runtime_error("No screen frames were recorded.");
 }

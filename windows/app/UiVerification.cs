@@ -121,6 +121,8 @@ internal sealed partial class Editor
         Appearance.Apply(SettingsStore.Appearance);
         log("PASS monitor map, mirroring picker and cancel");
         Assert(clipViews.Count == d.Clips.Count && clipViews.All(view => view.Thumb.Source != null), "filmstrip not loaded");
+        log($"Workspace {ActualWidth:F0}x{ActualHeight:F0}, media sidebar {sidePanel.Visibility}");
+        if (sidePanel.Visibility != Visibility.Visible) Click(Text("素材、字幕与 AI", "Media, captions and AI"));
         Assert(sourcePictures.TryGetValue(Guid.Empty, out var cover) && cover.Background is ImageBrush, "recording preview missing");
         Capture("overview");
         SetTime(.65, true);

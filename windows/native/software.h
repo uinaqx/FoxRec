@@ -24,10 +24,16 @@ class SoftwareEncoder {
     std::vector<BYTE> spare;
     std::thread encoder;
     std::exception_ptr failure;
-    bool closing = false;
+    bool closing = false, primed = false, drained = false;
 
     void pump() noexcept {
         try {
+            // Flush only from the writer side. A synchronous PeekNamedPipe
+            // on the child's read handle can block behind FFmpeg's first
+            // blocking read on Windows, before any video frame exists.
+            FlushFileBuffers(input.get());
+            { std::lock_guard lock(mutex); primed = true; }
+            ready.notify_all();
             std::vector<BYTE> yuv(size_t(width) * height * 3 / 2);
             for (;;) {
                 PendingFrame next;
@@ -74,7 +80,15 @@ class SoftwareEncoder {
         if (!process) return;
         if (encoder.joinable()) {
             { std::lock_guard lock(mutex); closing = true; }
-            ready.notify_one();
+            ready.notify_all();
+            {
+                std::unique_lock lock(mutex);
+                if (!ready.wait_for(lock, 8s, [&] { return drained; })) {
+                    // A stalled child must never keep an entire recording
+                    // session alive. Closing its pipe releases WriteFile.
+                    TerminateProcess(process.get(), 1);
+                }
+            }
             encoder.join();
         }
         input.close();
@@ -120,21 +134,21 @@ public:
         process.attach(info.hProcess);
         CloseHandle(info.hThread);
         try {
-            send(stream.data(), stream.size());
-            // FFmpeg loads codecs and shared libraries before consuming stdin.
-            // Wait for it to consume the header before starting the take clock.
-            // Otherwise the first large frame can block capture for half a second.
-            auto deadline = GetTickCount64() + 6000;
-            for (;;) {
-                DWORD pending = 0;
-                if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0)
-                    throw std::runtime_error("Could not start the video encoder. See encoder.log.");
-                if (!PeekNamedPipe(readEnd.get(), nullptr, 0, nullptr, &pending, nullptr) || !pending) break;
-                if (GetTickCount64() >= deadline) throw std::runtime_error("Video encoder startup timed out.");
-                Sleep(5);
-            }
             readEnd.close();
-            encoder = std::thread([this] { pump(); });
+            send(stream.data(), stream.size());
+            encoder = std::thread([this] {
+                pump();
+                { std::lock_guard lock(mutex); drained = true; }
+                ready.notify_all();
+            });
+            std::unique_lock lock(mutex);
+            if (!ready.wait_for(lock, 6s, [&] { return primed || drained; })) {
+                TerminateProcess(process.get(), 1);
+                throw std::runtime_error("Video encoder startup timed out.");
+            }
+            if (failure) std::rethrow_exception(failure);
+            if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0)
+                throw std::runtime_error("Could not start the video encoder. See encoder.log.");
         } catch (...) { readEnd.close(); finish(false); throw; }
     }
     void write(const BYTE* pixels, size_t bytes, long long pts, std::shared_ptr<BYTE> surface) {
@@ -191,13 +205,14 @@ public:
         check_hresult(sample->AddBuffer(buffer.get()));
         movie->write(sample.get(), pts, duration);
     }
-    void close(long long samples, long long ticks, int fps, bool desktop) {
+    void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized) {
         if (movie) movie->close(samples > 0);
         auto submitted = software && samples ? software->close() : samples;
         if (samples) std::ofstream(folder / L"capture-stats.json")
             << "{\"source\":\"" << (desktop ? "gdi" : "wgc")
             << "\",\"writer\":\"" << (software ? "ffmpeg" : "media-foundation")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
+            << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"submitted\":" << submitted << ",\"seconds\":" << ticks / 1e7 << "}\n";
     }
 };
