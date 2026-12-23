@@ -189,14 +189,12 @@ internal sealed partial class Editor
                     ShowWaveform(peaks);
                     return;
                 }
-                var video = await Task.Run(() => Tools.Probe(file, ct), ct);
-                if (closed) return;
-                fps = double.IsFinite(video.Fps) ? Math.Clamp(video.Fps, 1, 240) : 30;
-                if (video.W < 2 || video.H < 2) throw new InvalidDataException("No video");
-                double scale = Math.Min(1, Math.Min(1280d / video.W, 720d / video.H));
-                width = Math.Max(2, (int)(video.W * scale) & ~1);
-                height = Math.Max(2, (int)(video.H * scale) & ~1);
-                status.Text = $"{video.W} × {video.H}   ·   {fps:0.##} FPS";
+                fps = Math.Clamp(info.Fps, 1, 240);
+                if (info.Width < 2 || info.Height < 2) throw new InvalidDataException("No video");
+                double scale = Math.Min(1, Math.Min(1280d / info.Width, 720d / info.Height));
+                width = Math.Max(2, (int)(info.Width * scale) & ~1);
+                height = Math.Max(2, (int)(info.Height * scale) & ~1);
+                status.Text = $"{info.Width} × {info.Height}   ·   {fps:0.##} FPS";
                 Seek(0);
             }
             catch (OperationCanceledException) { }

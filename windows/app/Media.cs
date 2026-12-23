@@ -32,15 +32,9 @@ internal static class Tools
         var fi = new FileInfo(full);
         if (fi.Exists && probeCache.TryGetValue(full, out var hit) && hit.Len == fi.Length && hit.Ticks == fi.LastWriteTimeUtc.Ticks)
             return (hit.W, hit.H, hit.Seconds, hit.Fps);
-        using var p = Start("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate:format=duration", "-of", "json", full], output: true);
-        using var reg = token.Register(() => Kill(p));
-        var errors = p.StandardError.ReadToEndAsync(); var data = p.StandardOutput.ReadToEnd(); p.WaitForExit(); var error = errors.GetAwaiter().GetResult();
-        token.ThrowIfCancellationRequested();
-        if (p.ExitCode != 0) throw new IOException(error);
-        using var json = JsonDocument.Parse(data); var s = json.RootElement.GetProperty("streams")[0];
-        var rate = s.GetProperty("avg_frame_rate").GetString()?.Split('/') ?? [];
-        double fps = rate.Length == 2 && double.TryParse(rate[0], out var numerator) && double.TryParse(rate[1], out var divisor) && divisor > 0 && numerator > 0 ? numerator / divisor : 30;
-        var res = (s.GetProperty("width").GetInt32(), s.GetProperty("height").GetInt32(), double.Parse(json.RootElement.GetProperty("format").GetProperty("duration").GetString()!, CultureInfo.InvariantCulture), fps);
+        var info = Imports.Inspect(full, token);
+        if (info.Width <= 0 || info.Height <= 0) throw new IOException("Missing video stream");
+        var res = (info.Width, info.Height, info.Duration, info.Fps);
         if (fi.Exists) probeCache[full] = (fi.Length, fi.LastWriteTimeUtc.Ticks, res.Item1, res.Item2, res.Item3, res.Item4);
         return res;
     }

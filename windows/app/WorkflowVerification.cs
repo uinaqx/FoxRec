@@ -520,6 +520,8 @@ internal static partial class Verification
                 batch.Commit();
             }
             Check(Imports.Inspect(video, ct).CanRemux, "plain MP4 should not be transcoded");
+            CheckPhoneMedia(folder, ct);
+            Pass("phone display matrix, 30000/1001 fps, portrait decoded pixels and square-pixel conversion");
             using (var inputFrames = new Decoder(video, 0, 180, 320, 30, ct))
             using (var importedFrames = new Decoder(film.Track(film.Clips[^1], "screen.mp4"), 0, 180, 320, 30, ct))
                 for (int i = 0; i < 45; ++i)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -251,9 +252,10 @@ internal sealed class Imports : IDisposable
         else p.Assets.Add(asset);
         return asset;
     }
-    internal static (int Width, int Height, double Duration, bool Audio, bool CanRemux) Inspect(string path, CancellationToken ct)
+    internal static (int Width, int Height, double Duration, bool Audio, bool CanRemux, double Fps) Inspect(string path, CancellationToken ct)
     {
-        using var probe = Tools.Start("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height,codec_name,pix_fmt,sample_aspect_ratio,start_time,field_order:stream_side_data=rotation:stream_tags=rotate:format=duration", "-of", "json", path], output: true);
+        ct.ThrowIfCancellationRequested();
+        using var probe = Tools.Start("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height,codec_name,pix_fmt,avg_frame_rate,sample_aspect_ratio,start_time,field_order:stream_side_data=rotation:stream_tags=rotate:format=duration", "-of", "json", path], output: true);
         using var reg = ct.Register(() => Tools.Kill(probe));
         var err = probe.StandardError.ReadToEndAsync();
         var data = probe.StandardOutput.ReadToEnd();
@@ -262,6 +264,15 @@ internal sealed class Imports : IDisposable
         if (probe.ExitCode != 0) throw new IOException(err.GetAwaiter().GetResult());
         using var json = JsonDocument.Parse(data);
         int w = 0, h = 0; bool audio = false, remux = false;
+        double fps = 30;
+        static double Ratio(string? value, char separator, double fallback)
+        {
+            if (value?.Split(separator) is [var x, var y] &&
+                double.TryParse(x, CultureInfo.InvariantCulture, out double a) &&
+                double.TryParse(y, CultureInfo.InvariantCulture, out double b) &&
+                a > 0 && b > 0 && double.IsFinite(a / b)) return a / b;
+            return fallback;
+        }
         foreach (var s in json.RootElement.GetProperty("streams").EnumerateArray())
         {
             if (s.GetProperty("codec_type").GetString() == "audio") audio = true;
@@ -281,12 +292,29 @@ internal sealed class Imports : IDisposable
                     (!s.TryGetProperty("sample_aspect_ratio", out var sar) || sar.GetString() is "1:1" or "N/A") &&
                     (!s.TryGetProperty("tags", out var tags) || !tags.TryGetProperty("rotate", out _)) &&
                     (!s.TryGetProperty("side_data_list", out var side) || !side.EnumerateArray().Any(item => item.TryGetProperty("rotation", out _)));
+                if (s.TryGetProperty("avg_frame_rate", out var rate)) fps = Ratio(rate.GetString(), '/', 30);
+                // FFmpeg autorotates phone footage before filtering. Use
+                // display dimensions everywhere we place those decoded frames.
+                if (s.TryGetProperty("sample_aspect_ratio", out var pixelRatio))
+                {
+                    double display = w * Ratio(pixelRatio.GetString(), ':', 1);
+                    if (display is >= 2 and <= 32768) w = (int)Math.Round(display);
+                }
+                double rotation = 0;
+                if (s.TryGetProperty("tags", out var labels) && labels.TryGetProperty("rotate", out var angle))
+                    double.TryParse(angle.ToString(), CultureInfo.InvariantCulture, out rotation);
+                if (s.TryGetProperty("side_data_list", out var rotations))
+                    foreach (var item in rotations.EnumerateArray())
+                        if (item.TryGetProperty("rotation", out var degrees) &&
+                            double.TryParse(degrees.ToString(), CultureInfo.InvariantCulture, out var value))
+                        { rotation = value; break; }
+                if (Math.Abs(Math.Abs(rotation % 180) - 90) < 1) (w, h) = (h, w);
             }
         }
         if (!json.RootElement.GetProperty("format").TryGetProperty("duration", out var len) ||
             !double.TryParse(len.GetString(), System.Globalization.CultureInfo.InvariantCulture, out double duration) || duration is not (> 0 and < 1e8))
             throw new InvalidDataException("Unknown media duration");
-        return (w, h, duration, audio, remux);
+        return (w, h, duration, audio, remux, fps);
     }
 
     internal static Project NewVideo(string path, string destination, CancellationToken token)
@@ -315,7 +343,7 @@ internal sealed class Imports : IDisposable
         string audio = Path.Combine(folder, "system.wav");
         var args = new List<string> { "-nostdin", "-v", "error", "-n", "-i", input, "-map", "0:v:0", "-an", "-map_metadata", "-1" };
         if (meta.CanRemux) args.AddRange(["-c:v", "copy"]);
-        else args.AddRange(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
+        else args.AddRange(["-vf", $"scale={meta.Width}:{meta.Height},setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
             "-crf", "15", "-pix_fmt", "yuv420p"]);
         args.AddRange(["-movflags", "+faststart", screen]);
         if (meta.Audio && includeAudio) args.AddRange(["-map", "0:a:0", "-vn", "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", "-rf64", "auto", audio]);

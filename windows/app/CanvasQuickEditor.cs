@@ -1,6 +1,7 @@
 // Inline inspector for the current selection. Placement and 3D presets
 // follow DogSC EditorCanvasOverlayQuickControls (MIT).
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
@@ -24,12 +25,31 @@ internal sealed partial class Editor
     (string? Kind, string? Entrance, bool Flag, double A, double B) quickState;
     bool quickSliding;
 
-    static Point QuickLocation(Rect target, Size area, Size bar)
+    static Point QuickLocation(Rect target, Size area, Size bar, IReadOnlyList<Rect>? textBoxes = null)
     {
         double x = Math.Clamp(target.Left, 8, Math.Max(8, area.Width - 8 - bar.Width));
         double top = target.Top - 8 - bar.Height, below = target.Bottom + 8;
         double y = top >= 8 ? top : below + bar.Height <= area.Height - 8 ? below : target.Top + 8;
-        return new Point(x, Math.Clamp(y, 8, Math.Max(8, area.Height - 8 - bar.Height)));
+        var fallback = new Point(x, Math.Clamp(y, 8, Math.Max(8, area.Height - 8 - bar.Height)));
+        if (textBoxes is not { Count: > 0 }) return fallback;
+        bool Fits(double left, double edge)
+        {
+            if (left < 8 || left + bar.Width > area.Width - 8 || edge < 8 || edge + bar.Height > area.Height - 8) return false;
+            var rect = new Rect(left, edge, bar.Width, bar.Height);
+            rect.Inflate(4, 4);
+            return !textBoxes.Any(rect.IntersectsWith);
+        }
+        if (Fits(x, y)) return fallback;
+        // A caption or title close to the selection takes precedence over
+        // leading-edge alignment. Try the opposite side, then slide along it.
+        if (Fits(x, below)) return new Point(x, below);
+        foreach (double alternate in textBoxes.SelectMany(r => new[] { r.Left - bar.Width - 6, r.Right + 6 }).OrderBy(left => Math.Abs(left - x)))
+        {
+            if (Fits(alternate, top)) return new Point(alternate, top);
+            if (Fits(alternate, below)) return new Point(alternate, below);
+        }
+        if (Fits(x, target.Top + 8)) return new Point(x, target.Top + 8);
+        return fallback;
     }
 
     void HideQuickEditor()
@@ -83,7 +103,17 @@ internal sealed partial class Editor
         }
         quickBar.MaxWidth = area.Width - 16;
         quickBar.Measure(new Size(quickBar.MaxWidth, area.Height - 16));
-        var at = QuickLocation(visible, area, quickBar.DesiredSize);
+        var textBoxes = new List<Rect>();
+        void Avoid(Rect region)
+        {
+            if (region.IsEmpty) return;
+            region.Offset(origin.X, origin.Y);
+            textBoxes.Add(region);
+        }
+        if (CaptionRect() is { } caption) Avoid(caption.Bounds);
+        foreach (var title in doc.Layers.Where(l => l.Kind == "title" && l != layer && l.Start <= seek.Value && l.End > seek.Value).Take(12))
+            Avoid(LayerRect(title));
+        var at = QuickLocation(visible, area, quickBar.DesiredSize, textBoxes);
         Canvas.SetLeft(quickBar, at.X);
         Canvas.SetTop(quickBar, at.Y);
         quickHost.Visibility = Visibility.Visible;

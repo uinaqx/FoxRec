@@ -671,6 +671,8 @@ internal sealed partial class Editor
         Assert(QuickLocation(new Rect(180, 60, 90, 40), viewport, barSize) == new Point(170, 16) &&
             QuickLocation(new Rect(0, 5, 64, 50), viewport, barSize) == new Point(8, 63) &&
             QuickLocation(new Rect(0, 0, 400, 200), viewport, barSize) == new Point(8, 8), "quick controls above, below or inside");
+        Assert(QuickLocation(new Rect(150, 76, 80, 40), viewport, barSize, [new Rect(170, 40, 32, 20)]) == new Point(150, 124),
+            "float bar avoided a title above the selection");
         var originalMask = d.Layers[0].Id;
         Click("canvas.quick.blur"); await Ready();
         Assert(ActiveLayer is { Kind: "blur" } blur && blur.Id == originalMask, "switch mask in place");
