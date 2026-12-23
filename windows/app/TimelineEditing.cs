@@ -238,6 +238,29 @@ internal sealed partial class Editor
                     BorderBrush = DS.Highlight, Width = Math.Max(12, (end - start) / d.Length * TrackWidth() - 2),
                     ToolTip = $"{title}\n{Timecode(start)} – {Timecode(end)}", Cursor = Cursors.Hand
                 };
+                if (item is { Keys.Length: > 0, Frozen: false })
+                {
+                    var keys = item.VisibleKeys().ToArray();
+                    var markerStrip = new Canvas { Height = 7, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+                    var panel = new Grid();
+                    pill.Padding = new Thickness(1, 0, 1, 0); pill.Child = null;
+                    label.Margin = new Thickness(6, 0, 6, 5);
+                    panel.Children.Add(label); panel.Children.Add(markerStrip); pill.Child = panel;
+                    markerStrip.SizeChanged += (_, _) =>
+                    {
+                        markerStrip.Children.Clear();
+                        double previous = -20;
+                        foreach (double t in keys)
+                        {
+                            double x = Math.Clamp((t - start) / (end - start) * markerStrip.ActualWidth, 4, Math.Max(4, markerStrip.ActualWidth - 4));
+                            if (x - previous < 6) continue;
+                            var dot = new Border { Width = 5, Height = 5, Background = selected ? DS.Highlight : DS.SecondaryText,
+                                RenderTransformOrigin = new Point(.5, .5), RenderTransform = new RotateTransform(45) };
+                            Canvas.SetLeft(dot, x - 2.5); markerStrip.Children.Add(dot);
+                            previous = x;
+                        }
+                    };
+                }
                 Canvas.SetLeft(pill, start / d.Length * TrackWidth()); Canvas.SetTop(pill, 3);
                 pill.Tag = cue != null ? new Target(Part.Caption, cue.Id) : new Target(Part.Layer, item!.Id);
                 bars.Add((pill, start, end)); lane.Children.Add(pill);

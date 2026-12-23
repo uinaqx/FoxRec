@@ -94,6 +94,8 @@ internal static partial class Verification
             var p = Project.Create(folder);
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
+            CheckLayerMotion(p);
+            Pass("source-locked privacy mask through crop, tilt and zoom, keyframes, transitions and continuous suppression");
             VerifyDelivery(p, folder, ct);
             Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and cancellation");
             VerifyMicSync(p, folder, ct);
@@ -355,6 +357,10 @@ internal static partial class Verification
                     {"sourceStart":0,"sourceDuration":1.4,"media":{"path":"clock.mp4","motionPath":"title.html","properties":{"title":{"string":{"_0":"编辑标题"}},"visible":{"boolean":{"_0":true}}},
                     "elementEdits":{"param:title":{"dx":21.5,"dy":-3,"fontWeight":600,"image":"image.png","rotation":5,"fill":"#321ABC","opacity":0.8},"#external":{"image":"/private/not-in-package.png"}}}}]},
                 "animationClips":[{"timing":{"startTime":0,"duration":0.6},"sourcePath":"title.html","timeOffset":0.2}],
+                "stickerClips":[{"timing":{"startTime":0,"duration":1},"relativePath":"image.png","width":0.22,"cornerRadius":18,
+                    "rotationDegrees":11,"animation":"slideTopLeft","exitAnimation":"pop","animationCurve":"gentle","borderWidth":3,"layerIndex":4}],
+                "mosaicClips":[{"timing":{"startTime":0.3,"duration":0.45},"sourceRect":{"x":0.32,"y":0.12,"width":0.3,"height":0.28},
+                    "style":"spotlight","spotlightDimming":0.46,"transitionStyle":"smooth"}],
                 "audioClips":[{"timing":{"startTime":0,"duration":0.5},"sourcePath":"screen.mp4","kind":"effect","fadeIn":0.1,"fadeOut":0.2}]}}
                 """);
             Check(DogPackage.HasMotions(insertDog.FullName), "failed to detect motion scripts");
@@ -368,6 +374,10 @@ internal static partial class Verification
                 { Dx: 21.5, Dy: -3, Scale: 1, FontWeight: 600, ImageId: Guid picture, Rotation: 5, Fill: "#321ABC", Opacity: .8 } &&
                 inserts.AssetById(picture)?.Kind == "image" && motionAsset.ElementEdits["#external"].ImageId == null,
                 "motion edits and package image reference");
+            Check(inserts.Layers.Any(l => l.Kind == "image" && l.Rotation == 11 && l.CornerPixels == 18 &&
+                l.Entrance == "slideTopLeft" && l.Exit == "pop" && l.BorderWidth == 3 && l.AnimationCurve == "gentle") &&
+                inserts.Layers.Any(l => l.Kind == "spotlight" && l.SourceAttached && l.Animated && l.SpotlightDimming == .46),
+                "DogSC sticker and spotlight import");
             var another = original.Snapshot();
             using (var merge = new Imports(another, ct))
             {

@@ -327,8 +327,6 @@ internal sealed partial class Composer : IDisposable
         var pointer = Pointer(clip);
         double sample = clip.Sample(source);
         double timeline = project.Begin(Math.Max(0, clipIndex)) + (source - clip.Start) / clip.Speed;
-        var input = project.Source(clip);
-        int screenWidth = input?.Width ?? project.Width, screenHeight = input?.Height ?? project.Height;
         paint.FilterQuality = fastQuality ? SKFilterQuality.Low : SKFilterQuality.Medium;
         float w = output.Width, h = output.Height, unit = Math.Min(w, h);
         using var canvas = new SKCanvas(output);
@@ -344,8 +342,12 @@ internal sealed partial class Composer : IDisposable
         }
         else scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
         Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample);
-        if (!s.ScreenHidden)
+        var treatment = BackdropForLayers(timeline);
+        if (!s.ScreenHidden && treatment.HideScreen < 1)
         {
+            screen = WithSourceMasks(screen, timeline);
+            using var screenTreatment = TreatmentPaint(1 - treatment.HideScreen, treatment.ScreenBlur, unit);
+            if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
             var (p, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
             var smooth = pointer.SmoothCursorAt(sample + s.CursorOffset);
             var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY, smooth.X, smooth.Y);
@@ -365,38 +367,10 @@ internal sealed partial class Composer : IDisposable
                 }
             }
 
-            float pad = (float)Math.Clamp(s.Padding, 0, .35) * unit;
-            double openingDur = Math.Clamp(s.OpeningDuration, .2, 4);
-            double intro = s.Intro ? CubicBezierEase((source - project.EffectStart(EffectKind.Motion, clip, source)) / clip.Speed / openingDur) : 1;
-            var crop = SourceCrop(s);
-            string mockup = !string.IsNullOrEmpty(s.MockupStyle) ? s.MockupStyle : (s.Frame ? "dark" : "");
-            bool window = mockup is "window" or "windowDark" or "browser" or "browserDark" or "windows";
-            float frameScale = (float)Math.Clamp(s.FrameScale, .4, 2);
-            float titleBarH = window ? Math.Max(9, unit * (mockup.StartsWith("browser") ? .053f : .036f) * frameScale) : 0;
-            double fit = Math.Min((w - pad * 2) / (screenWidth * crop.Width), Math.Max(1, h - pad * 2 - titleBarH) / (screenHeight * crop.Height))
-                * (.9 + .1 * intro) * Math.Clamp(s.ContentScale, .1, 4);
-            float sw = (float)(screenWidth * crop.Width * fit), sh = (float)(screenHeight * crop.Height * fit);
-            float offsetX = s.Intro && s.OpeningPreset == "sideSlide" ? (float)((1 - intro) * w * .08) : 0;
-            float offsetY = s.Intro && s.OpeningPreset == "converge" ? (float)((1 - intro) * h * .05) : 0;
-            var frameBox = SKRect.Create((float)Math.Clamp(s.ContentX, 0, 1) * w - sw / 2 + offsetX,
-                (float)Math.Clamp(s.ContentY, 0, 1) * h - (sh + titleBarH) / 2 + offsetY, sw, sh + titleBarH);
-            var box = SKRect.Create(frameBox.Left, frameBox.Top + titleBarH, sw, sh);
-            float radius = (float)Math.Clamp(s.Radius, 0, .35) * unit;
-            if (mockup is "phone" or "tablet") radius = Math.Max(radius, Math.Min(sw, sh) * (mockup == "phone" ? .095f : .045f));
-            canvas.Save();
-            double tiltX = camTiltX + (s.Intro && s.OpeningPreset == "light3D" ? (1 - intro) * -14 : 0);
-            double tiltY = camTiltY;
-            if (Math.Abs(tiltX) > .01 || Math.Abs(tiltY) > .01)
-            {
-                float ax = (float)(Math.Clamp(tiltX, -35, 35) * Math.PI / 180);
-                float ay = (float)(Math.Clamp(tiltY, -25, 25) * Math.PI / 180);
-                var matrix = SKMatrix.CreateIdentity();
-                matrix.ScaleX = (float)Math.Cos(ax);
-                matrix.ScaleY = (float)Math.Cos(ay);
-                matrix.Persp0 = (float)Math.Sin(ax) / Math.Max(w, h) * .55f;
-                matrix.Persp1 = (float)Math.Sin(ay) / Math.Max(w, h) * .55f;
-                canvas.Translate(w / 2, h / 2); canvas.Concat(ref matrix); canvas.Translate(-w / 2, -h / 2);
-            }
+            var layout = LayoutScreen(clip, source, s, w, h, camTiltX, camTiltY);
+            var (crop, mockup, window, frameScale, titleBarH, frameBox, box, radius, projection) = layout;
+            float sw = box.Width, sh = box.Height;
+            canvas.Save(); canvas.Concat(ref projection);
             double shadowStrength = s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0;
             if (shadowStrength > .01)
             {
@@ -459,14 +433,15 @@ internal sealed partial class Composer : IDisposable
                 canvas.DrawRoundRect(frameBox, radius, radius, bp);
             }
             canvas.Restore();
+            if (screenTreatment != null) canvas.Restore();
         }
         DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct);
-        if (camera != null && s.CameraSize > 0 &&
+        if (camera != null && s.CameraSize > 0 && treatment.HideCamera < 1 &&
             CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height) is { Opacity: > 0 } pose)
         {
             var r = pose.Box;
             float camRadius = pose.Radius;
-            using var opacity = pose.Opacity < .999f ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(255 * pose.Opacity)) } : null;
+            using var opacity = TreatmentPaint(pose.Opacity * (1 - treatment.HideCamera), treatment.CameraBlur, unit);
             if (opacity != null) canvas.SaveLayer(opacity);
             using var mask = new SKPath(); mask.AddRoundRect(r, camRadius, camRadius);
             if (!s.CameraFullscreen && s.CameraShadow > 0)
@@ -538,5 +513,5 @@ internal sealed partial class Composer : IDisposable
         }
         c.Restore();
     }
-    public void Dispose() { paint.Dispose(); fluid?.Dispose(); DisposeLayers(); }
+    public void Dispose() { paint.Dispose(); fluid?.Dispose(); maskedScreen?.Dispose(); DisposeLayers(); }
 }

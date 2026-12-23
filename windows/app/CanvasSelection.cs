@@ -35,7 +35,22 @@ internal sealed partial class Editor
     {
         if (doc == null || still.Source is not BitmapSource source || still.ActualWidth < 1 || still.ActualHeight < 1)
             return Rect.Empty;
-        var bounds = Composer.MeasureLayer(item, doc.AssetById(item.AssetId), seek.Value, source.PixelWidth, source.PixelHeight).Box;
+        SkiaSharp.SKRect bounds;
+        if (item.SourceAttached)
+        {
+            var (index, t) = doc.Map(seek.Value);
+            var clip = doc.Clips[index];
+            if (doc.SceneAt(clip, t).ScreenHidden) return Rect.Empty;
+            var take = doc.Source(clip);
+            int w = take?.Width ?? doc.Width, h = take?.Height ?? doc.Height;
+            var r = Composer.MeasureLayer(item, null, seek.Value, w, h).Bounds;
+            using var layout = new Composer(doc);
+            bounds = layout.ScreenMatrix(seek.Value, source.PixelWidth, source.PixelHeight)
+                .MapRect(new SkiaSharp.SKRect(r.Left / w, r.Top / h, r.Right / w, r.Bottom / h));
+            bounds.Intersect(SkiaSharp.SKRect.Create(source.PixelWidth, source.PixelHeight));
+            if (bounds.IsEmpty) return Rect.Empty;
+        }
+        else bounds = Composer.MeasureLayer(item, doc.AssetById(item.AssetId), seek.Value, source.PixelWidth, source.PixelHeight).Bounds;
         double sx = still.ActualWidth / source.PixelWidth, sy = still.ActualHeight / source.PixelHeight;
         return new Rect(bounds.Left * sx, bounds.Top * sy, bounds.Width * sx, bounds.Height * sy);
     }
@@ -71,11 +86,15 @@ internal sealed partial class Editor
         return (left < right ? 0 : 1) + (top < bottom ? 0 : 2);
     }
 
-    static void ScaleLayer(Layer layer, double width, double height, double factor)
+    static void ScaleLayer(Layer layer, double width, double height, double factor, double time = 0)
     {
         if (!double.IsFinite(factor) || factor <= 0) return;
-        layer.Size = Math.Clamp(width * factor, .02, 1);
-        if (layer.Shape == "rect" && layer.Kind != "title") layer.Height = Math.Clamp(height * factor, .02, 1);
+        var pose = layer.Pose(time);
+        layer.SetPose(pose with
+        {
+            Size = Math.Clamp(width * factor, .01, layer.Kind == "image" ? 2 : 1),
+            Height = layer.Shape == "rect" && layer.Kind != "title" ? Math.Clamp(height * factor, .01, 1) : pose.Height
+        });
     }
 
     // A pair of neighboring objects (or a canvas edge and an object)

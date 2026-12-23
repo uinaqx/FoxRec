@@ -141,24 +141,45 @@ internal sealed partial class Editor
         }
         if (l.Kind != "audio")
         {
+            KeyControls(l);
+            var pose = l.Pose(seek.Value);
+            void Update(Func<LayerKey, LayerKey> action) => l.SetPose(action(l.Pose(seek.Value)));
             var position = new List<UIElement>
             {
-                Slider(Text("水平位置", "X position"), l.X, 0, 1, n => l.X = n),
-                Slider(Text("垂直位置", "Y position"), l.Y, 0, 1, n => l.Y = n),
-                Slider(Text("大小", "Size"), l.Size, .02, 1, n => l.Size = n),
-                Slider(Text("不透明度", "Opacity"), l.Opacity, .01, 1, n => l.Opacity = n),
-                DS.ToggleRow(Text("入场和退场", "Animate in and out"), l.Animated, on => Edit(() => l.Animated = on)),
-                DS.ToggleRow(Text("放在摄像头下方", "Behind camera"), l.BehindCamera, on => Edit(() => l.BehindCamera = on))
+                PositionGrid(l),
+                Slider(Text("大小", "Size"), pose.Size, .01, l.Kind == "image" ? 2 : 1, n => Update(p => p with { Size = n })),
+                Slider(Text("不透明度", "Opacity"), pose.Opacity, 0, 1, n => Update(p => p with { Opacity = n }))
             };
+            if (!l.IsMask)
+            {
+                position.Add(DS.BarSlider(Text("旋转", "Rotation"), pose.Rotation, -180, 180, 1, n => $"{n:0}°",
+                    n => Edit(() => Update(p => p with { Rotation = n })), onPreview: n => PreviewScene(() => Update(p => p with { Rotation = n }))));
+                position.Add(DS.ToggleRow(Text("放在摄像头下方", "Behind camera"), l.BehindCamera, on => Edit(() => l.BehindCamera = on)));
+            }
+            else
+            {
+                position.Add(DS.ToggleRow(Text("跟随录屏运镜", "Attach to recording"), l.SourceAttached, on =>
+                    Edit(() => SwitchMaskSpace(l, on), true)));
+                if (l.Kind == "spotlight")
+                    position.Add(Slider(Text("外围压暗", "Dimming"), l.SpotlightDimming, 0, 1, n => l.SpotlightDimming = n));
+                else position.Add(Slider(Text("强度", "Strength"), l.Intensity, 0, 1, n => l.Intensity = n));
+            }
             if (l.Kind != "title")
             {
                 var shapes = new List<(string, string, string?)> { ("rect", Text("矩形", "Rect"), null), ("circle", Text("圆形", "Circle"), null) };
                 if (l.Kind is "video" or "image" or "html") shapes.Insert(0, ("original", Text("原始", "Source"), null));
                 position.Add(DS.Segmented(shapes, l.Shape, v => Edit(() => l.Shape = v, true)));
-                if (l.Shape == "rect") position.Add(Slider(Text("高度", "Height"), l.Height, .02, 1, n => l.Height = n));
-                if (l.Shape != "circle") position.Add(Slider(Text("圆角", "Radius"), l.Radius, 0, 1, n => l.Radius = n));
+                if (l.Shape == "rect") position.Add(Slider(Text("高度", "Height"), pose.Height, .01, 1, n => Update(p => p with { Height = n })));
+                if (l.Shape != "circle")
+                {
+                    if (l.CornerPixels is double px)
+                        position.Add(DS.BarSlider(Text("圆角", "Radius"), px, 0, 180, 1, n => $"{n:0} px", n => Edit(() => l.CornerPixels = n),
+                            onPreview: n => PreviewScene(() => l.CornerPixels = n)));
+                    else position.Add(Slider(Text("圆角", "Radius"), l.Radius, 0, 1, n => l.Radius = n));
+                }
             }
             inspector.Children.Add(DS.Section(Text("布局", "Layout"), position.ToArray()));
+            LayerStyles(l);
             if (l.Kind is "video" or "image")
                 inspector.Children.Add(DS.Section(Text("蒙版取景", "Framing"), [
                     Slider(Text("放大", "Zoom"), l.Zoom, 1, 4, n => l.Zoom = n),
@@ -172,7 +193,7 @@ internal sealed partial class Editor
                 ]));
             inspector.Children.Add(DS.PillButton(Text("移至最上层", "Bring to front"), () => Change(() => { d.Layers.Remove(l); d.Layers.Add(l); l.BehindCamera = false; }), "layers"));
         }
-        if (!l.Frozen && l.Kind is "audio" or "video")
+        if (!l.Frozen && l.Kind is "audio" or "video" or "html")
         {
             inspector.Children.Add(DS.Section(Text("速度", "Speed"), [
                 DS.Segmented(new[] { .5, .75, 1, 1.5, 2 }.Select(n => (n, $"{n:0.##}×", (string?)null)).ToArray(), l.Speed, v => LayerSpeed(l, v))

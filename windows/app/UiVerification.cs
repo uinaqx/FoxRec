@@ -210,8 +210,13 @@ internal sealed partial class Editor
         Assert(cropSurface == null && d.Clips[0].Scene.CropRight > .2, "apply crop");
         Undo(); Assert(d.Clips[0].Scene == initialScene, "crop undo");
         log("PASS source crop, locked 9:16 and 1:1, boundary, cancellation, apply and undo");
-        mediaWidth = 340; inspectorWidth = 308; ArrangeWorkspace(); UpdateLayout();
-        Assert(leftColumn.ActualWidth >= 320 && rightColumn.ActualWidth >= 290 && stage.ActualWidth >= 318, "side resize");
+        mediaWidth = 248; inspectorWidth = 285; ArrangeWorkspace(); UpdateLayout();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        string Sizes() => $"client {workspaceRoot.ActualWidth} media {leftColumn.ActualWidth} inspector {rightColumn.ActualWidth} stage {stage.ActualWidth}";
+        Assert(Math.Abs(leftColumn.ActualWidth - 248) < 1.5 && Math.Abs(rightColumn.ActualWidth - 285) < 1.5, "side resize " + Sizes());
+        mediaWidth = 520; inspectorWidth = 470; ArrangeWorkspace(); UpdateLayout();
+        Assert(leftColumn.ActualWidth >= 214 && rightColumn.ActualWidth >= 259 &&
+            stage.ActualWidth >= Math.Clamp(workspaceRoot.ActualWidth * .36, 318, 620) - 2, "stage should stay visible " + Sizes());
         mediaWidth = inspectorWidth = null; ArrangeWorkspace(); UpdateLayout();
         Exception? fullError = null;
         await Ready();
@@ -351,6 +356,29 @@ internal sealed partial class Editor
         ScaleLayer(resized, resized.Size, resized.Height, 1.2);
         Assert(Math.Abs(resized.Size - .36) < .00001 && Math.Abs(resized.Height - .24) < .00001, "scale mask");
         log("PASS selection handles, aspect-preserving resize and equal spacing");
+        var spotlight = d.Layers[0];
+        double firstKey = seek.Value;
+        Click("layer.key.toggle");
+        Assert(spotlight.IsKey(firstKey), "insert layer keyframe");
+        SetTime(spotlight.End - .12, true);
+        Click("layer.position.9.1");
+        Assert(spotlight.Keys?.Length == 2 && spotlight.Pose(seek.Value).X == .9 &&
+            spotlight.Pose((firstKey + seek.Value) / 2).X is > .6 and < .8, "edit at second key");
+        Click("layer.key.previous");
+        Assert(Math.Abs(seek.Value - firstKey) < .0001, "previous keyframe");
+        Click("layer.key.next");
+        Assert(Math.Abs(seek.Value - (spotlight.End - .12)) < .0001, "next keyframe");
+        JumpTo((firstKey + seek.Value) / 2);
+        await Ready(); Capture("layer-keys");
+        SwitchMaskSpace(spotlight, true);
+        Assert(spotlight.SourceAttached && !LayerRect(spotlight).IsEmpty && spotlight.Keys?.Length == 2, "attach mask to screen");
+        SwitchMaskSpace(spotlight, false);
+        Click("layer.key.clear");
+        Assert(spotlight.Keys == null, "clear keys");
+        Undo(); Undo(); Undo();
+        Assert(d.Layers.Count == 1 && d.Layers[0].Keys == null, "key undo");
+        SelectLayer(d.Layers[0]);
+        log("PASS layer keyframe placement, interpolation, previous/next, coordinate conversion and undo");
         GoBack();
         double length = d.Length;
         rangeStart = 1.25; rangeEnd = 1.65; Delete();

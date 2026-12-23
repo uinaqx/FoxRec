@@ -34,7 +34,7 @@ public sealed record CaptionAppearance
     public string Color { get; set; } = "#FFFFFF";
     public string TranslationColor { get; set; } = "#FFFFFF";
 }
-public sealed record Layer
+public sealed partial record Layer
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public Guid AssetId { get; init; }
@@ -174,7 +174,7 @@ public sealed partial class Project
             if (!File.Exists(Track(clip, "screen.mp4"))) throw new FileNotFoundException(L.Text("找不到录屏源文件", "Missing source recording"), Track(clip, "screen.mp4"));
         Captions = Captions.Where(c => c != null && c.Start >= 0 && c.End > c.Start && !string.IsNullOrWhiteSpace(c.Text)).OrderBy(c => c.Start).ToList();
         if (Layers.Any(l => l == null || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
-            l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
+            !l.ValidMotion() || l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
             (l.Kind is "image" or "video" or "audio" or "html" && AssetById(l.AssetId) == null)))
             throw new InvalidDataException(L.Text("叠加轨素材或时间无效", "Invalid overlay or timing"));
     }

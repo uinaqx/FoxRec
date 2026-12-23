@@ -76,6 +76,8 @@ internal sealed partial class Editor
             if (host.Parent is Border b) b.Child = null;
         workspaceRoot.ColumnDefinitions.Clear(); workspaceRoot.RowDefinitions.Clear();
         workspaceRoot.Background = DS.PanelSurface;
+        workspaceRoot.SizeChanged -= OnWorkspaceResize;
+        workspaceRoot.SizeChanged += OnWorkspaceResize;
         workspaceRoot.ColumnDefinitions.Add(leftColumn);
         workspaceRoot.ColumnDefinitions.Add(new());
         workspaceRoot.ColumnDefinitions.Add(rightColumn);
@@ -109,12 +111,15 @@ internal sealed partial class Editor
         RenderSidePanel();
     }
 
+    void OnWorkspaceResize(object sender, SizeChangedEventArgs e) => ArrangeWorkspace();
+
     void ArrangeWorkspace()
     {
-        double width = ActualWidth > 0 ? ActualWidth : Width, height = ActualHeight > 0 ? ActualHeight : Height;
+        double width = workspaceRoot.ActualWidth > 0 ? workspaceRoot.ActualWidth : ActualWidth > 0 ? ActualWidth : Width;
+        double height = workspaceRoot.ActualHeight > 0 ? workspaceRoot.ActualHeight : ActualHeight > 0 ? ActualHeight : Height;
         if (!double.IsFinite(width) || !double.IsFinite(height)) return;
         bool displaySide = sidebarOpen ?? width >= 1150;
-        double minStage = Math.Clamp(width * .40, 318, 620);
+        double minStage = Math.Clamp(width * .36, 318, 620);
         double right = Math.Clamp(inspectorWidth ?? Math.Clamp(width * .174, 266, 336), 260,
             Math.Max(260, Math.Min(470, width - minStage - (displaySide ? 215 : 0))));
         double left = Math.Clamp(mediaWidth ?? Math.Min(width * .215, 368), 215, Math.Max(215, Math.Min(520, width - right - minStage)));
@@ -318,6 +323,7 @@ internal sealed partial class Editor
         Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
+        Row("K", Text("添加或移除画面关键帧", "Add or remove a layer keyframe"));
         Row("F11  ·  Esc", Text("进入、退出全屏预览", "Full-screen preview, exit"));
         Row("Space", Text("播放或暂停", "Play or pause"));
         Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));

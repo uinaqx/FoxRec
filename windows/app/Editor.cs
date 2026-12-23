@@ -124,6 +124,7 @@ internal sealed partial class Editor : Window
         PrepareWorkspace();
         seek.ValueChanged += (_, _) =>
         {
+            if (selectedLayer != null) RefreshPoseInspector();
             if (syncing || doc == null) return;
             PausePlayer();
             SelectAt(seek.Value);
@@ -816,6 +817,7 @@ internal sealed partial class Editor : Window
         else if (ctrl && e.Key == Key.V) PasteSelection();
         else if (ctrl && e.Key == Key.OemQuestion) Shortcuts();
         else if (ctrl && e.Key == Key.K) OpenSide("ai");
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.K && ActiveLayer is { } current) ToggleKey(current);
         else if (ctrl && e.Key == Key.I) PickAssets();
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null) MarkRange(e.Key == Key.I);
         else if (!ctrl && e.Key == Key.M) AddMarker();

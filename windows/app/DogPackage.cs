@@ -373,14 +373,19 @@ internal static class DogPackage
             var (a, b) = Range(item);
             if (b <= a) continue;
             var r = item.Get("sourceRect");
+            var curve = item.Str("transitionStyle", "none");
+            double width = Math.Clamp(r.Num("width", .3), .01, 1), height = Math.Clamp(r.Num("height", .22), .01, 1);
             p.Layers.Add(new Layer { Kind = item.Str("style") == "spotlight" ? "spotlight" : "blur",
-                Start = a, End = b, Size = r.Num("width", .3), Height = r.Num("height", .22),
-                X = r.Num("x", .35) + r.Num("width", .3) / 2, Y = r.Num("y", .39) + r.Num("height", .22) / 2,
-                Radius = item.Num("cornerRadius", .08) * 2, Shape = "rect" });
-            notes.Add(Text("模糊与聚光按画布坐标导入，请检查运镜期间的覆盖范围。", "Review blur and spotlight coverage during zooms."));
+                Start = a, End = b, Size = width, Height = height, SourceAttached = true,
+                X = Math.Clamp(r.Num("x", .35), 0, 1 - width) + width / 2, Y = Math.Clamp(r.Num("y", .39), 0, 1 - height) + height / 2,
+                Radius = Math.Clamp(item.Num("cornerRadius", .08) * 2, 0, 1), Shape = "rect",
+                SpotlightDimming = item.Num("spotlightDimming", .22), Intensity = item.Num("intensity", .55),
+                Animated = curve is "linear" or "smooth", Entrance = "fade", AnimationCurve = curve == "linear" ? "linear" : "smooth",
+                EnterDuration = item.Num("transitionInDuration", .3), ExitDuration = item.Num("transitionOutDuration", .3) });
         }
-        foreach (var list in new[] { "stickerClips", "videoClips", "audioClips", "animationClips" })
-            foreach (var item in timeline.Items(list).OrderBy(i => i.Num("layerIndex")))
+        var visualTracks = new[] { "stickerClips", "videoClips", "audioClips", "animationClips" };
+        foreach (var (list, item) in visualTracks.SelectMany(key => timeline.Items(key).Select(entry => (key, entry)))
+            .OrderBy(pair => pair.entry.Num("layerIndex")))
             {
                 var (a, b) = Range(item);
                 if (b <= a) continue;
@@ -390,12 +395,27 @@ internal static class DogPackage
                 var asset = list == "animationClips" ? motionAsset(path, item) : media(path);
                 if (asset == null) continue;
                 var placement = item.Get("contentPosition");
+                bool sticker = list == "stickerClips";
+                string entrance = item.Str("animation", sticker ? "pop" : "none");
+                string? exit = item.Str("exitAnimation") is { Length: > 0 } effect ? effect : null;
+                string camera = item.Str("cameraMode", "pictureInPicture");
                 p.Layers.Add(new Layer
                 {
                     AssetId = asset.Id, Kind = list == "audioClips" ? "audio" : asset.Kind, Start = a, End = b, Offset = item.Num("sourceStart", item.Num("timeOffset")),
                     Speed = item.Num("playbackRate", 1), Size = item.Num("width", .35), X = item.Get("position").Num("x", .5), Y = item.Get("position").Num("y", .5),
                     Shape = item.Str("maskShape") == "circle" ? "circle" : "original",
-                    Radius = item.Num("maskCornerRadius", item.Num("cornerRadius")) * 2, Opacity = item.Num("opacity", 1), Muted = item.Flag("isMuted"),
+                    Radius = Math.Clamp(item.Num("maskCornerRadius", list == "videoClips" ? .12 : 0) * 2, 0, 1),
+                    CornerPixels = sticker ? item.Num("cornerRadius", 18) : null,
+                    Rotation = item.Num("rotationDegrees"), BorderWidth = item.Num("borderWidth"), BorderColor = item.Str("borderColor", "#FFFFFF"),
+                    ShadowOpacity = item.Num("shadowOpacity", sticker ? .24 : 0), ShadowRadius = item.Num("shadowRadius", 30),
+                    ShadowOffsetX = item.Num("shadowOffsetX"), ShadowOffsetY = item.Num("shadowOffsetY", 12),
+                    HidesScreen = item.Flag("hidesScreen"), HidesCamera = item.Flag("hidesCamera") || camera == "hidden",
+                    BehindCamera = list == "videoClips" && camera is "pictureInPicture" or "original",
+                    BackdropBlur = item.Num("backdropBlur", sticker ? 20 : 0), BackdropBlurIncludesCamera = item.Flag("backdropBlurIncludesCamera"),
+                    Animated = entrance != "none" || exit is not (null or "none"),
+                    Entrance = entrance, Exit = exit, AnimationCurve = item.Str("animationCurve", "swift"),
+                    EnterDuration = item.Num("enterDuration", .45), ExitDuration = item.Num("exitDuration", .3),
+                    Opacity = item.Num("opacity", 1), Muted = item.Flag("isMuted"),
                     PanX = placement.Num("x", .5), PanY = placement.Num("y", .5), Zoom = item.Num("contentScale", 1),
                     FadeIn = item.Num("fadeIn"), FadeOut = item.Num("fadeOut"),
                     AudioRole = item.Str("kind") is "effect" or "音效" ? "effect" : "music",

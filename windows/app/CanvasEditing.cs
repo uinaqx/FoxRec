@@ -24,6 +24,7 @@ internal sealed partial class Editor
         double baseX = 0, baseY = 0;
         double resizeStart = 1;
         Point resizeCenter = new();
+        SkiaSharp.SKMatrix? toSource = null;
         Scene? target = null;
         Layer? layer = null;
         bool moved = false;
@@ -67,14 +68,15 @@ internal sealed partial class Editor
             PausePlayer();
             var pt = Unit(e);
             var (index, t) = doc.Map(seek.Value); var clip = doc.Clips[index];
-            mode = null; target = null; layer = null; moved = false;
+            mode = null; target = null; layer = null; toSource = null; moved = false;
             var position = e.GetPosition(still);
             if (layerOutline.IsVisible && ActiveLayer is { } active && CornerAt(LayerRect(active), position) >= 0)
             {
                 var rect = LayerRect(active);
                 resizeCenter = new((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
                 resizeStart = Math.Max(1, (position - resizeCenter).Length);
-                baseX = active.Size; baseY = active.Height; mode = "resize"; layer = active;
+                var snapshot = active.Pose(seek.Value);
+                baseX = snapshot.Size; baseY = snapshot.Height; mode = "resize"; layer = active;
                 anchor = pt; still.CaptureMouse(); e.Handled = true; return;
             }
             var camera = doc.EffectAt(EffectKind.Camera, t, clip.Group)?.Scene ?? clip.Scene;
@@ -91,7 +93,7 @@ internal sealed partial class Editor
             }
             foreach (var item in doc.Layers.AsEnumerable().Reverse())
             {
-                if (item.Kind == "audio" || seek.Value < item.Start || seek.Value >= item.End || hitCamera && item.BehindCamera) continue;
+                if (item.Kind == "audio" || seek.Value < item.Start || seek.Value >= item.End || hitCamera && (item.BehindCamera || item.SourceAttached)) continue;
                 var box = LayerRect(item);
                 if (!box.Contains(position)) continue;
                 layer = item;
@@ -107,6 +109,15 @@ internal sealed partial class Editor
                 mode = "layer";
                 baseX = (box.Left + box.Right) / (2 * Math.Max(1, still.ActualWidth));
                 baseY = (box.Top + box.Bottom) / (2 * Math.Max(1, still.ActualHeight));
+                if (item.SourceAttached)
+                {
+                    using var composer = new Composer(doc);
+                    var matrix = composer.ScreenMatrix(seek.Value, (float)still.ActualWidth, (float)still.ActualHeight);
+                    if (!matrix.TryInvert(out var inverse)) return;
+                    toSource = inverse;
+                    var pose = item.Pose(seek.Value);
+                    baseX = pose.X; baseY = pose.Y;
+                }
                 break;
             }
             if (mode == null && hitCamera)
@@ -145,14 +156,20 @@ internal sealed partial class Editor
             if (mode == "resize" && layer != null)
             {
                 double scale = (e.GetPosition(still) - resizeCenter).Length / resizeStart;
-                PreviewScene(() => ScaleLayer(layer, baseX, baseY, scale));
+                PreviewScene(() => ScaleLayer(layer, baseX, baseY, scale, seek.Value));
                 return;
             }
+            if (toSource is { } inverse)
+            {
+                var p1 = inverse.MapPoint((float)(start.X * still.ActualWidth), (float)(start.Y * still.ActualHeight));
+                var p2 = inverse.MapPoint((float)(pt.X * still.ActualWidth), (float)(pt.Y * still.ActualHeight));
+                dx = p2.X - p1.X; dy = p2.Y - p1.Y;
+            }
             double x = Math.Clamp(baseX + dx, 0, 1), y = Math.Clamp(baseY + dy, 0, 1);
-            if (mode != "pan") { x = Snap(x, true); y = Snap(y, false); }
+            if (mode != "pan" && toSource == null) { x = Snap(x, true); y = Snap(y, false); }
             PreviewScene(() =>
             {
-                if (mode == "layer" && layer != null) { layer.X = x; layer.Y = y; }
+                if (mode == "layer" && layer != null) layer.SetPose(layer.Pose(seek.Value) with { X = x, Y = y });
                 if (mode == "camera" && target != null) { target.CameraX = x; target.CameraY = y; }
                 if (mode == "pan" && target != null)
                 {
@@ -172,7 +189,7 @@ internal sealed partial class Editor
         {
             if (anchor == null) return;
             anchor = null; canvasGuides.Children.Clear(); still.Cursor = Cursors.Arrow;
-            if (moved && pendingUndo != null) { CommitScene(() => { }, true); QueueStill(true); }
+            if (moved && pendingUndo != null) { CommitScene(() => { }, true); if (layer?.Keys != null) DrawLanes(); QueueStill(true); }
             moved = false; mode = null;
         };
         still.MouseLeftButtonUp += (_, _) => { if (still.IsMouseCaptured) still.ReleaseMouseCapture(); };
@@ -181,7 +198,11 @@ internal sealed partial class Editor
             if (doc == null || Index < 0 || operation != null) return;
             double factor = e.Delta > 0 ? 1.06 : 1 / 1.06;
             if (ActiveLayer is { } current && current.Kind != "audio")
-                CommitScene(() => ScaleLayer(current, current.Size, current.Height, factor), true);
+            {
+                var pose = current.Pose(seek.Value);
+                CommitScene(() => ScaleLayer(current, pose.Size, pose.Height, factor, seek.Value), true);
+                if (current.Keys != null) DrawLanes();
+            }
             else if (tabKey == "摄像头" && !overview)
             {
                 var s = ActiveEffect?.Scene ?? doc.Clips[Index].Scene;
