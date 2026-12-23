@@ -198,6 +198,13 @@ internal static partial class Verification
         Check(partial.Clips[0].Speed == 1 && partial.Layers[2].Volume == .23, "skipped change applied");
         var modified = p.Snapshot();
         proposal.Apply(modified); modified.Validate();
+        var reversed = p.Snapshot();
+        Update(caption, zoom, video, picture, audio, speed).Apply(reversed);
+        reversed.Validate();
+        Check(modified.Captions.SequenceEqual(reversed.Captions) &&
+            modified.Layers.Select(l => (l.Id, l.Start, l.End, l.Volume, l.Speed)).SequenceEqual(
+                reversed.Layers.Select(l => (l.Id, l.Start, l.End, l.Volume, l.Speed))) &&
+            modified.Clips[0].Speed == reversed.Clips[0].Speed, "batch ordering changed secondary timing");
         Check(Math.Abs(modified.Length - 1.4) < 1e-6 && modified.Clips[0].Scene.MicVolume == .7, "main source edit");
         Check(Math.Abs(modified.Captions[0].Start - .55) < .000001 &&
             Math.Abs(modified.Captions[0].End - .85) < .000001 && modified.Captions[1].Edited, "edited subtitles lost during ripple");

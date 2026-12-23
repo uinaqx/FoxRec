@@ -170,7 +170,14 @@ internal sealed record TimelinePatch(Guid Id, JsonElement Fields)
         // All patches refer to the same output clock. Take edited secondary
         // lanes into the time mapping, including changes in this very batch.
         var previousClips = updates.Any(u => !u.Remove && u.Fields.TryGetProperty("source", out _)) ? p.Clips.ToList() : null;
-        var review = updates.Select(edit => edit.Change(p)).ToList();
+        // Validate non-primary fields before any source edit changes p.Length.
+        // For multiple primary edits work right to left so earlier positions
+        // stay fixed. Present the edits in the client's original order.
+        var ranks = previousClips?.Select((c, i) => (c.Lineage, i)).ToDictionary(t => t.Lineage, t => t.i);
+        var order = Enumerable.Range(0, updates.Count);
+        if (ranks != null) order = order.OrderByDescending(i => ranks.GetValueOrDefault(updates[i].Id, int.MaxValue));
+        var review = new Proposal[updates.Count];
+        foreach (int i in order) review[i] = updates[i].Change(p);
         if (previousClips != null)
         {
             var prior = p.Snapshot();
@@ -179,11 +186,11 @@ internal sealed record TimelinePatch(Guid Id, JsonElement Fields)
             if (p.Length < .05 || p.Length > 1e7) throw Invalid();
         }
         var modified = updates.Select(o => o.Id).ToHashSet();
-        if (!p.Captions.Any(c => modified.Contains(c.Id))) return review;
+        if (!p.Captions.Any(c => modified.Contains(c.Id))) return review.ToList();
         var sorted = p.Captions.OrderBy(c => c.Start).ToArray();
         for (int i = 1; i < sorted.Length; i++)
             if (sorted[i - 1].End > sorted[i].Start + .000001 && (modified.Contains(sorted[i].Id) || modified.Contains(sorted[i - 1].Id)))
                 throw Invalid();
-        return review;
+        return review.ToList();
     }
 }
