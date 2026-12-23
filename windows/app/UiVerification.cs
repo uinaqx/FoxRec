@@ -126,8 +126,8 @@ internal sealed partial class Editor
             shell.Arrange(new Rect(0, 0, 150, 32));
             shell.UpdateLayout();
             var row = (FrameworkElement)((Viewbox)shell.Child).Child;
-            var box = row.TransformToAncestor(shell).TransformBounds(new Rect(row.RenderSize));
-            Assert(box.Width > 80 && box.Left >= 11.9 && box.Right <= 138.1 &&
+            var actionBounds = row.TransformToAncestor(shell).TransformBounds(new Rect(row.RenderSize));
+            Assert(actionBounds.Width > 80 && actionBounds.Left >= 11.9 && actionBounds.Right <= 138.1 &&
                 AutomationProperties.GetName(action) == label && (string)action.ToolTip == label, "clipped localized command");
         }
         log("PASS bilingual narrow action labels, full icon and accessible descriptions");
