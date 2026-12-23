@@ -199,6 +199,7 @@ internal sealed partial class Editor
 
         // Accessible RangeValuePattern playhead synced transparently inside ruler
         AutomationProperties.SetAutomationId(seek, "editor.playhead");
+        AutomationProperties.SetName(seek, Text("播放头（秒）", "Playhead in seconds"));
         seek.Height = 24; seek.Opacity = 0.001; seek.Margin = new Thickness(0); seek.IsHitTestVisible = false;
 
         var headCap = new Border { Width = 6, Height = 12, CornerRadius = new CornerRadius(3), Background = DS.Highlight, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };

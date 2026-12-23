@@ -226,10 +226,10 @@ internal sealed partial class Editor : Window
         tabKey = "画面"; frameKey = "背景"; overview = true; ResetSidePanel();
         pointerAvailable = hasPointer;
         sourceFps = fps;
-        Title = p.DisplayTitle + " · FoxRec";
         while (stage.Children.Count > 2) stage.Children.RemoveAt(stage.Children.Count - 1);
         SetTime(0);
         Refresh(structural: true);
+        Title = p.DisplayTitle + " · FoxRec";
         if (interactive && !SettingsStore.TourSeen(false))
             Dispatcher.InvokeAsync(() => { if (IsVisible && doc == p && !playing && operation == null) GuideEditor(); },
                 System.Windows.Threading.DispatcherPriority.ContextIdle);
@@ -688,6 +688,7 @@ internal sealed partial class Editor : Window
         if (structural)
         {
             RebuildPrimaryTrack();
+            System.Windows.Automation.AutomationProperties.SetItemStatus(seek, Text($"主轨 {doc.Clips.Count} 段", $"{doc.Clips.Count} main clips"));
             ResizeFilm();
             LoadThumbsIfNeeded();
         }

@@ -110,10 +110,24 @@ try {
     if ((Read-Project).Markers.Count -ne 1) { throw 'Marker was lost' }
     $seek = Find-Control $editor 'editor.playhead'
     $range = $seek.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    # Title changes and UIA InvokePattern calls can return before the WPF
+    # dispatcher has finished initializing or rebuilding the timeline.
+    $duration = (Read-Project).Clips[0].End
+    if ($duration -lt 2) { throw "Short recording: $duration seconds" }
+    $null = Wait-For 'timeline loaded' {
+        $seek.Current.ItemStatus -eq '主轨 1 段' -and [Math]::Abs($range.Current.Maximum - $duration) -lt 0.001
+    }
     $range.SetValue(1)
-    Press-Control $editor '分割' -ByName
+    $null = Wait-For 'playhead at split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
+    Write-Host "Editing at $($range.Current.Value) / $duration seconds"
+    Press-Control $editor '分割'
+    $null = Wait-For 'split displayed' { $seek.Current.ItemStatus -eq '主轨 2 段' }
     Press-Control $editor 'editor.save'
-    $null = Wait-For 'saved split' { (Read-Project).Clips.Count -eq 2 }
+    $null = Wait-For 'saved split' {
+        $cuts = (Read-Project).Clips
+        $cuts.Count -eq 2 -and [Math]::Abs($cuts[0].End - 1) -lt 0.001 -and
+            [Math]::Abs($cuts[1].Start - 1) -lt 0.001 -and [Math]::Abs($cuts[1].End - $duration) -lt 0.001
+    }
     Press-Control $editor 'editor.workspace.tool.运镜'
     Press-Control $editor 'effect.add.Motion'
     $null = Wait-For 'autosaved effect' { (Read-Project).Effects.Count -eq 1 }
@@ -137,6 +151,17 @@ try {
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     Write-Host 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, split, zoom, autosave, playback, close, reopen and export'
+} catch {
+    $failure = $_
+    try {
+        if ($range) { Write-Host "Timeline $($seek.Current.ItemStatus), cursor $($range.Current.Value) of $($range.Current.Maximum)" }
+        if ($doc -and (Test-Path -LiteralPath $doc)) {
+            $snapshot = Read-Project
+            Write-Host "Saved clips $($snapshot.Clips.Count) effects $($snapshot.Effects.Count) markers $($snapshot.Markers.Count)"
+            $snapshot.Clips | Select-Object Start,End,Speed | Format-Table
+        }
+    } catch { Write-Host 'Editor state unavailable' }
+    throw $failure
 } finally {
     if (Test-Path -LiteralPath "$Output/signal-error.txt") { Get-Content -LiteralPath "$Output/signal-error.txt" -Tail 30 }
     [IO.File]::WriteAllText("$Output/end-signal",'')
