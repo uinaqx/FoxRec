@@ -42,13 +42,8 @@ internal sealed partial class Editor
         ShowToast(Text("已转换遮挡坐标，请复核边缘和运镜段。", "Mask coordinates converted. Check the edges and camera moves."));
     }
 
-    void LayerStyles(Layer layer)
+    static List<(string Key, string Label)> LayerAnimationModes(Layer layer)
     {
-        void Set(Action change, bool rebuild = true) => LayerChanged(change, rebuild);
-        FrameworkElement Number(string name, double v, double min, double max, double step, Action<double> update, string unit = " px")
-            => DS.BarSlider(name, v, min, max, step, n => unit == "%" ? $"{n:P0}" : $"{n:0.##}{unit}",
-                n => Set(() => update(n), false), onPreview: n => PreviewScene(() => update(n)));
-
         var modes = new List<(string Key, string Label)>
         {
             ("none", Text("无", "None")), ("fade", Text("淡化", "Fade"))
@@ -60,6 +55,17 @@ internal sealed partial class Editor
                 ("slideTopLeft", Text("从左上", "Top left")), ("slideTopRight", Text("从右上", "Top right")),
                 ("slideBottomLeft", Text("从左下", "Bottom left")), ("slideBottomRight", Text("从右下", "Bottom right"))
             ]);
+        return modes;
+    }
+
+    void LayerStyles(Layer layer)
+    {
+        void Set(Action change, bool rebuild = true) => LayerChanged(change, rebuild);
+        FrameworkElement Number(string name, double v, double min, double max, double step, Action<double> update, string unit = " px")
+            => DS.BarSlider(name, v, min, max, step, n => unit == "%" ? $"{n:P0}" : $"{n:0.##}{unit}",
+                n => Set(() => update(n), false), onPreview: n => PreviewScene(() => update(n)));
+
+        var modes = LayerAnimationModes(layer);
         string ModeLabel(string? name) => modes.Find(m => m.Key == name).Label ?? Text("轻移", "Rise");
         var options = new List<UIElement>
         {

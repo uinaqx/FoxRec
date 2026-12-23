@@ -147,6 +147,7 @@ internal sealed partial class Editor
         playback = src;
         playing = true;
         layerOutline.Visibility = Visibility.Collapsed;
+        HideQuickEditor();
         RefreshTransport();
         try
         {

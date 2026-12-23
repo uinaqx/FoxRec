@@ -48,6 +48,8 @@ The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and
 
 The completion card appears after the original recording and editable project are saved. Enter opens the editor. Esc keeps the take and returns to the recording bar. The trash button gives you five seconds to undo with `Ctrl+Z` or Esc. For immediate editing, enable **Go straight to editing** in recording settings.
 
+Pause playback and select a mask on the canvas to switch between blur, focus and pixelation or adjust intensity. Select a sticker for its entrance animation and **Background only**. Screen 3D clips offer four tilt presets.
+
 In **Opening**, drag the first row or any right grip to change total duration. Drag the body of a later row to adjust the shared stagger. Use the left and right arrow keys for small changes. Hold Shift for larger steps.
 
 ## Edit and deliver

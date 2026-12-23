@@ -164,6 +164,17 @@ internal static class SnapshotRunner
                 await Task.Delay(250);
                 RenderVisual((FrameworkElement)ed.Content, 840, 600, 192, "snap-editor-small-200dpi.png");
 
+                if (current.Layers.FirstOrDefault(layer => layer.Kind == "image") is { } sticker)
+                {
+                    ed.Width = 1280; ed.Height = 760;
+                    typeof(Editor).GetMethod("SelectLayer", flags)!.Invoke(ed, [sticker, true]);
+                    for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                    await Task.Delay(250);
+                    if (RecorderIsland.FindButton(ed, "canvas.quick.background") is not { IsVisible: true })
+                        throw new InvalidOperationException("No quick controls for the selected sticker.");
+                    RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-sticker.png");
+                }
+
                 var island = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => { }) { Left = -4000, Top = -4000 };
                 island.Show();
                 await Task.Delay(200);

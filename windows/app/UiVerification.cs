@@ -608,6 +608,25 @@ internal sealed partial class Editor
         var bounds = LayerRect(d.Layers[0]);
         Assert(layerOutline.IsVisible && !bounds.IsEmpty && Math.Abs(selectionBox.Width - bounds.Width) < .1 &&
             CornerAt(bounds, bounds.BottomRight) == 3, "selection handles");
+        Assert(quickHost.IsVisible && Canvas.GetLeft(quickBar) >= 7.9 &&
+            Canvas.GetLeft(quickBar) + quickBar.ActualWidth <= stageHost.ActualWidth - 7.9, "quick controls inside stage");
+        var viewport = new Size(400, 200);
+        var barSize = new Size(222, 36);
+        Assert(QuickLocation(new Rect(180, 60, 90, 40), viewport, barSize) == new Point(170, 16) &&
+            QuickLocation(new Rect(0, 5, 64, 50), viewport, barSize) == new Point(8, 63) &&
+            QuickLocation(new Rect(0, 0, 400, 200), viewport, barSize) == new Point(8, 8), "quick controls above, below or inside");
+        var originalMask = d.Layers[0].Id;
+        Click("canvas.quick.blur"); await Ready();
+        Assert(ActiveLayer is { Kind: "blur" } blur && blur.Id == originalMask, "switch mask in place");
+        Click("canvas.quick.duplicate"); await Ready();
+        Assert(d.Layers.Count == 2 && ActiveLayer is { } duplicate && duplicate.Id != originalMask &&
+            duplicate.X > d.Layers[0].X && duplicate.Start == d.Layers[0].Start, "duplicate on canvas");
+        Click("canvas.quick.remove"); await Ready();
+        Assert(d.Layers.Count == 1 && d.Layers[0].Id == originalMask && quickHost.Visibility != Visibility.Visible, "remove only selected copy");
+        Undo(); Undo(); Undo();
+        Assert(d.Layers.Single().Kind == "spotlight", "undo inline mask edits");
+        SelectLayer(d.Layers[0]); await Ready();
+        log("PASS floating canvas toolbar placement, mask switch, duplicate, delete and undo");
         Assert(EvenGap([(0, 110), (290, 320)], 199, 40, 400) is { Center: 200, Left: 110, Right: 290 } &&
             EvenGap([(0, 110), (290, 320)], 212, 40, 400) == null, "equal spacing");
         var resized = d.Layers[0] with { Shape = "rect", Size = .3, Height = .2 };

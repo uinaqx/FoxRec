@@ -32,6 +32,7 @@ internal sealed partial class Editor
         ClearGroup();
         selectedLayer = null; selectedCue = null; selectedEffect = null;
         layerOutline.Visibility = Visibility.Collapsed;
+        HideQuickEditor();
         ClearRange();
     }
     void ResetSidePanel()

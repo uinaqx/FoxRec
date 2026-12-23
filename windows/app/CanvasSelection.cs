@@ -25,6 +25,8 @@ internal sealed partial class Editor
             handles.Add(handle);
         }
         stageHost.Children.Add(layerOutline);
+        quickHost.Children.Add(quickBar);
+        stageHost.Children.Add(quickHost);
         // Letterboxing and sidebar visibility can change the image origin,
         // without necessarily changing the source bitmap.
         still.SizeChanged += (_, _) => RefreshLayerOutline();
@@ -78,17 +80,18 @@ internal sealed partial class Editor
 
     void RefreshLayerOutline()
     {
-        if (handles.Count != 4 || playing) { layerOutline.Visibility = Visibility.Collapsed; return; }
+        if (handles.Count != 4 || playing) { layerOutline.Visibility = Visibility.Collapsed; HideQuickEditor(); return; }
         Rect box;
         bool caption = selectedCue != null;
         if (caption && CaptionRect(id: selectedCue) is { } match) box = match.Bounds;
         else if (!caption && ActiveLayer is { } layer && layer.Kind != "audio" && seek.Value >= layer.Start && seek.Value < layer.End)
             box = LayerRect(layer);
         else box = Rect.Empty;
+        var origin = still.TranslatePoint(new Point(), stageHost);
+        ShowQuickEditor(box, origin);
         if (box.IsEmpty) { layerOutline.Visibility = Visibility.Collapsed; return; }
         foreach (var grip in handles) grip.Visibility = caption ? Visibility.Collapsed : Visibility.Visible;
         layerOutline.Visibility = Visibility.Visible;
-        var origin = still.TranslatePoint(new Point(), stageHost);
         Canvas.SetLeft(selectionBox, origin.X + box.Left);
         Canvas.SetTop(selectionBox, origin.Y + box.Top);
         selectionBox.Width = box.Width;
