@@ -153,7 +153,9 @@ try {
     if ($export.ExitCode) { throw 'Reopening and exporting the user-edited project failed' }
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
-    Write-Host 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, zoom, autosave, playback, close, reopen and export'
+    $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, zoom, autosave, playback, close, reopen and export'
+    $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
+    Write-Host $summary
 } catch {
     $failure = $_
     try {

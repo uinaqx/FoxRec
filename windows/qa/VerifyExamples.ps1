@@ -33,7 +33,7 @@ foreach ($locale in 'zh','en') {
     foreach ($state in 'completion','studio','prompter','recorder-island','settings') {
         if ((Get-Item "$screens/snap-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
     }
-    foreach ($state in 'overview','dark','motion-curve','small-200dpi','opening','assistant') {
+    foreach ($state in 'overview','dark','motion-curve','color','small-200dpi','opening','assistant') {
         if ((Get-Item "$screens/snap-editor-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
     }
 }

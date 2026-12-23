@@ -21,18 +21,28 @@ with ZipFile("FoxRec-QA.zip", "a") as qa:
     for locale in ("zh", "en"):
         if qa.read(f"UI/{locale}/locale.txt").decode().strip() != locale:
             raise SystemExit("Wrong screenshot locale")
-        for name in ("completion", "studio", "prompter", "editor-overview", "editor-dark", "editor-motion-curve"):
+        for name in ("completion", "studio", "prompter", "editor-overview", "editor-dark", "editor-color", "editor-motion-curve"):
             if not qa.read(f"UI/{locale}/snap-{name}.png").startswith(b"\x89PNG\r\n\x1a\n"):
                 raise SystemExit(f"Invalid screenshot {locale}/{name}")
     if any(name.startswith("UI/") and not name.endswith((".png", "locale.txt", "/")) for name in qa.namelist()):
         raise SystemExit("Unexpected file in UI results")
     for arch in ("x64", "arm64"):
+        installed = Path(f"installed-{arch}.txt")
+        report = installed.read_text(encoding="utf-8-sig")
+        if not report.startswith(version + "\n") or "PASS clean uninstall" not in report or "PASS upgrade" not in report:
+            raise SystemExit(f"Missing installation results for {arch}")
+        qa.writestr(ZipInfo(installed.name), installed.read_bytes(), compress_type=ZIP_DEFLATED)
         for model in ("base", "small"):
             path = Path(f"{arch}-{model}")
             if (path / "commit.txt").read_text(encoding="utf-8-sig").strip() != version:
                 raise SystemExit("Wrong report revision")
             files = sorted(path.glob("*.txt"))
-            if len(files) != 12:
+            expected = {"commit", "functional-media-verification", "functional-ui-editor",
+                        "functional-editing-workflow", "motion-motion", "motion-ui-editor", "studio-check-studio"}
+            expected.update(f"chart-{mode}-test" for mode in ("gdi", "gdi-hevc", "wgc", "window", "window-1080-60"))
+            if model == "base":
+                expected.add("journey-test")
+            if {file.stem for file in files} != expected:
                 raise SystemExit(f"Incomplete reports for {path}")
             for item in files:
                 qa.writestr(ZipInfo(item.as_posix()), item.read_bytes(), compress_type=ZIP_DEFLATED)

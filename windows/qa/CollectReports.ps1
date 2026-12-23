@@ -7,8 +7,10 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:GITHUB_SHA) { throw 'Use a clean hosted test runner' }
 $folder = (New-Item -Type Directory -Path "results/$Arch-$Model" -Force).FullName
-foreach ($item in 'functional/media/verification','functional/ui/editor','functional/editing/workflow','motion/motion','motion-ui/editor','studio-check/studio',
-                  'chart/gdi/test','chart/gdi-hevc/test','chart/wgc/test','chart/window/test','chart/window-1080-60/test') {
+$items = @('functional/media/verification','functional/ui/editor','functional/editing/workflow','motion/motion','motion-ui/editor','studio-check/studio',
+                  'chart/gdi/test','chart/gdi-hevc/test','chart/wgc/test','chart/window/test','chart/window-1080-60/test')
+if ($Model -eq 'base') { $items += 'journey/test' }
+foreach ($item in $items) {
     $name = $item.Replace('/','-')
     $source = if ($Arch -eq 'arm64' -and $item.StartsWith('chart/window')) { $item.Replace('chart/', 'window-check/') } else { $item }
     $body = [IO.File]::ReadAllText("$env:RUNNER_TEMP/$source.txt")

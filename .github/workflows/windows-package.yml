@@ -151,6 +151,12 @@ jobs:
       - name: Verify installed files, export, repair and user file retention
         shell: pwsh
         run: ./windows/qa/VerifyInstall.ps1 -Arch ${{ matrix.arch }} -Folder setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-installed-${{ matrix.arch }}
+          path: installed-${{ matrix.arch }}.txt
+          if-no-files-found: error
+          retention-days: 1
   verify:
     name: Verify release files
     needs: install
@@ -169,6 +175,15 @@ jobs:
         env:
           DRAFT_ID: ''
         run: bash windows/qa/StageRelease.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-qa
+          path: |
+            delivery/FoxRec-QA.zip
+            delivery/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
   upload:
     name: Attach verified assets to the empty draft
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'uinaqx/FoxRec' && inputs.draft_id != ''
