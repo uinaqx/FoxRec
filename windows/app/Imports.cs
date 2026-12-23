@@ -113,8 +113,8 @@ internal sealed class Imports : IDisposable
             writer.Write(template.Source);
         }
         var meta = HtmlMotion.Describe(dest);
-        return new(Guid.NewGuid(), template.Name + ".html", file, "html", meta.Duration, 1280, 720, false)
-        { Fields = meta.Fields };
+        return new(Guid.NewGuid(), template.Name + ".html", file, "html", meta.Duration, 1280, 720, meta.HasScore)
+        { Fields = meta.Fields, CameraSlot = meta.Slot };
     }
 
     internal ProjectAsset CreateGraphic(MotionTemplate template)
@@ -179,12 +179,13 @@ internal sealed class Imports : IDisposable
                 throw new InvalidDataException(L.Text("文件没有所需的音视频轨道。", "Missing media stream."));
         }
         string? rendered = null;
+        MotionSlot? slot = null;
         if (kind == "html")
         {
             if (replace is Guid previous && p.AssetById(previous) is { } motion && fields != null)
                 elementEdits ??= motion.ElementEdits;
             var info = HtmlMotion.Describe(path);
-            duration = info.Duration; width = 1280; height = 720;
+            duration = info.Duration; width = 1280; height = 720; audio = info.HasScore; slot = info.Slot;
             if (fields != null)
                 foreach (var (key, value) in fields) info.Fields[key] = value;
             fields = info.Fields;
@@ -199,7 +200,7 @@ internal sealed class Imports : IDisposable
         if (replace is Guid id && p.AssetById(id)?.Kind != kind) throw new InvalidDataException("Media types differ");
         var name = fields != null && replace is Guid prior ? p.AssetById(prior)?.Name ?? Path.GetFileName(path) : Path.GetFileName(path);
         var asset = new ProjectAsset(replace ?? Guid.NewGuid(), name, CopyAsset(path), kind, duration, width, height, audio)
-        { Rendered = rendered, Fields = fields, ElementEdits = elementEdits };
+        { Rendered = rendered, Fields = fields, ElementEdits = elementEdits, CameraSlot = slot };
         if (replace is Guid target && p.AssetById(target) is { } old)
         {
             foreach (var scene in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene)))

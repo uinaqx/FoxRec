@@ -58,7 +58,8 @@ internal static class LocalPlans
             Proposal Graphic(string style)
             {
                 var text = argument.Split('|', 4, StringSplitOptions.TrimEntries);
-                return new("graphic", start, end, text[0], Style: style, Subtitle: text.ElementAtOrDefault(1), Badge: text.ElementAtOrDefault(2),
+                double stop = range?.End ?? Math.Min(project.Length, start + (style == "countdown" ? 3.5 : style == "presenter" ? 6 : 3));
+                return new("graphic", start, stop, text[0], Style: style, Subtitle: text.ElementAtOrDefault(1), Badge: text.ElementAtOrDefault(2),
                     Accent: text.ElementAtOrDefault(3));
             }
             var op = keyword switch
@@ -70,6 +71,8 @@ internal static class LocalPlans
                 "提示" or "idea" => Graphic("idea"),
                 "数字" or "stat" => Graphic("stat"),
                 "引言" or "quote" => Graphic("quote"),
+                "讲解人" or "presenter" => Graphic("presenter"),
+                "倒数" or "countdown" => Graphic("countdown"),
                 "片尾" or "end" => Graphic("end"),
                 "文字" or "标题" or "加标题" or "title" => new Proposal("title", start, end, argument),
                 "字幕" or "caption" => new Proposal("caption", start, end, argument),

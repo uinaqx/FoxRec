@@ -430,21 +430,24 @@ internal sealed partial class Composer : IDisposable
         if (camera != null && s.CameraSize > 0 && treatment.HideCamera < 1 &&
             CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height) is { Opacity: > 0 } pose)
         {
-            var r = pose.Box;
-            float camRadius = pose.Radius;
+            var frame = CameraFrame(project, timeline, w, h, pose, s);
+            var r = frame.Box;
+            float camRadius = frame.Radius;
+            using var cameraTransform = new SKAutoCanvasRestore(canvas);
+            if (frame.Angle != 0) canvas.RotateDegrees(frame.Angle, r.MidX, r.MidY);
             using var opacity = TreatmentPaint(pose.Opacity * (1 - treatment.HideCamera), treatment.CameraBlur, unit);
             if (opacity != null) canvas.SaveLayer(opacity);
             using var mask = new SKPath(); mask.AddRoundRect(r, camRadius, camRadius);
-            if (!s.CameraFullscreen && s.CameraShadow > 0)
+            if (!s.CameraFullscreen && s.CameraShadow > 0 && frame.Decoration > 0)
             {
                 using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .014f));
-                using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(200 * Math.Clamp(s.CameraShadow, 0, 1))), IsAntialias = true };
+                using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(200 * frame.Decoration * Math.Clamp(s.CameraShadow, 0, 1))), IsAntialias = true };
                 var shadowBox = r; shadowBox.Offset(0, unit * .01f);
                 canvas.DrawRoundRect(shadowBox, camRadius, camRadius, shadow);
             }
             canvas.Save(); canvas.ClipPath(mask, SKClipOperation.Intersect, true);
             if (s.CameraMirror) { canvas.Translate(r.MidX, 0); canvas.Scale(-1, 1); canvas.Translate(-r.MidX, 0); }
-            var camDst = Cover(r, camera.Width, camera.Height, s.CameraZoom, s.CameraPanX, s.CameraPanY);
+            var camDst = Cover(r, camera.Width, camera.Height, frame.Zoom, frame.PanX, frame.PanY);
             using var camPaint = new SKPaint { IsAntialias = true, FilterQuality = paint.FilterQuality };
             float light = (float)Math.Clamp(s.CameraLight, 0, 1);
             float gain = 1 - light * .16f, lift = light * 46;
@@ -461,10 +464,10 @@ internal sealed partial class Composer : IDisposable
                 canvas.DrawBitmap(camera, camDst, camPaint);
             }
             canvas.Restore();
-            if (!s.CameraFullscreen && s.CameraBorder > 0)
+            if (!s.CameraFullscreen && s.CameraBorder > 0 && frame.Decoration > 0)
             {
                 using var border = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke,
-                    StrokeWidth = (float)Math.Clamp(s.CameraBorder, 0, 24) * unit / 1000 };
+                    StrokeWidth = (float)Math.Clamp(s.CameraBorder, 0, 24) * frame.Decoration * unit / 1000 };
                 canvas.DrawRoundRect(r, camRadius, camRadius, border);
             }
             if (opacity != null) canvas.Restore();

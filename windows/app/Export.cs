@@ -53,7 +53,7 @@ internal static partial class Media
     }
     internal static void ValidateMedia(Project p, bool audioOnly, ExportInterval? region = null)
     {
-        foreach (var layer in p.Layers.Where(l => !audioOnly || l.Kind == "audio" || l.Kind == "video" && !l.Muted))
+        foreach (var layer in p.Layers.Where(l => !audioOnly || l.Kind == "audio" || l.Kind is "video" or "html" && !l.Muted && p.AssetById(l.AssetId)?.HasAudio == true))
         {
             if (layer.AssetId == Guid.Empty || region is { } r && (layer.Start >= r.End || layer.End <= r.Start)) continue;
             var path = p.LayerFile(layer);

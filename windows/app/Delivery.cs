@@ -91,7 +91,7 @@ internal static partial class Media
     static string TempFor(string destination, string extension) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, ".foxrec-" + Guid.NewGuid().ToString("N") + extension);
 
-    static void RemoveStagedFile(string temp)
+    internal static void RemoveStagedFile(string temp)
     {
         for (int attempt = 0; ; attempt++)
         {

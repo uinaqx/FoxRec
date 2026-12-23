@@ -281,7 +281,7 @@ internal sealed partial class Composer
             using var imagePaint = new SKPaint { FilterQuality = paint.FilterQuality, Color = SKColors.White.WithAlpha((byte)(alpha * 255)), IsAntialias = true };
             canvas.Save();
             canvas.ClipPath(path, SKClipOperation.Intersect, true);
-            double zoom = layer.ZoomIn ? 1 + (layer.Zoom - 1) * CubicBezierEase((time - layer.Start) / Math.Max(.001, layer.End - layer.Start), .28, .08, .72, .92) : layer.Zoom;
+            double zoom = FrameZoom(layer, time);
             canvas.DrawBitmap(image, Cover(rect, image.Width, image.Height, zoom, layer.PanX, layer.PanY), imagePaint);
             canvas.Restore();
             if (layer.BorderWidth > 0)

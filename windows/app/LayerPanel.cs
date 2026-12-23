@@ -39,6 +39,8 @@ internal sealed partial class Editor
             Size = kind is "video" or "image" ? .32 : kind == "html" ? 1 : .35, Radius = kind == "html" ? 0 : .1,
             Shape = kind is "spotlight" or "pixelate" or "blur" ? "rect" : "original",
             X = kind is "video" or "image" ? .78 : .5, Y = kind is "video" or "image" ? .72 : .5,
+            AudioRole = kind == "html" ? "effect" : "music", Volume = kind == "html" ? MotionScore.DefaultVolume : 1,
+            BehindCamera = asset?.CameraSlot?.AboveGraphics == true,
             Animated = kind == "title", Text = kind == "title" ? Text("双击编辑文字", "Double-click to edit") : ""
         };
         ClearSecondarySelection(); selectedLayer = item.Id;
@@ -111,6 +113,8 @@ internal sealed partial class Editor
                 onPreview: v => PreviewScene(() => change(v)));
         if (l.Kind == "html" && asset != null)
             inspector.Children.Add(DS.PillButton(Text("编辑画面元素", "Edit elements"), () => OpenMotionDesigner(l), "pencil", "primary", "motion.edit"));
+        if (l.Kind == "html" && asset != null && (l.SlotOverride ?? asset.CameraSlot) is { } slot)
+            inspector.Children.Add(SlotControls(l, asset, slot));
         if (l.Kind == "html" && asset != null && !File.Exists(d.Asset(asset.Rendered)))
         {
             inspector.Children.Add(DS.InfoNote("info", Text("这段 HTML 动效尚未渲染。", "This motion needs rendering.")));
@@ -214,7 +218,7 @@ internal sealed partial class Editor
                         DS.BarSlider(Text("淡出", "Fade out"), Math.Min(l.FadeOut, maxFade), 0, maxFade, .01, n => $"{n:0.00} s", n => Edit(() => l.FadeOut = n))
                     ]));
                 }
-                if (l.Kind == "video")
+                if (l.Kind is "video" or "html")
                     inspector.Children.Add(DS.PillButton(l.DetachedAudio == null ? Text("分离声音", "Detach audio") : Text("重新关联声音", "Reattach audio"),
                         () => Change(() => d.ToggleLayerAudio(l)), "waveform"));
             }

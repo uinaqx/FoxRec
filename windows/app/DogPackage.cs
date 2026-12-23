@@ -82,6 +82,38 @@ internal static class DogPackage
         return values;
     }
 
+    static MotionSlot? Slot(JsonElement item) => item.Get("cameraSlot") is { ValueKind: JsonValueKind.Object } data
+        ? MotionSlot.Parse(data.GetRawText()) : null;
+
+    // Honour an imported per-placement soundtrack (which may replace the
+    // page's score). If a portable copy is unavailable, retain the embedded score.
+    static void AttachSound(Project project, Layer motion, JsonElement item, Func<string, ProjectAsset> media, HashSet<string> notes)
+    {
+        var sound = item.Get("soundtrack").Or(item.Get("transferSound"));
+        string name = sound.Str("path", item.Str("soundPath"));
+        motion.AudioRole = "effect";
+        motion.Volume = Math.Clamp(sound.Num("volume", name.Length > 0 ? 1 : MotionScore.DefaultVolume), 0, 2);
+        motion.FadeIn = Math.Max(0, sound.Num("fadeIn"));
+        motion.FadeOut = Math.Max(0, sound.Num("fadeOut"));
+        if (string.IsNullOrEmpty(name)) return;
+        try
+        {
+            if (Path.IsPathRooted(name) || HtmlMotion.IsPage(name)) throw new InvalidDataException();
+            var asset = media(name);
+            if (!asset.HasAudio) throw new InvalidDataException();
+            var attached = new Layer { Kind = "audio", AssetId = asset.Id, Start = motion.Start, End = motion.End,
+                Speed = motion.Speed, Offset = motion.Offset, Volume = motion.Volume, Muted = motion.Muted,
+                AudioRole = "effect", FadeIn = motion.FadeIn, FadeOut = motion.FadeOut };
+            motion.Muted = true;
+            motion.DetachedAudio = attached.Id;
+            project.Layers.Add(attached);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            notes.Add(Text("动效独立配乐不可用，请检查音轨 ", "Check the unavailable motion soundtrack ") + Path.GetFileName(name));
+        }
+    }
+
     internal static Project Import(string path, string destination, CancellationToken token, bool renderTrustedMotions = false)
     {
         string root = Directory.Exists(path) ? Path.GetFullPath(path) : Path.GetDirectoryName(Path.GetFullPath(path))!;
@@ -296,11 +328,14 @@ internal static class DogPackage
                         still = true;
                         double rate = Math.Clamp(segment.Num("playbackRate", 1), .25, 100);
                         if (Motion(animation, insert) is { } title)
-                            p.Layers.Add(new Layer { Kind = "html", Start = p.Length, End = p.Length + duration / rate,
-                                AssetId = title.Id, Size = 1, Height = 1, Shape = "rect", Radius = 0, Speed = rate, Offset = from });
-                        if (insert.Str("soundPath") is { Length: > 0 } sound && !Path.IsPathRooted(sound))
-                            p.Layers.Add(new Layer { Kind = "audio", Start = p.Length, End = p.Length + duration / rate,
-                                AssetId = Media(sound).Id, AudioRole = "effect", Speed = rate, Offset = from });
+                        {
+                            var slot = Slot(insert);
+                            var visual = new Layer { Kind = "html", Start = p.Length, End = p.Length + duration / rate,
+                                AssetId = title.Id, Size = 1, Height = 1, Shape = "rect", Radius = 0, Speed = rate, Offset = from,
+                                SlotOverride = slot, BehindCamera = (slot ?? title.CameraSlot)?.AboveGraphics == true };
+                            p.Layers.Add(visual);
+                            AttachSound(p, visual, insert, Media, notes);
+                        }
                     }
                     else
                     {
@@ -412,7 +447,8 @@ internal static class DogPackage
                 string entrance = item.Str("animation", sticker ? "pop" : "none");
                 string? exit = item.Str("exitAnimation") is { Length: > 0 } effect ? effect : null;
                 string camera = item.Str("cameraMode", "pictureInPicture");
-                p.Layers.Add(new Layer
+                var slot = asset.Kind == "html" ? Slot(item) : null;
+                var layer = new Layer
                 {
                     AssetId = asset.Id, Kind = list == "audioClips" ? "audio" : asset.Kind, Start = a, End = b, Offset = item.Num("sourceStart", item.Num("timeOffset")),
                     Speed = item.Num("playbackRate", 1), Size = item.Num("width", .35), X = item.Get("position").Num("x", .5), Y = item.Get("position").Num("y", .5),
@@ -423,7 +459,9 @@ internal static class DogPackage
                     ShadowOpacity = item.Num("shadowOpacity", sticker ? .24 : 0), ShadowRadius = item.Num("shadowRadius", 30),
                     ShadowOffsetX = item.Num("shadowOffsetX"), ShadowOffsetY = item.Num("shadowOffsetY", 12),
                     HidesScreen = item.Flag("hidesScreen"), HidesCamera = item.Flag("hidesCamera") || camera == "hidden",
-                    BehindCamera = list == "videoClips" && camera is "pictureInPicture" or "original",
+                    SlotOverride = slot,
+                    BehindCamera = list == "videoClips" && camera is "pictureInPicture" or "original" ||
+                        (slot ?? asset.CameraSlot)?.AboveGraphics == true,
                     BackdropBlur = item.Num("backdropBlur", sticker ? 20 : 0), BackdropBlurIncludesCamera = item.Flag("backdropBlurIncludesCamera"),
                     Animated = entrance != "none" || exit is not (null or "none"),
                     Entrance = entrance, Exit = exit, AnimationCurve = item.Str("animationCurve", "swift"),
@@ -433,7 +471,9 @@ internal static class DogPackage
                     FadeIn = item.Num("fadeIn"), FadeOut = item.Num("fadeOut"),
                     AudioRole = item.Str("kind") is "effect" or "音效" ? "effect" : "music",
                     Volume = item.Num("volume", 1), Frozen = item.Flag("isFreezeFrame")
-                });
+                };
+                p.Layers.Add(layer);
+                if (asset.Kind == "html") AttachSound(p, layer, item, media, notes);
                 if (item.Flag("ducksUnderSpeech")) p.DuckMusic = true;
             }
         foreach (var key in new[] { "zoomClips", "screenMotionClips" })

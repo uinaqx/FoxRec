@@ -85,6 +85,8 @@ internal static partial class HtmlMotion
         readonly CancellationToken token;
         IFrame? content;
         string? lastParameters, lastSource;
+        internal MotionScore? Score { get; private set; }
+        internal MotionSlot? Slot { get; private set; }
         Session(IBrowser browser, IPage page, CancellationToken ct)
         {
             this.browser = browser; this.page = page; token = ct;
@@ -118,6 +120,11 @@ internal static partial class HtmlMotion
             token.ThrowIfCancellationRequested();
             string parameters = Parameters(project, fields, edits);
             if (content != null && lastParameters == parameters && source == lastSource) return;
+            if (source != lastSource)
+            {
+                Score = MotionScore.Read(source);
+                Slot = MotionSlot.Read(source);
+            }
             content = null;
             await page.SetContentAsync(Wrapper(source)).WaitAsync(Budget, token);
             var inner = page.Frames.FirstOrDefault(f => f != page.MainFrame)

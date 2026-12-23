@@ -309,13 +309,13 @@ internal sealed partial class Editor
                     double min = Math.Min(.05, end - start);
                     if (edge == -1)
                     {
-                        double lo = item is { Kind: "video" or "audio", Frozen: false } ? Math.Max(0, start - item.Offset / item.Speed) : 0;
+                        double lo = item is { Kind: "video" or "audio" or "html", Frozen: false } ? Math.Max(0, start - item.Offset / item.Speed) : 0;
                         a = Math.Clamp(Snap(start + delta), lo, Math.Max(lo, end - min));
                     }
                     else if (edge == 1)
                     {
                         double hi = d.Length;
-                        if (item is { Kind: "video" or "audio", Frozen: false } && d.AssetById(item.AssetId) is { } asset)
+                        if (item is { Kind: "video" or "audio" or "html", Frozen: false } && d.AssetById(item.AssetId) is { } asset)
                             hi = Math.Min(hi, start + (asset.Duration - item.Offset) / item.Speed);
                         b = Math.Clamp(Snap(end + delta), start + min, Math.Max(start + min, hi));
                     }
@@ -362,7 +362,7 @@ internal sealed partial class Editor
                     if (cue != null) Add(Text("编辑字幕", "Edit caption"), () => EditCaption(cue, false));
                     if (item?.Kind == "title") Add(Text("编辑文字", "Edit text"), () => EditLayerText(item));
                     if (item is { Kind: "video", Frozen: false }) Add(Text("定格帧", "Freeze frame"), FreezeSelection);
-                    if (item is { Kind: "video" or "audio", Frozen: false })
+                    if (item is { Kind: "video" or "audio" or "html", Frozen: false })
                         foreach (var speed in new[] { .5, 1, 1.5, 2 }) Add($"{speed:0.##}×", () => LayerSpeed(item, speed));
                     Add(Text("分割", "Split"), SplitSelection);
                     Add(Text("复制", "Copy"), CopySelection);

@@ -97,6 +97,8 @@ internal static partial class Verification
             Pass(CheckVersions(p, folder));
             CheckPointerMotion(folder);
             Pass("cursor click anchoring, 240 Hz spring, direction, idle jump, four motion styles and 17 cursor glyphs");
+            CheckMotionData(p, folder, ct);
+            Pass("DogSC motion sound envelopes, mono and stereo sample banks, timestamps, camera slot framing and adjacent cuts");
             CheckSchedule(p);
             Pass("indexed cuts and overlap precedence match reference over 1024 clips, 800 effects and three sources");
             CheckLayerMotion(p);
@@ -358,6 +360,8 @@ internal static partial class Verification
             Tools.Run(["-v", "error", "-nostdin", "-i", video, "-frames:v", "1", Path.Combine(insertDog.FullName, "image.png")], ct);
             File.WriteAllText(Path.Combine(insertDog.FullName, "title.html"), """
                 <meta name="dogsc-duration" content="2"><script id="dogsc-params" type="application/json">{"title":"Demo"}</script>
+                <script type="application/json" id="dogsc-sound">[{"at":0.02,"type":"air","volume":0.7}]</script>
+                <script id="dogsc-camera-slot" type="application/json">{"x":0.1,"y":0.15,"width":0.3,"height":0.4,"aspect":1.777778,"radius":0.5,"aboveGraphics":true}</script>
                 <span data-param="title">Demo</span>
                 """);
             File.WriteAllText(Path.Combine(insertDog.FullName, "project.json"), """
@@ -367,7 +371,9 @@ internal static partial class Verification
                     {"sourceStart":0,"sourceDuration":1.2,"media":{"path":"clock.mp4","imagePath":"image.png","usesFrameStyle":true}},
                     {"sourceStart":0,"sourceDuration":1.4,"media":{"path":"clock.mp4","motionPath":"title.html","properties":{"title":{"string":{"_0":"编辑标题"}},"visible":{"boolean":{"_0":true}}},
                     "elementEdits":{"param:title":{"dx":21.5,"dy":-3,"fontWeight":600,"image":"image.png","rotation":5,"fill":"#321ABC","opacity":0.8},"#external":{"image":"/private/not-in-package.png"}}}}]},
-                "animationClips":[{"timing":{"startTime":0,"duration":0.6},"sourcePath":"title.html","timeOffset":0.2}],
+                "animationClips":[{"timing":{"startTime":0,"duration":0.6},"sourcePath":"title.html","timeOffset":0.2,
+                    "cameraSlot":{"x":0.2,"y":0.2,"width":0.4,"height":0.4,"radius":0.1,"aspect":1.77778,"aboveGraphics":false},
+                    "soundtrack":{"path":"screen.mp4","volume":0.46,"fadeIn":0.16,"fadeOut":0.25}}],
                 "stickerClips":[{"timing":{"startTime":0,"duration":1},"relativePath":"image.png","width":0.22,"cornerRadius":18,
                     "rotationDegrees":11,"animation":"slideTopLeft","exitAnimation":"pop","animationCurve":"gentle","borderWidth":3,"layerIndex":4}],
                 "mosaicClips":[{"timing":{"startTime":0.3,"duration":0.45},"sourceRect":{"x":0.32,"y":0.12,"width":0.3,"height":0.28},
@@ -381,6 +387,10 @@ internal static partial class Verification
                 inserts.Layers.Count(l => l.Kind == "html") == 2 && inserts.Layers.Any(l => l.AudioRole == "effect" && l.FadeOut == .2) &&
                 motionAsset.Fields?["title"] == "编辑标题" && motionAsset.Rendered == null && File.Exists(inserts.Asset(motionAsset.File)),
                 "deferred scene inserts");
+            Check(motionAsset.HasAudio && motionAsset.CameraSlot is { AboveGraphics: true } &&
+                inserts.Layers.Any(l => l.Kind == "html" && l.BehindCamera && Math.Abs(l.Volume - .65) < .001) &&
+                inserts.Layers.Any(l => l.Kind == "html" && l.SlotOverride is { AboveGraphics: false } && l.DetachedAudio != null && l.Muted) &&
+                inserts.Layers.Any(l => l.AudioRole == "effect" && l.Kind == "audio" && l.Volume == .46 && l.FadeOut == .25), "separate soundtrack import");
             Check(motionAsset.Fields?["visible"] == "1" && motionAsset.ElementEdits?["param:title"] is
                 { Dx: 21.5, Dy: -3, Scale: 1, FontWeight: 600, ImageId: Guid picture, Rotation: 5, Fill: "#321ABC", Opacity: .8 } &&
                 inserts.AssetById(picture)?.Kind == "image" && motionAsset.ElementEdits["#external"].ImageId == null,

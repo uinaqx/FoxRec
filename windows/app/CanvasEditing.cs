@@ -95,6 +95,17 @@ internal sealed partial class Editor
             {
                 var meta = Tools.Probe(doc.Track(clip, "camera.mp4"));
                 var pose = CameraLayout.At(doc, clip, t, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H);
+                if (Composer.SlotAt(doc, seek.Value) is { } slot && pose.Opacity > .001)
+                {
+                    var frame = Composer.CameraFrame(doc, seek.Value, (float)still.ActualWidth, (float)still.ActualHeight, pose, camera);
+                    if (frame.Box.Contains((float)position.X, (float)position.Y))
+                    {
+                        SelectLayer(slot.Layer);
+                        e.Handled = true;
+                        return;
+                    }
+                    pose = pose with { Opacity = 0 };
+                }
                 cameraX = pose.Box.MidX / Math.Max(1, still.ActualWidth);
                 cameraY = pose.Box.MidY / Math.Max(1, still.ActualHeight);
                 hitCamera = pose.Opacity > .001 && Near(pt, cameraX, cameraY, pose.Box.Width / Math.Max(1, still.ActualWidth),

@@ -18,7 +18,7 @@ internal sealed record Proposal(string Kind, double Start = 0, double End = 0, s
 {
     internal void ValidateGraphic()
     {
-        if (Style is not ("step" or "lower" or "keys" or "chapter" or "stat" or "idea" or "quote" or "end") ||
+        if (Style is not ("step" or "lower" or "keys" or "chapter" or "stat" or "idea" or "quote" or "presenter" or "countdown" or "end") ||
             string.IsNullOrWhiteSpace(Text) || Text.Length > 120 || Subtitle?.Length > 160 || Badge?.Length > 40 ||
             Accent != null && (Accent.Length != 7 || Accent[0] != '#' || !Accent.Skip(1).All(Uri.IsHexDigit)) ||
             !double.IsFinite(Start) || !double.IsFinite(End) || End - Start is < .4 or > 20)
@@ -113,7 +113,8 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                 case "graphic":
                     if (imports == null) throw new InvalidDataException("A graphic workspace is required.");
                     var card = imports.CreateGraphic(MotionTemplate.Design(op, L.English));
-                    p.Layers.Add(new Layer { Kind = "html", AssetId = card.Id, Start = op.Start, End = end, Size = 1, Radius = 0 });
+                    p.Layers.Add(new Layer { Kind = "html", AssetId = card.Id, Start = op.Start, End = end, Size = 1, Radius = 0,
+                        AudioRole = "effect", Volume = MotionScore.DefaultVolume, BehindCamera = card.CameraSlot?.AboveGraphics == true });
                     break;
                 case "sound":
                 case "narrate":
@@ -215,7 +216,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
             {"kind":"3d","start":1,"end":3,"x":0.5,"y":0.5,"amount":1.4} to slowly push into a tilted screen.
             {"kind":"marker","start":0.5,"text":"Chapter name"} on a moving clip, never inside a hold.
             {"kind":"graphic","style":"step","start":0,"end":3,"text":"Listen first","subtitle":"Find the pauses","badge":"01","accent":"#29322C"}
-            For editable motion graphics use step, lower (speaker), keys (shortcut), chapter, idea, stat, quote or end.
+            For editable motion graphics use step, lower (speaker), keys (shortcut), chapter, idea, stat, quote, presenter (camera slot with sound), countdown (3.5s with sound) or end.
             Keep text concise. Use plain text only, never HTML or scripts. Each graphic lasts 0.4 to 20 s, max 8 per proposal and 60 s total.
             {"kind":"title","start":0,"end":2,"text":"Example","x":0.5,"y":0.5}
             {"kind":"spotlight" or "blur" or "pixelate","start":1,"end":3,"x":0.5,"y":0.5}

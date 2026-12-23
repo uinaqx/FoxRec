@@ -23,7 +23,7 @@ internal static class AudioMix
     }
     internal static bool NeedsMix(Project p) => p.NormalizeVoice || p.DuckMusic || p.MicrophoneAnchors.Count != 0 ||
         p.Clips.Any(c => c.Scene.MicVolume > 1 || c.Scene.SystemVolume > 1 || Math.Abs(c.Speed - 1) > .000001 && !c.Frozen) ||
-        p.Layers.Any(l => l.Kind is "audio" or "video" && !l.Muted && !l.Frozen && p.AssetById(l.AssetId)?.HasAudio == true);
+        p.Layers.Any(l => l.Kind is "audio" or "video" or "html" && !l.Muted && !l.Frozen && p.AssetById(l.AssetId)?.HasAudio == true);
 
     // Cache by audible inputs. Changing a color, caption, camera mask or
     // focus point must not force a long recording to be mixed again.
@@ -46,7 +46,7 @@ internal static class AudioMix
                 offset = project.Source(c)?.AudioLead ?? project.AudioLead,
                 mic = Stamp(project.Track(c, "mic.wav")), system = Stamp(project.Track(c, "system.wav"))
             }),
-            audio = project.Layers.Where(l => l.Kind is "audio" or "video" && !l.Muted && !l.Frozen &&
+            audio = project.Layers.Where(l => l.Kind is "audio" or "video" or "html" && !l.Muted && !l.Frozen &&
                 project.AssetById(l.AssetId)?.HasAudio == true).Select(l => new
                 {
                     l.Start, l.End, l.Offset, l.Speed, l.Volume, l.FadeIn, l.FadeOut, l.AudioRole, media = Stamp(project.LayerFile(l))
@@ -163,7 +163,7 @@ internal static class AudioMix
             foreach (var layer in p.Layers)
             {
                 double a = Math.Max(layer.Start, head), b = Math.Min(layer.End, end);
-                if (layer.Muted || layer.Frozen || b <= a || layer.Volume < .001 || layer.Kind is not ("audio" or "video") ||
+                if (layer.Muted || layer.Frozen || b <= a || layer.Volume < .001 || layer.Kind is not ("audio" or "video" or "html") ||
                     p.AssetById(layer.AssetId)?.HasAudio != true || p.LayerFile(layer) is not { } path) continue;
                 int id = overlay++;
                 AddTrack(path, $"raw{id}", layer.Sample(a), (b - a) * layer.Speed, layer.Speed, layer.Volume, Math.Max(1, Samples(b) - Samples(a)));

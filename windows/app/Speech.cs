@@ -128,7 +128,7 @@ internal static class Speech
             foreach (var c in p.Clips)
                 if (!c.Scene.MicMuted && c.Scene.MicVolume > .001 && File.Exists(p.Track(c, "mic.wav")))
                     c.Scene.SystemMuted = true;
-            p.Layers.RemoveAll(l => l.Kind is not ("audio" or "video") || l.AudioRole != "voice");
+            p.Layers.RemoveAll(l => l.Kind is not ("audio" or "video" or "html") || l.AudioRole != "voice");
             AudioMix.Render(p, audio, work.FullName, p.Length, ct);
             ct.ThrowIfCancellationRequested();
             var psi = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FoxRec.exe"))

@@ -129,6 +129,35 @@ internal sealed record MotionTemplate(string Key, string Name, string Detail, do
                 h1{font:600 52px/1.4 Georgia,"Microsoft YaHei UI",serif}p{font-size:26px;color:var(--accent);margin-top:28px}
                 """,
                 """<em data-param="tag"></em><h1 data-param="title"></h1><p data-param="subtitle"></p>"""),
+            Card("presenter", T("讲解人画面", "Presenter"), T("摄像头窗口 · 带音效", "Camera slot · sound"), 6,
+                T("把细节讲清楚", "A closer look"), T("跟着画面，一步一步来。", "Follow the screen, step by step."), T("实操演示", "WALKTHROUGH"), "#E2B65B",
+                """
+                main{inset:0;background:#102829;color:#F7F2E6;overflow:hidden}
+                section{position:absolute;left:84px;top:175px;width:575px}aside{display:inline-block;border:1px solid var(--accent);border-radius:40px;padding:7px 22px;color:var(--accent);letter-spacing:.14em;font-size:20px}
+                h1{font-size:66px;letter-spacing:-.03em;margin-top:36px}p{margin-top:28px;font-size:30px;color:#CEE1DC}
+                article{position:absolute;left:716.8px;top:86.4px;width:460.8px;height:547.2px;border-radius:36.864px;background:linear-gradient(140deg,#326663,#1F4847);box-shadow:0 0 0 3px var(--accent);display:grid;place-items:center}
+                b{font:500 42px/1 Consolas;color:#FFFFFF60;letter-spacing:.15em}i{position:absolute;left:86px;bottom:92px;height:7px;width:145px;background:var(--accent);animation:line .8s var(--ease) both;transform-origin:left}
+                """,
+                """
+                <script type="application/json" id="dogsc-camera-slot">{"x":0.56,"y":0.12,"width":0.36,"height":0.76,"aspect":1.77777778,"radius":0.08,"aboveGraphics":true}</script>
+                <script type="application/json" id="dogsc-sound">[{"at":0.02,"type":"air","volume":0.5},{"at":0.24,"type":"mark","volume":0.35}]</script>
+                <article id="portrait-frame"><b>CAM 01</b></article><section><aside data-param="tag"></aside><h1 data-param="title"></h1><p data-param="subtitle"></p></section><i id="line"></i>
+                """),
+            Card("countdown", T("开场倒数", "Countdown"), T("三拍倒数 · 带音效", "Three beats · sound"), 3.5,
+                T("准备开始", "Ready to start"), T("跟上节拍", "On the beat"), "REC", "#F9764B",
+                """
+                main{inset:0;color:#F7F0E1;background:#202024;display:flex;align-items:center;padding:0 90px;gap:90px}
+                article{height:400px;width:400px;flex-shrink:0;border-radius:100%;border:3px solid #F5FFFA4D;box-shadow:0 0 0 20px #FAF9F808;position:relative}
+                article i{position:absolute;inset:-7px;border:10px solid transparent;border-top-color:var(--accent);border-right-color:var(--accent);border-radius:50%;animation:turn 1s linear 3}
+                b{position:absolute;inset:0;display:grid;place-content:center;font:600 260px/1 Consolas,monospace;opacity:0;animation:tick 1s ease both}
+                b:nth-child(3){animation-delay:1s}b:nth-child(4){animation-delay:2s}b:nth-child(5){animation-delay:3s;color:var(--accent);font-size:150px}
+                @keyframes turn{to{transform:rotate(360deg)}}@keyframes tick{0%{opacity:0;transform:scale(.76)}14%,84%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.07)}}
+                section{max-width:550px}aside{font:700 28px/1 Consolas;letter-spacing:.12em;color:var(--accent)}h1{font-size:70px;margin-top:25px}p{font-size:30px;margin-top:14px;color:#D0CABB}
+                """,
+                """
+                <script type="application/json" id="dogsc-sound">[{"at":0.02,"type":"step","volume":0.8},{"at":1.02,"type":"step","volume":0.8},{"at":2.02,"type":"step","volume":0.8},{"at":3.02,"type":"mark","volume":1}]</script>
+                <article><i></i><b>3</b><b>2</b><b>1</b><b>GO</b></article><section><aside data-param="tag"></aside><h1 data-param="title"></h1><p data-param="subtitle"></p></section>
+                """),
             Card("end", T("结束画面", "End card"), T("片尾 · 全屏", "Closing · full screen"), 4.2,
                 T("谢谢观看", "Thanks for watching"), T("我们下期再见", "See you next time"), "FIN", "#F18459",
                 """

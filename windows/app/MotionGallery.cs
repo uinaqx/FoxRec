@@ -111,7 +111,8 @@ internal sealed partial class Editor
                 asset = batch.PrepareTemplate(template);
                 double start = Range?.Start ?? Math.Min(seek.Value, Math.Max(0, original.Length - .1));
                 double end = Math.Min(Range?.End ?? double.MaxValue, start + asset.Duration);
-                layer = new Layer { Kind = "html", AssetId = asset.Id, Start = start, End = end, Size = 1, Radius = 0 };
+                layer = new Layer { Kind = "html", AssetId = asset.Id, Start = start, End = end, Size = 1, Radius = 0,
+                    AudioRole = "effect", Volume = MotionScore.DefaultVolume, BehindCamera = asset.CameraSlot?.AboveGraphics == true };
             }
             else
             {

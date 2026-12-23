@@ -17,6 +17,7 @@ public sealed record ProjectAsset(Guid Id, string Name, string File, string Kind
     public Guid? RecordingId { get; init; }
     public bool InBin { get; init; } = true;
     public string? Rendered { get; init; }
+    public MotionSlot? CameraSlot { get; init; }
     public Dictionary<string, string>? Fields { get; init; }
     public Dictionary<string, MotionEdit>? ElementEdits { get; init; }
 }
@@ -88,6 +89,8 @@ public sealed partial record Layer
     public bool Muted { get; set; }
     public bool Animated { get; set; }
     public Guid? DetachedAudio { get; set; }
+    public MotionSlot? SlotOverride { get; set; }
+    public bool IgnoreSlot { get; set; }
     public double Sample(double time) => Offset + (Frozen ? 0 : Math.Max(0, time - Start) * Speed);
 }
 
@@ -113,7 +116,7 @@ public sealed partial class Project
     {
         var asset = AssetById(layer.AssetId);
         if (asset?.RecordingId is Guid id) return Path.Combine(SourceFolder(id), "screen.mp4");
-        return Asset(layer.Kind == "html" ? asset?.Rendered : asset?.File);
+        return Asset(asset?.Kind == "html" ? asset.Rendered : asset?.File);
     }
     public Project ForSource(Clip c)
     {
@@ -185,7 +188,7 @@ public sealed partial class Project
         foreach (var a in Assets)
         {
             if (a.Kind != "html") continue;
-            if (!HtmlMotion.IsPage(a.File) || a.Fields is { Count: > 128 } || a.ElementEdits is { Count: > 256 } ||
+            if (a.CameraSlot is { Valid: false } || !HtmlMotion.IsPage(a.File) || a.Fields is { Count: > 128 } || a.ElementEdits is { Count: > 256 } ||
                 a.Fields?.Any(kv => kv.Key.Length > 512 || kv.Value is null or { Length: > 65536 }) == true ||
                 a.ElementEdits?.Any(kv => kv.Key.Length > 1024 || kv.Value == null || !kv.Value.Valid ||
                     kv.Value.ImageId is Guid imageId && AssetById(imageId)?.Kind != "image") == true)
@@ -197,7 +200,7 @@ public sealed partial class Project
             if (!File.Exists(Track(clip, "screen.mp4"))) throw new FileNotFoundException(L.Text("找不到录屏源文件", "Missing source recording"), Track(clip, "screen.mp4"));
         Captions = Captions.Where(c => c != null && c.Start >= 0 && c.End > c.Start && !string.IsNullOrWhiteSpace(c.Text)).OrderBy(c => c.Start).ToList();
         if (Layers.Any(l => l == null || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
-            !l.ValidMotion() || l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
+            l.SlotOverride is { Valid: false } || !l.ValidMotion() || l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
             (l.Kind is "image" or "video" or "audio" or "html" && AssetById(l.AssetId) == null)))
             throw new InvalidDataException(L.Text("叠加轨素材或时间无效", "Invalid overlay or timing"));
     }
@@ -395,7 +398,7 @@ public sealed partial class Project
 
     public void ToggleLayerAudio(Layer layer)
     {
-        if (layer.Kind != "video" || layer.Frozen || AssetById(layer.AssetId)?.HasAudio != true) return;
+        if (layer.Kind is not ("video" or "html") || layer.Frozen || AssetById(layer.AssetId)?.HasAudio != true) return;
         if (layer.DetachedAudio is Guid audio)
         {
             Layers.RemoveAll(l => l.Id == audio); layer.DetachedAudio = null; layer.Muted = false;

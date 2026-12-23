@@ -254,7 +254,7 @@ internal sealed partial class Editor
                 string name = imports.ReserveRender();
                 await Task.Run(() => HtmlMotion.Encode(session!, project.Asset(name)!, asset.Duration, token, progress), token);
                 token.ThrowIfCancellationRequested();
-                var output = MotionDraft.Place(project, asset, layer, name, draft.Edits, applyAll);
+                var output = MotionDraft.Place(project, asset with { HasAudio = session!.Score != null, CameraSlot = session.Slot }, layer, name, draft.Edits, applyAll);
                 foreach (var id in addedImages)
                     if (project.AssetById(id) is { } extra && !AssetUsed(project, extra)) imports.Discard(extra);
                 project.Validate();

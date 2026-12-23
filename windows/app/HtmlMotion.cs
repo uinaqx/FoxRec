@@ -23,7 +23,7 @@ internal static partial class HtmlMotion
         JsonValueKind.True => "1", JsonValueKind.False => "0",
         JsonValueKind.String => entry.GetString() ?? "", _ => entry.GetRawText()
     };
-    internal static (double Duration, Dictionary<string, string> Fields) Describe(string path)
+    internal static (double Duration, Dictionary<string, string> Fields, bool HasScore, MotionSlot? Slot) Describe(string path)
     {
         if (!IsPage(path) || new FileInfo(path).Length > 8 * 1024 * 1024) throw new InvalidDataException("Invalid HTML motion file");
         string html = File.ReadAllText(path);
@@ -45,7 +45,7 @@ internal static partial class HtmlMotion
                     fields[entry.Name] = value;
                 }
         }
-        return (duration, fields);
+        return (duration, fields, MotionScore.Read(html) != null, MotionSlot.Read(html));
     }
     static string BrowserPath()
     {
@@ -104,13 +104,32 @@ internal static partial class HtmlMotion
 
     internal static async Task Encode(Session session, string output, double duration, CancellationToken ct, IProgress<double>? progress = null)
     {
-        using var encoder = Tools.Start("ffmpeg", ["-nostdin", "-v", "error", "-n", "-f", "image2pipe", "-framerate", "30",
-            "-c:v", "png", "-i", "pipe:0", "-an", "-c:v", "copy", "-f", "mov", output], input: true);
+        int count = Math.Clamp((int)Math.Ceiling(duration * 30), 1, 3600);
+        string? sound = null;
+        try
+        {
+            if (session.Score != null)
+            {
+                sound = Path.Combine(Path.GetTempPath(), $"FoxRec-score-{Guid.NewGuid():N}.wav");
+                session.Score.Write(sound, count, ct);
+            }
+            await EncodeMovie(session, output, count, sound, ct, progress);
+        }
+        finally { if (sound != null) Media.RemoveStagedFile(sound); }
+    }
+
+    static async Task EncodeMovie(Session session, string output, int count, string? sound, CancellationToken ct, IProgress<double>? progress)
+    {
+        var args = new List<string> { "-nostdin", "-v", "error", "-n", "-f", "image2pipe", "-framerate", "30",
+            "-c:v", "png", "-i", "pipe:0" };
+        if (sound == null) args.Add("-an");
+        else args.AddRange(["-i", sound, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "pcm_s16le"]);
+        args.AddRange(["-c:v", "copy", "-f", "mov", output]);
+        using var encoder = Tools.Start("ffmpeg", args, input: true);
         using var stop = ct.Register(() => Tools.Kill(encoder));
         var diagnostics = encoder.StandardError.ReadToEndAsync();
         try
         {
-            int count = Math.Clamp((int)Math.Ceiling(duration * 30), 1, 3600);
             for (int i = 0; i < count; ++i)
             {
                 byte[] png = await session.Frame(i / 30d);

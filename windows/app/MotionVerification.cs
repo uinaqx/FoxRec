@@ -22,6 +22,7 @@ internal static partial class Verification
         {
             const string page = """
                 <!doctype html><meta name="dogsc-duration" content="0.4">
+                <script id="dogsc-sound" type="application/json">[{"at":0.05,"type":"tap","volume":0.8},{"at":0.23,"type":"mark","volume":0.7}]</script>
                 <script id="dogsc-params" type="application/json">{"label":"开始","ink":"#2255FF","enabled":true,"size":32}</script>
                 <style>body{width:100vw;height:100vh;--ink:red}#card{position:absolute;left:70px;top:80px;background:var(--ink);width:300px;height:140px}
                 div[data-param]{position:absolute;top:260px;left:40px;font-size:32px}#art{position:absolute;left:500px;width:80px;height:100px;background:yellow}</style>
@@ -62,6 +63,11 @@ internal static partial class Verification
             string movie = Path.Combine(folder, "render.mov");
             await HtmlMotion.Encode(session, movie, info.Duration, token);
             var output = Tools.Probe(movie);
+            Check(info.HasScore && Imports.Inspect(movie, token).Audio, "score not present in rendered asset");
+            string stream = Path.Combine(folder, "decoded.wav");
+            Tools.Run(["-v","error","-nostdin","-i",movie,"-map","0:a","-c:a","pcm_s16le",stream], token);
+            Check(new FileInfo(stream).Length is > 19200 and < 20000, "wrong score duration or channel count");
+            Pass("24 kHz motion cues muxed with the 12-frame transparent movie and decoded");
             Check(output is { W: 1280, H: 720, Fps: 30 } && Math.Abs(output.Seconds - .4) < .001 && File.ReadAllText(source) == page, "duration or source changed");
             using (var decode = new Decoder(movie, 0, 1280, 720, 30, token, alpha: true))
             {
@@ -91,7 +97,7 @@ internal static partial class Verification
                     File.WriteAllBytes(Path.ChangeExtension(file, ".png"), png.ToArray());
                 }
             }
-            Pass("All eight templates in Chinese and English contain editable text and fit the canvas");
+            Pass("All ten templates in Chinese and English contain editable text and fit the canvas");
             const string literal = "</script><b>Hello 中文</b>";
             var op = new Proposal("graphic", 1, 2.25, literal, Style: "step", Subtitle: "A & B", Badge: "23", Accent: "#232323");
             var designed = MotionTemplate.Design(op, true);
@@ -108,6 +114,8 @@ internal static partial class Verification
                 try { MotionTemplate.Design(rejected, true); throw new Exception("invalid graphic"); } catch (InvalidDataException) { }
             }
             Pass("Assistant-authored titles are literal text. Unsupported styles, durations and colors rejected.");
+            await Task.Run(() => CheckPresenter(folder, token), token);
+            Pass("Presenter slot, masked camera, placement timing, decoded AAC, move and mute");
             return 0;
         }
         catch (Exception ex) { File.AppendAllText(report, "FAIL " + ex); return 1; }
