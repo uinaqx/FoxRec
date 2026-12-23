@@ -108,6 +108,7 @@ public sealed partial class Project
         bool restore = link != null && link.SourceId == source;
         Guid group = restore ? link!.Group : Guid.NewGuid();
         var scene = restore ? link!.Scene with { } : new Scene { AutoZoom = false, Padding = 0, Shadow = false, Radius = 0 };
+        if (item.Kind is "video" or "image") scene.Grade = item.Grade;
         if (asset.RecordingId != null && restore)
         {
             scene.MicMuted |= item.Muted; scene.SystemMuted |= item.Muted;
@@ -177,6 +178,7 @@ public sealed partial class Project
             MainStyle = new(clip.SourceId, clip.Group, clip.Scene with { }, asset.File, clip.PrimaryCamera), MainGroup = null,
             Start = start, End = start + clip.Length, Speed = clip.Speed, Frozen = basis.Kind == "video" && clip.Frozen,
             Offset = basis.Kind == "video" ? clip.Sample(clip.Start) : clip.Start, DetachedAudio = detached?.Id,
+            Grade = basis.Kind is "video" or "image" ? clip.Scene.Grade : basis.Grade,
             Volume = linked ? 1 : companion?.Volume ?? basis.Volume,
             Muted = detached != null || (!linked && (companion?.Muted ?? (basis.Kind == "video" && asset.HasAudio || basis.Muted))),
             FadeIn = companion?.FadeIn ?? basis.FadeIn, FadeOut = companion?.FadeOut ?? basis.FadeOut,

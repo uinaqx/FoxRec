@@ -157,6 +157,12 @@ internal sealed partial class Editor
                 }
                 inspector.Children.Add(DS.Section(Text("叠加贴图", "Sticker"), [stickerPanel]));
             }
+            else if (frameKey == "调色")
+            {
+                inspector.Children.Add(GradePanel(s.Grade, grade => s.Grade = grade));
+                inspector.Children.Add(DS.InfoNote("layers", Text("只影响主画面。要单独调节图片或视频，请选中叠加轨素材。",
+                    "Affects the main footage. Select an image or video overlay to adjust it separately.")));
+            }
             else if (frameKey == "样机")
             {
                 string currentMockup = !string.IsNullOrEmpty(s.MockupStyle) ? s.MockupStyle : (s.Frame ? "dark" : "");

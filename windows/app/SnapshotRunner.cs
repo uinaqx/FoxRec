@@ -109,6 +109,20 @@ internal static class SnapshotRunner
                     sv.ScrollToVerticalOffset(0);
                 }
 
+                if (showing >= 0)
+                {
+                    var style = current.Clips[showing].Scene;
+                    var priorColor = style.Grade;
+                    style.Grade = ColorGrade.Cool;
+                    setTab?.SetValue(ed, "画面");
+                    setFrame?.SetValue(ed, "调色");
+                    inspect?.Invoke(ed, [false]);
+                    queueStill?.Invoke(ed, [true]);
+                    for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                    await Task.Delay(200);
+                    RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-color.png");
+                    style.Grade = priorColor;
+                }
                 setTime?.Invoke(ed, [sampleTime, true]);
                 queueStill?.Invoke(ed, [true]);
                 for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);

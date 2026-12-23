@@ -19,7 +19,7 @@ internal static partial class Verification
         var layer = new Layer
         {
             Kind = "video", AssetId = movie.Id, Start = .4, End = .9, Speed = 2, Offset = .2,
-            X = .68, Y = .62, Size = .25, Shape = "circle", FadeIn = .05, Volume = .7,
+            X = .68, Y = .62, Size = .25, Shape = "circle", FadeIn = .05, Volume = .7, Grade = ColorGrade.Crisp,
             Keys = [new(.32, .6, .6, .32, .2, 1, 4)]
         };
         p.Layers.Add(layer); p.ToggleLayerAudio(layer);
@@ -27,16 +27,17 @@ internal static partial class Verification
         audio.Start += .1; audio.End += .1;
         int index = p.PromoteVisual(layer.Id, .8, batch);
         var primary = p.Clips[index];
-        Check(index == 1 && primary.Speed == 2 && primary.Start == .2 && Math.Abs(primary.End - 1.2) < .0001 &&
+        Check(index == 1 && primary.Scene.Grade == ColorGrade.Crisp && primary.Speed == 2 && primary.Start == .2 && Math.Abs(primary.End - 1.2) < .0001 &&
             p.Length == 4.5 && Math.Abs(p.Captions.Single().Start - 2.6) < .00001 &&
             Math.Abs(p.Layers.Single().Start - .9) < .00001 && !File.Exists(p.Track(primary, "system.wav")),
             "move trimmed visual to main and preserve detached audio");
         p.Clips[index].Scene.Padding = .135;
+        p.Clips[index].Scene.Grade = ColorGrade.Warm;
         p.Validate(); p.Save(); batch.Commit();
         p = Project.Open(p.ProjectFile);
         var restored = p.DemoteVisual(index, .4);
         Check(p.Length == 4 && p.Layers.Count == 2 && restored.Speed == 2 && restored.Offset == .2 &&
-            restored.Shape == "circle" && restored.Keys!.Single().Rotation == 4 && restored.X == .68 && restored.DetachedAudio == audio.Id &&
+            restored.Shape == "circle" && restored.Grade == ColorGrade.Warm && restored.Keys!.Single().Rotation == 4 && restored.X == .68 && restored.DetachedAudio == audio.Id &&
             Math.Abs(p.Layers.First(l => l.Id == audio.Id).Start - .5) < .00001 && p.Captions.Single().Start == 2.1,
             "restore overlay envelope and audio offset after reopening");
         p.ToggleLayerAudio(restored);

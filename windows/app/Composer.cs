@@ -421,12 +421,12 @@ internal sealed partial class Composer : IDisposable
                 (float)span * crop.Width * screen.Width, (float)span * crop.Height * screen.Height);
             float px = box.Left + (float)((p.X * screen.Width - src.Left) / src.Width) * sw;
             float py = box.Top + (float)((p.Y * screen.Height - src.Top) / src.Height) * sh;
-            using var primaryFilter = clip.PrimaryCamera ? CameraProfile.Brighten(s.CameraLight) : null;
+            using var primaryFilter = ColorGrade.Filter(s.Grade, clip.PrimaryCamera ? s.CameraLight : 0);
+            if (primaryFilter != null) paint.ColorFilter = primaryFilter;
             if (clip.PrimaryCamera)
             {
                 canvas.Save();
                 if (s.CameraMirror) { canvas.Translate(2 * box.MidX, 0); canvas.Scale(-1, 1); }
-                paint.ColorFilter = primaryFilter;
             }
             if (s.FocusBlur)
             {
@@ -441,9 +441,9 @@ internal sealed partial class Composer : IDisposable
             if (clip.PrimaryCamera)
             {
                 if (!fastQuality) CameraProfile.Soften(canvas, screen, src, box, paint, unit, s.CameraBeauty);
-                paint.ColorFilter = null;
                 canvas.Restore();
             }
+            if (primaryFilter != null) paint.ColorFilter = null;
             if (p.Visible && s.Cursor != "Hidden" && (!s.HideIdle || idle < Math.Clamp(s.IdleDelay, .1, 10)))
             {
                 double duration = PointerTrack.ClickDuration(s.ClickStyle);

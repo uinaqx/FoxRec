@@ -24,7 +24,7 @@ public sealed record EffectSpan
         var s = Scene;
         return Kind switch
         {
-            EffectKind.Canvas => basis with { ScreenHidden = s.ScreenHidden, Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop,
+            EffectKind.Canvas => basis with { Grade = s.Grade, ScreenHidden = s.ScreenHidden, Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop,
                 CropLeft = s.CropLeft, CropRight = s.CropRight, CropTop = s.CropTop, CropBottom = s.CropBottom,
                 ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
                 FrameScale = s.FrameScale, FrameTitle = s.FrameTitle, BackgroundBlur = s.BackgroundBlur, BorderWidth = s.BorderWidth, BorderColor = s.BorderColor, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength, Frame = s.Frame, MockupStyle = s.MockupStyle, Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },

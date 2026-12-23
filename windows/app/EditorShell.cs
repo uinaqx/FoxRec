@@ -222,6 +222,7 @@ internal sealed partial class Editor
         Row("layers", Text("背景", "Background"), doc.VideoBackground(s.BackgroundImage) != null ? Text("视频", "Video") : s.BackgroundImage != null ? Text("图片", "Image") :
             s.Material != null ? Text("纹理与动效", "Texture / motion") : s.Background, "画面", "背景");
         Row("layout", Text("布局", "Layout"), Text($"边距 {s.Padding * 100:0.#}% · 圆角 {s.Radius * 100:0.#}%", $"Inset {s.Padding * 100:0.#}% · Radius {s.Radius * 100:0.#}%"), "画面", "布局");
+        Row("sliders", Text("调色", "Color"), GradeName(s.Grade), "画面", "调色");
         Row("window", Text("样机", "Mockup"), s.MockupStyle switch
         {
             "windows" => "Windows", "window" => Text("简洁窗框", "Window"), "windowDark" => Text("深色窗框", "Dark window"),
@@ -303,6 +304,7 @@ internal sealed partial class Editor
                 CropRight = s.CropRight, CropBottom = s.CropBottom, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength,
                 BorderColor = s.BorderColor, BorderWidth = s.BorderWidth, ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
                 Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
+            "调色" => target with { Grade = s.Grade },
             "样机" => target with { Frame = s.Frame, FrameScale = s.FrameScale, FrameTitle = s.FrameTitle, MockupStyle = s.MockupStyle },
             "运镜" => new EffectSpan { Kind = EffectKind.Motion, Scene = s }.Apply(target) with
                 { Intro = target.Intro, OpeningPreset = target.OpeningPreset, OpeningDuration = target.OpeningDuration },

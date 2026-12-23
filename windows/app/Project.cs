@@ -10,6 +10,8 @@ namespace DogSC;
 
 public sealed record Scene
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ColorGrade? Grade { get; set; }
     public string Background { get; set; } = "#173657";
     public string? Material { get; set; }
     public double MaterialScale { get; set; } = 1;

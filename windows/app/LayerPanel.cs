@@ -191,6 +191,9 @@ internal sealed partial class Editor
                 }
             }
             inspector.Children.Add(DS.Section(Text("布局", "Layout"), position.ToArray()));
+            if (l.Kind is "video" or "image")
+                inspector.Children.Add(DS.Disclosure(Text("调色", "Color"), GradeName(l.Grade),
+                    () => GradePanel(l.Grade, value => l.Grade = value), l.Grade != null));
             LayerStyles(l);
             if (l.Kind is "video" or "image")
                 inspector.Children.Add(DS.Section(Text("蒙版取景", "Framing"), [

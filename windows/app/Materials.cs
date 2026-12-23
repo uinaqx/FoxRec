@@ -67,8 +67,8 @@ internal sealed partial class Editor
     static readonly Dictionary<string, BitmapSource> materialThumbs = [];
     FrameworkElement FrameNavigation()
     {
-        var navEl = DS.Segmented([("背景", Text("背景", "Background"), "layers"), ("布局", Text("布局", "Layout"), "layout"),
-            ("样机", Text("样机", "Mockup"), "window")], frameKey, name => { frameKey = name; Inspect(); });
+        var navEl = DS.Segmented<string>([("背景", Text("背景", "Background"), null), ("布局", Text("布局", "Layout"), null),
+            ("调色", Text("调色", "Color"), null), ("样机", Text("样机", "Mockup"), null)], frameKey, name => { frameKey = name; Inspect(); });
         navEl.Margin = new Thickness(0, 0, 0, 12);
         return navEl;
     }

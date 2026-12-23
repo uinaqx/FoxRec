@@ -294,12 +294,17 @@ internal sealed partial class Composer
             {
                 var appearance = link.Scene;
                 if (appearance.CameraMirror) { canvas.Translate(2 * rect.MidX, 0); canvas.Scale(-1, 1); }
-                using var filter = CameraProfile.Brighten(appearance.CameraLight);
+                using var filter = ColorGrade.Filter(layer.Grade, appearance.CameraLight);
                 imagePaint.ColorFilter = filter;
                 canvas.DrawBitmap(image, framed, imagePaint);
-                if (!fast) CameraProfile.Soften(canvas, image, SKRect.Create(image.Width, image.Height), framed, imagePaint, unit, appearance.CameraBeauty);
+                if (!fast) CameraProfile.Soften(canvas, image, SKRect.Create(image.Width, image.Height), framed, imagePaint, Math.Min(rect.Width, rect.Height), appearance.CameraBeauty);
             }
-            else canvas.DrawBitmap(image, framed, imagePaint);
+            else
+            {
+                using var filter = ColorGrade.Filter(layer.Grade);
+                if (filter != null) imagePaint.ColorFilter = filter;
+                canvas.DrawBitmap(image, framed, imagePaint);
+            }
             canvas.Restore();
             if (layer.BorderWidth > 0)
             {

@@ -70,7 +70,7 @@ internal sealed class SwiftViews
     public static string Local(string name) => L.Text(name, name switch
     {
         "投屏窗口"=>"Mirroring", "仅摄像头"=>"Camera only", "画面"=>"Canvas", "开场"=>"Opening", "运镜"=>"Motion", "声音"=>"Audio",
-        "布局"=>"Layout", "样机"=>"Mockup", "背景"=>"Background", "区域"=>"Area",
+        "布局"=>"Layout", "调色"=>"Color", "样机"=>"Mockup", "背景"=>"Background", "区域"=>"Area",
         "保存与录制配置"=>"Recording settings", "拖动录制条"=>"Drag recorder", _=>name
     });
     public delegate void Command(string id, Button source, int step);
