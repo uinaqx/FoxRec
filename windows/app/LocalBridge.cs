@@ -18,6 +18,7 @@ internal sealed class LocalBridge : IDisposable
 {
     static readonly string PipeName = "FoxRec-Editor-" + Process.GetCurrentProcess().SessionId;
     const int Maximum = 2 * 1024 * 1024;
+    internal static bool Fits(string text) => JsonSerializer.SerializeToUtf8Bytes(new { result = text }).Length <= Maximum;
     readonly CancellationTokenSource lifetime = new();
     readonly NamedPipeServerStream pipe;
     public LocalBridge(Func<string, Task<string>> handle)
@@ -62,6 +63,8 @@ internal sealed class LocalBridge : IDisposable
                 string response;
                 try { response = JsonSerializer.Serialize(new { result = await handle(request).ConfigureAwait(false) }); }
                 catch (Exception e) { response = JsonSerializer.Serialize(new { error = e.Message }); }
+                if (Encoding.UTF8.GetByteCount(response) > Maximum)
+                    response = JsonSerializer.Serialize(new { error = "Response too large. Request a smaller page." });
                 await Write(pipe, response, timeout.Token).ConfigureAwait(false);
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or InvalidDataException) { }
@@ -89,7 +92,7 @@ internal sealed class LocalBridge : IDisposable
     {
         using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-        var schemas = JsonSerializer.Deserialize<JsonElement>("""
+        var schemas = JsonSerializer.Deserialize<JsonElement[]>("""
             [
               {"name":"read_timeline","description":"Read the active FoxRec timeline, segment and caption times, playhead and revision. No file paths or media.",
                "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
@@ -104,7 +107,7 @@ internal sealed class LocalBridge : IDisposable
                    "cue":{"type":"integer","minimum":1},"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1}
                  }}}}}}
             ]
-            """);
+            """)!.Concat(BridgeCatalog.Definitions.Values).ToArray();
         bool initialized = false;
         while (input.ReadLine() is { } line)
         {
@@ -169,21 +172,18 @@ internal sealed partial class Editor
     }
     string HandleBridge(string request)
     {
-        if (bridge == null || doc == null || operation != null || recording || pendingUndo != null) throw new InvalidOperationException("Editor is not ready.");
+        if (bridge == null || doc == null || operation != null || recording || pendingUndo != null || timelineDrag != null)
+            throw new InvalidOperationException("Editor is not ready.");
         using var message = JsonDocument.Parse(request);
-        string? tool = message.RootElement.GetProperty("name").GetString();
-        if (tool == "read_timeline")
-            return JsonSerializer.Serialize(new
-            {
-                revision, duration = doc.Length, playhead = seek.Value,
-                clips = doc.Clips.Select(c => new { duration = c.Length, speed = c.Speed, frozen = c.Frozen }),
-                markers = doc.MarkerTimes(), captions = doc.Captions.Select((c, i) => new { cue = i + 1, start = c.Start, end = c.End, text = c.Text, edited = c.Edited })
-            });
-        if (tool != "propose_edits") throw new InvalidDataException("Unknown tool.");
-        var args = message.RootElement.GetProperty("arguments");
+        string tool = message.RootElement.GetProperty("name").GetString() ?? "";
+        var args = message.RootElement.TryGetProperty("arguments", out var options) ? options : JsonSerializer.SerializeToElement(new { });
+        if (tool is not ("read_timeline" or "propose_edits")) BridgeCatalog.CheckArguments(tool, args);
+        if (tool is "read_timeline" or "project_summary" or "timeline_get" or "timeline_inspect" or
+            "subtitles_get" or "settings_get" or "media_list")
+            return BridgeCatalog.Read(tool, args, doc, revision, seek.Value);
         if (args.GetProperty("revision").GetString() != revision) throw new InvalidDataException("Timeline changed. Read the timeline again.");
         if (proposal != null) throw new InvalidOperationException("A proposal is already pending review.");
-        var result = EditPlan.Parse(args.GetRawText(), doc);
+        var result = tool == "propose_edits" ? EditPlan.Parse(args.GetRawText(), doc) : BridgeCatalog.Propose(tool, args, doc);
         if (result.Operations.Count == 0) throw new InvalidDataException("Empty proposal.");
         proposal = result;
         appliedRevision = null; appliedUndo = null;

@@ -51,6 +51,7 @@ internal sealed partial class Editor
     static string EditLabel(string kind) => kind switch
     {
         "solid" => Text("插入色卡", "Colour card"),
+        "asset" => Text("放置素材", "Place asset"),
         "graphic" => Text("生成动效", "Graphic"), "marker" => Text("标记", "Marker"), "3d" => Text("屏幕 3D", "Screen 3D"),
         "cut" => Text("删剪", "Cut"), "zoom" => Text("运镜", "Zoom"), "title" => Text("文字", "Text"),
         "duck" => Text("压低背景", "Duck"), "level" => Text("调节响度", "Level"), "translate" => Text("翻译", "Translate"),
@@ -232,7 +233,8 @@ internal sealed partial class Editor
         ]));
         body.Children.Add(DS.Section("MCP", [
             DS.ToggleRow(Text("允许本机 MCP 协作", "Allow local MCP"), bridge != null, ToggleBridge),
-            DS.InfoNote("shield", Text("仅当前项目。本机同用户进程可读取字幕和时间线，修改需在此确认。", "Current project only. Local processes running as you can read captions and timing. Changes require your review.")),
+            DS.InfoNote("shield", Text("仅当前项目。本机同用户进程可读字幕、时间线和素材编号、类型、尺寸。修改需在此确认。",
+                "Local processes running as you can read this project's captions, timing, asset IDs, types and dimensions. Edits require review.")),
             DS.PillButton(Text("复制 MCP 配置", "Copy MCP config"), () =>
             {
                 System.Windows.Clipboard.SetText(JsonSerializer.Serialize(new { mcpServers = new { foxrec = new

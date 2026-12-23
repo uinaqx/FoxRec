@@ -14,7 +14,8 @@ namespace DogSC;
 // and the proposal is checked and previewed before it reaches the document.
 internal sealed record Proposal(string Kind, double Start = 0, double End = 0, string? Text = null,
     double X = .5, double Y = .5, double Amount = 1.4, int Cue = 0,
-    string? Style = null, string? Subtitle = null, string? Badge = null, string? Accent = null)
+    string? Style = null, string? Subtitle = null, string? Badge = null, string? Accent = null,
+    Guid? MediaId = null, double? Width = null, double? Height = null, double? Opacity = null)
 {
     internal void ValidateGraphic()
     {
@@ -64,7 +65,8 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
         if (Operations == null || Operations.Count > 2000) throw new InvalidDataException("Invalid operation count");
         foreach (var op in Operations)
         {
-            if (op == null || op.Kind is not ("solid" or "graphic" or "cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
+            if (op == null || op.Kind is not ("asset" or "solid" or "graphic" or "cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
+                op.Width is <= 0 or > 1 || op.Height is <= 0 or > 1 || op.Opacity is < 0 or > 1 ||
                 !double.IsFinite(op.Amount) || !double.IsFinite(op.X) || !double.IsFinite(op.Y) ||
                 !double.IsFinite(op.Start) || !double.IsFinite(op.End) || op.Text?.Length > 5000 || op.X is < 0 or > 1 || op.Y is < 0 or > 1)
                 throw new InvalidDataException("Invalid proposed edit");
@@ -72,10 +74,19 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                 throw new InvalidDataException("Invalid subtitle index");
             if (op.Kind is "caption" or "title" or "translate" or "correct" && string.IsNullOrWhiteSpace(op.Text))
                 throw new InvalidDataException("Missing text");
-            if (op.Kind is "graphic" or "cut" or "title" or "zoom" or "3d" or "pixelate" or "caption" or "spotlight" or "blur" &&
+            if (op.Kind is "asset" or "graphic" or "cut" or "title" or "zoom" or "3d" or "pixelate" or "caption" or "spotlight" or "blur" &&
                 (op.Start < 0 || op.End > p.Length + .001 || op.End - op.Start < .01))
                 throw new InvalidDataException(L.Text("剪辑方案中的时间超出当前工程。", "Proposed timing is outside the project."));
             if (op.Kind == "graphic") op.ValidateGraphic();
+            if (op.Kind == "asset")
+            {
+                var media = p.AssetById(op.MediaId ?? Guid.Empty);
+                if (media is not { InBin: true, Kind: "image" or "audio" or "video" } || op.Text != media.Name ||
+                    media.Kind != "image" && op.End - op.Start > media.Duration + .001 ||
+                    op.Amount is < 0 or > 2 || (media.Kind == "audio" ? op.Style is not ("voice" or "effect" or "music") : op.Style != media.Kind) ||
+                    !File.Exists(p.LayerFile(new Layer { AssetId = media.Id })))
+                    throw new InvalidDataException("Invalid project asset or timing.");
+            }
             if (op.Kind == "solid" && (op.Start < 0 || op.Start > p.Length || !SolidCard.Valid(op.Amount, op.Accent ?? "#000000")))
                 throw new InvalidDataException(L.Text("请检查插入时间、颜色和时长。", "Check card time, colour and duration."));
             if (op.Kind == "marker" && (op.Start < 0 || op.Start >= p.Length || op.Text?.Length > 140 || p.Clips[p.Map(op.Start).Index].Frozen))
@@ -112,6 +123,12 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
             double end = Math.Min(p.Length, op.End);
             switch (op.Kind)
             {
+                case "asset":
+                    var media = p.AssetById(op.MediaId!.Value)!;
+                    p.Layers.Add(new Layer { AssetId = media.Id, Kind = media.Kind, Start = op.Start, End = end,
+                        X = op.X, Y = op.Y, Size = op.Width ?? .38, Opacity = op.Opacity ?? 1, Muted = media.Kind == "video",
+                        AudioRole = media.Kind == "audio" ? op.Style! : "music", Volume = op.Amount });
+                    break;
                 case "graphic":
                     if (imports == null) throw new InvalidDataException("A graphic workspace is required.");
                     var card = imports.CreateGraphic(MotionTemplate.Design(op, L.English));
@@ -179,7 +196,8 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                 case "pixelate":
                 case "blur":
                     p.Layers.Add(new Layer { Kind = op.Kind, Start = op.Start, End = end, Text = op.Text ?? "",
-                        X = op.X, Y = op.Y, Animated = op.Kind is "title" or "spotlight", Shape = "rect" });
+                        X = op.X, Y = op.Y, Size = op.Width ?? .35, Height = op.Height ?? .25,
+                        Animated = op.Kind is "title" or "spotlight", Shape = "rect" });
                     break;
             }
         }

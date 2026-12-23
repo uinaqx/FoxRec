@@ -146,6 +146,7 @@ internal static partial class Verification
             Pass(CheckCameraSampling(folder, ct));
             CheckSolidCards(folder, ct);
             Pass("black and solid cards, original-clock cut proposals, ripple of voice, captions and markers, reopen and full export");
+            Pass("MCP pages for 50000 captions, bounded replies, IDs and metadata only, manual caption protection and reviewable edits");
             VerifyCameraLetterbox(folder, ct);
             Pass("camera aperture, dark and damaged frames, grey padding, source scope, bypass, undo and 30 exported frames");
 

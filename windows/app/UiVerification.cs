@@ -924,6 +924,8 @@ internal sealed partial class Editor
         bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
         try
         {
+            await Verification.CheckStdioTools(revision);
+            log("PASS MCP subprocess initialize, tools/list and tools/call against the active project");
             var data = await LocalBridge.Request("""{"name":"read_timeline","arguments":{}}""");
             Assert(data.Contains(revision) && !data.Contains(".mp4"), "local timeline");
             string message = System.Text.Json.JsonSerializer.Serialize(new
