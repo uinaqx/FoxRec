@@ -103,6 +103,8 @@ internal static partial class Verification
             Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and six mid/last-frame cancellations");
             VerifyMicSync(p, folder, ct);
             Pass("microphone sync anchors, offset interpolation, range mix and exact sample count");
+            CheckCaptionTools(p);
+            Pass("WebVTT, split-language export, number-safe cleanup, fonts, caption entrance, cached raster and 50k cue seek");
             var samples = Subtitles.Parse("\uFEFF1\r\n00:00:00,100 --> 00:00:01,050\r\n开始录制\r\nStart recording\r\n\r\n2\n00:00:02.000 --> 00:00:04.5\n继续编辑\n", 4);
             var roundTrip = Subtitles.Parse(Subtitles.Format(samples), 4);
             Check(samples.Count == 2 && roundTrip.Count == 2 && roundTrip[0].Text == "开始录制\nStart recording" && roundTrip[1].End == 4, "bilingual SRT");
@@ -318,6 +320,8 @@ internal static partial class Verification
                 "cursorStyle":{"size":1.1,"clickEffectStyle":"glow"},"recordingMarkers":[{"sourceTime":0.25}],
                 "timeline":{"sourceSequence":{"kind":"edited","segments":[{"sourceStart":0,"sourceDuration":0.6,"playbackRate":1},
                 {"sourceStart":0.8,"sourceDuration":0.6,"playbackRate":2}]},"subtitleCues":[{"timing":{"startTime":0.1,"duration":0.4},"text":"演示","secondaryText":"Demo"}],
+                "subtitleStyle":{"fontScale":0.035,"bottomMargin":0.07,"backgroundOpacity":0.9,"showsSecondary":false,
+                  "textColor":"#FFCC11","font":"mono","fontFamily":"Consolas","bold":true,"entrance":"rise"},
                 "cameraMotionClips":[{"timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
                   "target":{"layout":{"kind":"fullscreen"},"size":0.7,"position":{"x":0.3,"y":0.4},"opacity":0.8}}],
                 "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进"}]}}
@@ -331,6 +335,8 @@ internal static partial class Verification
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&
                 File.Exists(Path.Combine(converted.Folder, "mic.wav")) && File.Exists(Path.Combine(converted.Folder, "camera.mp4")) &&
                 File.ReadAllText(manifestPath) == manifest, "DogSC conversion");
+            Check(converted.CaptionStyle is { ShowTranslation: false, BottomAligned: true, Bold: true, Entrance: "rise",
+                Font: "mono", FontFamily: "Consolas", Color: "#FFCC11" }, "DogSC imported caption style");
             Check(Math.Abs(converted.MicCorrection(Guid.Empty, .35).Shift - .01) < .0001, "DogSC microphone sync");
             var shift = converted.CameraCorrection(Guid.Empty, .25);
             Check(Math.Abs(shift.Shift - .025) < .0001 && Math.Abs(shift.Rate - 1.1) < .0001 &&

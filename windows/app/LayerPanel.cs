@@ -137,7 +137,8 @@ internal sealed partial class Editor
             var text = DS.Text(l.Text, 14, DS.PrimaryText); text.TextWrapping = TextWrapping.Wrap;
             inspector.Children.Add(DS.Section(null, [text,
                 DS.PillButton(Text("编辑文字", "Edit text"), () => EditLayerText(l), "pencil"),
-                ColorChoices(Text("文字", "Text"), l.Color, v => Edit(() => l.Color = v, true))]));
+                ColorChoices(Text("文字", "Text"), l.Color, v => Edit(() => l.Color = v, true)),
+                TitleControls(l)]));
         }
         if (l.Kind != "audio")
         {

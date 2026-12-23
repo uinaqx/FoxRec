@@ -32,6 +32,8 @@ public static partial class Subtitles
     public static List<Caption> Parse(string text, double length)
     {
         var lines = text.TrimStart('\uFEFF').ReplaceLineEndings("\n").Split('\n');
+        if (lines[0].TrimEnd() == "WEBVTT" || lines[0].StartsWith("WEBVTT ") || lines[0].StartsWith("WEBVTT\\t"))
+            return ParseVtt(lines, length);
         var list = new List<Caption>();
         for (int i = 0; i < lines.Length;)
         {
@@ -52,15 +54,21 @@ public static partial class Subtitles
         return list.OrderBy(c => c.Start).ToList();
     }
     static InvalidDataException FormatError(int line) => new(L.Text($"SRT 第 {line} 行格式错误。", $"Invalid SRT at line {line}."));
-    public static string Format(IEnumerable<Caption> captions)
+    public static string Format(IEnumerable<Caption> captions, bool webVtt = false, string language = "all")
     {
         var sb = new StringBuilder();
+        if (webVtt) sb.Append("WEBVTT\r\n\r\n");
         int index = 0;
+        string Stamp(double time) => webVtt ? Timestamp(time).Replace(',', '.') : Timestamp(time);
         foreach (var cue in captions.OrderBy(c => c.Start))
         {
             if (cue.End <= cue.Start || string.IsNullOrWhiteSpace(cue.Text)) continue;
-            string content = string.Join("\r\n", cue.Text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
-            sb.Append(++index).Append("\r\n").Append(Timestamp(cue.Start)).Append(" --> ").Append(Timestamp(Math.Max(cue.Start + .001, cue.End)))
+            var lines = cue.Text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            string content = string.Join("\r\n", language switch { "main" => lines.Take(1), "translation" => lines.Skip(1), _ => lines.AsEnumerable() });
+            if (content.Length == 0) continue;
+            if (webVtt) content = content.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+            else sb.Append(++index).Append("\r\n");
+            sb.Append(Stamp(cue.Start)).Append(" --> ").Append(Stamp(Math.Max(cue.Start + .001, cue.End)))
               .Append("\r\n").Append(content).Append("\r\n\r\n");
         }
         return sb.ToString();
@@ -82,11 +90,14 @@ public static partial class Subtitles
     // rather than relying on SRT numbering, which changes after a ripple edit.
     public static List<Caption> Merge(List<Caption> existing, List<Caption> generated, bool retainUnmatched = false)
     {
-        static bool Overlaps(Caption a, Caption b) => a.Start < b.End && b.Start < a.End;
         var edited = existing.Where(c => c.Edited).ToList();
-        var accepted = generated.Where(c => !edited.Any(e => Overlaps(c, e))).ToList();
+        var occupied = new CueIndex(edited.OrderBy(c => c.Start).ToList());
+        var accepted = generated.Where(c => !occupied.Overlaps(c)).ToList();
         if (retainUnmatched)
-            edited.AddRange(existing.Where(c => !c.Edited && !accepted.Any(a => Overlaps(c, a))));
+        {
+            var additions = new CueIndex(accepted.OrderBy(c => c.Start).ToList());
+            edited.AddRange(existing.Where(c => !c.Edited && !additions.Overlaps(c)));
+        }
         return edited.Concat(accepted).OrderBy(c => c.Start).ToList();
     }
 }

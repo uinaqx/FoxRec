@@ -92,7 +92,7 @@ internal sealed partial class Composer
             using var font = new SKPaint
             {
                 Color = dark ? new SKColor(226, 226, 226) : new SKColor(79, 80, 82),
-                Typeface = typeface.Value, TextSize = height * (browser ? .29f : .37f), IsAntialias = true, TextAlign = SKTextAlign.Center
+                Typeface = TextFaces.Resolve("bundled", null, false, title), TextSize = height * (browser ? .29f : .37f), IsAntialias = true, TextAlign = SKTextAlign.Center
             };
             string text = title.Length > 128 ? title[..128] : title;
             while (text.Length > 1 && font.MeasureText(text) > outer.Width * .48f) text = text[..^1];

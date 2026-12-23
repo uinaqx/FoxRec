@@ -324,7 +324,7 @@ internal sealed partial class Editor
                 if (DogPackage.IsPackage(paths[0])) ImportDogSC(paths[0]);
                 else if (Imports.IsProject(paths[0]) && (doc == null || !filmTracks.IsMouseOver)) Open(paths[0]);
                 else if (doc == null) CreateFromVideo(paths[0]);
-                else if (Path.GetExtension(paths[0]).Equals(".srt", StringComparison.OrdinalIgnoreCase)) LoadSrt(paths[0]);
+                else if (Path.GetExtension(paths[0]).ToLowerInvariant() is ".srt" or ".vtt") LoadSrt(paths[0]);
                 else
                 {
                     bool onTrack = primaryTrack.IsMouseOver;

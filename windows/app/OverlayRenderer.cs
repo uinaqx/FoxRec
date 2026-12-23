@@ -15,15 +15,9 @@ internal sealed partial class Composer
         internal double Time;
     }
     readonly Dictionary<Guid, StreamState> streams = [];
-    static readonly Lazy<SKTypeface> typeface = new(() =>
-    {
-        const string name = "AlibabaPuHuiTi-3-65-Medium.otf";
-        foreach (string font in new[] { Path.Combine(AppContext.BaseDirectory, "Fonts", name), Path.Combine("Resources", "Fonts", name) })
-            if (File.Exists(font) && SKTypeface.FromFile(font) is { } face) return face;
-        return SKTypeface.FromFamilyName("Microsoft YaHei UI") ?? SKTypeface.Default;
-    });
     void DisposeLayers()
     {
+        ClearCaptionBoxes();
         foreach (var s in streams.Values) s.Decoder.Dispose();
         streams.Clear();
         foreach (var frame in borrowedFrames) frame.Dispose();
@@ -58,53 +52,6 @@ internal sealed partial class Composer
             if (current.Length > 0 || next != " ") current += next;
         }
         if (current.Length > 0) yield return current;
-    }
-
-    void DrawCaptions(SKCanvas canvas, float w, float h, double time)
-    {
-        var style = project.CaptionStyle;
-        if (!style.Visible || project.Captions.Count == 0) return;
-        float unit = Math.Min(w, h);
-        float size = unit * .046f * (float)Math.Clamp(style.Scale, .45, 2.5);
-        var lines = new List<(string Text, float Size, SKColor Color)>();
-        using var font = new SKPaint { Typeface = typeface.Value, TextAlign = SKTextAlign.Center, IsAntialias = true, SubpixelText = true };
-        foreach (var cue in project.Captions)
-        {
-            if (cue.Start > time + 1e-7) break;
-            if (cue.End <= time + 1e-7) continue;
-            int i = 0;
-            foreach (var line in cue.Text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                font.TextSize = i == 0 ? size : size * .83f;
-                SKColor color = ParseColor(i++ == 0 ? style.Color : style.TranslationColor, SKColors.White);
-                foreach (var text in Lines(font, line, w * .86f).Take(8)) lines.Add((text, font.TextSize, color));
-                if (lines.Count >= 8) break;
-            }
-            if (lines.Count >= 8) break;
-        }
-        if (lines.Count == 0) return;
-        float width = 0, height = 0;
-        foreach (var line in lines)
-        {
-            font.TextSize = line.Size;
-            width = Math.Max(width, font.MeasureText(line.Text));
-            height += line.Size * 1.26f;
-        }
-        float pad = size * .34f;
-        float top = Math.Clamp((float)style.Y * h - height * .5f, pad, Math.Max(pad, h - height - pad));
-        using var bg = new SKPaint { Color = SKColors.Black.WithAlpha((byte)(Math.Clamp(style.Backdrop, 0, 1) * 255)), IsAntialias = true };
-        canvas.DrawRoundRect(SKRect.Create((w - width) / 2 - pad * 1.6f, top - pad, width + pad * 3.2f, height + pad * 2), pad, pad, bg);
-        foreach (var line in lines)
-        {
-            font.TextSize = line.Size;
-            float baseline = top + line.Size * .63f - (font.FontMetrics.Ascent + font.FontMetrics.Descent) / 2;
-            font.Color = new SKColor(0, 0, 0, 180);
-            font.Style = SKPaintStyle.Stroke; font.StrokeWidth = Math.Max(.8f, line.Size * .055f);
-            canvas.DrawText(line.Text, w / 2, baseline + .02f * line.Size, font);
-            font.Style = SKPaintStyle.Fill; font.Color = line.Color;
-            canvas.DrawText(line.Text, w / 2, baseline, font);
-            top += line.Size * 1.26f;
-        }
     }
 
     // The synchronous preview may only read cached overlay frames. A seek
@@ -245,7 +192,7 @@ internal sealed partial class Composer
         if (layer.Kind == "title")
         {
             fontSize = Math.Min(w, h) * .075f * (float)Math.Clamp(pose.Size / .35, .3, 4);
-            using var font = new SKPaint { TextSize = fontSize, Typeface = typeface.Value, IsAntialias = true };
+            using var font = new SKPaint { TextSize = fontSize, Typeface = TextFaces.Resolve(layer.Font, layer.FontFamily, layer.Bold, layer.Text.ReplaceLineEndings("")), IsAntialias = true };
             lines = layer.Text.ReplaceLineEndings("\n").Split('\n').SelectMany(t => Lines(font, t, w * .92f)).Take(8).ToArray();
             width = lines.Select(t => font.MeasureText(t)).DefaultIfEmpty(0).Max();
             height = fontSize * 1.28f * lines.Length;
@@ -293,18 +240,26 @@ internal sealed partial class Composer
             {
                 using var font = new SKPaint
                 {
-                    TextAlign = SKTextAlign.Center, Typeface = typeface.Value, IsAntialias = true,
+                    TextAlign = layer.TextAlign switch { "left" => SKTextAlign.Left, "right" => SKTextAlign.Right, _ => SKTextAlign.Center },
+                    Typeface = TextFaces.Resolve(layer.Font, layer.FontFamily, layer.Bold, layer.Text.ReplaceLineEndings("")), IsAntialias = true,
                     TextSize = measured.FontSize
                 };
                 var lines = measured.TitleLines!;
                 float lineHeight = font.TextSize * 1.28f;
-                float center = rect.MidX;
+                float center = layer.TextAlign switch { "left" => rect.Left, "right" => rect.Right, _ => rect.MidX };
                 float top = rect.Top;
                 foreach (var line in lines)
                 {
                     float baseline = top + lineHeight / 2 - (font.FontMetrics.Ascent + font.FontMetrics.Descent) / 2;
                     font.Color = new SKColor(0, 0, 0, (byte)(alpha * 145));
                     canvas.DrawText(line, center, baseline + lineHeight * .045f, font);
+                    if (layer.Outline > 0)
+                    {
+                        font.Style = SKPaintStyle.Stroke;
+                        font.StrokeWidth = Math.Max(.8f, font.TextSize * (float)Math.Min(.18, layer.Outline));
+                        canvas.DrawText(line, center, baseline, font);
+                        font.Style = SKPaintStyle.Fill;
+                    }
                     font.Color = ParseColor(layer.Color, SKColors.White).WithAlpha((byte)(alpha * 255));
                     canvas.DrawText(line, center, baseline, font);
                     top += lineHeight;

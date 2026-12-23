@@ -323,6 +323,25 @@ internal sealed partial class Editor
         Click("editor.side.captions");
         Click("caption." + captions[0].Id);
         Assert(ActiveCue != null, "cue selection");
+        await Ready();
+        var selectedBox = CaptionRect(id: captions[0].Id);
+        Assert(selectedBox is { } captionHit && captionHit.Bounds.Width > 30 && captionHit.Bounds.Height > 5 &&
+            CaptionRect(new Point(captionHit.Bounds.Left + 5, captionHit.Bounds.Top + 4))?.Cue.Id == captions[0].Id, "caption canvas bounds");
+        Click("disclosure." + Text("全部字幕的样式", "Caption style"));
+        Click(Text("上浮", "Rise"));
+        Assert(d.CaptionStyle.Entrance == "rise", "subtitle entrance");
+        SetTime(.61, false); QueueStill(true); await Ready();
+        Capture("caption-style");
+        Undo();
+        Assert(d.CaptionStyle.Entrance == "none", "restore previous caption appearance");
+        Click("disclosure." + Text("全部字幕的样式", "Caption style"));
+        var revised = d.Captions.Select(c => Subtitles.Revise(c, line => line.Replace("打开", "导入"), "main")).ToList();
+        ApplyCaptions(revised, 1);
+        Assert(d.Captions[0].Text.StartsWith("导入项目") && d.Captions[0].Edited, "caption batch");
+        Undo();
+        Assert(d.Captions[0].Text.StartsWith("打开项目") && !d.Captions[0].Edited, "caption batch undo");
+        log("PASS caption hit test, style changes, batch corrections and restore");
+        SelectCue(d.Captions[0]);
         SetTime(.55, false); Click("caption.split");
         Assert(d.Captions.Count == 3 && d.Captions[0].Text.StartsWith("打开项目，\n") &&
             d.Captions[1].Text.StartsWith("调整画面\n"), "bilingual split");

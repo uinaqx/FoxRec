@@ -488,7 +488,7 @@ internal sealed partial class Composer : IDisposable
             canvas.DrawBitmap(stickerImg, SKRect.Create((float)s.StickerX * (w - stickerImg.Width * scale), (float)s.StickerY * (h - stickerImg.Height * scale), stickerImg.Width * scale, stickerImg.Height * scale), paint);
         }
         DrawLayers(canvas, output, timeline, false, renderFps, fastQuality, ct);
-        DrawCaptions(canvas, w, h, timeline);
+        DrawCaptions(canvas, output.Width, output.Height, timeline);
         canvas.Flush();
     }
     public void Dispose() { paint.Dispose(); fluid?.Dispose(); maskedScreen?.Dispose(); DisposeLayers(); }

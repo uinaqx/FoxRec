@@ -372,8 +372,15 @@ internal static class DogPackage
             if (b > a && value.Length > 0) p.Captions.Add(new Caption(a, b, value) { Edited = true });
         }
         var style = timeline.Get("subtitleStyle");
-        p.CaptionStyle = new() { Scale = style.Num("fontScale", .046) / .046, Backdrop = style.Num("backgroundOpacity", .45),
-            Color = style.Str("textColor", "#FFFFFF"), Y = 1 - style.Num("bottomMargin", .1) };
+        var ink = style.Str("textColor", "#FFFFFF");
+        if (ink.Length == 6) ink = "#" + ink;
+        p.CaptionStyle = CaptionAppearance.Standard() with
+        {
+            Scale = style.Num("fontScale", .03) / .046, Backdrop = style.Num("backgroundOpacity", 1),
+            Color = ink, TranslationColor = ink, Y = 1 - style.Num("bottomMargin", .05),
+            Font = style.Str("font", "system"), FontFamily = style.Str("fontFamily") is { Length: > 0 and <= 128 } family ? family : null,
+            ShowTranslation = style.Flag("showsSecondary", true), Bold = style.Flag("bold", true), Entrance = style.Str("entrance", "none")
+        };
         foreach (var item in timeline.Items("mosaicClips"))
         {
             var (a, b) = Range(item);

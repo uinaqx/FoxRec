@@ -32,6 +32,24 @@ public sealed record CaptionAppearance
     public double Y { get; set; } = .9;
     public double Backdrop { get; set; } = .45;
     public string Color { get; set; } = "#FFFFFF";
+    public bool ShowTranslation { get; set; } = true;
+    public bool Bold { get; set; }
+    public string Font { get; set; } = "bundled";
+    public string? FontFamily { get; set; }
+    public string Entrance { get; set; } = "none";
+    public bool BottomAligned { get; set; }
+    public bool FitLine { get; set; }
+    public double Outline { get; set; } = .055;
+    public double TranslationScale { get; set; } = .83;
+    public string Background { get; set; } = "#000000";
+
+    // Legacy Windows documents store the centre of a wrapped caption in Y.
+    // New projects follow DogSC's bottom anchor and fit each language separately.
+    internal static CaptionAppearance Standard() => new()
+    {
+        Scale = .03 / .046, Y = .95, Backdrop = 1, Bold = true, Font = "system",
+        FitLine = true, BottomAligned = true, Outline = 0, TranslationScale = .72
+    };
     public string TranslationColor { get; set; } = "#FFFFFF";
 }
 public sealed partial record Layer
@@ -41,6 +59,11 @@ public sealed partial record Layer
     public string Kind { get; init; } = "title";
     public string Text { get; set; } = "";
     public string Color { get; set; } = "#FFFFFF";
+    public string Font { get; set; } = "bundled";
+    public string? FontFamily { get; set; }
+    public bool Bold { get; set; }
+    public double Outline { get; set; }
+    public string TextAlign { get; set; } = "center";
     public double Start { get; set; }
     public double End { get; set; }
     public double Offset { get; set; }
@@ -74,7 +97,7 @@ public sealed partial class Project
     public List<ProjectAsset> Assets { get; set; } = [];
     public List<Caption> Captions { get; set; } = [];
     public List<Layer> Layers { get; set; } = [];
-    public CaptionAppearance CaptionStyle { get; set; } = new();
+    public CaptionAppearance CaptionStyle { get; set; } = CaptionAppearance.Standard();
     public bool DuckMusic { get; set; }
     public bool NormalizeVoice { get; set; }
     internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json"];

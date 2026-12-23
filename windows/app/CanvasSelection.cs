@@ -55,14 +55,29 @@ internal sealed partial class Editor
         return new Rect(bounds.Left * sx, bounds.Top * sy, bounds.Width * sx, bounds.Height * sy);
     }
 
+    (Caption Cue, Rect Bounds)? CaptionRect(Point? hit = null, Guid? id = null)
+    {
+        if (doc == null || !doc.CaptionStyle.Visible || doc.Captions.Count == 0 ||
+            still.Source is not BitmapSource source || still.ActualWidth < 1 || still.ActualHeight < 1) return null;
+        double sx = still.ActualWidth / source.PixelWidth, sy = still.ActualHeight / source.PixelHeight;
+        SkiaSharp.SKPoint? point = hit is Point p ? new((float)(p.X / sx), (float)(p.Y / sy)) : null;
+        using var layout = new Composer(doc);
+        if (layout.CaptionAt(source.PixelWidth, source.PixelHeight, seek.Value, point, id) is not { } match) return null;
+        var r = match.Bounds;
+        return (match.Cue, new Rect(r.Left * sx, r.Top * sy, r.Width * sx, r.Height * sy));
+    }
+
     void RefreshLayerOutline()
     {
-        if (handles.Count != 4 || playing || ActiveLayer is not { } layer || layer.Kind == "audio" ||
-            seek.Value < layer.Start || seek.Value >= layer.End || LayerRect(layer) is not { IsEmpty: false } box)
-        {
-            layerOutline.Visibility = Visibility.Collapsed;
-            return;
-        }
+        if (handles.Count != 4 || playing) { layerOutline.Visibility = Visibility.Collapsed; return; }
+        Rect box;
+        bool caption = selectedCue != null;
+        if (caption && CaptionRect(id: selectedCue) is { } match) box = match.Bounds;
+        else if (!caption && ActiveLayer is { } layer && layer.Kind != "audio" && seek.Value >= layer.Start && seek.Value < layer.End)
+            box = LayerRect(layer);
+        else box = Rect.Empty;
+        if (box.IsEmpty) { layerOutline.Visibility = Visibility.Collapsed; return; }
+        foreach (var grip in handles) grip.Visibility = caption ? Visibility.Collapsed : Visibility.Visible;
         layerOutline.Visibility = Visibility.Visible;
         var origin = still.TranslatePoint(new Point(), stageHost);
         Canvas.SetLeft(selectionBox, origin.X + box.Left);

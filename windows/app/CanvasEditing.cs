@@ -70,6 +70,15 @@ internal sealed partial class Editor
             var (index, t) = doc.Map(seek.Value); var clip = doc.Clips[index];
             mode = null; target = null; layer = null; toSource = null; moved = false;
             var position = e.GetPosition(still);
+            if (CaptionRect(position) is { } subtitle)
+            {
+                if (subtitle.Cue.Id != selectedCue) SelectCue(subtitle.Cue, false);
+                e.Handled = true;
+                if (e.ClickCount == 2) { EditCaption(subtitle.Cue, false); return; }
+                baseY = doc.CaptionStyle.Y;
+                mode = "caption"; anchor = pt; still.CaptureMouse(); still.Cursor = Cursors.SizeNS;
+                return;
+            }
             if (layerOutline.IsVisible && ActiveLayer is { } active && CornerAt(LayerRect(active), position) >= 0)
             {
                 var rect = LayerRect(active);
@@ -153,6 +162,12 @@ internal sealed partial class Editor
             double dx = pt.X - start.X, dy = pt.Y - start.Y;
             if (!moved && Math.Abs(dx) + Math.Abs(dy) < .004) return;
             moved = true; canvasGuides.Children.Clear();
+            if (mode == "caption" && doc != null)
+            {
+                double offset = Math.Clamp(Snap(baseY + dy, false), .05, doc.CaptionStyle.BottomAligned ? .99 : .95);
+                PreviewScene(() => doc.CaptionStyle.Y = offset);
+                return;
+            }
             if (mode == "resize" && layer != null)
             {
                 double scale = (e.GetPosition(still) - resizeCenter).Length / resizeStart;
@@ -189,7 +204,12 @@ internal sealed partial class Editor
         {
             if (anchor == null) return;
             anchor = null; canvasGuides.Children.Clear(); still.Cursor = Cursors.Arrow;
-            if (moved && pendingUndo != null) { CommitScene(() => { }, true); if (layer?.Keys != null) DrawLanes(); QueueStill(true); }
+            if (moved && pendingUndo != null)
+            {
+                CommitScene(() => { }, true);
+                if (layer?.Keys != null) DrawLanes();
+                if (mode == "caption" && sideMode == "captions" && captionStyleOpen) RenderSidePanel();
+            }
             moved = false; mode = null;
         };
         still.MouseLeftButtonUp += (_, _) => { if (still.IsMouseCaptured) still.ReleaseMouseCapture(); };
@@ -197,7 +217,12 @@ internal sealed partial class Editor
         {
             if (doc == null || Index < 0 || operation != null) return;
             double factor = e.Delta > 0 ? 1.06 : 1 / 1.06;
-            if (ActiveLayer is { } current && current.Kind != "audio")
+            if (selectedCue != null && CaptionRect(e.GetPosition(still), selectedCue) != null)
+            {
+                CommitScene(() => doc.CaptionStyle.Scale = Math.Clamp(doc.CaptionStyle.Scale * factor, .3, 2.5), true);
+                if (sideMode == "captions" && captionStyleOpen) RenderSidePanel();
+            }
+            else if (ActiveLayer is { } current && current.Kind != "audio")
             {
                 var pose = current.Pose(seek.Value);
                 CommitScene(() => ScaleLayer(current, pose.Size, pose.Height, factor, seek.Value), true);
