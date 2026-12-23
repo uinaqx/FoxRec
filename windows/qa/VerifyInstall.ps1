@@ -43,6 +43,13 @@ function Remove-TestApp {
         if (Test-Path -LiteralPath $path) { throw "Setup did not remove $path" }
     }
 }
+if ($Arch -eq 'x64') {
+    $other = Join-Path $Folder 'FoxRec-Windows-arm64-compact-Setup.exe'
+    if ((Get-FileHash $other).Hash -ne ((Get-Content -Raw "$other.sha256") -split '\s+')[0]) { throw 'Broken ARM64 setup' }
+    $reject = Start-Process -FilePath $other -ArgumentList '/S' -Wait -PassThru
+    if ($reject.ExitCode -ne 1633 -or (Test-Path $app) -or (Test-Path $reg)) { throw 'ARM64 setup should reject x64 before writing files' }
+    Write-Host 'PASS ARM64 installer rejected x64 before writing any files'
+}
 Start-Setup $setup
 Check-Payload
 & "$app/VerifyWindows.ps1" -IntegrityOnly

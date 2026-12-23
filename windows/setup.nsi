@@ -55,15 +55,13 @@ LangString ProjectsInfo ${LANG_ENGLISH} "Offer FoxRec for .foxrec and .dogscwin 
 !if "${ARCH}" == "arm64"
 ; Windows 11 on Arm runs the small AMD64 NSIS stub. The installed .NET,
 ; capture and media binaries are all native ARM64.
+!include "x64.nsh"
 Function .onInit
-  System::Call 'kernel32::IsWow64Process2(p -1, *i .r0, *i .r1) i.r2'
-  IntOp $1 $1 & 0xFFFF
-  ${If} $2 == 0
-  ${OrIf} $1 != 0xAA64
+  ${Unless} ${IsNativeARM64}
     MessageBox MB_OK|MB_ICONSTOP "This build needs Windows 11 on Arm. For an Intel or AMD PC, use the x64 installer." /SD IDOK
     SetErrorLevel 1633
     Quit
-  ${EndIf}
+  ${EndUnless}
 FunctionEnd
 !endif
 
