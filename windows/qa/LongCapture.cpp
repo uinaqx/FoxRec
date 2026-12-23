@@ -40,6 +40,36 @@ static void draw(HWND window, long long elapsed, bool pause) {
     ReleaseDC(window, dc);
 }
 
+// Verify the test surface that BitBlt actually sees. GdiFlush drains
+// the drawing thread's batch but does not guarantee desktop presentation.
+static void requirePresented(HWND window, long long elapsed, bool pause) {
+    POINT center{360, 220};
+    if (!ClientToScreen(window, &center)) throw std::runtime_error("Missing chart window");
+    const auto deadline = tick() + 2 * scale;
+    const bool green = elapsed / (5 * scale) % 2 != 0;
+    int consecutive = 0;
+    COLORREF observed = CLR_INVALID;
+    do {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        auto dc = GetDC(nullptr);
+        auto color = dc ? GetPixel(dc, center.x, center.y) : CLR_INVALID;
+        if (dc) ReleaseDC(nullptr, dc);
+        observed = color;
+        bool correct = color != CLR_INVALID && (pause
+            ? GetRValue(color) > 180 && GetBValue(color) < 100 && GetGValue(color) < 100
+            : GetRValue(color) < 110 && (green ? GetGValue(color) > GetBValue(color) + 65 :
+                                                 GetBValue(color) > GetGValue(color) + 65));
+        consecutive = correct ? consecutive + 1 : 0;
+        if (consecutive == 2) return;
+        Sleep(10);
+    } while (tick() < deadline);
+    std::cerr << "Expected " << (pause ? "red" : green ? "green" : "blue")
+              << " at " << center.x << "," << center.y << " observed " << static_cast<int>(GetRValue(observed))
+              << "," << static_cast<int>(GetGValue(observed)) << "," << static_cast<int>(GetBValue(observed)) << "\n";
+    throw std::runtime_error("Chart did not reach the desktop before the pause boundary");
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 3 || argc > 6) return 2;
     bool useAudio = false, wgc = false;
@@ -122,11 +152,13 @@ int wmain(int argc, wchar_t** argv) {
                     state = State::red;
                     redFrom = now;
                     draw(window, now - epoch - paused, true);
+                    requirePresented(window, now - epoch - paused, true);
                 } else if (state == State::red && now - redFrom >= scale) {
                     draw(window, at - epoch - paused, false);
                     // Let the desktop compositor present the new color before
                     // requesting any post-pause frame.
                     Sleep(120);
+                    requirePresented(window, at - epoch - paused, false);
                     fs::remove(dest / L".pause");
                     state = State::resuming;
                 } else if (state == State::resuming && at == 0 && total > paused) {

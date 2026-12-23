@@ -1,6 +1,7 @@
 #include "media.h"
 #include "status.h"
 #include "software.h"
+#include "resume.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
@@ -56,6 +57,7 @@ bool shouldStop(HANDLE parent) {
 struct Take {
     long long epoch{}, pauseStart{}, nextClockRetry{};
     bool clockPending{};
+    ResumeWindow resume;
     unsigned clockFailures{};
     std::vector<std::thread> tracks;
     void prepareAudio(int mask, HANDLE parent) {
@@ -71,9 +73,10 @@ struct Take {
         audioEpoch.store(epoch);
         if ((mask & 4) && !cameraOnly) tracks.emplace_back(cameraTrack, epoch);
     }
-    bool checkPause() {
+    bool checkPause(int desktopFps = 0) {
         std::error_code ec;
         bool requested = fs::exists(folder / L".pause", ec);
+        if (paused.load()) requested = resume.hold(true, requested || ec, clock100(), desktopFps);
         if (!ec && requested != paused.load()) {
             const auto now = clock100();
             if (requested) pauseStart = now;
@@ -210,7 +213,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             break;
         }
         if (!take.epoch && clock100() > deadline) throw std::runtime_error("No frames from Windows Graphics Capture");
-        if (take.epoch && take.checkPause()) {
+        if (take.epoch && take.checkPause(compatibility ? fps : 0)) {
+            // Drop the old DC while paused. Any in-flight encoder writes
+            // retain their own DIBs via shared ownership.
+            desktop.reset();
             if (pool && !resumeCapture) {
                 // No frame from the pause interval may become the first
                 // frame after resume. Static windows do not send another
@@ -222,6 +228,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             Sleep(10);
             continue;
         }
+        if (compatibility && !desktop) desktop = std::make_unique<DesktopCopy>();
         if (resumeCapture) {
             auto current = item.Size();
             if (current.Width > 1 && current.Height > 1) { size = current; prepare(); }
@@ -233,7 +240,12 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         }
         auto now = clock100();
         auto elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
-        if (elapsed < nextDue) { Sleep(1); continue; }
+        if (elapsed < nextDue) {
+            // Avoid polling two control files every millisecond while waiting
+            // for the next sample. Leave a short tail for tight frame timing.
+            Sleep(static_cast<DWORD>(std::clamp<long long>((nextDue - elapsed) / 10000 - 2, 1, 6)));
+            continue;
+        }
         std::shared_ptr<BYTE> surface;
         if (desktop) {
             auto bounds = t.bounds();

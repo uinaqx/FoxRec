@@ -1,4 +1,5 @@
 #include "../native/audio_clock.h"
+#include "../native/resume.h"
 #include <cassert>
 #include <iostream>
 
@@ -24,6 +25,19 @@ static void run(int direction) {
 }
 
 int main() {
+    ResumeWindow gate;
+    assert(!gate.hold(false, false, 100, 30));
+    assert(gate.hold(false, true, 200, 30));
+    assert(gate.hold(true, false, 300, 30));
+    assert(gate.hold(true, false, 600300, 30));
+    assert(gate.hold(true, true, 650300, 30));
+    assert(gate.hold(true, false, 850300, 30));
+    assert(gate.hold(true, false, 1450300, 30));
+    assert(!gate.hold(true, false, 1550300, 30));
+    assert(!gate.hold(true, false, 1550400, 0));
+    assert(gate.hold(true, false, 1550500, 60));
+    assert(!gate.hold(true, false, 2050500, 60));
+    std::cout << "PASS compatibility settling, rapid re-pause and timestamped source resume\n";
     run(0);
     run(1);
     run(-1);
