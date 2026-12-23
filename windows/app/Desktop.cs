@@ -118,7 +118,7 @@ internal sealed class RecordingBar : Window
     Border? focusPill;
     TextBlock? focusPillText;
     ContentControl? focusIconHost;
-    Window? notes;
+    Teleprompter? notes;
     readonly Desktop.Source target;
     readonly CameraMonitor? preview;
     readonly CaptureStatus? stats;
@@ -207,7 +207,7 @@ internal sealed class RecordingBar : Window
         var markerBtn = SwiftViews.Hit(L.Text("标记", "Mark"), "recorder.recording.marker", markerFace, _ => Mark());
         markerBtn.Width = markerBtn.Height = 36; panel.Children.Add(markerBtn);
 
-        var notesBtn = SwiftViews.Hit(L.Text("提词器", "Notes"), "recorder.recording.notes", SwiftViews.Shared.Icon("pencil", 15, DS.PrimaryText), _ => Notes());
+        var notesBtn = SwiftViews.Hit(L.Text("提词器", "Teleprompter"), "recorder.recording.notes", SwiftViews.Shared.Icon("pencil", 15, DS.PrimaryText), _ => Notes());
         notesBtn.Width = notesBtn.Height = 36; panel.Children.Add(notesBtn);
 
         pauseBtn = SwiftViews.Hit(L.Text("暂停录制", "Pause recording"), "recorder.recording.pause-resume", SwiftViews.Shared.Icon("pause", 15, DS.PrimaryText), _ => TogglePause());
@@ -254,8 +254,10 @@ internal sealed class RecordingBar : Window
             if (!affinityOk) Warn(L.Text("无法排除悬浮窗，请将录制条移出录制区域。", "Move this bar outside the capture area. Overlay exclusion failed."));
             if (!Desktop.RegisterHotKey(h, 1, 0x4003, 0x4D))
                 Warn(L.Text("标记快捷键被占用，请点击标记按钮。", "Marker shortcut is in use. Use the marker button."));
-            Desktop.RegisterHotKey(h, 3, 0x4003, 0x50);
-            Desktop.RegisterHotKey(h, 4, 0x4003, 0x53);
+            if (!Desktop.RegisterHotKey(h, 3, 0x4003, 0x50))
+                Warn(L.Text("暂停快捷键被占用，请点击暂停按钮。", "Pause shortcut is in use. Use the pause button."));
+            if (!Desktop.RegisterHotKey(h, 4, 0x4003, 0x53))
+                Warn(L.Text("停止快捷键被占用，请点击停止按钮。", "Stop shortcut is in use. Use the stop button."));
             if (manualMotion)
             {
                 focusHotkeyRegistered = Desktop.RegisterHotKey(h, 2, focusKey.Mod | 0x4000u, focusKey.Vk);
@@ -284,6 +286,9 @@ internal sealed class RecordingBar : Window
     void ShowMoreMenu(Button anchor)
     {
         var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Top };
+        var memo = new MenuItem { Header = L.Text("悬浮备忘录", "Floating memo") };
+        memo.Click += (_, _) => FloatingMemo.Open(this, Stamp, true, Warn);
+        menu.Items.Add(memo);
         var duration = new MenuItem { Header = L.Text("定时停止", "Stop after"), IsEnabled = ReadyForCommands };
         foreach (int minutes in new[] { 0, 1, 5, 10, 15, 30, 60, 90, 120 })
         {
@@ -377,6 +382,7 @@ internal sealed class RecordingBar : Window
             pauseBtn.ToolTip = L.Text("暂停录制", "Pause recording");
             System.Windows.Automation.AutomationProperties.SetName(pauseBtn, L.Text("暂停录制", "Pause recording"));
         }
+        notes?.RecordingPause(isPaused);
     }
 
     IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
@@ -446,13 +452,17 @@ internal sealed class RecordingBar : Window
             lines.Add($"{Tools.N(s)},{Tools.N(e)}");
         try { File.WriteAllLines(Path.Combine(folder, "manual-focus.txt"), lines); } catch { }
     }
-    void Mark()
+    void Mark() => Stamp();
+    double? Stamp()
     {
-        if (epoch <= 0 || stopPending || isPaused) return;
-        File.AppendAllText(Path.Combine(folder, "markers.txt"), Tools.N(Elapsed()) + Environment.NewLine);
+        if (epoch <= 0 || stopPending || isPaused) return null;
+        double value = Elapsed();
+        try { File.AppendAllText(Path.Combine(folder, "markers.txt"), Tools.N(value) + Environment.NewLine); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Warn(e.Message); return null; }
         markerCount++;
         markerBadge.Text = markerCount.ToString();
         markerBadge.Visibility = Visibility.Visible;
+        return value;
     }
     double Elapsed()
     {
@@ -473,6 +483,7 @@ internal sealed class RecordingBar : Window
         var prompt = new Teleprompter();
         prompt.Closed += (_, _) => notes = null;
         notes = prompt;
+        prompt.RecordingPause(isPaused);
         prompt.Show();
         if (!prompt.Excluded)
         {

@@ -122,11 +122,54 @@ internal static class CaptureDevices
         return root;
     }
 
-    internal static string Estimate(int w, int h, int fps, bool window)
+    // Use the encoder targets in frame.h. WASAPI writes stereo 16-bit
+    // PCM at 48 kHz. A secondary camera normally records 1080p30 AVC.
+    internal static long BytesPerMinute(int w, int h, int fps, bool window, int inputs)
     {
         long bits = Math.Clamp((long)w * h * fps / (SettingsStore.CaptureHevc ? (window && SettingsStore.CompactWindow ? 12 : 8) : 5),
                                1_200_000L, 70_000_000L);
-        return $"{bits * 60 / 8e6:0} MB / " + Text("分钟", "min");
+        long bytes = bits * 60 / 8;
+        if ((inputs & 1) != 0) bytes += 48000 * 4 * 60;
+        if ((inputs & 2) != 0) bytes += 48000 * 4 * 60;
+        if ((inputs & 4) != 0) bytes += 1920L * 1080 * 30 / 5 * 60 / 8;
+        return bytes;
+    }
+    internal static string Estimate(int w, int h, int fps, bool window, int inputs = 0)
+        => $"{BytesPerMinute(w, h, fps, window, inputs) / 1e6:0} MB / " + Text("分钟", "min");
+
+    internal static long? AvailableStorage()
+    {
+        try
+        {
+            var path = SettingsStore.ProjectsFolder;
+            if (string.IsNullOrWhiteSpace(path) || path.StartsWith(@"\\") || Path.GetPathRoot(path) is not string root) return null;
+            var drive = new DriveInfo(root);
+            if (drive.DriveType is DriveType.Fixed or DriveType.Removable && drive.IsReady)
+                return drive.AvailableFreeSpace;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return null;
+    }
+
+    internal static string Capacity(long bytes, long? free)
+    {
+        string usage = Text($"预计 {bytes / 1e6:0} MB/分钟", $"Estimate {bytes / 1e6:0} MB/min");
+        if (!free.HasValue || bytes <= 0) return usage;
+        double minutes = Math.Floor(Math.Max(0, free.Value - 64L * 1024 * 1024) / (double)bytes);
+        string duration = minutes >= 1 ? Text($"约可录 {minutes:0} 分钟", $"about {minutes:0} min left") :
+            Text("余量不足 1 分钟", "less than 1 min left");
+        return usage + "   ·   " + Text($"可用 {free.Value / 1e9:0.0} GB", $"{free.Value / 1e9:0.0} GB free") + "   ·   " + duration;
+    }
+
+    internal static bool RoomForTake(Window owner, Desktop.Source target, Desktop.Rect? crop, int fps, int mask)
+    {
+        var box = crop ?? target.Bounds;
+        bool camera = target.Kind == "camera";
+        long rate = BytesPerMinute(camera ? 1920 : box.R - box.L, camera ? 1080 : box.B - box.T, fps, target.Kind == "window", camera ? mask & 3 : mask);
+        if (AvailableStorage() is not long free || free > rate + 64L * 1024 * 1024) return true;
+        return MessageBox.Show(owner, Capacity(rate, free) + "\n\n" +
+            Text("剩余空间较少，录制可能提前结束。仍要开始吗？", "Low disk space can end the recording early. Start anyway?"),
+            "FoxRec", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
     public static bool CountIn(Window owner, Desktop.Source target)

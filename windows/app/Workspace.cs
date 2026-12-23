@@ -768,6 +768,12 @@ internal sealed partial class Editor
             (Text("导入 DogSC 工程…", "Import DogSC package…"), PickDogSC) };
         if (doc != null)
         {
+            options.Add((Text("悬浮备忘录", "Floating memo"), () => FloatingMemo.Open(this, () =>
+            {
+                if (doc == null || operation != null || doc.Clips[doc.Map(seek.Value).Index].Frozen) return null;
+                AddMarker();
+                return seek.Value;
+            }, false, ShowToast)));
             options.Add((Text("合并录屏或视频…", "Append recording or video…"), AppendRecording));
             options.Add((Text("导入素材…", "Import media…"), () => PickAssets()));
             options.Add((Text("导入字幕…", "Import captions…"), ImportSrt));

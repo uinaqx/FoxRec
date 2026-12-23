@@ -192,6 +192,7 @@ internal sealed partial class Editor
     {
         if (recording || operation != null) return;
         if (island != null) { island.Activate(); return; }
+        FloatingMemo.Current?.Close();
         PausePlayer(); if (IsVisible) Hide();
         island = new RecorderIsland(StartTake, owner =>
         {
@@ -208,12 +209,12 @@ internal sealed partial class Editor
         if (mode == "camera")
         {
             var camera = new Desktop.Source(Text("仅摄像头", "Camera only"), "camera", IntPtr.Zero, default);
-            return CaptureDevices.CountIn(owner, camera) && LaunchRecordingBar(camera, null, fps, mask | 4);
+            return CaptureDevices.RoomForTake(owner, camera, null, fps, mask) && CaptureDevices.CountIn(owner, camera) && LaunchRecordingBar(camera, null, fps, mask | 4);
         }
-        if (PickSource(owner, mode, fps) is not { } target) return false;
+        if (PickSource(owner, mode, fps, mask) is not { } target) return false;
         Desktop.Rect? crop = null;
-        if (mode == "area") { crop = new AreaSelection(owner, target, fps).Select(); if (crop == null) return false; }
-        return CaptureDevices.CountIn(owner, target) && LaunchRecordingBar(target, crop, fps, mask);
+        if (mode == "area") { crop = new AreaSelection(owner, target, fps, mask).Select(); if (crop == null) return false; }
+        return CaptureDevices.RoomForTake(owner, target, crop, fps, mask) && CaptureDevices.CountIn(owner, target) && LaunchRecordingBar(target, crop, fps, mask);
     }
 
     bool LaunchRecordingBar(Desktop.Source target, Desktop.Rect? crop, int fps, int mask, bool? useDesktop = null)

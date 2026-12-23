@@ -60,7 +60,7 @@ internal sealed class WindowThumbnail : IDisposable
 
 internal sealed partial class Editor
 {
-    Desktop.Source? PickSource(Window owner, string mode, int fps)
+    Desktop.Source? PickSource(Window owner, string mode, int fps, int mask = 0)
     {
         bool windows = mode is "window" or "mirror";
         var panel = new StackPanel { Margin = new Thickness(18, 16, 18, 18), Background = DS.PanelSurface };
@@ -137,6 +137,9 @@ internal sealed partial class Editor
         footer.Children.Add(confirm); footer.Children.Add(cancel); panel.Children.Add(footer);
         using var thumbnail = new WindowThumbnail();
         var sources = new List<Desktop.Source>();
+        long? free = CaptureDevices.AvailableStorage();
+        estimate.ToolTip = Text("包含所选音轨，摄像头按 1080p 估算。实际用量取决于画面、编码和设备。",
+            "Includes enabled audio. Camera estimated at 1080p. Actual use depends on motion, codec and device.");
 
         void Present()
         {
@@ -150,9 +153,10 @@ internal sealed partial class Editor
             }
             var b = item.Bounds;
             string codec = SettingsStore.CaptureHevc ? "HEVC" : "H.264";
-            string usage = CaptureDevices.Estimate(b.R - b.L, b.B - b.T, fps, windows);
+            long rate = CaptureDevices.BytesPerMinute(b.R - b.L, b.B - b.T, fps, windows, mask);
+            estimate.Foreground = free < rate + 64L * 1024 * 1024 ? DS.DestructiveInk : DS.SecondaryText;
             estimate.Text = (!windows && SettingsStore.CompatibilityCapture ? Text("兼容模式 · ", "Compatibility · ") : "") +
-                $"{b.R - b.L} × {b.B - b.T}   ·   {fps} FPS   ·   {codec}   ·   " + Text($"主画面约 {usage}", $"Video ≈ {usage}");
+                $"{b.R - b.L} × {b.B - b.T}   ·   {fps} FPS   ·   {codec}\n" + CaptureDevices.Capacity(rate, free);
             if (windows)
             {
                 if (!thumbnail.Show(dialog, preview, item))

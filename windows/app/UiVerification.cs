@@ -127,6 +127,18 @@ internal sealed partial class Editor
             Assert(actions.SequenceEqual(["show", "record", "settings", "projects", "exports", "exit"]), "tray actions");
         }
         log("PASS Windows notification icon lifecycle and idle menu");
+        string memoPath = Path.Combine(output, "private-notes.txt");
+        var memo = new FloatingMemo(memoPath, () => 125.75, false) { Owner = this };
+        memo.Show(); memo.Field.Text = "Note"; memo.Field.CaretIndex = 4;
+        ClickUi(memo, "memo.stamp"); memo.Close();
+        Assert(File.ReadAllText(memoPath) == "Note" + Environment.NewLine + "[02:05.75] " &&
+            !File.Exists(Path.Combine(d.Folder, "private-notes.txt")), "private memo timestamp");
+        var guarded = new FloatingMemo(memoPath, () => null, true) { Owner = this };
+        guarded.Show();
+        if (!guarded.Excluded) Assert(string.IsNullOrEmpty(guarded.Field.Text) && !guarded.Field.IsVisible, "unprotected memo");
+        else Assert(guarded.Field.Text.Contains("02:05.75"), "read protected memo");
+        guarded.Close();
+        log("PASS local floating memo timestamp, separate storage and capture-exclusion guard");
         foreach (var mode in new[] { "display", "mirror" })
         {
             Appearance.Apply(mode == "display" ? "light" : "dark");
@@ -467,6 +479,10 @@ internal sealed partial class Editor
         Capture("compact");
         Click("editor.save");
         log("PASS export panel, compact workspace and save button");
+        long cost = CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 0);
+        Assert(CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 3) - cost == 23040000 &&
+            CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 7) > cost * 1.5 &&
+            CaptureDevices.Capacity(cost, cost * 5 + 64L * 1024 * 1024).Contains("5"), "space including independent audio and camera");
         var parsed = CaptureDevices.Parse("mic\tendpoint-1\t话筒\r\ncamera\tuvc\tUSB Camera\r\nbad\r\n");
         Assert(parsed.Count == 2 && parsed[0].Bit == 2 && parsed[0].Label == "话筒", "device names");
         var box = AreaGeometry.Fit(-1, 101, 765, 401, 1920, 1080, 16, 9);

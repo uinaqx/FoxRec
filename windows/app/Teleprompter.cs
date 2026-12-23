@@ -18,9 +18,12 @@ internal sealed class Teleprompter : Window
 {
     static readonly string memo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoxRec", "memo.txt");
     public bool Excluded { get; private set; }
+    bool recordingPaused;
+    internal void RecordingPause(bool value) => recordingPaused = value;
     public Teleprompter()
     {
-        Title = Text("悬浮提词器", "Floating notes");
+        Title = Text("悬浮提词器", "Teleprompter");
+        ShowInTaskbar = false;
         Topmost = true;
         Width = 480; Height = 300; MinHeight = 220; MinWidth = 438;
         FontFamily = App.InterfaceFont;
@@ -52,11 +55,30 @@ internal sealed class Teleprompter : Window
             Background = SwiftViews.ColorBrush("#25FFFFFF"), CornerRadius = new CornerRadius(6),
             VerticalAlignment = VerticalAlignment.Center, Height = text.LineHeight
         };
-        scroll.SizeChanged += (_, _) =>
+        void SetFont(double value)
         {
+            text.FontSize = editor.FontSize = Math.Clamp(value, 14, 74);
+            text.LineHeight = text.FontSize * 1.55; guide.Height = text.LineHeight;
             double margin = Math.Max(0, (scroll.ActualHeight - text.LineHeight) / 2);
             text.Margin = new Thickness(10, margin, 10, margin);
-        };
+        }
+        scroll.SizeChanged += (_, _) => SetFont(text.FontSize);
+        var appearance = new DockPanel { Margin = new Thickness(0, 9, 0, 0) };
+        var size = DS.Text("", 11, Brushes.White); size.Margin = new Thickness(10, 0, 0, 0);
+        var smaller = DS.PillButton("A−", () => SetFont(text.FontSize - 2), id: "notes.smaller");
+        var bigger = DS.PillButton("A+", () => SetFont(text.FontSize + 2), id: "notes.larger");
+        var mirror = DS.PillButton(Text("水平镜像", "Mirror"), () =>
+        {
+            bool reverse = text.RenderTransform is not ScaleTransform;
+            text.RenderTransformOrigin = new Point(.5, .5);
+            text.RenderTransform = reverse ? new ScaleTransform(-1, 1) : Transform.Identity;
+            size.Text = reverse ? Text("朗读时镜像", "Mirrored when reading") : "";
+        }, "swap", id: "notes.mirror");
+        var beginning = DS.PillButton(Text("回到开头", "Start over"), () => { }, "previousFrame", id: "notes.home");
+        foreach (var b in new[] { smaller, bigger, mirror, beginning })
+        { b.Margin = new Thickness(0, 0, 4, 0); appearance.Children.Add(b); }
+        appearance.Children.Add(size);
+        DockPanel.SetDock(appearance, Dock.Bottom); root.Children.Add(appearance);
         reading.Children.Add(guide);
         reading.Children.Add(scroll);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
@@ -85,16 +107,27 @@ internal sealed class Teleprompter : Window
             watch.Restart();
             timer.Start();
         }
+        beginning.Click += (_, _) =>
+        {
+            Pause(); offset = 0; scroll.ScrollToTop(); editor.ScrollToHome(); editor.CaretIndex = 0;
+        };
         play.Click += (_, _) => Play();
         pause.Click += (_, _) => Pause();
         timer.Tick += (_, _) =>
         {
+            if (recordingPaused) { watch.Restart(); return; }
             offset += watch.Elapsed.TotalSeconds * speed.Value;
             watch.Restart();
             scroll.ScrollToVerticalOffset(offset);
             if (offset >= scroll.ScrollableHeight) Pause();
         };
         scroll.PreviewMouseWheel += (_, _) => Pause();
+        PreviewMouseWheel += (_, e) =>
+        {
+            if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
+            SetFont(text.FontSize + Math.Sign(e.Delta) * 2);
+            e.Handled = true;
+        };
         var edit = DS.PillButton(Text("编辑", "Edit"), () =>
         {
             Pause();
@@ -128,8 +161,7 @@ internal sealed class Teleprompter : Window
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(memo)!);
-                File.WriteAllText(memo + ".tmp", editor.Text);
-                File.Move(memo + ".tmp", memo, true); changed = false;
+                Project.SaveJson(memo, editor.Text); changed = false;
             }
             catch (Exception) { Title = Text("提词内容未能保存", "Script could not be saved"); }
         }
@@ -138,7 +170,8 @@ internal sealed class Teleprompter : Window
         {
             Excluded = Desktop.SetWindowDisplayAffinity(new WindowInteropHelper(this).Handle, 0x11);
             if (!Excluded) return;
-            try { if (File.Exists(memo)) editor.Text = File.ReadAllText(memo); } catch (IOException) { }
+            try { if (File.Exists(memo) && new FileInfo(memo).Length < 4 * 1024 * 1024) editor.Text = File.ReadAllText(memo); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Title = Text("无法读取提词稿", "Could not open the script"); }
             editor.TextChanged += (_, _) => { changed = true; save.Stop(); save.Start(); };
             root.Visibility = Visibility.Visible;
         };
