@@ -91,7 +91,7 @@ internal sealed partial class Editor
         var b = Buttons(root).FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == id && b.IsEnabled);
         if (b == null) throw new Exception("Missing enabled control " + id + " " + string.Join(", ", Buttons(root).Select(AutomationProperties.GetAutomationId)));
         b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        root.UpdateLayout();
+        if (root is not Window { IsVisible: false }) root.UpdateLayout();
         return b;
     }
     static void CaptureUi(FrameworkElement element, string path)

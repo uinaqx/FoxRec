@@ -182,6 +182,7 @@ internal sealed partial class Editor
         name.Margin = new Thickness(0, 0, 0, 14);
         root.Children.Add(name);
         bool all = current.Clips.Count == 1, ratio = false;
+        int[] chosen = [];
         var selector = new Border { Margin = new Thickness(0, 0, 0, 10) };
         var list = new ListBox
         {
@@ -253,8 +254,8 @@ internal sealed partial class Editor
                 int[] indices = all ? Enumerable.Range(0, descriptions.Length).ToArray() :
                     list.SelectedItems.Cast<PresetTarget>().Select(item => item.Index).ToArray();
                 if (indices.Length == 0) return;
+                chosen = indices;
                 window.DialogResult = true;
-                ApplyPreset(path, indices, all && ratio);
             }, "check", "primary", "preset.apply");
             apply.IsEnabled = n > 0;
             footer.Child = apply;
@@ -271,7 +272,10 @@ internal sealed partial class Editor
         Scope();
         window.Loaded += (_, _) => { if (!all && list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem); };
         window.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) window.Close(); };
-        window.ShowDialog();
+        // Let the modal dispatcher finish closing the picker and restoring
+        // the owner before starting an asynchronous edit on the main window.
+        if (window.ShowDialog() == true && chosen.Length > 0 && doc == current)
+            ApplyPreset(path, chosen, all && ratio);
     }
 
     async void ApplyPreset(string file, int[] selected, bool ratio)
