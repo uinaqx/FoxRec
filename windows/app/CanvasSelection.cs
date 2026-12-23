@@ -81,7 +81,7 @@ internal sealed partial class Editor
 
     void RefreshLayerOutline()
     {
-        if (handles.Count != 4 || playing) { layerOutline.Visibility = Visibility.Collapsed; HideQuickEditor(); return; }
+        if (handles.Count != 4 || playing || skimTarget.HasValue) { layerOutline.Visibility = Visibility.Collapsed; HideQuickEditor(); return; }
         Rect box;
         bool caption = selectedCue != null;
         if (caption && CaptionRect(id: selectedCue) is { } match) box = match.Bounds;

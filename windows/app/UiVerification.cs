@@ -518,6 +518,8 @@ internal sealed partial class Editor
         Assert(d.Clips.Count == before + 1, "blade split");
         Undo(); ChooseTimelineTool("select");
         log("PASS markers and chapter timestamps, virtual ruler, labels and blade");
+        await CheckSkimming(output);
+        log("PASS coalesced timeline skimming, playhead isolation, late seek cancellation, pointer split, Q/W ripple and undo");
         SetTime(.8, true);
         Click(Text("分割", "Split"));
         Assert(d.Clips.Count == before + 1, "split");
@@ -714,6 +716,14 @@ internal sealed partial class Editor
         Assert(d.Layers.Count == 1 && d.Layers[0].Keys == null, "key undo");
         SelectLayer(d.Layers[0]);
         log("PASS layer keyframe placement, interpolation, previous/next, coordinate conversion and undo");
+        var originalLayer = d.Layers.Single();
+        double middle = (originalLayer.Start + originalLayer.End) * .5;
+        var expectedOffset = originalLayer.Sample(middle);
+        double priorLength = d.Length;
+        SetTime(middle); TimelineEdit(System.Windows.Input.Key.Q);
+        Assert(Math.Abs(d.Layers.Single().Offset - expectedOffset) < .000001 &&
+            d.Layers.Single().Start == middle && d.Length == priorLength, "trim overlay at source time");
+        Undo();
         GoBack();
         double length = d.Length;
         rangeStart = 1.25; rangeEnd = 1.65; Delete();

@@ -347,8 +347,11 @@ internal sealed partial class Editor
         Row("Space", Text("播放或暂停", "Play or pause"));
         Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));
         Row("S   ·   F", Text("分割、定格", "Split, freeze"));
+        Row("Q / W", Text("修剪左侧或右侧，主轨自动合拢", "Trim left or right, ripple on main"));
+        Row("Alt + " + Text("单击", "click"), Text("在指针处分割主片段", "Split main clip at pointer"));
+        Row(Text("扫视", "Skim") + " · S / Q / W", Text("悬停预览并在指针处剪辑", "Preview and edit at the pointer"));
         Row("Shift + " + Text("拖动标尺", "drag ruler"), Text("选择时间范围", "Select a time range"));
-        Row("Delete", Text("删除选中内容并合拢主轨", "Delete selection and close the gap"));
+        Row("D / Delete", Text("删除选中内容并合拢主轨", "Delete selection and close the gap"));
         Row("Ctrl + C / V", Text("复制、粘贴片段", "Copy or paste clip"));
         Row("Ctrl + Shift + V", Text("仅粘贴属性", "Paste properties only"));
         Row("Ctrl + Z / Y", Text("撤销、重做", "Undo, redo"));

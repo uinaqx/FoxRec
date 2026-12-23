@@ -27,6 +27,7 @@ internal sealed class AppSettingsData
     public bool FloatingTransport { get; set; } = true;
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
     public bool TimelineSnap { get; set; } = true;
+    public bool TimelineSkimming { get; set; }
     public CameraProfile? Studio { get; set; }
     public bool ShowCameraPreview { get; set; } = true;
     public bool Countdown { get; set; }
@@ -126,6 +127,7 @@ internal static class SettingsStore
     public static bool FloatingTransport { get => data.FloatingTransport; set { data.FloatingTransport = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
+    public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
     public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
     public static bool ShowCameraPreview { get => data.ShowCameraPreview; set { data.ShowCameraPreview = value; Save(); } }
     public static bool EditImmediately { get => data.EditImmediately; set { data.EditImmediately = value; Save(); } }

@@ -627,7 +627,7 @@ internal sealed partial class Editor : Window
             card.MouseLeftButtonDown += (_, e) =>
             {
                 if (doc == null || clipIdx >= doc.Clips.Count) return;
-                if (blade) { e.Handled = true; CutAt(e.GetPosition(primaryTrack).X); return; }
+                if (blade || Keyboard.Modifiers == ModifierKeys.Alt) { e.Handled = true; CutAt(e.GetPosition(primaryTrack).X); return; }
                 if (rangeTool) { BeginRange(e); e.Handled = true; return; }
                 PausePlayer();
                 double lx = e.GetPosition(card).X;
@@ -893,6 +893,13 @@ internal sealed partial class Editor : Window
         if (cropSurface != null) return;
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
+        if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.S or Key.Q or Key.W)
+        {
+            if (!e.IsRepeat) TimelineEdit(e.Key);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key is not (Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.System)) EndSkim();
         if (e.Key == Key.F1 && doc != null) { e.Handled = true; GuideEditor(); return; }
         if (e.Key == Key.F11) { e.Handled = true; FullScreenReview(); return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
@@ -939,8 +946,7 @@ internal sealed partial class Editor : Window
             else { ChooseTimelineTool("select"); GoBack(); }
         }
         else if (e.Key == Key.F && !ctrl) FreezeSelection();
-        else if (e.Key == Key.Delete) Delete();
-        else if (e.Key == Key.S && !ctrl) SplitSelection();
+        else if (e.Key == Key.Delete || e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) Delete(); }
         else if (e.Key is Key.Left or Key.Right && doc != null) StepFrame(e.Key == Key.Left ? -1 : 1);
         else if (e.Key == Key.Space) Play();
         else return;

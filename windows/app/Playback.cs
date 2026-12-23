@@ -51,6 +51,7 @@ internal sealed partial class Editor
     }
     void PausePlayer(bool refreshUi = true)
     {
+        EndSkim();
         bool wasPlaying = playing; playing = false;
         playback?.Cancel(); playback = null; CloseAudio();
         if (wasPlaying && refreshUi) { RefreshTransport(); SelectAt(seek.Value); RefreshLayerOutline(); }
@@ -137,6 +138,7 @@ internal sealed partial class Editor
     async void Play()
     {
         if (doc == null || operation != null) return;
+        EndSkim();
         if (playing) { PausePlayer(); return; }
         StopAudition();
         stillTask?.Cancel();

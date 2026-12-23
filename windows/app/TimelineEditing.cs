@@ -113,10 +113,10 @@ internal sealed partial class Editor
         }
         else PasteEffects(false);
     }
-    void SplitSelection()
+    void SplitSelection() => SplitSelection(seek.Value);
+    void SplitSelection(double t)
     {
         if (doc == null) return;
-        double t = seek.Value;
         if (ActiveLayer is { } layer)
         {
             if (t - layer.Start < .03 || layer.End - t < .03) return;

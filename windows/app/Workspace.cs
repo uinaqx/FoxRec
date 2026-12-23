@@ -93,8 +93,9 @@ internal sealed partial class Editor
         dragHudText.Text = text;
         dragHudPill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double pillW = dragHudPill.DesiredSize.Width;
-        double maxLeft = Math.Max(4, TrackWidth() - pillW - 4);
-        Canvas.SetLeft(dragHudPill, Math.Clamp(x - pillW / 2, 4, maxLeft));
+        double left = timelineScroll.HorizontalOffset + 4;
+        double maxLeft = Math.Max(left, Math.Min(TrackWidth(), timelineScroll.HorizontalOffset + timelineScroll.ViewportWidth) - pillW - 4);
+        Canvas.SetLeft(dragHudPill, Math.Clamp(x - pillW / 2, left, maxLeft));
         Canvas.SetTop(dragHudPill, Math.Max(2, y));
         dragHudPill.Visibility = Visibility.Visible;
     }
@@ -149,7 +150,7 @@ internal sealed partial class Editor
         stageHost = new Grid();
         stageHost.RowDefinitions.Add(new());
         stageHost.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        stage.Children.Add(still);
+        stage.Children.Add(BuildMonitor());
         stage.Children.Add(toastBorder);
         stageHost.Children.Add(stage);
         ConnectCanvas();
@@ -237,18 +238,10 @@ internal sealed partial class Editor
 
         filmTracks.MouseMove += (_, e) =>
         {
-            if (doc == null || isTimelineDragging) { hoverGuide.Visibility = Visibility.Collapsed; return; }
-            double x = e.GetPosition(filmTracks).X;
-            if (x >= 0 && x <= TrackWidth())
-            {
-                hoverGuide.Height = Math.Max(60, filmTracks.ActualHeight);
-                hoverGuideShift.X = x;
-                hoverGuide.Visibility = Visibility.Visible;
-                if (blade || ruler.IsMouseOver) ShowDragHud(x, 26, Timecode(x / TrackWidth() * doc.Length));
-                else HideDragHud();
-            }
+            if (e.LeftButton == MouseButtonState.Released && e.RightButton == MouseButtonState.Released)
+                HoverTimeline(e.GetPosition(filmTracks).X);
         };
-        filmTracks.MouseLeave += (_, _) => { hoverGuide.Visibility = Visibility.Collapsed; if (!isTimelineDragging) HideDragHud(); };
+        filmTracks.MouseLeave += (_, _) => HoverTimeline(-1);
 
         // Smooth wheel zoom (Ctrl+Wheel) and horizontal scroll (Wheel) on timeline!
         timelineScroll.PreviewMouseWheel += (_, e) =>
@@ -269,8 +262,10 @@ internal sealed partial class Editor
         var gutterView = labelsViewport;
         gutterView.Content = trackGutter;
         Gutter();
-        timelineScroll.ScrollChanged += (_, _) =>
+        timelineScroll.ScrollChanged += (_, e) =>
         {
+            if (skimTarget.HasValue && filmTracks.IsMouseOver && (e.HorizontalChange != 0 || e.ExtentWidthChange != 0))
+                HoverTimeline(Mouse.GetPosition(filmTracks).X);
             if (doc != null && Math.Abs(timelineScroll.HorizontalOffset - rulerOrigin) > Math.Max(48, timelineScroll.ViewportWidth * .4))
                 RebuildRuler();
         };
@@ -856,16 +851,16 @@ internal sealed partial class Editor
             wave, w => { wave = w; EditTools(); if (doc != null) { RebuildPrimaryTrack(); RefreshVisibleStrips(); LoadThumbsIfNeeded(); } });
 
         timelineRightTools.Children.Clear();
-        var snapInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var snapFg = snapEnabled ? DS.Highlight : DS.SecondaryText;
-        snapInner.Children.Add(views.Icon("magnet", 13, snapFg));
-        var sTxt = DS.Text(Text("吸附", "Snap"), 11.5, snapFg, snapEnabled ? FontWeights.SemiBold : FontWeights.Medium);
-        sTxt.Margin = new Thickness(4, 0, 0, 0); snapInner.Children.Add(sTxt);
-        var snapBtn = SwiftViews.Hit(Text("吸附", "Snap"), "timeline.snap",
-            new Border { Background = snapEnabled ? SwiftViews.ColorBrush("#14C4633F") : DS.ControlWell, CornerRadius = new CornerRadius(12), Height = 26, Padding = new Thickness(9, 0, 10, 0), Child = snapInner },
-            _ => { snapEnabled = !snapEnabled; SettingsStore.TimelineSnap = snapEnabled; EditTools(); });
-        snapBtn.Margin = new Thickness(0, 0, 8, 0);
-        timelineRightTools.Children.Add(snapBtn);
+        timelineRightTools.Children.Add(TimelineToggle("timeline.snap", Text("吸附", "Snap"), "magnet", snapEnabled, () =>
+        {
+            snapEnabled = !snapEnabled;
+            if (interactive) SettingsStore.TimelineSnap = snapEnabled;
+            EditTools();
+        }));
+        var skimButton = TimelineToggle("timeline.skim", Text("扫视", "Skim"), "eye", skimEnabled, ToggleSkim);
+        skimButton.ToolTip = Text("暂停时悬停预览。S 分割，Q 修剪左侧，W 修剪右侧。",
+            "Hover to preview when paused. S splits, Q trims left and W trims right at the pointer.");
+        timelineRightTools.Children.Add(skimButton);
 
         var fitBtn = SwiftViews.Hit(Text("全部", "Fit"), "timeline.fit",
             new Border { Padding = new Thickness(6, 0, 6, 0), Height = 26, Child = DS.Text(Text("全部", "Fit"), 11.5, timelineZoom > 1.05 ? DS.SecondaryText : DS.TertiaryText, FontWeights.Medium) },
