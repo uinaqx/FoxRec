@@ -28,6 +28,8 @@ These builds are unsigned. Download from this repository and compare the SHA-256
 
 Click or scroll over the source name to switch modes. Enable the microphone, system audio and camera separately. System audio captures the selected output device, which can include other applications even during a window recording. To record a phone or tablet, select a mirroring window already open on the PC or choose a USB video capture device.
 
+If your microphone disconnects, FoxRec retries the same device and shows a message on the recording bar. A separate alert near the pointer appears only when Windows permits capture exclusion. A gap may remain. Save the take and check the device and permissions if the recording bar reports that microphone recording has stopped.
+
 Use **…** to set the frame rate, countdown and automatic or manual zoom. Select the red button and choose the target. Camera-only mode opens Camera studio first. **Try sample video** uses a bundled file and leaves the camera off. **Preview camera** opens the selected device and shows its actual dimensions. Mirror, smoothing and brightness remain editable after recording.
 
 With **Smooth** above zero, the embedded YuNet model checks a reduced camera image locally. Smoothing protects facial features and skips frames with no detected face. The app keeps temporary positions in memory without writing them to the project or sending them to a service. Fast movement, profile views and obstructions may reduce accuracy. **Brighten** adjusts the entire camera frame.
@@ -49,6 +51,10 @@ The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and
 **Prepare script** lets you rehearse before a take. Open the prompter with the pencil icon during recording. **Read here** starts from the text caret. Use the arrow keys or wheel to move through the lines, Home to start over and the row control to choose one, three or five lines. **Follow voice** is optional and requires an enabled microphone. It uses only new audio from the current microphone recording and runs locally. You can switch to manual reading if the speaker departs from the script or the computer is busy.
 
 The completion card appears after the original recording and editable project are saved. Enter opens the editor. Esc keeps the take and returns to the recording bar. The trash button gives you five seconds to undo with `Ctrl+Z` or Esc. For immediate editing, enable **Go straight to editing** in recording settings.
+
+Hover over a media card and click the eye icon or choose **Preview on canvas** from its menu. Space toggles playback. The arrow keys move one frame at a time or one second for audio. Home and End jump to either end. Esc returns to the project's original position. The source preview plays the screen video without independent recording tracks. An HTML item can only preview its previously rendered video. Use the button at the upper right to add the media to your project.
+
+Switch between **Floating bar** with a dotted work area and **Wide bar** under **Settings → Editor**. Neither background appears in the export.
 
 Pause playback and select a mask on the canvas to switch between blur, focus and pixelation or adjust intensity. Select a sticker for its entrance animation and **Background only**. Screen 3D clips offer four tilt presets.
 
