@@ -287,12 +287,8 @@ internal sealed partial class Editor : Window
             clipHead += c.Length;
             double clipW = Math.Max(14, c.Length / totalLen * trackW - 2);
 
-            var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false };
-            var cache = Analysis.CacheFor(doc.ForSource(c));
-            if (cache.HasFrames)
-            {
-                img.Source = cache.RenderClipStripBitmap(c, wave, (int)Math.Clamp(clipW, 96, 640));
-            }
+            var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Left };
             string badgeTxt = c.Frozen ? Text($"定格 {c.Length:0.0}s", $"Hold {c.Length:0.0}s") : c.Speed != 1 ? $"{c.Length:0.0}s · {c.Speed:0.##}×" : $"{c.Length:0.0}s";
             var badge = new TextBlock { Text = badgeTxt, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
             var badgePill = new Border
@@ -319,6 +315,22 @@ internal sealed partial class Editor : Window
 
             var grid = new Grid { ClipToBounds = true };
             grid.Children.Add(img);
+            var segmentBadge = new Border
+            {
+                Background = SwiftViews.ColorBrush("#AD17181A"), CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(4),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false,
+                Child = DS.Text(Text($"第 {clipIdx + 1} 段", $"Clip {clipIdx + 1}"), 9.5, Brushes.White, FontWeights.SemiBold)
+            };
+            void FitLabels(double width)
+            {
+                badgePill.Visibility = width > 52 ? Visibility.Visible : Visibility.Hidden;
+                segmentBadge.Visibility = width >= (c.Speed == 1 && !c.Frozen ? 111 : 155) ? Visibility.Visible : Visibility.Hidden;
+            }
+            FitLabels(clipW);
+            grid.SizeChanged += (_, e) => FitLabels(e.NewSize.Width);
+            grid.Children.Add(segmentBadge);
             grid.Children.Add(badgePill);
             grid.Children.Add(leftGrip);
             grid.Children.Add(rightGrip);
@@ -334,7 +346,8 @@ internal sealed partial class Editor : Window
             {
                 Width = clipW, Height = 48, CornerRadius = new CornerRadius(7.5),
                 Background = SwiftViews.ColorBrush("#EEF0F3"), BorderBrush = DS.Hairline, BorderThickness = new Thickness(0.9),
-                Cursor = Cursors.Hand, ToolTip = c.ToString(), Child = inner,
+                Cursor = Cursors.Hand, ToolTip = Text($"第 {clipIdx + 1} 段", $"Clip {clipIdx + 1}") +
+                    $"  ·  {Timecode(c.Start)} – {Timecode(c.End)}   {c.Speed:0.##}×", Child = inner,
                 RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
             };
             Canvas.SetLeft(card, leftX + 1);
@@ -650,6 +663,7 @@ internal sealed partial class Editor : Window
             Canvas.SetLeft(clipViews[i].Card, x + 1);
             clipViews[i].Card.Width = cw;
         }
+        RefreshVisibleStrips();
     }
 
     // Structural timeline refresh: NEVER tears down the window chrome, and paints from cached filmstrip immediately!
@@ -775,6 +789,7 @@ internal sealed partial class Editor : Window
         if (cropSurface != null) return;
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
+        if (e.Key == Key.F11) { e.Handled = true; FullScreenReview(); return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (e.Key == Key.System && e.SystemKey is Key.Left or Key.Right && CanMoveGroup())
             MoveGroup((e.SystemKey == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));

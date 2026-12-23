@@ -18,7 +18,7 @@ internal sealed class ProjectMediaCache : IDisposable
     readonly List<(double Time, SKBitmap Frame)> frames = [];
     float[]? audioPeaks;
     double duration;
-    bool loadedFrames, loadedAudio;
+    bool loadedFrames, loadedAudio, audible;
     volatile bool disposed;
     public string Folder { get; }
 
@@ -207,12 +207,13 @@ internal sealed class ProjectMediaCache : IDisposable
         }
         lock (gate)
         {
-            if (!disposed && !loadedAudio) { audioPeaks = peaks; loadedAudio = true; }
+            if (!disposed && !loadedAudio) { audioPeaks = peaks; audible = Array.Exists(peaks, v => v > .002f); loadedAudio = true; }
         }
     }
 
-    void RenderStripInto(SKBitmap bitmap, Clip c, bool wave, int w, int h)
+    void RenderStripInto(SKBitmap bitmap, Clip c, bool wave, int w, int h, int offset = 0, int fullWidth = 0)
     {
+        fullWidth = Math.Max(w, fullWidth);
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(new SKColor(238, 240, 243));
         lock (gate)
@@ -220,26 +221,28 @@ internal sealed class ProjectMediaCache : IDisposable
             if (disposed) return;
             if (wave)
             {
-                DrawWave(canvas, c, w, 0, h, new SKColor(65, 68, 76, 175), 1.5f);
+                DrawWave(canvas, c, w, 0, h, new SKColor(65, 68, 76, 175), 1.5f, offset, fullWidth);
             }
             else if (frames.Count > 0)
             {
                 int tileW = Math.Max(22, (int)Math.Round(h * frames[0].Frame.Width / (double)frames[0].Frame.Height));
-                int count = Math.Max(1, (int)Math.Ceiling(w / (double)tileW));
-                float actualTileW = w / (float)count;
+                int count = Math.Max(1, (int)Math.Ceiling(fullWidth / (double)tileW));
+                float actualTileW = fullWidth / (float)count;
+                int first = Math.Max(0, (int)Math.Floor(offset / actualTileW));
+                int last = Math.Min(count, (int)Math.Ceiling((offset + w) / actualTileW));
                 using var paint = new SKPaint { FilterQuality = SKFilterQuality.Low, IsAntialias = false };
-                for (int k = 0; k < count; k++)
+                for (int k = first; k < last; k++)
                 {
                     double t = c.Start + (c.End - c.Start) * (k + 0.5) / count;
                     var frame = NearestFrame(c.Sample(t));
-                    var dst = SKRect.Create(k * actualTileW, 0, actualTileW + 0.5f, h);
+                    var dst = SKRect.Create(k * actualTileW - offset, 0, actualTileW + 0.5f, h);
                     canvas.DrawBitmap(frame, dst, paint);
                 }
-                if (audioPeaks != null && audioPeaks.Any(v => v > 0.002f))
+                if (audible && !c.Frozen)
                 {
                     using var barBg = new SKPaint { Color = new SKColor(255, 255, 255, 198) };
                     canvas.DrawRect(0, h - 10, w, 10, barBg);
-                    DrawWave(canvas, c, w, h - 10, 10, new SKColor(50, 52, 58, 125), 1f);
+                    DrawWave(canvas, c, w, h - 10, 10, new SKColor(50, 52, 58, 125), 1f, offset, fullWidth);
                 }
             }
         }
@@ -256,12 +259,12 @@ internal sealed class ProjectMediaCache : IDisposable
         return data.ToArray();
     }
 
-    public BitmapSource RenderClipStripBitmap(Clip c, bool wave, int pixelWidth)
+    public BitmapSource RenderClipStripBitmap(Clip c, bool wave, int pixelWidth, int offset = 0, int fullWidth = 0)
     {
-        int w = Math.Clamp(pixelWidth, 64, 720);
+        int w = Math.Clamp(pixelWidth, 2, 8192);
         const int h = 44;
         using var bitmap = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
-        RenderStripInto(bitmap, c, wave, w, h);
+        RenderStripInto(bitmap, c, wave, w, h, offset, fullWidth);
         var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bitmap.GetPixels(), bitmap.ByteCount, bitmap.RowBytes);
         bmp.Freeze();
         return bmp;
@@ -284,16 +287,16 @@ internal sealed class ProjectMediaCache : IDisposable
         return frames[lo].Frame;
     }
 
-    void DrawWave(SKCanvas canvas, Clip c, int w, float top, float height, SKColor color, float stroke)
+    void DrawWave(SKCanvas canvas, Clip c, int w, float top, float height, SKColor color, float stroke, int offset, int fullWidth)
     {
         if (c.Frozen || audioPeaks == null || audioPeaks.Length == 0) return;
         using var pen = new SKPaint { Color = color, StrokeWidth = stroke, IsAntialias = true };
         float midY = top + height / 2f;
         float maxAmp = height * 0.43f;
         int step = stroke > 1.2f ? 2 : 3;
-        for (int x = 0; x < w; x += step)
+        for (int x = (step - offset % step) % step; x < w; x += step)
         {
-            double t = c.Start + (c.End - c.Start) * x / w;
+            double t = c.Start + (c.End - c.Start) * (x + offset) / fullWidth;
             int idx = Math.Clamp((int)(t / duration * audioPeaks.Length), 0, audioPeaks.Length - 1);
             float amp = Math.Max(0.8f, maxAmp * audioPeaks[idx]);
             canvas.DrawLine(x, midY - amp, x, midY + amp, pen);

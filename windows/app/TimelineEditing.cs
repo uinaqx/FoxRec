@@ -260,6 +260,7 @@ internal sealed partial class Editor
                     {
                         if (cue != null) EditCaption(cue, false);
                         else if (item?.Kind == "title") EditLayerText(item);
+                        else if (item?.Kind == "html") OpenMotionDesigner(item);
                         return;
                     }
                     anchor = e.GetPosition(lane).X; edge = Edge(e.GetPosition(pill).X);

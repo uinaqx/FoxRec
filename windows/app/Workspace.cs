@@ -288,7 +288,11 @@ internal sealed partial class Editor
         timelineScrollbarTrack.Children.Add(scrollRail);
         timelineScrollbarTrack.Children.Add(timelineScrollbarThumb);
         timelineScrollbarTrack.SizeChanged += (_, _) => { scrollRail.Width = Math.Max(0, timelineScrollbarTrack.ActualWidth); UpdateTimelineScrollbar(); };
-        timelineScroll.ScrollChanged += (_, _) => UpdateTimelineScrollbar();
+        timelineScroll.ScrollChanged += (_, e) =>
+        {
+            UpdateTimelineScrollbar();
+            if (e.HorizontalChange != 0 || e.ViewportWidthChange != 0) RefreshVisibleStrips();
+        };
 
         timelineScrollbarThumb.MouseEnter += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = Appearance.ThumbHover; };
         timelineScrollbarThumb.MouseLeave += (_, _) => { if (!draggingScrollbar) timelineScrollbarThumb.Background = Appearance.Thumb; };
@@ -431,7 +435,7 @@ internal sealed partial class Editor
         {
             timelineScrollbarThumb.Width = tw;
             Canvas.SetLeft(timelineScrollbarThumb, 0);
-            timelineScrollbarThumb.Opacity = 0.55;
+            timelineScrollbarTrack.Visibility = Visibility.Hidden;
         }
         else
         {
@@ -440,7 +444,7 @@ internal sealed partial class Editor
             double ratio = Math.Clamp(timelineScroll.HorizontalOffset / maxScroll, 0, 1);
             timelineScrollbarThumb.Width = thumbW;
             Canvas.SetLeft(timelineScrollbarThumb, ratio * (tw - thumbW));
-            timelineScrollbarThumb.Opacity = 1.0;
+            timelineScrollbarTrack.Visibility = Visibility.Visible;
         }
     }
 
@@ -490,7 +494,8 @@ internal sealed partial class Editor
             stageHudRow.Children.Add(cropBtn);
 
             var addBtn = Tool("plus", Text("添加到画面", "Add to canvas"), b => Menu(b, [
-                (Text("添加运镜效果片段", "Add motion effect"), () => AddEffect(EffectKind.Motion)),
+                (Text("缩放片段", "Zoom clip"), () => AddEffect(EffectKind.Motion)),
+                (Text("屏幕 3D 片段", "Screen 3D"), () => AddEffect(EffectKind.Motion, threeD: true)),
                 (Text("添加画面效果片段", "Add canvas effect"), () => AddEffect(EffectKind.Canvas)),
                 (Text("导入素材…", "Import media…"), () => PickAssets()),
                 (Text("添加字幕", "Add caption"), NewCaption),
@@ -504,6 +509,9 @@ internal sealed partial class Editor
                 (Text("定格帧", "Freeze frame"), FreezeSelection)
             ]));
             stageHudRow.Children.Add(addBtn);
+            var full = Tool("expand", Text("全屏预览", "Full-screen preview") + " · F11", _ => FullScreenReview());
+            AutomationProperties.SetAutomationId(full, "preview.full");
+            stageHudRow.Children.Add(full);
 
         }
 
@@ -819,7 +827,7 @@ internal sealed partial class Editor
         timelineLeftTools.Children.Add(Tool("sliders", Text("剪辑操作", "Edit actions"), TimelineActions));
         timelineCenterMode.Content = DS.Segmented(
             [(false, Text("画面", "Frames"), "film"), (true, Text("波形", "Waveform"), "waveform")],
-            wave, w => { wave = w; EditTools(); if (doc != null) { RebuildPrimaryTrack(); LoadThumbsIfNeeded(); } });
+            wave, w => { wave = w; EditTools(); if (doc != null) { RebuildPrimaryTrack(); RefreshVisibleStrips(); LoadThumbsIfNeeded(); } });
 
         timelineRightTools.Children.Clear();
         var snapInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };

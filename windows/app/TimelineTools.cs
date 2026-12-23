@@ -67,8 +67,14 @@ internal sealed partial class Editor
         Option("overlays", Text("画面叠加", "Overlays"), d.Layers.Count(l => l.Kind != "audio"));
         Option("audio", Text("音频", "Audio"), d.Layers.Count(l => l.Kind == "audio"));
         foreach (var kind in Enum.GetValues<EffectKind>())
-            Option(kind.ToString(), TrackName(kind), d.Effects.Count(e => e.Kind == kind) +
-                (kind == EffectKind.Motion ? d.Clips.Count(c => HasClipMotion(c.Scene)) : 0));
+            if (kind == EffectKind.Motion)
+            {
+                foreach (bool spatial in new[] { false, true })
+                    Option(spatial ? "screen3D" : kind.ToString(), spatial ? Text("3D 运镜", "Screen 3D") : Text("缩放", "Zoom"),
+                        d.Effects.Count(e => e.Kind == kind && (e.Scene.MotionMode == "screen3D") == spatial) +
+                        d.Clips.Count(c => HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == spatial));
+            }
+            else Option(kind.ToString(), TrackName(kind), d.Effects.Count(e => e.Kind == kind));
         body.Children.Add(DS.InfoNote("info", Text("隐藏轨道只影响时间线显示，预览和导出仍会包含该轨。", "Hidden rows still appear in preview and export.")));
         popup.Closed += (_, _) => Gutter();
         popup.IsOpen = true;

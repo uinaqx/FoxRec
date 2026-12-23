@@ -17,7 +17,46 @@ internal sealed partial class Editor
     readonly StackPanel attachedTracks = new(), attachedLabels = new(), lowerTracks = new(), lowerLabels = new();
     bool? sidebarOpen;
     bool overview = true;
-    double? timelineHeight;
+    double? timelineHeight, mediaWidth, inspectorWidth;
+    Border? mediaResize;
+    void ResizeSidebar(bool media)
+    {
+        var grip = new Border
+        {
+            Width = 6, Background = Brushes.Transparent,
+            HorizontalAlignment = media ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            Cursor = System.Windows.Input.Cursors.SizeWE,
+            ToolTip = Text("拖动调整面板，双击恢复", "Drag to resize. Double-click to reset.")
+        };
+        if (media) mediaResize = grip;
+        double start = 0, initial = 0;
+        grip.MouseEnter += (_, _) => grip.Background = DS.Hairline;
+        grip.MouseLeave += (_, _) => { if (!grip.IsMouseCaptured) grip.Background = Brushes.Transparent; };
+        grip.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.ClickCount >= 2)
+            {
+                if (media) mediaWidth = null; else inspectorWidth = null;
+                ArrangeWorkspace();
+                return;
+            }
+            initial = media ? leftColumn.ActualWidth : rightColumn.ActualWidth;
+            start = e.GetPosition(workspaceRoot).X;
+            grip.CaptureMouse(); grip.Background = DS.Highlight;
+        };
+        grip.MouseMove += (_, e) =>
+        {
+            if (!grip.IsMouseCaptured) return;
+            double delta = e.GetPosition(workspaceRoot).X - start;
+            if (media) mediaWidth = Math.Clamp(initial + delta, 215, 520);
+            else inspectorWidth = Math.Clamp(initial - delta, 260, 470);
+            ArrangeWorkspace();
+        };
+        grip.MouseLeftButtonUp += (_, e) => { grip.ReleaseMouseCapture(); e.Handled = true; };
+        grip.LostMouseCapture += (_, _) => grip.Background = Brushes.Transparent;
+        Grid.SetRow(grip, 1); Grid.SetColumn(grip, media ? 0 : 2); workspaceRoot.Children.Add(grip);
+    }
 
     FrameworkElement ProjectButtons()
     {
@@ -54,6 +93,7 @@ internal sealed partial class Editor
         Add(sidePanel, 1, 0, 1, new Thickness(0, 0, 1, 0));
         Add(stageHost, 1, 1, 1, new Thickness());
         Add(inspectorHost, 1, 2, 1, new Thickness(1, 0, 0, 0));
+        ResizeSidebar(true); ResizeSidebar(false);
         var divider = new GridSplitter
         {
             Background = DS.Hairline, ResizeDirection = GridResizeDirection.Rows, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
@@ -74,9 +114,14 @@ internal sealed partial class Editor
         double width = ActualWidth > 0 ? ActualWidth : Width, height = ActualHeight > 0 ? ActualHeight : Height;
         if (!double.IsFinite(width) || !double.IsFinite(height)) return;
         bool displaySide = sidebarOpen ?? width >= 1150;
-        leftColumn.Width = new GridLength(displaySide ? Math.Clamp(width * .215, 210, 326) : 0);
+        double minStage = Math.Clamp(width * .40, 318, 620);
+        double right = Math.Clamp(inspectorWidth ?? Math.Clamp(width * .174, 266, 336), 260,
+            Math.Max(260, Math.Min(470, width - minStage - (displaySide ? 215 : 0))));
+        double left = Math.Clamp(mediaWidth ?? Math.Min(width * .215, 368), 215, Math.Max(215, Math.Min(520, width - right - minStage)));
+        leftColumn.Width = new GridLength(displaySide ? left : 0);
         sidePanel.Visibility = displaySide ? Visibility.Visible : Visibility.Collapsed;
-        rightColumn.Width = new GridLength(Math.Clamp(width * .235, width < 980 ? 270 : 290, 344));
+        if (mediaResize != null) mediaResize.Visibility = sidePanel.Visibility;
+        rightColumn.Width = new GridLength(right);
         ArrangeTrackHeight(height);
         timelineLeftTools.LayoutTransform = width < 1000 ? new ScaleTransform(.83, .83) : Transform.Identity;
         if (timelineZoomSlider != null) timelineZoomSlider.Width = width < 1000 ? 46 : 86;
@@ -88,8 +133,10 @@ internal sealed partial class Editor
         if (!double.IsFinite(height)) return;
         trackRow.MinHeight = 150;
         trackRow.MaxHeight = Math.Max(165, height - 316);
-        double fitPrimary = 146 + attachedTracks.Children.Count * 33;
-        double preferred = Math.Min(Math.Max(fitPrimary, height * .295), Math.Min(330, height * .44));
+        double fitPrimary = 144 + attachedTracks.Children.Count * 33;
+        double below = lowerTracks.Children.Count * 33 + effectLanes.Children.Count * 32;
+        double room = Math.Max(fitPrimary, height * .365);
+        double preferred = Math.Min(Math.Max(height * .29, Math.Min(fitPrimary + below, room)), Math.Min(412, height * .45));
         trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? preferred, 165, trackRow.MaxHeight));
     }
 
@@ -125,9 +172,12 @@ internal sealed partial class Editor
         if (doc.Clips.Count > 1)
         {
             var segment = new StackPanel();
-            segment.Children.Add(DS.Text(Text($"第 {Index + 1} 段", $"Clip {Index + 1}"), 13, DS.PrimaryText, FontWeights.SemiBold));
-            var interval = DS.Text($"{Timecode(doc.Begin(Index))}   –   {Timecode(doc.Begin(Index) + c.Length)}", 11.5, DS.SecondaryText);
-            interval.Margin = new Thickness(0, 4, 0, 6); segment.Children.Add(interval);
+            var header = new DockPanel { Margin = new Thickness(0, 1, 0, 6) };
+            header.Children.Add(DS.Text(Text($"第 {Index + 1} 段", $"Clip {Index + 1}"), 12.5, DS.PrimaryText, FontWeights.SemiBold));
+            var interval = DS.Text($"{Timecode(doc.Begin(Index))} – {Timecode(doc.Begin(Index) + c.Length)}", 11, DS.SecondaryText);
+            header.Children.Add(new Viewbox { Child = interval, HorizontalAlignment = HorizontalAlignment.Right,
+                StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(5, 0, 0, 0) });
+            segment.Children.Add(header);
             segment.ToolTip = doc.Source(c)?.Name ?? doc.DisplayTitle;
             segment.Children.Add(DS.Text(Text("所选片段的设置可单独修改。", "Edit this clip independently."), 11, DS.Highlight));
             inspector.Children.Add(DS.Section(null, [segment]));
@@ -268,6 +318,7 @@ internal sealed partial class Editor
         Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
+        Row("F11  ·  Esc", Text("进入、退出全屏预览", "Full-screen preview, exit"));
         Row("Space", Text("播放或暂停", "Play or pause"));
         Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));
         Row("S   ·   F", Text("分割、定格", "Split, freeze"));

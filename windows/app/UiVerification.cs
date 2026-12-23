@@ -210,6 +210,26 @@ internal sealed partial class Editor
         Assert(cropSurface == null && d.Clips[0].Scene.CropRight > .2, "apply crop");
         Undo(); Assert(d.Clips[0].Scene == initialScene, "crop undo");
         log("PASS source crop, locked 9:16 and 1:1, boundary, cancellation, apply and undo");
+        mediaWidth = 340; inspectorWidth = 308; ArrangeWorkspace(); UpdateLayout();
+        Assert(leftColumn.ActualWidth >= 320 && rightColumn.ActualWidth >= 290 && stage.ActualWidth >= 318, "side resize");
+        mediaWidth = inspectorWidth = null; ArrangeWorkspace(); UpdateLayout();
+        Exception? fullError = null;
+        await Ready();
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var popup = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(popup != null && AutomationProperties.GetAutomationId(popup) == "preview.fullscreen", "full-screen review");
+                var canvas = (Grid)popup!.Content;
+                Assert(((Image)canvas.Children[0]).Source == still.Source, "review must share current preview");
+                CaptureUi(canvas, Path.Combine(output, "full-screen.png"));
+                ClickUi(popup, "preview.exit");
+            }
+            catch (Exception ex) { fullError = ex; popup?.Close(); }
+        }));
+        Click("preview.full"); if (fullError != null) throw fullError;
+        log("PASS resizable media and inspector panels and full-screen preview sharing the current image");
         Click("editor.workspace.tool.背景");
         Assert(frameKey == "背景" && !overview, "inspector navigation");
         double otherZoom = d.Clips[1].Scene.Zoom;
@@ -226,7 +246,18 @@ internal sealed partial class Editor
         Assert(d.Effects.Count == count + 1 && ActiveEffect?.Kind == EffectKind.Motion, "new motion");
         Undo(); Assert(d.Effects.Count == count, "undo motion");
         Redo(); Assert(d.Effects.Count == count + 1, "redo motion");
-        Undo(); GoBack();
+        double authoredTilt = d.Clips[1].Scene.Tilt;
+        AddEffect(EffectKind.Motion, atOutputTime: Math.Min(d.Length - .4, d.Begin(1) + .1), threeD: true);
+        Assert(ActiveEffect?.Scene.MotionMode == "screen3D" && Index == 1 && ActiveEffect.Scene.Tilt == authoredTilt &&
+            Math.Abs(ActiveEffect.Scene.Tilt) + Math.Abs(ActiveEffect.Scene.TiltY) > 1, "3D effect must keep the original angle");
+        var rows = effectLanes.Children.OfType<Canvas>().Select(AutomationProperties.GetAutomationId).ToArray();
+        Assert(rows.Contains("effect.track.screen3D") && rows.Contains("effect.track.Motion"), "separate 3D and zoom");
+        hiddenRows.Add("screen3D"); DrawLanes();
+        Assert(effectLanes.Children.OfType<Canvas>().Count() == rows.Length - 1 && d.Effects.Count == count + 2,
+            "hidden 3D lane changed project");
+        hiddenRows.Clear();
+        Undo(); Undo(); GoBack();
+        log("PASS separate zoom and 3D lanes, hide and undo");
         int before = d.Clips.Count;
         int originalMarks = d.Markers.Count;
         SetTime(.743, true); AddMarker();
@@ -238,7 +269,20 @@ internal sealed partial class Editor
         Assert(seek.Value > 0, "marker jump");
         Undo(); Undo(); Assert(d.Markers.Count == originalMarks, "marker undo");
         ZoomAt(32); Assert(TrackWidth() > 10000 && ruler.Children.Count < 180, "virtualized ruler");
-        ZoomAt(1);
+        ZoomAt(64); UpdateLayout();
+        timelineScroll.ScrollToHorizontalOffset(TrackWidth() * .35);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert(clipViews[0].Thumb.Tag is StripPart { Offset: > 0, Full: > 15000 } visible &&
+            visible.Width <= timelineScroll.ViewportWidth + 645 && clipViews[0].Thumb.Source is BitmapSource { PixelWidth: < 4096 },
+            "zoomed filmstrip must redraw only the visible region");
+        Capture("filmstrip-zoom");
+        timelineScroll.ScrollToRightEnd(); UpdateLayout();
+        Assert(clipViews[^1].Thumb.Source != null && clipViews[0].Thumb.Source == null, "scrolling did not switch filmstrip viewport");
+        wave = true; RebuildPrimaryTrack(); RefreshVisibleStrips();
+        Assert(clipViews[^1].Thumb.Tag is StripPart { Audio: true }, "waveform not refreshed");
+        wave = false; RebuildPrimaryTrack(); ZoomAt(1); UpdateLayout();
+        Assert(clipViews.All(v => v.Thumb.Source != null), "fit did not restore thumbnails");
+        log("PASS 64x viewport-only filmstrips, pan, waveform and fit");
         Click("timeline.labels"); Assert(compactLabels, "collapse track names"); Click("timeline.labels");
         ChooseTimelineTool("cut");
         CutAt(.8 * TrackWidth() / d.Length);

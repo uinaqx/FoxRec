@@ -145,18 +145,27 @@ internal sealed partial class Editor
         return span;
     }
 
-    void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null)
+    static void InitMotion(Scene scene, bool threeD)
+    {
+        scene.AutoZoom = false;
+        scene.MotionMode = threeD ? "screen3D" : "zoom";
+        if (scene.Zoom < 1.05) scene.Zoom = threeD ? 1.12 : 1.4;
+        if (!threeD) { scene.Tilt = 0; scene.TiltY = 0; }
+        else if (Math.Abs(scene.Tilt) + Math.Abs(scene.TiltY) < .1) { scene.Tilt = 6; scene.TiltY = -8; }
+    }
+
+    void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null, bool threeD = false)
     {
         if (doc == null || Index < 0) return;
         double outT = atOutputTime ?? seek.Value;
         var (clipIdx, t) = doc.Map(outT);
+        if (atOutputTime != null) SetTime(outT, true);
         var c = doc.Clips[clipIdx];
         if (c.End - t < .08) t = Math.Max(c.Start, c.End - .6);
         var baseScene = (copy?.Scene ?? doc.SceneAt(c, t)) with { };
         if (kind == EffectKind.Motion && copy == null)
         {
-            baseScene.AutoZoom = false;
-            if (baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+            InitMotion(baseScene, threeD);
         }
         if (kind == EffectKind.Camera && copy == null)
         {
@@ -251,25 +260,35 @@ internal sealed partial class Editor
         double duration = Math.Max(0.001, doc.Length);
         double trackW = TrackWidth();
 
-        var kindsToShow = new List<EffectKind>();
-        foreach (var kind in Enum.GetValues<EffectKind>())
+        var kindsToShow = new List<(EffectKind Kind, bool ThreeD)>();
+        foreach (var type in Enum.GetValues<EffectKind>())
         {
-            if (doc.Effects.Any(e => e.Kind == kind) ||
-                (kind == EffectKind.Motion && (doc.Clips.Any(c => HasClipMotion(c.Scene)) || tabKey == "运镜" || doc.Effects.Count == 0)))
-                kindsToShow.Add(kind);
+            if (type == EffectKind.Motion)
+            {
+                bool Has(bool spatial) =>
+                    doc.Effects.Any(e => e.Kind == type && (e.Scene.MotionMode == "screen3D") == spatial) ||
+                    doc.Clips.Any(c => HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == spatial);
+                if (Has(false) || tabKey == "运镜" || doc.Effects.Count == 0) kindsToShow.Add((type, false));
+                if (Has(true)) kindsToShow.Add((type, true));
+            }
+            else if (doc.Effects.Any(e => e.Kind == type)) kindsToShow.Add((type, false));
         }
-        foreach (var kind in kindsToShow)
+        foreach (var (kind, threeD) in kindsToShow)
         {
-            if (hiddenRows.Contains(kind.ToString())) continue;
-            var spans = doc.Effects.Where(e => e.Kind == kind).ToArray();
-            effectGutter.Children.Add(LaneLabel(TrackIcon(kind), TrackName(kind), 32));
+            if (hiddenRows.Contains(threeD ? "screen3D" : kind.ToString())) continue;
+            var spans = doc.Effects.Where(e => e.Kind == kind &&
+                (kind != EffectKind.Motion || (e.Scene.MotionMode == "screen3D") == threeD)).ToArray();
+            var grouped = spans.ToLookup(e => e.Group);
+            var laneName = threeD ? Text("3D 运镜", "3D") : kind == EffectKind.Motion ? Text("缩放", "Zoom") : TrackName(kind);
+            effectGutter.Children.Add(LaneLabel(threeD ? "cube" : TrackIcon(kind), laneName, 32));
 
             var lane = new Canvas { Height = 32, Width = trackW, ClipToBounds = false, Background = SwiftViews.ColorBrush("#05000000") };
             bool creating = false;
             double createStartX = 0;
             Border? createPreview = null;
             TextBlock? createLabel = null;
-            var (laneFill, laneBorder, laneInk) = TrackColors(kind);
+            AutomationProperties.SetAutomationId(lane, "effect.track." + (threeD ? "screen3D" : kind.ToString()));
+            var (laneFill, laneBorder, laneInk) = TrackColors(kind, threeD ? new Scene { MotionMode = "screen3D" } : null);
 
             lane.MouseLeftButtonDown += (_, e) =>
             {
@@ -278,7 +297,7 @@ internal sealed partial class Editor
                 double t = Math.Clamp(clickX / lw, 0, 1) * duration;
                 if (e.ClickCount >= 2)
                 {
-                    AddEffect(kind, atOutputTime: t);
+                    AddEffect(kind, atOutputTime: t, threeD: threeD);
                     e.Handled = true;
                     return;
                 }
@@ -316,7 +335,7 @@ internal sealed partial class Editor
                 Canvas.SetLeft(createPreview, x0);
                 createPreview.Width = Math.Max(16, x1 - x0);
                 double t0 = x0 / lw * duration, t1 = x1 / lw * duration;
-                createLabel!.Text = $"{TrackName(kind)} · {t1 - t0:0.0}s";
+                createLabel!.Text = $"{laneName} · {t1 - t0:0.0}s";
                 ShowDragHud((x0 + x1) / 2, 2, $"{Timecode(t0)} – {Timecode(t1)}");
             };
             lane.MouseLeftButtonUp += (_, e) =>
@@ -340,7 +359,7 @@ internal sealed partial class Editor
                     if (s1 - s0 >= 0.12)
                     {
                         var baseScene = doc.SceneAt(clip, s0) with { };
-                        if (kind == EffectKind.Motion && baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+                        if (kind == EffectKind.Motion) InitMotion(baseScene, threeD);
                         var span = new EffectSpan { Group = clip.Group, Kind = kind, Start = s0, End = s1, Scene = baseScene };
                         CommitScene(() => { doc.Effects.Add(span); ClearSecondarySelection(); selectedEffect = span.Id; overview = false; tabKey = TabFor(kind); }, rebuildInspector: true);
                         SetTime(t0 + Math.Min(0.25, (t1 - t0) * 0.25), false);
@@ -364,9 +383,8 @@ internal sealed partial class Editor
             for (int i = 0; i < doc.Clips.Count; i++)
             {
                 var c = doc.Clips[i]; var begin = laneTime; laneTime += c.Length;
-                foreach (var span in spans)
+                foreach (var span in grouped[c.Group])
                 {
-                    if (span.Group != c.Group) continue;
                     double lo = Math.Max(c.Start, span.Start), hi = Math.Min(c.End, span.End); if (hi <= lo) continue;
                     double start = begin + (lo - c.Start) / c.Speed, end = begin + (hi - c.Start) / c.Speed;
                     bool isSel = selectedEffect == span.Id;
@@ -618,8 +636,8 @@ internal sealed partial class Editor
                 }
 
                 // Promote/display legacy clip-level motion on the Motion track when no Motion EffectSpan overlaps that clip
-                if (kind == EffectKind.Motion && HasClipMotion(c.Scene) &&
-                    !spans.Any(sp => sp.Group == c.Group && sp.End > c.Start + 0.01 && sp.Start < c.End - 0.01))
+                if (kind == EffectKind.Motion && HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == threeD &&
+                    !grouped[c.Group].Any(sp => sp.End > c.Start + 0.01 && sp.Start < c.End - 0.01))
                 {
                     int capturedIdx = i;
                     var capturedClip = c;

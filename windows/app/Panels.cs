@@ -915,14 +915,7 @@ internal sealed partial class Editor
                 ct.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(doc, d)) return;
                 RefreshRecordingPicture(source, sourceId);
-                double w = TrackWidth(), total = Math.Max(.001, d.Length);
-                for (int i = 0; i < d.Clips.Count && i < clipViews.Count; i++)
-                {
-                    var clip = d.Clips[i];
-                    if (d.SourceFolder(clip.SourceId) != source.Folder) continue;
-                    int px = (int)Math.Clamp(clip.Length / total * w, 96, 640);
-                    clipViews[i].Thumb.Source = cache.RenderClipStripBitmap(clip, wave, px);
-                }
+                RefreshVisibleStrips();
             }
         }
         catch (OperationCanceledException) { }
