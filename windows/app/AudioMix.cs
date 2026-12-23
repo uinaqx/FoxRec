@@ -23,7 +23,43 @@ internal static class AudioMix
     }
     internal static bool NeedsMix(Project p) => p.Voice?.Enabled == true || p.NormalizeVoice || p.DuckMusic || p.MicrophoneAnchors.Count != 0 ||
         p.Clips.Any(c => c.Scene.MicVolume > 1 || c.Scene.SystemVolume > 1 || Math.Abs(c.Speed - 1) > .000001 && !c.Frozen) ||
-        p.Layers.Any(l => l.Kind is "audio" or "video" or "html" && !l.Muted && !l.Frozen && p.AssetById(l.AssetId)?.HasAudio == true);
+        AudibleLayers(p).Any();
+
+    // A recording demoted to an overlay uses the original two input files.
+    // Their clocks and roles stay separate, including piecewise mic drift
+    // correction. A simple recording-card overlay is silent by default.
+    static IEnumerable<(Layer Layer, string Path, Layer Envelope)> AudibleLayers(Project p)
+    {
+        foreach (var item in p.Layers)
+        {
+            if (item.Kind is not ("audio" or "video" or "html") || item.Muted || item.Frozen) continue;
+            var asset = p.AssetById(item.AssetId);
+            if (asset?.HasAudio == true && p.LayerFile(item) is { } path)
+            {
+                yield return (item, path, item);
+                continue;
+            }
+            if (asset?.RecordingId is not Guid id || item.MainStyle is not { } link || link.SourceId != id || item.Kind != "video") continue;
+            double lead = id == Guid.Empty ? p.AudioLead : p.Sources.First(s => s.Id == id).AudioLead;
+            var scene = link.Scene;
+            string system = Path.Combine(p.SourceFolder(id), "system.wav"), mic = Path.Combine(p.SourceFolder(id), "mic.wav");
+            if (!scene.SystemMuted && File.Exists(system))
+                yield return (item with { Offset = item.Offset + lead, Volume = scene.SystemVolume * item.Volume, AudioRole = "music" }, system, item);
+            if (scene.MicMuted || !File.Exists(mic)) continue;
+            double at = item.Start;
+            foreach (double end in p.MicrophoneAnchors.Where(a => a.SourceId == id)
+                .Select(a => item.Start + (a.Time - item.Offset) / item.Speed)
+                .Where(end => end > item.Start && end < item.End).Order().Append(item.End))
+            {
+                double sample = item.Sample(at);
+                var (shift, rate) = p.MicCorrection(id, sample);
+                if (rate > .000001 && end > at)
+                    yield return (item with { Start = at, End = end, Offset = sample + lead + shift,
+                        Speed = item.Speed * rate, Volume = item.Volume * scene.MicVolume, AudioRole = "voice" }, mic, item);
+                at = end;
+            }
+        }
+    }
 
     // Cache by audible inputs. Changing a color, caption, camera mask or
     // focus point must not force a long recording to be mixed again.
@@ -47,11 +83,11 @@ internal static class AudioMix
                 offset = project.Source(c)?.AudioLead ?? project.AudioLead,
                 mic = Stamp(project.Track(c, "mic.wav")), system = Stamp(project.Track(c, "system.wav"))
             }),
-            audio = project.Layers.Where(l => l.Kind is "audio" or "video" or "html" && !l.Muted && !l.Frozen &&
-                project.AssetById(l.AssetId)?.HasAudio == true).Select(l => new
-                {
-                    l.Start, l.End, l.Offset, l.Speed, l.Volume, l.FadeIn, l.FadeOut, l.AudioRole, media = Stamp(project.LayerFile(l))
-                })
+            audio = AudibleLayers(project).Select(pair =>
+            {
+                var l = pair.Layer;
+                return new { l.Start, l.End, l.Offset, l.Speed, l.Volume, l.FadeIn, l.FadeOut, l.AudioRole, media = Stamp(pair.Path) };
+            })
         });
     }
 
@@ -105,6 +141,7 @@ internal static class AudioMix
         var clips = Sections(p, start, start + duration);
         if (clips.Count == 0) throw new InvalidDataException("Empty audio interval");
         var parts = new List<string>();
+        var layers = AudibleLayers(p).ToArray();
         bool pcm = output.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
         double head = start;
         for (int first = 0; first < clips.Count;)
@@ -161,21 +198,20 @@ internal static class AudioMix
             long batchSamples = Math.Max(1, single ? Samples(duration) : Samples(end) - Samples(head));
             string beds = "[system]", voices = "[mic]";
             int count = 1, voiceCount = 1, overlay = 0;
-            foreach (var layer in p.Layers)
+            foreach (var (layer, path, envelope) in layers)
             {
                 double a = Math.Max(layer.Start, head), b = Math.Min(layer.End, end);
-                if (layer.Muted || layer.Frozen || b <= a || layer.Volume < .001 || layer.Kind is not ("audio" or "video" or "html") ||
-                    p.AssetById(layer.AssetId)?.HasAudio != true || p.LayerFile(layer) is not { } path) continue;
+                if (b <= a || layer.Volume < .001) continue;
                 int id = overlay++;
                 AddTrack(path, $"raw{id}", layer.Sample(a), (b - a) * layer.Speed, layer.Speed, layer.Volume, Math.Max(1, Samples(b) - Samples(a)));
                 string fades = "";
-                double fadeIn = Math.Clamp(layer.FadeIn, 0, layer.End - layer.Start);
-                double fadeOut = Math.Clamp(layer.FadeOut, 0, layer.End - layer.Start);
+                double fadeIn = Math.Clamp(layer.FadeIn, 0, envelope.End - envelope.Start);
+                double fadeOut = Math.Clamp(layer.FadeOut, 0, envelope.End - envelope.Start);
                 if (fadeIn > 0 || fadeOut > 0)
                 {
-                    fades = $"asetpts=PTS+{N(a - layer.Start)}/TB,";
+                    fades = $"asetpts=PTS+{N(a - envelope.Start)}/TB,";
                     if (fadeIn > 0) fades += $"afade=t=in:st=0:d={N(fadeIn)},";
-                    if (fadeOut > 0) fades += $"afade=t=out:st={N(layer.End - layer.Start - fadeOut)}:d={N(fadeOut)},";
+                    if (fadeOut > 0) fades += $"afade=t=out:st={N(envelope.End - envelope.Start - fadeOut)}:d={N(fadeOut)},";
                     fades += "asetpts=PTS-STARTPTS,";
                 }
                 graph.Add($"[raw{id}]{fades}adelay={Samples(a) - Samples(head)}S:all=1,apad,atrim=end_sample={batchSamples}[layer{id}]");

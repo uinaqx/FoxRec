@@ -263,13 +263,18 @@ internal sealed partial class Editor
             var before = d.Snapshot();
             double position = at;
             var copiedTakes = new HashSet<Guid>();
+            var companions = new List<(int Index, Layer[] Children)>();
             foreach (var clip in old.Clips.Where(c => selected.Contains(new(Part.Clip, c.Lineage))))
             {
                 int index = d.PasteClip(position, clip, old.Effects);
                 group.Add(new(Part.Clip, d.Clips[index].Lineage));
+                if (clip.OverlayOrigin != null)
+                    companions.Add((index, old.VisualCompanions(clip, old.Begin(old.Clips.IndexOf(clip)))));
                 position += clip.Length; copiedTakes.Add(clip.Group);
             }
             d.ReconcileTiming(before);
+            foreach (var (slot, children) in companions) d.PasteCompanions(slot, children);
+            var owned = companions.SelectMany(x => x.Children).Select(l => l.Id).ToHashSet();
             foreach (var cue in old.Captions.Where(c => selected.Contains(new(Part.Caption, c.Id))))
             {
                 double start = Math.Max(0, cue.Start + offset);
@@ -279,11 +284,11 @@ internal sealed partial class Editor
                 d.Captions.Add(copy); group.Add(new(Part.Caption, copy.Id));
             }
             d.Captions.Sort((x,y) => x.Start.CompareTo(y.Start));
-            var layers = old.Layers.Where(l => selected.Contains(new(Part.Layer, l.Id)) && l.Start + offset < d.Length - .001).ToArray();
+            var layers = old.Layers.Where(l => !owned.Contains(l.Id) && selected.Contains(new(Part.Layer, l.Id)) && l.Start + offset < d.Length - .001).ToArray();
             var ids = layers.ToDictionary(l => l.Id, _ => Guid.NewGuid());
             foreach (var layer in layers)
             {
-                var copy = layer with { Id = ids[layer.Id], Start = Math.Max(0, layer.Start + offset),
+                var copy = layer with { Id = ids[layer.Id], MainGroup = null, Start = Math.Max(0, layer.Start + offset),
                     End = Math.Min(d.Length, layer.End + offset), DetachedAudio = layer.DetachedAudio is Guid linked &&
                         ids.TryGetValue(linked, out var partner) ? partner : null };
                 d.Layers.Add(copy); group.Add(new(Part.Layer, copy.Id));

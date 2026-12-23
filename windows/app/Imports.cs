@@ -307,7 +307,7 @@ internal sealed class Imports : IDisposable
         }
         finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
     }
-    internal static void NormalizeVideo(string input, string folder, CancellationToken token)
+    internal static void NormalizeVideo(string input, string folder, CancellationToken token, bool includeAudio = true)
     {
         var meta = Inspect(input, token);
         if (meta.Width < 2 || meta.Height < 2) throw new InvalidDataException("Missing video");
@@ -318,7 +318,7 @@ internal sealed class Imports : IDisposable
         else args.AddRange(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
             "-crf", "15", "-pix_fmt", "yuv420p"]);
         args.AddRange(["-movflags", "+faststart", screen]);
-        if (meta.Audio) args.AddRange(["-map", "0:a:0", "-vn", "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", "-rf64", "auto", audio]);
+        if (meta.Audio && includeAudio) args.AddRange(["-map", "0:a:0", "-vn", "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", "-rf64", "auto", audio]);
         Tools.Run(args, token);
     }
 
@@ -340,17 +340,22 @@ internal sealed class Imports : IDisposable
 
     internal void AppendImage(string path, double seconds = 3)
     {
-        var id = AddStill(path);
-        p.Clips.Add(new(0, Math.Clamp(seconds, .05, 3600), 1, new Scene { AutoZoom = false })
-        { SourceId = id, Group = id, FreezeFrame = 0 });
+        var picture = ImportAsset(path);
+        var id = AddStill(p.Asset(picture.File));
+        double duration = Math.Clamp(seconds, .05, 3600);
+        p.Clips.Add(new(0, duration, 1, new Scene { AutoZoom = false })
+        {
+            SourceId = id, Group = id, FreezeFrame = 0,
+            OverlayOrigin = new Layer { Kind = "image", AssetId = picture.Id, Start = 0, End = duration, Size = 1, Radius = 0 }
+        });
     }
 
-    internal void AppendVideo(string path)
+    internal void AppendVideo(string path, bool includeAudio = true)
     {
         var id = Guid.NewGuid();
         string folder = SourceDir(id);
         foreach (var name in new[] { "screen.mp4", "system.wav" }) created.Add(Path.Combine(folder, name));
-        NormalizeVideo(path, folder, ct);
+        NormalizeVideo(path, folder, ct, includeAudio);
         var meta = Tools.Probe(Path.Combine(folder, "screen.mp4"));
         p.Sources.Add(new(id, Path.GetFileName(path), meta.W, meta.H, meta.Seconds, 0, []));
         p.Clips.Add(new(0, meta.Seconds, 1, new Scene { AutoZoom = false }) { SourceId = id, Group = id });
@@ -425,8 +430,23 @@ internal sealed class Imports : IDisposable
             }
             return id;
         }
+        var layerIds = new Dictionary<Guid, Guid>();
+        Layer MappedLayer(Layer layer) => layer with
+        {
+            Id = Batch(layerIds, layer.Id),
+            AssetId = layer.AssetId == Guid.Empty ? Guid.Empty : Batch(assets, layer.AssetId),
+            MainGroup = layer.MainGroup is Guid primary ? Batch(groups, primary) : null,
+            MainStyle = layer.MainStyle is { } look ? new(CopyRecording(look.SourceId), Batch(groups, look.Group),
+                Remap(look.Scene), incoming.AssetById(layer.AssetId)?.RecordingId.HasValue == true ? "screen.mp4" :
+                    FileFor(incoming.AssetById(layer.AssetId)?.File) ?? "") : null,
+            DetachedAudio = layer.DetachedAudio is Guid audio ? Batch(layerIds, audio) : null
+        };
+        foreach (var layer in incoming.Layers)
+            if (layer.MainStyle is { } style) Batch(groups, style.Group);
         foreach (var clip in incoming.Clips)
-            p.Clips.Add(clip with { SourceId = CopyRecording(clip.SourceId), Group = Batch(groups, clip.Group), Lineage = Batch(lineages, clip.Lineage), Scene = Remap(clip.Scene) });
+            p.Clips.Add(clip with { SourceId = CopyRecording(clip.SourceId), Group = Batch(groups, clip.Group),
+                Lineage = Batch(lineages, clip.Lineage), Scene = Remap(clip.Scene),
+                OverlayOrigin = clip.OverlayOrigin is { } origin ? MappedLayer(origin) : null });
         foreach (var e in incoming.Effects)
             if (groups.TryGetValue(e.Group, out Guid group))
                 p.Effects.Add(e with { Id = Guid.NewGuid(), Group = group, Scene = Remap(e.Scene) });
@@ -440,10 +460,8 @@ internal sealed class Imports : IDisposable
                 ElementEdits = asset.ElementEdits?.ToDictionary(kv => kv.Key, kv =>
                     kv.Value.ImageId is Guid id ? kv.Value with { ImageId = Batch(assets, id) } : kv.Value)
             });
-        var layerIds = new Dictionary<Guid, Guid>();
         foreach (var l in incoming.Layers)
-            p.Layers.Add(l with { Id = Batch(layerIds, l.Id), AssetId = assets.GetValueOrDefault(l.AssetId), Start = at + l.Start, End = at + l.End,
-                DetachedAudio = l.DetachedAudio is Guid audio ? Batch(layerIds, audio) : null });
+            p.Layers.Add(MappedLayer(l) with { Start = at + l.Start, End = at + l.End });
         foreach (var c in incoming.Captions) p.Captions.Add(c with { Id = Guid.NewGuid(), Start = at + c.Start, End = at + c.End });
         return null;
     }

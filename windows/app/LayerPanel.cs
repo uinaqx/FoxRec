@@ -103,6 +103,13 @@ internal sealed partial class Editor
                     DS.PillButton(Text("重新连接素材", "Relink media"), () => PickAssets(asset.Id), "link")]));
             else inspector.Children.Add(DS.Section(null, [name]));
         }
+        if (l.CanMoveToMain)
+            inspector.Children.Add(DS.PillButton(Text("移至主轨", "Move to main track"), () => Promote(l), "layers", id: "visual.toMain"));
+        if (d.LinkedSound(l) && !l.Frozen)
+            inspector.Children.Add(DS.Section(Text("录屏原声", "Recording audio"), [
+                DS.BarSlider(Text("音量", "Gain"), l.Volume, 0, 2, .01, n => $"{n:P0}", n => Edit(() => l.Volume = n)),
+                DS.ToggleRow(Text("静音", "Mute"), l.Muted, on => Edit(() => l.Muted = on))
+            ]));
         void Edit(Action change, bool rebuild = false)
         {
             CommitScene(change, rebuild); DrawLanes();

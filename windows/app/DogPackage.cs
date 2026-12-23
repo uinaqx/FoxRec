@@ -348,11 +348,16 @@ internal static class DogPackage
                 var scene = Appearance(segment);
                 double from = segment.Num("sourceStart"), duration = segment.Num("sourceDuration");
                 bool still = false;
+                Guid group = Guid.NewGuid();
+                Layer? origin = null;
                 if (insert.ValueKind == JsonValueKind.Object)
                 {
                     if (insert.Str("imagePath") is { Length: > 0 } image)
                     {
-                        id = batch.AddStill(Resolve(root, image));
+                        var picture = Media(image);
+                        if (picture.Kind != "image") throw new InvalidDataException("Invalid primary image");
+                        id = batch.AddStill(p.Asset(picture.File));
+                        origin = new Layer { Kind = "image", AssetId = picture.Id, End = duration, Size = 1, Radius = 0 };
                         still = true;
                     }
                     else if (insert.Str("motionPath") is { Length: > 0 } animation)
@@ -363,11 +368,12 @@ internal static class DogPackage
                         if (Motion(animation, insert) is { } title)
                         {
                             var slot = Slot(insert);
-                            var visual = new Layer { Kind = "html", Start = p.Length, End = p.Length + duration / rate,
+                            var visual = new Layer { Kind = "html", MainGroup = group, Start = p.Length, End = p.Length + duration / rate,
                                 AssetId = title.Id, Size = 1, Height = 1, Shape = "rect", Radius = 0, Speed = rate, Offset = from,
                                 SlotOverride = slot, BehindCamera = (slot ?? title.CameraSlot)?.AboveGraphics == true };
                             p.Layers.Add(visual);
                             AttachSound(p, visual, insert, Media, notes);
+                            origin = visual with { MainGroup = null };
                         }
                     }
                     else
@@ -383,7 +389,7 @@ internal static class DogPackage
                 double end = still ? from + duration : Math.Min(limit, from + duration);
                 if (from < 0 || end <= from || duration <= 0) throw new InvalidDataException("Invalid segment timing");
                 p.Clips.Add(new Clip(from, end, Math.Clamp(segment.Num("playbackRate", 1), .25, 100), scene)
-                    { SourceId = id, Group = Guid.NewGuid(), FreezeFrame = still ? 0 : null });
+                    { SourceId = id, Group = group, OverlayOrigin = origin, FreezeFrame = still ? 0 : null });
             }
             if (p.Clips.Count == 0) throw new InvalidDataException("Empty DogSC timeline");
             ImportTiming(p, timeline, Media, Motion, notes);

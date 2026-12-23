@@ -236,7 +236,7 @@ internal sealed partial class Editor
         Row("camera", Text("摄像头", "Camera"), camera ? s.CameraHidden ? Text("已隐藏", "Hidden") : $"{s.CameraSize * 100:0}%" : missing, "摄像头", enabled: camera);
         double clipStart = doc.Begin(Index);
         var tracks = doc.Layers.Where(l => l.Start < clipStart + c.Length && l.End > clipStart && !l.Frozen && !l.Muted &&
-            l.Volume > 0 && l.Kind is "video" or "audio" or "html" && doc.AssetById(l.AssetId)?.HasAudio == true).ToList();
+            l.Volume > 0 && l.Kind is "video" or "audio" or "html" && (doc.AssetById(l.AssetId)?.HasAudio == true || doc.LinkedSound(l))).ToList();
         bool mic = File.Exists(doc.Track(c, "mic.wav")) && !s.MicMuted && s.MicVolume > .001;
         bool system = File.Exists(doc.Track(c, "system.wav")) && !s.SystemMuted && s.SystemVolume > .001;
         string summary = system ? Text($"原声 {s.SystemVolume:P0}", $"System {s.SystemVolume:P0}") :

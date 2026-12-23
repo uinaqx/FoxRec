@@ -48,7 +48,7 @@ internal static partial class Media
         return Same(p.ProjectFile) || p.Sources.Select(a => a.Id).Prepend(Guid.Empty).Any(id =>
             Project.RawFiles.Any(n => Same(Path.Combine(p.SourceFolder(id), n)))) ||
             p.Assets.Any(a => Same(p.Asset(a.File)) || Same(p.Asset(a.Rendered))) ||
-            p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene))
+            p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene)).Concat(p.Layers.Where(l => l.MainStyle != null).Select(l => l.MainStyle!.Scene))
                 .Any(s => Same(p.Asset(s.BackgroundImage)) || Same(p.Asset(s.Sticker)));
     }
     internal static void ValidateMedia(Project p, bool audioOnly, ExportInterval? region = null)
@@ -165,7 +165,7 @@ internal static partial class Media
         foreach (var asset in p.Assets.Where(a => a.RecordingId == null))
             foreach (var name in new[] { asset.File, asset.Rendered })
                 if (p.Asset(name) is { } path && File.Exists(path) && files.All(f => !StringComparer.OrdinalIgnoreCase.Equals(path, f.Source))) files.Add((path, name!));
-        foreach (string? name in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene))
+        foreach (string? name in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene)).Concat(p.Layers.Where(l => l.MainStyle != null).Select(l => l.MainStyle!.Scene))
                      .SelectMany(s => new[] { s.BackgroundImage, s.Sticker }).Distinct())
             if (p.Asset(name) is { } path && File.Exists(path) && files.All(f => f.Source != path)) files.Add((path, name!));
         try

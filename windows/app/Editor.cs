@@ -366,6 +366,13 @@ internal sealed partial class Editor : Window
             double startMouseX = 0, origStart = 0, origEnd = 0;
             bool dragged = false, lifted = false;
             int targetInsert = -1, lastTargetInsert = -1;
+            bool OverSecondary(MouseEventArgs e)
+            {
+                var point = e.GetPosition(filmTracks);
+                double y = e.GetPosition(primaryTrack).Y;
+                return (y > primaryTrack.ActualHeight + 6 || y < -6) && point.Y >= 24 &&
+                    point.Y < filmTracks.ActualHeight && point.X >= 0 && point.X <= filmTracks.ActualWidth;
+            }
 
             card.MouseEnter += (_, _) =>
             {
@@ -396,7 +403,7 @@ internal sealed partial class Editor : Window
                 }
                 double curX = e.GetPosition(primaryTrack).X;
                 double dx = curX - startMouseX;
-                if (Math.Abs(dx) > 5) dragged = true;
+                if (Math.Abs(dx) > 5 || dragMode == 1 && doc.Clips.Count > 1 && OverSecondary(e)) dragged = true;
                 if (!dragged) return;
                 double w = Math.Max(1, TrackWidth());
                 var curClip = doc.Clips[clipIdx];
@@ -543,6 +550,11 @@ internal sealed partial class Editor : Window
                     string hudLabel = dest != clipIdx
                         ? Text($"插入到 #{dest + 1}", $"Insert at #{dest + 1}")
                         : Text($"保持 #{clipIdx + 1}", $"Keep #{clipIdx + 1}");
+                    if (OverSecondary(e))
+                    {
+                        dropLine.Visibility = Visibility.Collapsed;
+                        hudLabel = Text("移至叠加轨", "Move to overlay");
+                    }
                     ShowDragHud(Math.Clamp(clampedMouseX, 0, w), 2, hudLabel);
                 }
             };
@@ -587,6 +599,13 @@ internal sealed partial class Editor : Window
                     card.Effect = null;
                     card.Opacity = 1;
                     Panel.SetZIndex(card, 0);
+                    if (OverSecondary(e))
+                    {
+                        double at = doc.Begin(clipIdx) + (e.GetPosition(primaryTrack).X - startMouseX) / TrackWidth() * doc.Length;
+                        if (doc.Length + .000001 < doc.Clips[clipIdx].Length * 2) RebuildPrimaryTrack();
+                        Demote(clipIdx, at);
+                        return;
+                    }
                     if (dest != clipIdx)
                     {
                         Change(() =>
@@ -630,6 +649,7 @@ internal sealed partial class Editor : Window
                 void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
                 AddM(Text("在播放头处定格 (F)", "Freeze at playhead (F)"), FreezeSelection);
+                if (doc.Clips.Count > 1) AddM(Text("移至叠加轨", "Move to overlay"), () => Demote(clipIdx));
                 AddM(Text("复制片段", "Copy clip"), CopySelection);
                 if (copiedClip != null) AddM(Text("粘贴片段", "Paste clip"), PasteSelection);
                 if (clipIdx > 0) AddM(Text("向左移动", "Move left"), () => Move(-1));

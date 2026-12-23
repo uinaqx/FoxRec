@@ -230,9 +230,13 @@ internal sealed partial class Editor
                             (Text("加入素材库", "Save to library"), () => AddFavorite(a)),
                             (Text("在项目中显示", "Show in folder"), () => FileLocations.OpenFolder(d.Folder))
                         };
+                        if (!missing && !deferred && a.Kind is "video" or "image" or "html")
+                        {
+                            items.Add((Text("插入主轨到播放头", "Insert on main at playhead"), () => InsertVisual(a, seek.Value)));
+                            items.Add((Text("追加到主轨", "Append to main track"), () => InsertVisual(a, d.Length)));
+                        }
                         if (a.Kind is "video" or "image")
                         {
-                            items.Add((Text("追加到主轨", "Append to main track"), () => ImportFiles([path], true)));
                             items.Add((Text("设为当前片段背景", "Use as clip background"), () =>
                             {
                                 if (Index < 0 || missing || operation != null) return;
@@ -313,8 +317,8 @@ internal sealed partial class Editor
             else if (e.Data.GetData(DragAsset) is string raw && Guid.TryParse(raw, out var id) && doc?.AssetById(id) is { } a)
             {
                 if (filmTracks.IsMouseOver) SetTime(Math.Clamp(e.GetPosition(filmTracks).X / TrackWidth(), 0, 1) * doc.Length);
-                if (primaryTrack.IsMouseOver && a.Kind is "video" or "image" && doc.Asset(a.File) is string sourceFile)
-                    ImportFiles([sourceFile], true, insertAt: seek.Value);
+                if (primaryTrack.IsMouseOver && a.Kind is "video" or "image" or "html")
+                    InsertVisual(a, seek.Value);
                 else NewLayer(a.Kind, a);
                 e.Handled = true;
             }

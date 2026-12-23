@@ -208,7 +208,11 @@ public sealed partial class Project
         foreach (var clip in Clips.DistinctBy(c => c.SourceId))
             if (!File.Exists(Track(clip, "screen.mp4"))) throw new FileNotFoundException(L.Text("找不到录屏源文件", "Missing source recording"), Track(clip, "screen.mp4"));
         Captions = Captions.Where(c => c != null && c.Start >= 0 && c.End > c.Start && !string.IsNullOrWhiteSpace(c.Text)).OrderBy(c => c.Start).ToList();
-        if (Layers.Any(l => l == null || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
+        if (Clips.Any(c => c.OverlayOrigin is { } origin && (origin.Kind is not ("image" or "video" or "html") ||
+                origin.MainStyle != null || !origin.ValidMotion() || AssetById(origin.AssetId)?.Kind != origin.Kind)))
+            throw new InvalidDataException("Invalid main track visual");
+        if (Layers.Any(l => l == null || l.MainStyle is { } look && (look.Scene == null ||
+                look.SourceId != Guid.Empty && !Sources.Any(source => source.Id == look.SourceId)) || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
             l.SlotOverride is { Valid: false } || !l.ValidMotion() || l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
             (l.Kind is "image" or "video" or "audio" or "html" && AssetById(l.AssetId) == null)))
             throw new InvalidDataException(L.Text("叠加轨素材或时间无效", "Invalid overlay or timing"));

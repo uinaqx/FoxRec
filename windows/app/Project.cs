@@ -110,6 +110,8 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     public Guid Group { get; init; }
     public Guid Lineage { get; init; } = Guid.NewGuid();
     public double? FreezeFrame { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Layer? OverlayOrigin { get; init; }
     [JsonIgnore] public bool Frozen => FreezeFrame.HasValue;
     public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;
@@ -235,7 +237,7 @@ public sealed partial class Project
         Opening = Opening == null ? null : Opening with { Order = [..Opening.Order], Included = [..Opening.Included] },
         Folder = Folder,
         ProjectFileName = ProjectFileName,
-        Clips = Clips.Select(c => c with { Scene = c.Scene with { } }).ToList(),
+        Clips = Clips.Select(c => c with { Scene = c.Scene with { }, OverlayOrigin = c.OverlayOrigin?.CopyForSnapshot() }).ToList(),
         Effects = Effects.Select(e => e with { Scene = e.Scene with { } }).ToList(),
         Markers = [.. Markers], MarkerLabels = [.. MarkerLabels],
         Sources = Sources.Select(a => a with { Markers = [.. a.Markers] }).ToList(),
@@ -243,7 +245,7 @@ public sealed partial class Project
         CaptionStyle = CaptionStyle with { }, CameraAnchors = [.. CameraAnchors], MicrophoneAnchors = [.. MicrophoneAnchors],
         Assets = Assets.Select(a => a with { Fields = a.Fields == null ? null : new(a.Fields),
             ElementEdits = a.ElementEdits == null ? null : new(a.ElementEdits) }).ToList(),
-        Layers = Layers.Select(a => a with { }).ToList(),
+        Layers = Layers.Select(a => a.CopyForSnapshot()).ToList(),
         DuckMusic = DuckMusic, NormalizeVoice = NormalizeVoice, Voice = Voice
     };
     public void Save()

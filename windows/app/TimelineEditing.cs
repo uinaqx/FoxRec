@@ -15,6 +15,7 @@ internal sealed partial class Editor
     Caption? copiedCue;
     Layer? copiedLayer;
     EffectSpan[] copiedSpans = [];
+    Layer[] copiedCompanions = [];
     bool rangeTool, selectingRange;
     double rangeStart, rangeEnd;
     readonly Border rangeHighlight = new()
@@ -66,6 +67,7 @@ internal sealed partial class Editor
         {
             var c = doc.Clips[Index];
             copiedClip = c with { Scene = c.Scene with { } };
+            copiedCompanions = doc.VisualCompanions(c, doc.Begin(Index));
             copied = c.Scene with { };
             copiedSpans = doc.Effects.Where(e => e.Group == c.Group && e.End > c.Start && e.Start < c.End)
                 .Select(e => e with { Scene = e.Scene with { } }).ToArray();
@@ -81,7 +83,16 @@ internal sealed partial class Editor
         if (copiedClip != null)
         {
             ClearSecondarySelection();
-            Change(() => doc.PasteClip(at, copiedClip, copiedSpans));
+            if (copiedClip.SourceId != Guid.Empty && doc.Source(copiedClip) == null ||
+                copiedCompanions.Any(l => doc.AssetById(l.AssetId) == null))
+            { ShowToast(Text("原素材已移除，请重新复制。", "Source missing. Copy the clip again.")); return; }
+            Change(() =>
+            {
+                var previous = doc.Snapshot();
+                int slot = doc.PasteClip(at, copiedClip, copiedSpans);
+                doc.ReconcileTiming(previous);
+                doc.PasteCompanions(slot, copiedCompanions);
+            }, retime: false);
         }
         else if (copiedCue != null || copiedLayer != null)
         {
@@ -95,7 +106,7 @@ internal sealed partial class Editor
             }
             else if (copiedLayer is { } l)
             {
-                var copy = l with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + l.End - l.Start), DetachedAudio = null };
+                var copy = l with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + l.End - l.Start), DetachedAudio = null, MainGroup = null };
                 selectedLayer = copy.Id;
                 Change(() => doc.Layers.Add(copy));
             }
@@ -267,6 +278,12 @@ internal sealed partial class Editor
                 double anchor = 0, a = start, b = end;
                 int edge = 0;
                 bool moved = false;
+                bool OverPrimary(MouseEventArgs e)
+                {
+                    var point = e.GetPosition(primaryTrack);
+                    return edge == 0 && item?.CanMoveToMain == true && point.Y >= 0 && point.Y <= primaryTrack.ActualHeight &&
+                        point.X >= 0 && point.X <= primaryTrack.ActualWidth;
+                }
                 int Edge(double x) => x <= Math.Min(8, pill.ActualWidth / 4) ? -1 : x >= pill.ActualWidth - Math.Min(8, pill.ActualWidth / 4) ? 1 : 0;
                 void Select()
                 {
@@ -286,6 +303,7 @@ internal sealed partial class Editor
                         else if (item?.Kind == "html") OpenMotionDesigner(item);
                         return;
                     }
+                    moved = false;
                     anchor = e.GetPosition(lane).X; edge = Edge(e.GetPosition(pill).X);
                     pill.CaptureMouse(); isTimelineDragging = true;
                 };
@@ -293,7 +311,7 @@ internal sealed partial class Editor
                 {
                     if (!pill.IsMouseCaptured) { pill.Cursor = Edge(e.GetPosition(pill).X) == 0 ? Cursors.Hand : Cursors.SizeWE; return; }
                     double x = e.GetPosition(lane).X;
-                    if (!moved && Math.Abs(x - anchor) < 4) return;
+                    if (!moved && Math.Abs(x - anchor) < 4 && !OverPrimary(e)) return;
                     moved = true;
                     double delta = (x - anchor) / TrackWidth() * d.Length;
                     double Snap(double value)
@@ -328,7 +346,7 @@ internal sealed partial class Editor
                     Canvas.SetLeft(pill, a / d.Length * TrackWidth());
                     pill.Width = Math.Max(12, (b - a) / d.Length * TrackWidth() - 2);
                     pill.BorderThickness = new Thickness(1.6);
-                    ShowDragHud(x, 2, $"{Timecode(a)} – {Timecode(b)}");
+                    ShowDragHud(x, 2, OverPrimary(e) ? Text("移至主轨", "Move to main track") : $"{Timecode(a)} – {Timecode(b)}");
                 };
                 pill.LostMouseCapture += (_, _) => { isTimelineDragging = false; HideDragHud(); HideSnapGuide(); };
                 pill.MouseLeftButtonUp += (_, e) =>
@@ -336,6 +354,12 @@ internal sealed partial class Editor
                     if (!pill.IsMouseCaptured) return;
                     pill.ReleaseMouseCapture(); e.Handled = true;
                     if (!moved) { Select(); return; }
+                    if (item != null && OverPrimary(e))
+                    {
+                        DrawLanes();
+                        Promote(item, Math.Clamp(start + (e.GetPosition(primaryTrack).X - anchor) / TrackWidth() * d.Length, 0, d.Length));
+                        return;
+                    }
                     ClearSecondarySelection();
                     Change(() =>
                     {
@@ -360,6 +384,7 @@ internal sealed partial class Editor
                     var menu = new ContextMenu();
                     void Add(string label, Action action) { var entry = new MenuItem { Header = label }; entry.Click += (_, _) => action(); menu.Items.Add(entry); }
                     if (cue != null) Add(Text("编辑字幕", "Edit caption"), () => EditCaption(cue, false));
+                    if (item?.CanMoveToMain == true) Add(Text("移至主轨", "Move to main track"), () => Promote(item));
                     if (item?.Kind == "title") Add(Text("编辑文字", "Edit text"), () => EditLayerText(item));
                     if (item is { Kind: "video", Frozen: false }) Add(Text("定格帧", "Freeze frame"), FreezeSelection);
                     if (item is { Kind: "video" or "audio" or "html", Frozen: false })

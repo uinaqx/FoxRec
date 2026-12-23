@@ -95,6 +95,11 @@ internal static partial class Verification
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             Pass(CheckVersions(p, folder));
+            string video = Path.Combine(folder, "素材 test.mp4");
+            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
+                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
+            CheckTransfers(p, folder, video, ct);
+            Pass("main and overlay round trips, detached and linked audio, editable HTML, keyframes, speech sync and project merging");
             CheckChapterExport(p, folder, ct);
             Pass("frame-aligned MP4 chapters, M4A CLI, clipped bilingual SRT, Unicode, duplicate names and atomic cancellation");
             Pass(CheckVoiceProcessing(p, folder, ct));
@@ -314,9 +319,6 @@ internal static partial class Verification
             }
             Pass("100 subframe cuts, nonzero start and uninterrupted primary decoder matched uncut pixels");
 
-            string video = Path.Combine(folder, "素材 test.mp4");
-            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
-                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
             var dog = Directory.CreateDirectory(Path.Combine(folder, "演示.dogscproject"));
             string originalAsset = Path.Combine(dog.FullName, "take.mp4");
             File.Copy(video, originalAsset);
@@ -401,6 +403,8 @@ internal static partial class Verification
             var inserts = DogPackage.Import(insertDog.FullName, Path.Combine(folder, "inserts"), ct);
             var motionAsset = inserts.Assets.First(a => a.Kind == "html");
             Check(inserts.Clips.Count == 2 && inserts.Clips.All(c => c.Frozen) && Math.Abs(inserts.Length - 2.6) < .001 &&
+                inserts.Clips[0].OverlayOrigin?.Kind == "image" && inserts.Clips[1].OverlayOrigin?.Kind == "html" &&
+                inserts.VisualCompanions(inserts.Clips[1], 1.2).Any(l => l.Kind == "html") &&
                 inserts.Layers.Count(l => l.Kind == "html") == 2 && inserts.Layers.Any(l => l.AudioRole == "effect" && l.FadeOut == .2) &&
                 motionAsset.Fields?["title"] == "编辑标题" && motionAsset.Rendered == null && File.Exists(inserts.Asset(motionAsset.File)),
                 "deferred scene inserts");
