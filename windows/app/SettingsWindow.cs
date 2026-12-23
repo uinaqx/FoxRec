@@ -14,6 +14,8 @@ internal sealed class AppSettingsData
     public string? ProjectsFolder { get; set; }
     public string? ExportFolder { get; set; }
     public string Appearance { get; set; } = "system";
+    public bool MediaList { get; set; }
+    public int MediaSize { get; set; } = 108;
     public bool DarkStage { get; set; }
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
     public bool TimelineSnap { get; set; } = true;
@@ -87,6 +89,8 @@ internal static class SettingsStore
         set { data.ExportFolder = value; Save(); }
     }
     public static string Appearance { get => data.Appearance is "dark" or "light" ? data.Appearance : "system"; set { data.Appearance = value; Save(); } }
+    public static bool MediaList { get => data.MediaList; set { if (data.MediaList != value) { data.MediaList = value; Save(); } } }
+    public static int MediaSize { get => Math.Clamp(data.MediaSize, 70, 160); set { if (data.MediaSize != value) { data.MediaSize = Math.Clamp(value, 70, 160); Save(); } } }
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }

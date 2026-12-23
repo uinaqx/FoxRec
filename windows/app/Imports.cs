@@ -28,7 +28,7 @@ internal sealed class Imports : IDisposable
     internal static string Kind(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" => "image",
-        ".mp4" or ".mkv" or ".mov" or ".avi" or ".webm" or ".m4v" => "video",
+        ".mp4" or ".mkv" or ".mov" or ".avi" or ".webm" or ".m4v" or ".gif" => "video",
         ".mp3" or ".m4a" or ".aac" or ".wav" or ".flac" or ".ogg" => "audio",
         ".html" or ".htm" or ".dmhtml" => "html",
         _ => throw new InvalidDataException(L.Text("无法导入此文件格式", "Unsupported media type"))
@@ -56,13 +56,34 @@ internal sealed class Imports : IDisposable
         Copy(path, p.Asset(file)!);
         return file;
     }
+    static bool SameFile(string a, string b, CancellationToken token)
+    {
+        var first = new FileInfo(a);
+        var second = new FileInfo(b);
+        if (!first.Exists || !second.Exists || first.Length != second.Length) return false;
+        if (string.Equals(first.FullName, second.FullName, StringComparison.OrdinalIgnoreCase)) return true;
+        using var left = first.OpenRead();
+        using var right = second.OpenRead();
+        var one = new byte[65536];
+        var two = new byte[65536];
+        for (;;)
+        {
+            token.ThrowIfCancellationRequested();
+            int n = left.ReadAtLeast(one, one.Length, throwOnEndOfStream: false);
+            if (right.ReadAtLeast(two, two.Length, throwOnEndOfStream: false) != n || !one.AsSpan(0, n).SequenceEqual(two.AsSpan(0, n))) return false;
+            if (n < one.Length) return true;
+        }
+    }
     internal static void ToLibrary(string file, string name, CancellationToken token)
     {
         Directory.CreateDirectory(Library);
         string dest = Path.Combine(Library, Path.GetFileName(name));
         if (!Project.IsLocalFile(name) || Kind(file) != Kind(dest)) throw new InvalidDataException("Invalid asset name");
         for (int n = 2; File.Exists(dest); n++)
+        {
+            if (SameFile(file, dest, token)) return;
             dest = Path.Combine(Library, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+        }
         string temp = Path.Combine(Library, $".{Guid.NewGuid():N}.tmp");
         try
         {
@@ -89,6 +110,17 @@ internal sealed class Imports : IDisposable
     internal ProjectAsset ImportAsset(string path, Guid? replace = null, Dictionary<string, string>? fields = null, bool deferMotion = false)
     {
         string kind = Kind(path);
+        if (replace == null && kind != "html")
+        {
+            var known = p.Assets.Find(a => a.RecordingId == null && a.Kind == kind &&
+                string.Equals(a.Name, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) &&
+                p.Asset(a.File) is string previous && SameFile(path, previous, ct));
+            if (known != null)
+            {
+                if (known.InBin) return known;
+                return p.Assets[p.Assets.IndexOf(known)] = known with { InBin = true };
+            }
+        }
         double duration = 0; int width = 0, height = 0; bool audio = false;
         if (kind == "image")
         {
@@ -124,13 +156,21 @@ internal sealed class Imports : IDisposable
         var name = fields != null && replace is Guid prior ? p.AssetById(prior)?.Name ?? Path.GetFileName(path) : Path.GetFileName(path);
         var asset = new ProjectAsset(replace ?? Guid.NewGuid(), name, CopyAsset(path), kind, duration, width, height, audio)
         { Rendered = rendered, Fields = fields };
-        p.Assets.RemoveAll(a => a.Id == replace);
-        p.Assets.Add(asset);
+        if (replace is Guid target && p.AssetById(target) is { } old)
+        {
+            foreach (var scene in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene)))
+            {
+                if (scene.BackgroundImage == old.File) scene.BackgroundImage = asset.File;
+                if (scene.Sticker == old.File) scene.Sticker = asset.File;
+            }
+            p.Assets[p.Assets.IndexOf(old)] = asset;
+        }
+        else p.Assets.Add(asset);
         return asset;
     }
-    internal static (int Width, int Height, double Duration, bool Audio) Inspect(string path, CancellationToken ct)
+    internal static (int Width, int Height, double Duration, bool Audio, bool CanRemux) Inspect(string path, CancellationToken ct)
     {
-        using var probe = Tools.Start("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", path], output: true);
+        using var probe = Tools.Start("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height,codec_name,pix_fmt,sample_aspect_ratio,start_time,field_order:stream_side_data=rotation:stream_tags=rotate:format=duration", "-of", "json", path], output: true);
         using var reg = ct.Register(() => Tools.Kill(probe));
         var err = probe.StandardError.ReadToEndAsync();
         var data = probe.StandardOutput.ReadToEnd();
@@ -138,7 +178,7 @@ internal sealed class Imports : IDisposable
         ct.ThrowIfCancellationRequested();
         if (probe.ExitCode != 0) throw new IOException(err.GetAwaiter().GetResult());
         using var json = JsonDocument.Parse(data);
-        int w = 0, h = 0; bool audio = false;
+        int w = 0, h = 0; bool audio = false, remux = false;
         foreach (var s in json.RootElement.GetProperty("streams").EnumerateArray())
         {
             if (s.GetProperty("codec_type").GetString() == "audio") audio = true;
@@ -146,12 +186,24 @@ internal sealed class Imports : IDisposable
             {
                 w = s.GetProperty("width").GetInt32();
                 h = s.GetProperty("height").GetInt32();
+                // A plain progressive MP4 can keep its encoded video stream.
+                // Rotated, anamorphic, odd-sized or offset inputs still need
+                // the normalisation pass so all screens share the same clock.
+                remux = string.Equals(Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase) &&
+                    w % 2 == 0 && h % 2 == 0 &&
+                    s.TryGetProperty("codec_name", out var codec) && codec.GetString() is "h264" or "hevc" &&
+                    s.TryGetProperty("pix_fmt", out var format) && format.GetString() == "yuv420p" &&
+                    (!s.TryGetProperty("field_order", out var fields) || fields.GetString() == "progressive") &&
+                    s.TryGetProperty("start_time", out var time) && double.TryParse(time.GetString(), System.Globalization.CultureInfo.InvariantCulture, out var start) && Math.Abs(start) < .000001 &&
+                    (!s.TryGetProperty("sample_aspect_ratio", out var sar) || sar.GetString() is "1:1" or "N/A") &&
+                    (!s.TryGetProperty("tags", out var tags) || !tags.TryGetProperty("rotate", out _)) &&
+                    (!s.TryGetProperty("side_data_list", out var side) || !side.EnumerateArray().Any(item => item.TryGetProperty("rotation", out _)));
             }
         }
         if (!json.RootElement.GetProperty("format").TryGetProperty("duration", out var len) ||
             !double.TryParse(len.GetString(), System.Globalization.CultureInfo.InvariantCulture, out double duration) || duration is not (> 0 and < 1e8))
             throw new InvalidDataException("Unknown media duration");
-        return (w, h, duration, audio);
+        return (w, h, duration, audio, remux);
     }
 
     internal static Project NewVideo(string path, string destination, CancellationToken token)
@@ -178,9 +230,11 @@ internal sealed class Imports : IDisposable
         if (meta.Width < 2 || meta.Height < 2) throw new InvalidDataException("Missing video");
         string screen = Path.Combine(folder, "screen.mp4");
         string audio = Path.Combine(folder, "system.wav");
-        var args = new List<string> { "-nostdin", "-v", "error", "-n", "-i", input, "-map", "0:v:0", "-an",
-            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "15",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart", screen };
+        var args = new List<string> { "-nostdin", "-v", "error", "-n", "-i", input, "-map", "0:v:0", "-an", "-map_metadata", "-1" };
+        if (meta.CanRemux) args.AddRange(["-c:v", "copy"]);
+        else args.AddRange(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "15", "-pix_fmt", "yuv420p"]);
+        args.AddRange(["-movflags", "+faststart", screen]);
         if (meta.Audio) args.AddRange(["-map", "0:a:0", "-vn", "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", "-rf64", "auto", audio]);
         Tools.Run(args, token);
     }
@@ -219,9 +273,27 @@ internal sealed class Imports : IDisposable
         p.Clips.Add(new(0, meta.Seconds, 1, new Scene { AutoZoom = false }) { SourceId = id, Group = id });
     }
 
-    internal void AppendProject(string path)
+    internal Guid? AppendProject(string path)
     {
         var incoming = Project.Open(path);
+        // Stable across renames, independent of the absolute source path.
+        // Only reuse a previous import if both the manifest and recordings
+        // are unchanged. An edited project can still be imported again.
+        using var stream = File.OpenRead(incoming.ProjectFile);
+        var stamp = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+        var signature = new System.Text.StringBuilder(stamp);
+        void Include(string file)
+        {
+            var f = new FileInfo(file);
+            if (f.Exists) signature.Append('|').Append(f.Length).Append('/').Append(f.LastWriteTimeUtc.Ticks);
+        }
+        foreach (var id in incoming.Sources.Select(s => s.Id).Prepend(Guid.Empty))
+            foreach (var name in Project.RawFiles) Include(Path.Combine(incoming.SourceFolder(id), name));
+        foreach (var a in incoming.Assets.Where(a => a.RecordingId == null))
+            if (incoming.Asset(a.File) is string file) Include(file);
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(signature.ToString())));
+        var existing = p.Sources.Find(s => s.ImportKey == key);
+        if (existing != null && File.Exists(Path.Combine(p.SourceFolder(existing.Id), "screen.mp4"))) return existing.Id;
         double at = p.Length;
         var sourceMap = new Dictionary<Guid, Guid>();
         var groups = new Dictionary<Guid, Guid>();
@@ -263,7 +335,8 @@ internal sealed class Imports : IDisposable
                     if (File.Exists(src)) Copy(src, Path.Combine(dest, name));
                 }
                 p.Sources.Add(new(id, incoming.Source(reference)?.Name ?? incoming.DisplayTitle, source.Width, source.Height,
-                                  source.Duration, source.AudioLead, [.. source.Markers]));
+                                  source.Duration, source.AudioLead, [.. source.Markers])
+                { ImportKey = recording == incoming.Clips[0].SourceId ? key : null });
             }
             return id;
         }
@@ -285,5 +358,6 @@ internal sealed class Imports : IDisposable
             p.Layers.Add(l with { Id = Batch(layerIds, l.Id), AssetId = assets.GetValueOrDefault(l.AssetId), Start = at + l.Start, End = at + l.End,
                 DetachedAudio = l.DetachedAudio is Guid audio ? Batch(layerIds, audio) : null });
         foreach (var c in incoming.Captions) p.Captions.Add(c with { Id = Guid.NewGuid(), Start = at + c.Start, End = at + c.End });
+        return null;
     }
 }

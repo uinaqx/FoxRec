@@ -765,7 +765,14 @@ internal sealed partial class Editor : Window
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        if (ctrl && e.Key == Key.O) Pick();
+        if (chosenAssets.Count > 0 && e.Key == Key.Delete && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
+            SetInBin(chosenAssets, false);
+        else if (ctrl && e.Key == Key.A && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
+        {
+            chosenAssets.UnionWith(visibleAssets);
+            foreach (var frame in assetFrames.Values) frame.BorderBrush = DS.Highlight;
+        }
+        else if (ctrl && e.Key == Key.O) Pick();
         else if (ctrl && e.Key == Key.S) { if (FlushSave(true)) ShowToast(Text("项目已保存", "Saved")); }
         else if (ctrl && e.Key == Key.E) ExportDialog(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? "frame" : "video");
         else if (ctrl && e.Key == Key.OemComma) OpenSettings();
@@ -786,7 +793,12 @@ internal sealed partial class Editor : Window
             DrawRange();
             if (Range is { } part) ShowToast($"{Timecode(part.Start)} – {Timecode(part.End)}   ·   {Timecode(part.End - part.Start)}");
         }
-        else if (e.Key == Key.Escape) { ClearRange(); GoBack(); }
+        else if (e.Key == Key.Escape)
+        {
+            StopAudition();
+            if (chosenAssets.Count > 0) { chosenAssets.Clear(); RenderSidePanel(); }
+            else { ClearRange(); GoBack(); }
+        }
         else if (e.Key == Key.F && !ctrl) FreezeSelection();
         else if (e.Key == Key.Delete) Delete();
         else if (e.Key == Key.S && !ctrl) SplitSelection();

@@ -227,6 +227,11 @@ internal static partial class Verification
             Check(pasted.Clips.Count == 3 && pasted.SceneAt(pasted.Clips[copy], .6).Zoom == 3 && pasted.SceneAt(pasted.Clips[0], .6).Zoom == 2, "duplicate independent effects");
             var append = p.Snapshot();
             using (var batch = new Imports(append, ct)) { batch.AppendProject(original.ProjectFile); batch.Commit(); }
+            using (var secondImport = new Imports(append, ct))
+            {
+                var matched = secondImport.AppendProject(original.ProjectFile);
+                Check(matched == append.Sources.Single().Id && append.Clips.Count == 3, "duplicate recording project");
+            }
             Check(append.Sources.Count == 1 && append.Clips.Count == 3 && append.Source(append.Clips[1])!.AudioLead == original.AudioLead &&
                 append.SceneAt(append.Clips[1], .65).Zoom == original.SceneAt(original.Clips[0], .65).Zoom, "source isolation");
             Check(append.SceneAt(append.Clips[2], 5.75).Background == "#493A75" && append.Track(append.Clips[1], "system.wav") != append.Track(append.Clips[0], "system.wav"), "secondary tracks and effects");
@@ -357,6 +362,7 @@ internal static partial class Verification
             using (var batch = new Imports(film, ct))
             {
                 var asset = batch.ImportAsset(video);
+                Check(batch.ImportAsset(video).Id == asset.Id && film.Assets.Count == 1, "duplicate video");
                 Check(asset.HasAudio && asset.Height == 320 && asset.Width == 180, "video import");
                 var overlay = new Layer { Start = .1, End = .95, AssetId = asset.Id, Kind = "video", X = .79, Y = .5, Shape = "circle", Size = .22 };
                 film.Layers.Add(overlay);
@@ -368,6 +374,13 @@ internal static partial class Verification
                 batch.AppendVideo(video);
                 batch.Commit();
             }
+            Check(Imports.Inspect(video, ct).CanRemux, "plain MP4 should not be transcoded");
+            using (var inputFrames = new Decoder(video, 0, 180, 320, 30, ct))
+            using (var importedFrames = new Decoder(film.Track(film.Clips[^1], "screen.mp4"), 0, 180, 320, 30, ct))
+                for (int i = 0; i < 45; ++i)
+                    Check(inputFrames.Next() && importedFrames.Next() &&
+                        inputFrames.Frame.GetPixelSpan().SequenceEqual(importedFrames.Frame.GetPixelSpan()), "changed remux frame " + i);
+            Pass("MP4 fast import preserves all 45 frames, duplicate files and projects reuse existing records");
             film.Sources[^1].Markers.Add(.4);
             Check(Math.Abs(film.MarkerTimes().Last() - 1.5) < .001, "source markers");
             Check(film.Clips.Count == 2 && File.Exists(film.Track(film.Clips[1], "system.wav")), "video audio extraction");

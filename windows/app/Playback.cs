@@ -138,6 +138,7 @@ internal sealed partial class Editor
     {
         if (doc == null || operation != null) return;
         if (playing) { PausePlayer(); return; }
+        StopAudition();
         stillTask?.Cancel();
         var p = doc;
         var snap = p.Snapshot();

@@ -6,12 +6,16 @@ using System.Text;
 
 namespace DogSC;
 
-public sealed record RecordingSource(Guid Id, string Name, int Width, int Height, double Duration, double AudioLead, List<double> Markers);
+public sealed record RecordingSource(Guid Id, string Name, int Width, int Height, double Duration, double AudioLead, List<double> Markers)
+{
+    public string? ImportKey { get; init; }
+}
 public sealed record ProjectAsset(Guid Id, string Name, string File, string Kind, double Duration, int Width, int Height, bool HasAudio)
 {
     // A recording can be reused as a silent picture-in-picture without
     // duplicating a multi-gigabyte screen.mp4 in the project folder.
     public Guid? RecordingId { get; init; }
+    public bool InBin { get; init; } = true;
     public string? Rendered { get; init; }
     public Dictionary<string, string>? Fields { get; init; }
 }

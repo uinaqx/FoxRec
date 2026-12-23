@@ -24,6 +24,8 @@ internal sealed partial class Editor
 
     void ResetPictures()
     {
+        StopAudition();
+        chosenAssets.Clear(); assetFrames.Clear(); visibleAssets.Clear(); selectionAnchor = null;
         sourcePictures.Clear();
         pictureJobs.Cancel();
         pictureJobs.Dispose();
@@ -67,11 +69,16 @@ internal sealed partial class Editor
                 if (a.Kind == "image")
                 {
                     var image = new BitmapImage();
-                    image.BeginInit(); image.DecodePixelWidth = 140; image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.BeginInit(); image.DecodePixelWidth = 240; image.CacheOption = BitmapCacheOption.OnLoad;
                     image.UriSource = new Uri(path); image.EndInit(); image.Freeze();
                     return (BitmapSource)image;
                 }
-                int width = Math.Clamp(a.Width, 2, 140), height = Math.Clamp(a.Height, 2, 90);
+                if (a.Width < 2 || a.Height < 2)
+                {
+                    var info = Tools.Probe(path);
+                    a = a with { Width = info.W, Height = info.H };
+                }
+                int width = Math.Clamp(a.Width, 2, 240), height = Math.Clamp(a.Height, 2, 160);
                 double scale = Math.Min(width / (double)Math.Max(1, a.Width), height / (double)Math.Max(1, a.Height));
                 width = Math.Max(2, (int)(scale * a.Width) / 2 * 2);
                 height = Math.Max(2, (int)(scale * a.Height) / 2 * 2);
@@ -89,16 +96,20 @@ internal sealed partial class Editor
         var token = pictureJobs.Token;
         try
         {
-            if (!mediaPictures.TryGetValue(path, out var task))
+            var stamp = new FileInfo(path);
+            string cacheKey = path + "|" + stamp.Length + "|" + stamp.LastWriteTimeUtc.Ticks;
+            if (!mediaPictures.TryGetValue(cacheKey, out var task))
             {
                 if (mediaPictures.Count >= 192)
                     foreach (var key in mediaPictures.Where(pair => pair.Value.IsCompleted).Take(48).Select(pair => pair.Key).ToArray())
                         mediaPictures.Remove(key);
-                mediaPictures[path] = task = DecodeMediaPicture(path, asset, token);
+                mediaPictures[cacheKey] = task = DecodeMediaPicture(path, asset, token);
             }
             if (await task is { } picture && !token.IsCancellationRequested) DisplayPreview(target, picture);
         }
         catch (OperationCanceledException) { }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     static void MakeDraggable(Button button, string type, Guid id)
@@ -120,7 +131,7 @@ internal sealed partial class Editor
         yield return new(Guid.Empty, d.DisplayTitle, d.Width, d.Height, d.Duration, d.AudioLead, d.Markers);
         foreach (var source in d.Sources) yield return source;
     }
-    void AddRecording(RecordingSource source, bool overlay)
+    void AddRecording(RecordingSource source, bool overlay, double? at = null)
     {
         if (doc == null || operation != null) return;
         if (!File.Exists(Path.Combine(doc.SourceFolder(source.Id), "screen.mp4")))
@@ -139,48 +150,64 @@ internal sealed partial class Editor
             ClearSecondarySelection();
             var sourceScene = new Scene { AutoZoom = File.Exists(Path.Combine(doc.SourceFolder(source.Id), "pointer.csv")) };
             var take = new Clip(0, source.Duration, 1, sourceScene) { SourceId = source.Id, Group = Guid.NewGuid() };
-            Change(() => doc.Clips.Add(take), doc.Clips.Count);
+            if (at is double t)
+            {
+                Change(() => doc.InsertAt(t, take));
+                SetTime(t, true); QueueStill(true);
+            }
+            else Change(() => doc.Clips.Add(take), doc.Clips.Count);
         }
     }
     FrameworkElement RecordingCard(Project d, RecordingSource source)
     {
-        var card = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
-        var more = Tool("chevronDown", Text("录屏操作", "Recording options"), button => Menu(button, [
-            (Text("添加为无声画中画", "Add as silent overlay"), () => AddRecording(source, true)),
-            (Text("将完整录屏追加到主轨", "Append full recording"), () => AddRecording(source, false)),
-            (Text("在文件夹中显示", "Show in folder"), () => FileLocations.OpenFolder(d.SourceFolder(source.Id)))
-        ]));
-        DockPanel.SetDock(more, Dock.Right); card.Children.Add(more);
-        var inner = new DockPanel { Height = 50, Margin = new Thickness(4, 0, 0, 0) };
         var preview = PreviewHolder("film");
         sourcePictures[source.Id] = preview;
         var clip = d.Clips.FirstOrDefault(c => c.SourceId == source.Id);
+        string folder = d.SourceFolder(source.Id);
+        string file = Path.Combine(folder, "screen.mp4");
         if (clip != null) RefreshRecordingPicture(d.ForSource(clip), source.Id);
-        else LoadMediaPicture(preview, new(Guid.NewGuid(), source.Name, "screen.mp4", "video", source.Duration, source.Width, source.Height, false),
-            Path.Combine(d.SourceFolder(source.Id), "screen.mp4"));
-        inner.Children.Add(preview);
-        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var name = DS.Text(source.Name, 12, DS.PrimaryText, FontWeights.Medium);
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
-        info.Children.Add(name);
-        var detail = DS.Text((clip == null ? Text("录屏", "Source") : Text("主轨", "Main")) + "  ·  " + Timecode(source.Duration), 10.5, DS.TertiaryText);
-        detail.TextTrimming = TextTrimming.CharacterEllipsis;
-        info.Children.Add(detail); inner.Children.Add(info);
-        var button = SwiftViews.Hit(source.Name, "media.take." + source.Id.ToString("N"),
-            new Border { Background = Brushes.Transparent, CornerRadius = new CornerRadius(7), Child = inner }, _ =>
-            {
-                if (doc != d || operation != null) return;
-                int index = d.Clips.FindIndex(c => c.SourceId == source.Id);
-                if (index < 0) { AddRecording(source, false); return; }
-                PausePlayer(); ClearSecondarySelection(); SetTime(d.Begin(index), true);
-                RefreshClipSelectionVisuals(); Inspect(); DrawLanes(); QueueStill(true);
-            });
-        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        button.ToolTip = $"{source.Name}  ·  {source.Width} × {source.Height}\n" + (clip == null
+        else LoadMediaPicture(preview, new(Guid.NewGuid(), source.Name, "screen.mp4", "video", source.Duration, source.Width, source.Height, false), file);
+
+        void Locate()
+        {
+            if (doc != d || operation != null) return;
+            int index = d.Clips.FindIndex(c => c.SourceId == source.Id);
+            if (index < 0) { AddRecording(source, false); return; }
+            PausePlayer(); ClearSecondarySelection(); SetTime(d.Begin(index), true);
+            RefreshClipSelectionVisuals(); Inspect(); DrawLanes(); QueueStill(true);
+        }
+        void Rename() => RenameMedia(source.Name, name =>
+        {
+            if (source.Id == Guid.Empty) { d.Title = name; Title = name + " · FoxRec"; }
+            else d.Sources[d.Sources.IndexOf(source)] = source with { Name = name };
+        }, false);
+        void SaveVideo() => AddFavoriteFile(file, SanitizeFileName(source.Name) + ".mp4");
+        var detail = (clip == null ? Text("录屏", "Source") : Text("主轨", "Main")) + "  ·  " + Timecode(source.Duration);
+        string help = $"{source.Name}  ·  {source.Width} × {source.Height}\n" + (clip == null
             ? Text("单击恢复到主轨", "Click to restore to the timeline")
-            : Text("单击定位，拖入画布可添加无声画中画", "Click to locate or drag onto the canvas for a silent overlay"));
-        MakeDraggable(button, DragRecording, source.Id);
-        card.Children.Add(button);
+            : Text("单击定位，拖到主轨插入，拖到画布添加画中画", "Click to locate. Drop on the main track to insert or on the canvas to overlay."));
+        var card = BrowserCard(source.Name, detail, "media.take." + source.Id.ToString("N"), preview, Locate, () => [
+            (Text("插入到播放头", "Insert at playhead"), () => AddRecording(source, false, seek.Value)),
+            (Text("添加为无声画中画", "Add as silent overlay"), () => AddRecording(source, true)),
+            (Text("将完整录屏追加到主轨", "Append full recording"), () => AddRecording(source, false)),
+            (Text("重命名录制…", "Rename recording…"), Rename),
+            (Text("收藏录屏画面", "Save screen video to library"), SaveVideo),
+            (Text("在文件夹中显示", "Show in folder"), () => FileLocations.OpenFolder(folder))
+        ], drag: DragRecording, dragId: source.Id, favorite: SaveVideo, help: help);
+        if (clip != null)
+        {
+            var input = d.ForSource(clip);
+            long last = -100;
+            card.MouseMove += (_, e) =>
+            {
+                if (e.LeftButton == MouseButtonState.Pressed || Environment.TickCount64 - last < 55) return;
+                last = Environment.TickCount64;
+                double at = Math.Clamp(e.GetPosition(card).X / Math.Max(1, card.ActualWidth), 0, 1) * source.Duration;
+                using var frame = Analysis.CacheFor(input).CopyNearestFrame(at);
+                if (frame != null) DisplayPreview(preview, ToPreviewImage(frame));
+            };
+            card.MouseLeave += (_, _) => { if (doc == d) RefreshRecordingPicture(input, source.Id); };
+        }
         return card;
     }
 }

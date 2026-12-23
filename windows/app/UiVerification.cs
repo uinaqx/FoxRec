@@ -125,6 +125,28 @@ internal sealed partial class Editor
         if (sidePanel.Visibility != Visibility.Visible) Click(Text("素材、字幕与 AI", "Media, captions and AI"));
         Assert(sourcePictures.TryGetValue(Guid.Empty, out var cover) && cover.Background is ImageBrush, "recording preview missing");
         Capture("overview");
+        bool wasList = mediaList;
+        Click("media.view.list");
+        Assert(mediaList, "list mode");
+        Click("media.view.grid");
+        Assert(!mediaList && mediaTiles != null, "grid mode");
+        var media = d.Snapshot();
+        ProjectAsset testAsset;
+        using (var files = new Imports(media, CancellationToken.None))
+        {
+            testAsset = files.ImportAsset(Path.Combine(output, "overview.png"));
+            files.Commit();
+        }
+        Change(() => d.Restore(media), retime: false);
+        Click("media.item." + testAsset.Id);
+        Assert(d.Layers.Single().AssetId == testAsset.Id, "media tile insertion");
+        SetInBin([testAsset.Id], false);
+        Assert(d.AssetById(testAsset.Id)?.InBin == false && File.Exists(d.LayerFile(d.Layers.Single())), "media bin changed the timeline");
+        Undo(); Assert(d.AssetById(testAsset.Id)?.InBin == true, "restore bin");
+        Undo(); Undo();
+        if (wasList) Click("media.view.list");
+        Assert(d.Layers.Count == 0 && d.AssetById(testAsset.Id) == null, "media undo");
+        log("PASS grid/list, media insertion, non-destructive bin cleanup, restore and undo");
         SetTime(.65, true);
         Assert(Math.Abs(elapsedBar.Width / positionBar.ActualWidth - seek.Value / d.Length) < .0001, "preview progress");
         Click("media.take." + Guid.Empty.ToString("N"));
