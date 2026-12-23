@@ -77,12 +77,20 @@ internal sealed partial class Editor
         leftColumn.Width = new GridLength(displaySide ? Math.Clamp(width * .215, 210, 326) : 0);
         sidePanel.Visibility = displaySide ? Visibility.Visible : Visibility.Collapsed;
         rightColumn.Width = new GridLength(Math.Clamp(width * .235, width < 980 ? 270 : 290, 344));
-        trackRow.MinHeight = 150;
-        trackRow.MaxHeight = Math.Max(155, height - 316);
-        trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? height * .29, 165, Math.Max(165, Math.Min(trackRow.MaxHeight, timelineHeight.HasValue ? height : 330))));
+        ArrangeTrackHeight(height);
         timelineLeftTools.LayoutTransform = width < 1000 ? new ScaleTransform(.83, .83) : Transform.Identity;
         if (timelineZoomSlider != null) timelineZoomSlider.Width = width < 1000 ? 46 : 86;
         if (displaySide && sidePanel.Children.Count == 0) RenderSidePanel();
+    }
+
+    void ArrangeTrackHeight(double height)
+    {
+        if (!double.IsFinite(height)) return;
+        trackRow.MinHeight = 150;
+        trackRow.MaxHeight = Math.Max(165, height - 316);
+        double fitPrimary = 146 + attachedTracks.Children.Count * 33;
+        double preferred = Math.Min(Math.Max(fitPrimary, height * .295), Math.Min(330, height * .44));
+        trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? preferred, 165, trackRow.MaxHeight));
     }
 
     FrameworkElement LaneLabel(string icon, string label, double height)
@@ -256,6 +264,8 @@ internal sealed partial class Editor
         Row("V / B", Text("选择、切割工具", "Select, blade tools"));
         Row("M  ·  [ / ]", Text("添加、跳转标记", "Add or navigate markers"));
         Row("Ctrl + ＋ / − / 0", Text("时间线缩放、适应", "Timeline zoom and fit"));
+        Row("Ctrl + " + Text("单击 / 框选", "click / drag"), Text("跨轨多选", "Select across tracks"));
+        Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
         Row("Space", Text("播放或暂停", "Play or pause"));

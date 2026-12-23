@@ -56,6 +56,8 @@ internal sealed partial class Editor
     void CopySelection()
     {
         if (doc == null || Index < 0) return;
+        if (group.Count != 0) { CopyGroup(); return; }
+        copiedGroup = null; copiedItems = null;
         copiedClip = null; copiedCue = null; copiedLayer = null; copiedEffect = null; copied = null;
         if (ActiveCue is { } cue) copiedCue = cue with { };
         else if (ActiveLayer is { } layer) copiedLayer = layer with { };
@@ -73,6 +75,7 @@ internal sealed partial class Editor
     void PasteSelection()
     {
         if (doc == null) return;
+        if (copiedGroup != null) { PasteGroup(); return; }
         if (copiedEffect != null) { PasteEffects(false); return; }
         double at = seek.Value;
         if (copiedClip != null)
@@ -152,6 +155,7 @@ internal sealed partial class Editor
     bool DeleteSecondary()
     {
         if (doc == null) return false;
+        if (group.Count != 0) { DeleteGroup(); return true; }
         if (Range is { } range)
         {
             ClearRange();
@@ -205,7 +209,7 @@ internal sealed partial class Editor
         }
         foreach (var (name, icon, fill, entries) in lanes)
         {
-            var lane = new Canvas { Height = 33, Width = TrackWidth(), Background = Brushes.Transparent };
+            var lane = new Canvas { Tag = "marquee", Height = 33, Width = TrackWidth(), Background = Brushes.Transparent };
             var bars = new List<(Border Pill, double Begin, double End)>();
             bool above = icon != "waveform";
             (above ? attachedLabels : lowerLabels).Children.Add(LaneLabel(icon, name, 33));
@@ -235,6 +239,7 @@ internal sealed partial class Editor
                     ToolTip = $"{title}\n{Timecode(start)} – {Timecode(end)}", Cursor = Cursors.Hand
                 };
                 Canvas.SetLeft(pill, start / d.Length * TrackWidth()); Canvas.SetTop(pill, 3);
+                pill.Tag = cue != null ? new Target(Part.Caption, cue.Id) : new Target(Part.Layer, item!.Id);
                 bars.Add((pill, start, end)); lane.Children.Add(pill);
                 double anchor = 0, a = start, b = end;
                 int edge = 0;

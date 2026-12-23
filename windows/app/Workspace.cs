@@ -219,6 +219,7 @@ internal sealed partial class Editor
         hoverGuide.RenderTransform = hoverGuideShift;
         Canvas.SetLeft(hoverGuide, 0);
         Canvas.SetTop(hoverGuide, 18);
+        ConnectGroupSelection();
         timelineOverlay.Children.Add(hoverGuide);
         timelineOverlay.Children.Add(snapGuide);
         timelineOverlay.Children.Add(dragHudPill);
@@ -415,6 +416,7 @@ internal sealed partial class Editor
 
         RebuildRuler();
         DrawRange();
+        if (group.Count != 0) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => DrawGroup()));
         PositionHead();
         UpdateTimelineScrollbar();
     }

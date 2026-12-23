@@ -266,6 +266,31 @@ internal sealed partial class Editor
         var reopened = Project.Open(d.ProjectFile);
         Assert(reopened.Captions.Count == 2 && reopened.Layers.Count == 1 && reopened.Clips.Count == before, "save/reopen");
         log("PASS caption, assistant and media panels, layer edit, ripple delete and reopen");
+        GoBack();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var cueId = d.Captions[0].Id;
+        var layerId = d.Layers[0].Id;
+        var originalStart = d.Captions[0].Start;
+        void GroupPair()
+        {
+            ClearSecondarySelection();
+            group.Add(new(Part.Caption, cueId));
+            group.Add(new(Part.Layer, layerId));
+            DrawGroup(); Inspect();
+        }
+        GroupPair();
+        Assert(GroupBounds().Count(b => group.Contains(b.Item)) == 2 && groupArt.Children.Count == 2, "marquee targets");
+        Capture("multiselect");
+        MoveGroup(-.04);
+        Assert(Math.Abs(d.Captions[0].Start - originalStart + .04) < .00001, "batch nudge");
+        Undo();
+        GroupPair(); Click("group.copy"); SetTime(.3); PasteSelection();
+        Assert(d.Captions.Count == 3 && d.Layers.Count == 2 && group.Count == 2, "group copy");
+        Click("group.delete");
+        Assert(d.Captions.Count == 2 && d.Layers.Count == 1, "group delete");
+        Undo(); Undo(); GoBack();
+        Assert(Math.Abs(d.Captions[0].Start - originalStart) < .00001 && d.Layers.Single().Id == layerId, "group undo");
+        log("PASS cross-track marquee bounds, nudge, copy, delete and undo");
         SetTime(.4); Play();
         for (int i = 0; i < 160 && playing && seek.Value < .75; ++i) await Task.Delay(50);
         Assert(seek.Value >= .75, "playhead failed to advance"); PausePlayer();

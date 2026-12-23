@@ -29,6 +29,7 @@ internal sealed partial class Editor
     ScrollViewer? sideScroll;
     void ClearSecondarySelection()
     {
+        ClearGroup();
         selectedLayer = null; selectedCue = null; selectedEffect = null;
         layerOutline.Visibility = Visibility.Collapsed;
         ClearRange();
@@ -36,6 +37,7 @@ internal sealed partial class Editor
     void ResetSidePanel()
     {
         ClearSecondarySelection();
+        copiedGroup = null; copiedItems = null;
         focusedAsset = null; copiedClip = null; copiedLayer = null; copiedCue = null;
         sideOffsets.Clear(); assetSearch = ""; sideScroll = null; assetType = "";
         captionQuery = ""; longCaptionsOnly = false;

@@ -120,7 +120,7 @@ internal sealed partial class Editor
             };
             string title = (point.Name.Length > 0 ? point.Name : Text($"标记 {n}", $"Marker {n}")) + "   " + Timecode(point.Time);
             var pin = SwiftViews.Hit(title, "timeline.marker." + n, shape, _ => JumpTo(point.Time));
-            pin.Width = 12; pin.Height = 16;
+            pin.Width = 12; pin.Height = 14;
             pin.PreviewMouseRightButtonUp += (_, e) =>
             {
                 e.Handled = true;
@@ -131,7 +131,7 @@ internal sealed partial class Editor
             };
             // Keep the marker button independent from scrubbing on the ruler.
             Canvas.SetLeft(pin, Math.Clamp(x - 6, 0, Math.Max(0, width - 12)));
-            Canvas.SetTop(pin, 7);
+            Canvas.SetTop(pin, 11);
             Panel.SetZIndex(pin, 4);
             ruler.Children.Add(pin);
         }

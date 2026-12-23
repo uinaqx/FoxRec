@@ -30,6 +30,7 @@ internal sealed partial class Editor
         inspector.Children.Clear(); if (doc == null || Index < 0) return;
         inspectorPreview = null;
         if (!preserveScroll) inspectorScroll.ScrollToTop();
+        if (group.Count != 0) { GroupInspector(); return; }
         if (ActiveLayer is { } layer) { tabStrip.Content = null; InspectLayer(layer); return; }
         if (ActiveCue is { } cue) { tabStrip.Content = null; InspectCaption(cue); return; }
         if (overview && ActiveEffect == null) { InspectorOverview(doc.Clips[Index]); return; }

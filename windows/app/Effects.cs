@@ -613,6 +613,7 @@ internal sealed partial class Editor
                         e.Handled = true;
                     };
 
+                    pill.Tag = new Target(Part.Effect, capturedSpan.Id);
                     lane.Children.Add(pill); bars.Add((pill, start, end));
                 }
 
@@ -674,11 +675,14 @@ internal sealed partial class Editor
             laneLayouts.Add((lane, bars));
             effectLanes.Children.Add(lane);
         }
+        ArrangeTrackHeight(ActualHeight > 0 ? ActualHeight : Height);
+        if (group.Count != 0) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() => DrawGroup()));
     }
 
     void CopyEffects()
     {
         if (doc == null || Index < 0) return;
+        copiedGroup = null; copiedItems = null;
         copiedClip = null; copiedCue = null; copiedLayer = null;
         var effect = ActiveEffect; copiedEffect = effect == null ? null : effect with { Scene = effect.Scene with { } };
         copied = (effect?.Scene ?? doc.Clips[Index].Scene) with { };

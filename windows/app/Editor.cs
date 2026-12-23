@@ -253,7 +253,7 @@ internal sealed partial class Editor : Window
         for (int i = 0; i < clipViews.Count; i++)
         {
             var (card, _, _, lg, rg, _, _) = clipViews[i];
-            bool sel = i == Index && selectedEffect == null && selectedLayer == null && selectedCue == null;
+            bool sel = group.Count == 0 && i == Index && selectedEffect == null && selectedLayer == null && selectedCue == null;
             card.BorderBrush = sel ? DS.Highlight : DS.Hairline;
             card.BorderThickness = new Thickness(sel ? 2.0 : 0.9);
             lg.Opacity = rg.Opacity = sel ? 1.0 : 0.7;
@@ -628,6 +628,7 @@ internal sealed partial class Editor : Window
                 e.Handled = true;
             };
 
+            card.Tag = new Target(Part.Clip, c.Lineage);
             primaryTrack.Children.Add(card);
             clipViews.Add((card, img, badge, leftGrip, rightGrip, shift, scale));
         }
@@ -774,7 +775,9 @@ internal sealed partial class Editor : Window
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        if (chosenAssets.Count > 0 && e.Key == Key.Delete && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
+        if (e.Key == Key.System && e.SystemKey is Key.Left or Key.Right && CanMoveGroup())
+            MoveGroup((e.SystemKey == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));
+        else if (chosenAssets.Count > 0 && e.Key == Key.Delete && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
             SetInBin(chosenAssets, false);
         else if (ctrl && e.Key == Key.A && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
         {
@@ -787,6 +790,11 @@ internal sealed partial class Editor : Window
         else if (ctrl && e.Key == Key.OemComma) OpenSettings();
         else if (ctrl && (e.Key == Key.Y || e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) Redo();
         else if (ctrl && e.Key == Key.Z) Undo();
+        else if (ctrl && e.Key == Key.D && group.Count > 0 && doc != null)
+        {
+            double at = GroupExtent(doc, group).End;
+            CopyGroup(); SetTime(at); PasteGroup();
+        }
         else if (ctrl && e.Key == Key.C && doc != null && Index >= 0) CopySelection();
         else if (ctrl && e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) PasteEffects(true);
         else if (ctrl && e.Key == Key.V) PasteSelection();
