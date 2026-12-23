@@ -165,6 +165,24 @@ internal sealed partial class Editor
             Assert(actions.SequenceEqual(["show", "record", "settings", "projects", "exports", "exit"]), "tray actions");
         }
         log("PASS Windows notification icon lifecycle and idle menu");
+        var draftPath = Path.Combine(output, "test-script.txt");
+        var prompter = new Teleprompter(capture: false, scriptPath: draftPath);
+        prompter.Show();
+        const string draft = "请准备好。\r\n开始录制。\r\n下一行。\r\n检查收音。";
+        prompter.Field.Text = draft;
+        prompter.Field.CaretIndex = draft.IndexOf("开始", StringComparison.Ordinal);
+        ClickUi(prompter, "notes.lines");
+        Assert(prompter.Lines.Current == 1 && prompter.Lines.IsVisible &&
+            RecorderIsland.FindButton(prompter, "notes.follow") is { IsEnabled: false }, "read from caret with mic disabled");
+        ClickUi(prompter, "notes.next"); ClickUi(prompter, "notes.previous");
+        ClickUi(prompter, "notes.rows"); ClickUi(prompter, "notes.larger");
+        CaptureUi((FrameworkElement)prompter.Content, Path.Combine(output, "teleprompter.png"));
+        ClickUi(prompter, "notes.mirror"); ClickUi(prompter, "notes.edit");
+        Assert(prompter.Field.IsVisible && prompter.Field.CaretIndex == draft.IndexOf("开始", StringComparison.Ordinal), "cue to caret");
+        ClickUi(prompter, "notes.play"); prompter.RecordingPause(true);
+        ClickUi(prompter, "notes.pause"); prompter.Close();
+        Assert(File.ReadAllText(draftPath) == draft, "private script changed");
+        log("PASS manual prompter, caret, lines, mirroring, recording pause and separate script");
         string memoPath = Path.Combine(output, "private-notes.txt");
         var memo = new FloatingMemo(memoPath, () => 125.75, false) { Owner = this };
         memo.Show(); memo.Field.Text = "Note"; memo.Field.CaretIndex = 4;

@@ -12,7 +12,7 @@ namespace DogSC;
 
 // Run model loading and inference in an isolated worker. A missing CPU feature,
 // invalid native library or interrupted model load cannot close the editor.
-internal static class Speech
+internal static partial class Speech
 {
     internal sealed record Segment(double Start, double End, string Text, string English, double[]? TokenTimes = null);
     const int Rate = 16000;
@@ -20,11 +20,11 @@ internal static class Speech
     static readonly string[] WhisperParts = ["-tokens.txt", "-encoder.int8.onnx", "-decoder.int8.onnx"];
     static string? WhisperModel => new[] { "small", "base", "tiny" }.FirstOrDefault(model =>
         WhisperParts.All(part => File.Exists(Path.Combine("tools", model + part))));
-    static OfflineRecognizer Recognizer(string language, string task)
+    static OfflineRecognizer Recognizer(string language, string task, int? threads = null)
     {
         var config = new OfflineRecognizerConfig();
         config.FeatConfig.SampleRate = Rate; config.FeatConfig.FeatureDim = 80;
-        config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        config.ModelConfig.NumThreads = threads ?? Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
         config.ModelConfig.Provider = "cpu";
         if (language == "zh" && task == "transcribe" && HasMandarin)
         {

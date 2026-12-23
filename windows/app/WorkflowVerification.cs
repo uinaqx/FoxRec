@@ -74,6 +74,8 @@ internal static partial class Verification
         }
         try
         {
+            VerifyPromptScript();
+            Pass("script layout, caret, off-script speech, retakes, duplicate cues, Mandarin and English alignment");
             SKBitmap view;
             using (var producer = new SKBitmap(230, 114))
             {
@@ -237,6 +239,8 @@ internal static partial class Verification
                 Check(transcript.Contains("录制") || transcript.Contains("软件"), "could not re-transcribe narration " + transcript);
                 File.WriteAllText(Path.Combine(folder, "transcript.txt"), transcript);
                 Pass("eight generated effects, audio fades, offline Mandarin narration, speech mix and local ASR");
+                VerifyLivePrompt(folder, ct);
+                Pass("on-device voice following from a growing simulated microphone track without replaying old audio");
             }
             var lesson = p.Snapshot();
             var localPlan = EditPlan.SpeechEdit(lesson, [new(.15, 1.12, "auto", ""), new(2.63, 3.8, "完成录制", "Recording complete")], .9, true);

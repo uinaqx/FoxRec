@@ -89,18 +89,29 @@ internal static class SnapshotRunner
                 RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-layout.png");
 
                 setTab?.SetValue(ed, "运镜");
+                int showing = current.Clips.FindLastIndex(c => !c.Scene.ScreenHidden && !c.Scene.PushIn);
+                if (showing >= 0)
+                {
+                    double at = current.Begin(showing) + current.Clips[showing].Length * .6;
+                    setTime?.Invoke(ed, [at, true]);
+                    queueStill?.Invoke(ed, [true]);
+                    for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                }
                 inspect?.Invoke(ed, [false]);
                 drawLanes?.Invoke(ed, null);
                 await Task.Delay(250);
                 RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-motion.png");
                 if (inspectorHost.Children.OfType<System.Windows.Controls.ScrollViewer>().FirstOrDefault() is { } sv)
                 {
-                    sv.ScrollToVerticalOffset(240);
+                    sv.ScrollToVerticalOffset(416);
                     await Task.Delay(150);
                     RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-motion-curve.png");
                     sv.ScrollToVerticalOffset(0);
                 }
 
+                setTime?.Invoke(ed, [sampleTime, true]);
+                queueStill?.Invoke(ed, [true]);
+                for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
                 setTab?.SetValue(ed, "声音");
                 inspect?.Invoke(ed, [false]);
                 await Task.Delay(200);
@@ -148,6 +159,7 @@ internal static class SnapshotRunner
                 RenderVisual((FrameworkElement)sw.Content, (int)Math.Ceiling(sw.ActualWidth), (int)Math.Ceiling(sw.ActualHeight), 144, "snap-settings-recording.png");
                 sw.Close();
 
+                File.WriteAllText(Path.Combine(outDir, "locale.txt"), L.English ? "en" : "zh");
                 ed.Close();
             }
             catch (Exception ex)

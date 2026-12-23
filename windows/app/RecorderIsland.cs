@@ -193,6 +193,11 @@ internal sealed class RecorderIsland : Window
             if (importVideo != null) AddItem("plus", Text("从视频新建项目…", "New from video…"), () => { showLibrary(); Close(); importVideo(); });
             if (importDog != null) AddItem("download", Text("导入 DogSC 工程…", "Import DogSC project…"), () => { showLibrary(); Close(); importDog(); });
             if (sample != null) AddItem("play", Text("打开示例副本", "Try a sample project"), () => { showLibrary(); Close(); sample(); });
+            AddItem("pencil", Text("准备提词稿…", "Prepare script…"), () =>
+            {
+                var prompt = new Teleprompter(capture: false) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+                prompt.ShowDialog();
+            });
             AddItem("film", Text("最近项目", "Recent projects"), () => { showLibrary(); Close(); });
             AddItem("folder", Text("打开录制目录", "Open recordings folder"), () => FileLocations.OpenFolder(SettingsStore.ProjectsFolder));
             AddItem("settings", Text("设置…", "Settings…"), () => openSettings());

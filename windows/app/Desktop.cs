@@ -119,6 +119,7 @@ internal sealed class RecordingBar : Window
     TextBlock? focusPillText;
     ContentControl? focusIconHost;
     Teleprompter? notes;
+    readonly string? micTrack;
     readonly Desktop.Source target;
     readonly CameraMonitor? preview;
     readonly CaptureStatus? stats;
@@ -144,6 +145,7 @@ internal sealed class RecordingBar : Window
     {
         target = source;
         folder = dir; Directory.CreateDirectory(dir);
+        if ((mask & 2) != 0) micTrack = Path.Combine(dir, "mic.wav");
         manualMotion = source.Kind != "camera" && (manual ?? SettingsStore.ManualMotionMode);
         if (manualMotion)
         {
@@ -485,7 +487,7 @@ internal sealed class RecordingBar : Window
     void Notes()
     {
         if (notes != null) { notes.Activate(); return; }
-        var prompt = new Teleprompter();
+        var prompt = new Teleprompter(microphone: micTrack);
         prompt.Closed += (_, _) => notes = null;
         notes = prompt;
         prompt.RecordingPause(isPaused);
@@ -521,6 +523,7 @@ internal sealed class RecordingBar : Window
         exitAction = mode;
         string sFile = Path.Combine(folder, ".stop");
         stopPending = true;
+        notes?.Close();
         stopRequestedTicks = Stopwatch.GetTimestamp();
         statusDot.Fill = DS.SecondaryText;
         pauseBtn.IsEnabled = false;
