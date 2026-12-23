@@ -261,7 +261,11 @@ internal sealed partial class Editor
         {
             completion = null;
             if (window.EditRequested) OpenTake();
-            else { Composer.ReleasePointer(dir); Record(); }
+            else
+            {
+                if (!window.PendingTrash && interactive) RecentProjects.Local.Remember(result.Data.ProjectFile);
+                Composer.ReleasePointer(dir); Record();
+            }
         };
         window.Show(); window.Activate();
     }

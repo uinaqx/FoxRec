@@ -332,6 +332,7 @@ internal sealed partial class Editor
             row.Children.Add(key); row.Children.Add(DS.Text(label, 12, DS.SecondaryText)); panel.Children.Add(row);
         }
         Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
+        Row("Ctrl + Shift + O", Text("搜索最近项目", "Search recent projects"));
         Row("V / B", Text("选择、切割工具", "Select, blade tools"));
         Row("M  ·  [ / ]", Text("添加、跳转标记", "Add or navigate markers"));
         Row("Ctrl + ＋ / − / 0", Text("时间线缩放、适应", "Timeline zoom and fit"));

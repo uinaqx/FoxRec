@@ -84,7 +84,7 @@ public sealed partial class Project
 
     // Stage beside the destination and flush before switching names.
     // Unsupported filesystems can still save atomically without a journal.
-    internal bool SaveDocument(CancellationToken token, bool keepVersion)
+    internal bool SaveDocument(CancellationToken token, bool keepVersion, bool createOnly = false)
     {
         token.ThrowIfCancellationRequested();
         string file = ProjectFile;
@@ -98,7 +98,7 @@ public sealed partial class Project
                 stream.Flush(flushToDisk: true);
             }
             token.ThrowIfCancellationRequested();
-            if (keepVersion && File.Exists(file))
+            if (!createOnly && keepVersion && File.Exists(file))
             {
                 bool backedUp = false;
                 try
@@ -121,7 +121,7 @@ public sealed partial class Project
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 return backedUp;
             }
-            File.Move(temp, file, true);
+            File.Move(temp, file, overwrite: !createOnly);
             return true;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

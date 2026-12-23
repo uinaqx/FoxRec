@@ -764,7 +764,9 @@ internal sealed partial class Editor
 
     void ProjectMenu(Button anchor)
     {
-        var options = new List<(string, Action)> { (Text("打开项目…", "Open project…"), Pick), (Text("新录制", "New recording"), Record),
+        var options = new List<(string, Action)> { (Text("打开项目…", "Open project…"), Pick),
+            (Text("最近项目   Ctrl+Shift+O", "Recent projects   Ctrl+Shift+O"), () => BrowseRecent(this)),
+            (Text("新录制", "New recording"), Record),
             (Text("从视频新建项目…", "New project from video…"), ImportNewVideo),
             (Text("导入 DogSC 工程…", "Import DogSC package…"), PickDogSC) };
         if (doc != null)

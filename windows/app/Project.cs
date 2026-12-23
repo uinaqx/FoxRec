@@ -163,7 +163,7 @@ public sealed partial class Project
     [JsonIgnore] public string Media => Path.Combine(Folder, "screen.mp4");
     [JsonIgnore] public double Length => Begin(Clips.Count);
     internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    public static Project Create(string folder, bool recorded = false, double? stopClick = null)
+    public static Project Create(string folder, bool recorded = false, double? stopClick = null, bool recover = false)
     {
         var meta = Tools.Probe(Path.Combine(folder, "screen.mp4"));
         var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds };
@@ -213,7 +213,9 @@ public sealed partial class Project
         if (File.Exists(markerFile)) p.Markers = File.ReadLines(markerFile)
             .Select(v => double.TryParse(v, CultureInfo.InvariantCulture, out double seconds) ? seconds : -1)
             .Where(t => t >= 0 && t <= p.Duration).Order().ToList();
-        p.Save(); return p;
+        if (recover) { p.CompleteEdit(); p.SaveDocument(default, false, createOnly: true); }
+        else p.Save();
+        return p;
     }
     public static Project Open(string file) => ReadDocument(file, Path.GetFullPath(file));
     static Project ReadDocument(string file, string full)

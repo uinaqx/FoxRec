@@ -23,14 +23,16 @@ internal sealed class RecorderIsland : Window
     readonly Func<RecorderIsland, string, int, int, bool> begin;
     readonly Func<Window, bool> open;
     readonly Action showLibrary;
+    readonly Func<Window, bool>? recent;
     readonly Action? importVideo, importDog, sample;
     readonly Action openSettings;
     static readonly string[] modes = [.. views.Modes, "camera", "mirror"];
     string mode;
     Popup? popover;
     GuidedTour? guide;
-    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null)
+    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null, Func<Window, bool>? recent = null)
     {
+        this.recent = recent;
         this.importVideo = importVideo; this.importDog = importDog; this.sample = sample;
         this.begin = begin; this.open = open; this.showLibrary = showLibrary; this.openSettings = openSettings;
         mode = SettingsStore.ReadPreference(modeFile, views.Modes[0]);
@@ -209,7 +211,11 @@ internal sealed class RecorderIsland : Window
                 var prompt = new Teleprompter(capture: false) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterScreen };
                 prompt.ShowDialog();
             });
-            AddItem("film", Text("最近项目", "Recent projects"), () => { showLibrary(); Close(); });
+            AddItem("film", Text("最近项目", "Recent projects"), () =>
+            {
+                if (recent == null) { showLibrary(); Close(); }
+                else if (recent(this)) Close();
+            });
             AddItem("folder", Text("打开录制目录", "Open recordings folder"), () => FileLocations.OpenFolder(SettingsStore.ProjectsFolder));
             AddItem("settings", Text("设置…", "Settings…"), () => openSettings());
             AddItem("info", Text("录制分步引导   F1", "Recorder tour   F1"), () => StartGuide());
@@ -240,6 +246,7 @@ internal sealed partial class Editor
         if (recording || operation != null) return;
         if (completion != null) { RevealWindow(); return; }
         if (island != null) { island.Activate(); return; }
+        if (!FlushSave()) return;
         FloatingMemo.Current?.Close();
         PausePlayer(); if (IsVisible) Hide();
         island = new RecorderIsland(StartTake, owner =>
@@ -248,7 +255,7 @@ internal sealed partial class Editor
             if (file.ShowDialog(owner) != true) return false;
             try { if (ReadOrRecover(owner, file.FileName) is not { } p) return false; Show(); Load(p); Activate(); return true; }
             catch (Exception ex) { MessageBox.Show(owner, ex.Message, "FoxRec"); return false; }
-        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample);
+        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample, BrowseRecent);
         island.Closed += (_, _) => { island = null; if (!recording && !IsVisible) { if (doc == null) Close(); else { Show(); Activate(); } } };
         var current = island;
         current.Show();

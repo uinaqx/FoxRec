@@ -18,7 +18,7 @@ $Output = (New-Item -ItemType Directory -Path $Output).FullName
 $profileDir = Join-Path $env:LOCALAPPDATA 'FoxRec'
 $null = New-Item -ItemType Directory -Force -Path $profileDir
 $prior = @{}
-foreach ($file in 'settings.json','language','recorder.mode') {
+foreach ($file in 'settings.json','language','recorder.mode','recent.json') {
     $path = Join-Path $profileDir $file
     if (Test-Path -LiteralPath $path) { $prior[$file] = [IO.File]::ReadAllBytes($path) }
 }
@@ -169,7 +169,7 @@ try {
     if (Test-Path -LiteralPath "$Output/signal-error.txt") { Get-Content -LiteralPath "$Output/signal-error.txt" -Tail 30 }
     [IO.File]::WriteAllText("$Output/end-signal",'')
     if ($app -and !$app.HasExited) { $null = $app.CloseMainWindow() }
-    foreach ($file in 'settings.json','language','recorder.mode') {
+    foreach ($file in 'settings.json','language','recorder.mode','recent.json') {
         $path = Join-Path $profileDir $file
         if ($prior.ContainsKey($file)) { [IO.File]::WriteAllBytes($path,$prior[$file]) }
         elseif (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }

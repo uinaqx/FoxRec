@@ -67,7 +67,7 @@ internal sealed class Decoder : IDisposable
     public SKBitmap Frame { get; }
     bool seen, ended;
     readonly CancellationToken token;
-    public Decoder(string file, double start, int w, int h, double fps, CancellationToken ct, bool alpha = false, bool single = false)
+    public Decoder(string file, double start, int w, int h, double fps, CancellationToken ct, bool alpha = false, bool single = false, bool poster = false)
     {
         token = ct;
         ct.ThrowIfCancellationRequested();
@@ -79,8 +79,10 @@ internal sealed class Decoder : IDisposable
         // One cloned tail frame covers seeks rounded to the stream endpoint.
         var args = new List<string> { "-nostdin", "-v", "error", "-ss", Tools.N(Math.Max(0, start)), "-noaccurate_seek" };
         if (single) args.AddRange(["-threads", "2"]);
-        args.AddRange(["-i", file, "-an", "-vf",
-            $"tpad=stop_mode=clone:stop=1,fps={Tools.N(fps)}:start_time=0:round=up:eof_action=pass,scale={w}:{h}:flags=bilinear"]);
+        if (poster) args.AddRange(["-protocol_whitelist", "file", "-f", "mov"]);
+        args.AddRange(["-i", file, "-an", "-vf", poster
+            ? $"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bilinear,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+            : $"tpad=stop_mode=clone:stop=1,fps={Tools.N(fps)}:start_time=0:round=up:eof_action=pass,scale={w}:{h}:flags=bilinear"]);
         if (single) args.AddRange(["-frames:v", "1"]);
         args.AddRange(["-pix_fmt", "bgra", "-threads", "2", "-f", "rawvideo", "pipe:1"]);
         try { process = Tools.Start("ffmpeg", args, output: true); }

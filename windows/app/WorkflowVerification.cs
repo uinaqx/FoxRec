@@ -136,6 +136,8 @@ internal static partial class Verification
             Pass(CheckPeaks(folder, ct));
             VerifyPrimaryCamera(folder, ct);
             Pass("camera-only mirror, smoothing and brightness, save and reopen, export, reset and untouched source");
+            VerifyRecentProjects(folder, ct);
+            Pass("pinned and external projects, damaged and legacy manifests, recovery race protection and history removal");
             VerifyCameraTransitions(folder, ct);
             Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
 

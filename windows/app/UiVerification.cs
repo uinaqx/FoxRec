@@ -117,6 +117,8 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        await VerifyRecentWindow(d, output);
+        log("PASS recent project poster, search, pinning, pagination and selected path");
         const string releases = """
             [{"tag_name":"windows-0.4.1","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},
              {"tag_name":"windows-0.9.9","draft":true,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},

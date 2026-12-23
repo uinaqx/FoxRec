@@ -156,26 +156,36 @@ internal sealed partial class Editor : Window
     {
         inspector.Children.Clear();
         inspector.Children.Add(DS.InspectorHeader(Text("最近项目", "Recent projects"), null));
+        var browse = DS.PillButton(Text("浏览与搜索", "Browse and search"), () => BrowseRecent(this), "folder", id: "recent.browse");
+        browse.Margin = new Thickness(0, 0, 0, 8);
+        inspector.Children.Add(browse);
         var list = new StackPanel();
-        if (Directory.Exists(Root))
+        list.Loaded += async (_, _) =>
         {
-            foreach (var dir in Directory.EnumerateDirectories(Root).OrderDescending().Take(12))
+            if (doc != null || !interactive) return;
+            var root = Root;
+            using var request = new CancellationTokenSource();
+            void Stop(object sender, RoutedEventArgs e) => request.Cancel();
+            list.Unloaded += Stop;
+            try
             {
-                var p = File.Exists(Path.Combine(dir, "project.foxrec")) ? Path.Combine(dir, "project.foxrec") : Path.Combine(dir, "project.dogscwin");
-                if (File.Exists(p))
+                var found = await Task.Run(() => RecentProjects.Local.Scan(root, request.Token), request.Token);
+                if (doc != null || request.IsCancellationRequested || !list.IsLoaded) return;
+                list.Children.Clear();
+                foreach (var item in found.Take(12))
                 {
-                    var btn = DS.PillButton(Path.GetFileName(dir), () => Open(p), icon: "film");
-                    btn.Margin = new Thickness(0, 0, 0, 6); list.Children.Add(btn);
+                    string label = (item.Recoverable ? Text("恢复录制", "Recover") + " · " : "") + item.Title;
+                    var b = DS.PillButton(label, () => OpenRecent(this, item), item.Recoverable ? "refresh" : item.Pinned ? "bookmark" : "film");
+                    b.ToolTip = item.File;
+                    b.Margin = new Thickness(0, 0, 0, 6);
+                    list.Children.Add(b);
                 }
-                else if (File.Exists(Path.Combine(dir, "screen.mp4")))
-                {
-                    var btn = DS.PillButton(Text("恢复录制", "Recover") + " · " + Path.GetFileName(dir), () => { try { Load(Project.Create(dir, recorded: true)); } catch (Exception ex) { Error(ex); } }, icon: "refresh");
-                    btn.Margin = new Thickness(0, 0, 0, 6); list.Children.Add(btn);
-                }
+                if (found.Count == 0) list.Children.Add(DS.InfoNote("folder", Text("暂无最近项目，点击「开始录制」或「打开项目」。", "Start recording or open a project.")));
             }
-        }
-        if (list.Children.Count == 0)
-            list.Children.Add(DS.InfoNote("folder", Text("暂无最近项目，点击「开始录制」或「打开项目」。", "No recent projects yet. Start a recording or open a project.")));
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (list.IsLoaded) list.Children.Add(DS.InfoNote("folder", ex.Message)); }
+            finally { list.Unloaded -= Stop; }
+        };
         inspector.Children.Add(list);
         if (stage.Children.Count == 2)
         {
@@ -198,10 +208,41 @@ internal sealed partial class Editor : Window
         UpdateChromeState();
     }
 
+    bool BrowseRecent(Window owner)
+    {
+        if (operation != null || recording || !FlushSave()) return false;
+        PausePlayer();
+        var browser = new RecentWindow(Root, RecentProjects.Local) { Owner = owner };
+        browser.ShowDialog();
+        return browser.Chosen is { } item && OpenRecent(owner, item);
+    }
+
+    bool OpenRecent(Window owner, RecentProject item)
+    {
+        if (operation != null || recording || !FlushSave()) return false;
+        try
+        {
+            if (string.Equals(doc?.ProjectFile, item.File, StringComparison.OrdinalIgnoreCase))
+            {
+                Show(); Activate(); return true;
+            }
+            var loaded = item.Recoverable ? Project.RecoverRecording(item.Folder) : ReadOrRecover(owner, item.File);
+            if (loaded == null) return false;
+            Load(loaded);
+            if (doc != loaded) return false;
+            Show(); Activate(); return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(owner, ex.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
     void Pick() { var d = new OpenFileDialog { Filter = "FoxRec (*.foxrec;*.dogscwin)|*.foxrec;*.dogscwin" }; if (d.ShowDialog() == true) Open(d.FileName); }
     internal void Open(string path)
     {
-        if (operation != null) return;
+        if (operation != null || !FlushSave()) return;
         try { if (ReadOrRecover(this, path) is { } loaded) Load(loaded); } catch (Exception e) { Error(e); }
     }
 
@@ -230,6 +271,7 @@ internal sealed partial class Editor : Window
         SetTime(0);
         Refresh(structural: true);
         Title = p.DisplayTitle + " · FoxRec";
+        if (interactive) RecentProjects.Local.Remember(p.ProjectFile);
         if (interactive && !SettingsStore.TourSeen(false))
             Dispatcher.InvokeAsync(() => { if (IsVisible && doc == p && !playing && operation == null) GuideEditor(); },
                 System.Windows.Threading.DispatcherPriority.ContextIdle);
@@ -845,6 +887,7 @@ internal sealed partial class Editor : Window
             chosenAssets.UnionWith(visibleAssets);
             foreach (var frame in assetFrames.Values) frame.BorderBrush = DS.Highlight;
         }
+        else if (ctrl && e.Key == Key.O && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) BrowseRecent(this);
         else if (ctrl && e.Key == Key.O) Pick();
         else if (ctrl && e.Key == Key.S) { if (FlushSave(true)) ShowToast(Text("项目已保存", "Saved")); }
         else if (ctrl && e.Key == Key.E) ExportDialog(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? "frame" : "video");
