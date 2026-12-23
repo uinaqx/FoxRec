@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
+#include <dwmapi.h>
 #include <psapi.h>
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,15 @@ static long long now() {
     return t.QuadPart / f.QuadPart * ticks + t.QuadPart % f.QuadPart * ticks / f.QuadPart;
 }
 
+static HDC backing{};
 static LRESULT CALLBACK chartProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == WM_PAINT && backing) {
+        PAINTSTRUCT paint{};
+        auto display = BeginPaint(hwnd, &paint);
+        BitBlt(display, 0, 0, width, height, backing, 0, 0, SRCCOPY);
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
     if (msg == WM_GETMINMAXINFO) {
         auto limits = reinterpret_cast<MINMAXINFO*>(l);
         limits->ptMaxSize = limits->ptMaxTrackSize = limits->ptMinTrackSize = POINT{width, height};
@@ -91,9 +100,21 @@ int wmain(int argc, wchar_t** argv) {
         auto bitmap = CreateCompatibleBitmap(display, width, height);
         if (!bitmap || !canvas) throw std::runtime_error("No drawing surface");
         auto old = SelectObject(canvas, bitmap);
+        backing = canvas;
         SetBkMode(canvas, TRANSPARENT);
         SetTextColor(canvas, RGB(245, 248, 250));
-        draw(display, canvas, 0, fps);
+        // Give the offscreen parts of this large window time to receive
+        // their initial WM_PAINT before the capture session is created.
+        const auto warmup = now();
+        while (now() - warmup < ticks / 2) {
+            MSG m{};
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+            draw(display, canvas, 0, fps);
+            DwmFlush();
+            Sleep(10);
+        }
+        for (int x : {60, 960, 1860})
+            std::cout << "Preflight pixel " << x << " source " << GetPixel(canvas, x, 540) << " HWND " << GetPixel(display, x, 540) << "\n";
         auto cmd = L"\"" + app.wstring() + L"\" \"" + folder.wstring() + L"\" window " +
             std::to_wstring(reinterpret_cast<uintptr_t>(window)) + L" 0 0 0 0 " + std::to_wstring(fps) +
             L" 0 " + std::to_wstring(GetCurrentProcessId());
@@ -134,6 +155,7 @@ int wmain(int argc, wchar_t** argv) {
         DWORD status = 1;
         GetExitCodeProcess(pi.hProcess, &status);
         CloseHandle(pi.hProcess); pi.hProcess = nullptr;
+        backing = nullptr;
         SelectObject(canvas, old); DeleteObject(bitmap); DeleteDC(canvas); ReleaseDC(window, display); DestroyWindow(window);
         if (status != 0) throw std::runtime_error("Recorder failed");
         std::cout << "Presented " << drawn << " chart frames in " << seconds << " s, " << double(drawn) / seconds << "/s\n";

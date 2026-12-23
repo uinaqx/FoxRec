@@ -50,7 +50,18 @@ def verify(folder, fps, seconds, tools):
         "-fps_mode", "passthrough", "-f", "rawvideo", "-"
     ])
     check(len(chart) == 16 * len(times), "incomplete frame decode")
-    ids = [decode_id(chart[i:i + 16]) for i in range(0, len(chart), 16)]
+    ids, bad = [], []
+    for i in range(0, len(chart), 16):
+        row = chart[i:i + 16]
+        try:
+            ids.append(decode_id(row))
+        except ValueError as exc:
+            bad.append((i // 16, str(exc), list(row)))
+    print(f"Identifier rows {len(ids)} valid, {len(bad)} invalid. Start {ids[:4]}, end {ids[-4:]}")
+    if bad:
+        print("First bad identifiers", bad[:4])
+        print("Last bad identifier", bad[-1])
+        raise ValueError("Invalid chart presentation")
     check(set(ids) <= presented, "decoded an identifier that was never drawn")
     check(all(b >= a for a, b in zip(ids, ids[1:])), "non-monotonic scene content")
     unique = len(set(ids))
