@@ -22,22 +22,37 @@ static long long tick() {
 }
 
 static void draw(HWND window, long long elapsed, bool pause) {
-    auto dc = GetDC(window);
+    // Prepare the complete chart off screen. A sequence of visible GDI
+    // fills and text draws can expose an unfinished chart to the recorder.
     RECT rect{};
-    GetClientRect(window, &rect);
+    if (!GetClientRect(window, &rect)) throw std::runtime_error("Cannot size chart");
+    auto display = GetDC(window);
+    auto dc = display ? CreateCompatibleDC(display) : nullptr;
+    auto frame = dc ? CreateCompatibleBitmap(display, rect.right, rect.bottom) : nullptr;
+    auto old = frame ? SelectObject(dc, frame) : nullptr;
+    if (!old || old == HGDI_ERROR) {
+        if (frame) DeleteObject(frame);
+        if (dc) DeleteDC(dc);
+        if (display) ReleaseDC(window, display);
+        throw std::runtime_error("Cannot allocate chart back buffer");
+    }
     auto color = pause ? RGB(245, 35, 35) : elapsed / (5 * scale) % 2 ? RGB(35, 210, 65) : RGB(35, 65, 210);
     auto brush = CreateSolidBrush(color);
-    FillRect(dc, &rect, brush);
+    bool painted = brush && FillRect(dc, &rect, brush);
     DeleteObject(brush);
     long left = 40 + static_cast<long>(elapsed * 640 / (5 * scale) % 640);
     RECT indicator{left, 362, left + 6, 387};
-    FillRect(dc, &indicator, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    painted = painted && FillRect(dc, &indicator, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     std::wstring label = L"FoxRec  " + std::to_wstring(elapsed / scale) + L" s   |   Esc to stop";
-    TextOutW(dc, 65, 58, label.data(), static_cast<int>(label.size()));
-    GdiFlush();
-    ReleaseDC(window, dc);
+    painted = painted && TextOutW(dc, 65, 58, label.data(), static_cast<int>(label.size())) &&
+        BitBlt(display, 0, 0, rect.right, rect.bottom, dc, 0, 0, SRCCOPY) && GdiFlush();
+    SelectObject(dc, old);
+    DeleteObject(frame);
+    DeleteDC(dc);
+    ReleaseDC(window, display);
+    if (!painted) throw std::runtime_error("Could not present chart");
 }
 
 // Verify the test surface that BitBlt actually sees. GdiFlush drains
