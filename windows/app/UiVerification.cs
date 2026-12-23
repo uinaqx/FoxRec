@@ -999,7 +999,7 @@ internal sealed partial class Editor
             try { await LocalBridge.Request(message); throw new Exception("stale plan accepted"); }
             catch (InvalidDataException) { }
         }
-        finally { RevokeReview(); bridge.Dispose(); bridge = null; sharePointer = false; }
+        finally { RevokeReview(); bridge?.Dispose(); bridge = null; sharePointer = false; }
         log("PASS same-user MCP read, review, apply, undo and stale revision rejection");
         Width = 1440; Height = 900; ArrangeWorkspace();
         OpenSide("ai");

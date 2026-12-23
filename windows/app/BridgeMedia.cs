@@ -141,7 +141,7 @@ internal sealed partial class BridgeRequest
             {
                 string path = FileFor($"frame-{output.Count}.png");
                 double sample = Math.Floor(time * 30) / 30;
-                Decode(project.Asset(asset.Rendered)!, path, sample, 1280, ct);
+                await File.WriteAllBytesAsync(path, Decode(project.Asset(asset.Rendered)!, sample, 1280, 720, true, ct), ct);
                 output.Add(new { time, path, renderedTime = sample });
             }
         }
@@ -163,18 +163,15 @@ internal sealed partial class BridgeRequest
         return new { frames = output };
     }
 
-    static void Decode(string source, string path, double at, int maximum, CancellationToken ct)
+    static byte[] Decode(string source, double at, int w, int h, bool alpha, CancellationToken ct)
     {
-        Tools.Run(["-nostdin", "-v", "error", "-n", "-ss", Tools.N(at), "-i", source, "-an", "-frames:v", "1",
-            "-vf", $"scale={maximum}:{maximum}:force_original_aspect_ratio=decrease,setsar=1", "-threads", "1", "-update", "1", path], ct);
-        if (!File.Exists(path) && at > 0)
-        {
-            // An exclusive end or a final partial frame can have no sample
-            // after the seek. Read the last presentation from the tail.
-            Tools.Run(["-nostdin", "-v", "error", "-y", "-sseof", "-1", "-i", source, "-an",
-                "-vf", $"scale={maximum}:{maximum}:force_original_aspect_ratio=decrease,setsar=1", "-threads", "1", "-update", "1", path], ct);
-        }
-        if (!File.Exists(path)) throw new IOException("No frame available.");
+        // Reuse the editor's VFR seek and last-frame handling. An original
+        // image cannot appear in a client-readable file before approval.
+        using var decoder = new Decoder(source, at, w, h, 30, ct, alpha: alpha, single: true);
+        decoder.Next();
+        using var image = SKImage.FromBitmap(decoder.Frame);
+        using var bytes = image.Encode(SKEncodedImageFormat.Png, 100);
+        return bytes.ToArray();
     }
 
     object Snapshot(Project project, CancellationToken ct)
@@ -190,7 +187,9 @@ internal sealed partial class BridgeRequest
         if (view == "source")
         {
             sourceTime = Math.Clamp(sourceTime, 0, Math.Max(0, input.Duration - .00001));
-            Decode(input.Media, path, sourceTime, maximum, ct);
+            double scale = Math.Min(1, maximum / (double)Math.Max(input.Width, input.Height));
+            FramePng = Decode(input.Media, sourceTime, Math.Max(1, (int)(scale * input.Width)),
+                Math.Max(1, (int)(scale * input.Height)), false, ct);
         }
         else
         {
@@ -203,10 +202,9 @@ internal sealed partial class BridgeRequest
                 Math.Max(1, (int)(frame.Height * scale))), SKFilterQuality.High);
             using var image = SKImage.FromBitmap(resize ?? frame);
             using var bytes = image.Encode(SKEncodedImageFormat.Png, 100);
-            using var stream = File.Open(path, FileMode.CreateNew, FileAccess.Write);
-            bytes.SaveTo(stream);
+            FramePng = bytes.ToArray();
         }
-        using var file = File.OpenRead(path);
+        using var file = new MemoryStream(FramePng, writable: false);
         using var codec = SKCodec.Create(file) ?? throw new IOException("Invalid snapshot.");
         PreviewPath = path;
         return new { path, view, requestedTime = From, renderedTime = time, sourceTime,

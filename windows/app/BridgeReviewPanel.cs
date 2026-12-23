@@ -53,11 +53,11 @@ internal sealed partial class Editor
         info.TextTrimming = TextTrimming.None;
         info.ToolTip = request.Name;
         var items = new List<UIElement> { info };
-        if (request.PreviewPath is string preview)
+        if (request.FramePng is byte[] preview)
         {
             try
             {
-                using var stream = File.OpenRead(preview);
+                using var stream = new MemoryStream(preview, writable: false);
                 var thumbnail = new System.Windows.Media.Imaging.BitmapImage();
                 thumbnail.BeginInit();
                 thumbnail.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
@@ -114,13 +114,13 @@ internal sealed partial class Editor
             "html_update" => Text("运行并替换", "Run & replace"),
             "html_preview" when request.Code != null => Text("运行并共享", "Run & share"),
             "subtitles_align_to_speech" => Text("生成校时建议", "Suggest timing"),
-            "canvas_snapshot" when request.PreviewPath == null => Text("本机预览", "Preview"),
+            "canvas_snapshot" when request.FramePng == null => Text("本机预览", "Preview"),
             _ => Text("仅共享这一次", "Share once")
         };
-        bool preview = request.Name == "canvas_snapshot" && request.PreviewPath == null;
+        bool preview = request.Name == "canvas_snapshot" && request.FramePng == null;
         var accept = DS.PillButton(action, () =>
         {
-            if (preview && request.PreviewPath != null) return;
+            if (preview && request.FramePng != null) return;
             _ = AcceptReview(request);
         }, variant: preview ? "primary" : "quiet", id: preview ? "assistant.review.preview" : "assistant.review.accept");
         Grid.SetColumn(accept, 1); actions.Children.Add(accept);
@@ -137,9 +137,11 @@ internal sealed partial class Editor
         try
         {
             request.Start();
-            if (request.PreviewPath is string preview)
+            if (request.FramePng != null)
             {
-                if (!File.Exists(preview)) throw new IOException(Text("预览文件已失效。", "Preview expired."));
+                await request.WriteApprovedFrame(cancel.Token);
+                cancel.Token.ThrowIfCancellationRequested();
+                if (handoff != request || bridge != active || request.Revision != revision) throw new OperationCanceledException();
                 request.Complete(revision);
                 assistantMessage = Text("已共享预览中的截图。", "The reviewed frame is now shared.");
                 return;

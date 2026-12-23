@@ -46,6 +46,13 @@ internal static partial class Verification
         {
             job.Start();
             job.Execute(p, batch, picked, evidence, ct).GetAwaiter().GetResult();
+            if (job.Name == "canvas_snapshot")
+            {
+                Check(!File.Exists(job.PreviewPath) && job.FramePng != null, "unapproved snapshot on disk");
+                job.ReviewFrame();
+                job.Start();
+                job.WriteApprovedFrame(ct).GetAwaiter().GetResult();
+            }
             job.Complete(revision);
         }
 

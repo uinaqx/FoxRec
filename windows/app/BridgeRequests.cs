@@ -157,14 +157,22 @@ internal sealed partial class BridgeRequest : IDisposable
         status = "running";
     }
     internal string? PreviewPath { get; private set; }
+    internal byte[]? FramePng { get; private set; }
+    internal async Task WriteApprovedFrame(CancellationToken token)
+    {
+        if (!Running || FramePng == null || PreviewPath == null) throw new InvalidOperationException("Missing reviewed frame.");
+        await using var stream = new FileStream(PreviewPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
+        await stream.WriteAsync(FramePng, token);
+        FramePng = null;
+    }
     internal void ReviewFrame()
     {
-        if (!Running || Name != "canvas_snapshot" || PreviewPath == null) throw new InvalidOperationException("No frame to review.");
+        if (!Running || Name != "canvas_snapshot" || FramePng == null) throw new InvalidOperationException("No frame to review.");
         status = "pending";
     }
     internal void Complete(string revision)
     {
-        if (!Running) throw new InvalidOperationException("This request is not active.");
+        if (!Running || FramePng != null) throw new InvalidOperationException("Unfinished request.");
         Revision = revision;
         status = "ready";
     }
@@ -180,9 +188,24 @@ internal sealed partial class BridgeRequest : IDisposable
     }
     void Clear()
     {
-        Transcript = null; Proposal = null; result = null; PreviewPath = null;
+        Transcript = null; Proposal = null; result = null; PreviewPath = null; FramePng = null;
         if (files == null) return;
-        try { files.Delete(true); files = null; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        _ = RemoveExports(files);
+        files = null;
+    }
+
+    static async Task RemoveExports(DirectoryInfo directory)
+    {
+        for (int attempt = 0; attempt < 8; ++attempt)
+        {
+            try { directory.Delete(true); return; }
+            catch (DirectoryNotFoundException) { return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // The client may still be closing a reader. Revoke the
+                // request immediately without stalling the dispatcher.
+                await Task.Delay(60 << attempt).ConfigureAwait(false);
+            }
+        }
     }
 }

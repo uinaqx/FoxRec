@@ -50,21 +50,50 @@ internal sealed partial class Editor
         for (int j = 0; reviewOperation != null && j < 400; j++) await Task.Delay(50);
         var local = await Call("review_result", new { requestId });
         if (local.GetProperty("status").GetString() != "pending" || local.GetProperty("result").ValueKind != JsonValueKind.Null ||
-            !File.Exists(handoff?.PreviewPath)) throw new Exception("Local preview leaked or missing " + assistantMessage);
+            handoff?.FramePng == null || File.Exists(handoff.PreviewPath)) throw new Exception("Local preview leaked or missing " + assistantMessage);
+        var reviewed = handoff.FramePng;
         CaptureUi((System.Windows.FrameworkElement)Content, Path.Combine(output, "mcp-preview.png"));
         ClickUi(this, "assistant.review.accept");
+        for (int j = 0; reviewOperation != null && j < 400; j++) await Task.Delay(50);
         var response = await Call("review_result", new { requestId });
         if (response.GetProperty("status").GetString() != "ready") throw new Exception("Snapshot failed " + assistantMessage);
         string file = response.GetProperty("result").GetProperty("path").GetString()!;
+        if (!File.ReadAllBytes(file).AsSpan().SequenceEqual(reviewed)) throw new Exception("Image changed after review");
         using (var image = SKBitmap.Decode(file))
         {
             if (image.Width > 320 || image.Height > 320 || image.Width < 1 || image.Height < 1 ||
                 playhead != seek.Value || revision != savedRevision) throw new Exception("Snapshot size or timeline state");
         }
         ClickUi(this, "assistant.review.clear");
-        if (File.Exists(file) || handoff != null || evidence != null) throw new Exception("Snapshot was retained");
+        if (File.Exists(file)) throw new Exception("Snapshot file was retained");
+        if (handoff != null || evidence != null) throw new Exception("Snapshot request was retained");
         try { await Call("review_result", new { requestId }); throw new Exception("Revoked snapshot returned content"); }
         catch (InvalidDataException) { }
+
+        // Check two distinct exits after an in-memory preview. Neither a
+        // refusal nor disabling the pipe may ever turn it into a disk file.
+        foreach (string command in new[] { "assistant.review.decline", "assistant.review.revoke" })
+        {
+            await Call("canvas_snapshot", new { revision, time = .1, maxDimension = 192 });
+            var preview = handoff ?? throw new Exception("Review not available");
+            ClickUi(this, "assistant.review.preview");
+            for (int j = 0; reviewOperation != null && j < 400; j++) await Task.Delay(50);
+            if (!preview.Pending || preview.FramePng == null || preview.PreviewPath == null)
+                throw new Exception("Preview did not become ready");
+            string target = preview.PreviewPath;
+            UpdateLayout();
+            var positions = Buttons(this).Where(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b)
+                is "assistant.review.decline" or "assistant.review.accept").Select(b => b.TranslatePoint(new System.Windows.Point(), this)).ToArray();
+            if (positions.Length != 2 || Math.Abs(positions[0].Y - positions[1].Y) > 1 ||
+                positions.Any(pt => pt.X < 0 || pt.Y < 0 || pt.Y + 31 > ActualHeight))
+                throw new Exception("Review choices not visible together");
+            ClickUi(this, command);
+            if (File.Exists(target) || preview.FramePng != null || Directory.Exists(Path.GetDirectoryName(target)))
+                throw new Exception("Refused or revoked preview was retained");
+        }
+        if (bridge != null || handoff != null) throw new Exception("Review bridge did not close");
+        ToggleBridge(true);
+        if (bridge == null) throw new Exception("Could not resume local collaboration");
     }
 }
 
