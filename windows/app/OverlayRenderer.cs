@@ -289,7 +289,17 @@ internal sealed partial class Composer
             canvas.Save();
             canvas.ClipPath(path, SKClipOperation.Intersect, true);
             double zoom = FrameZoom(layer, time);
-            canvas.DrawBitmap(image, Cover(rect, image.Width, image.Height, zoom, layer.PanX, layer.PanY), imagePaint);
+            var framed = Cover(rect, image.Width, image.Height, zoom, layer.PanX, layer.PanY);
+            if (layer.MainStyle is { PrimaryCamera: true } link && asset.RecordingId == link.SourceId)
+            {
+                var appearance = link.Scene;
+                if (appearance.CameraMirror) { canvas.Translate(2 * rect.MidX, 0); canvas.Scale(-1, 1); }
+                using var filter = CameraProfile.Brighten(appearance.CameraLight);
+                imagePaint.ColorFilter = filter;
+                canvas.DrawBitmap(image, framed, imagePaint);
+                if (!fast) CameraProfile.Soften(canvas, image, SKRect.Create(image.Width, image.Height), framed, imagePaint, unit, appearance.CameraBeauty);
+            }
+            else canvas.DrawBitmap(image, framed, imagePaint);
             canvas.Restore();
             if (layer.BorderWidth > 0)
             {

@@ -870,7 +870,7 @@ internal sealed partial class Editor
     {
         bool Available(string id) => id switch
         {
-            "editor.workspace.tool.摄像头" => doc != null && Index >= 0 && File.Exists(doc.Track(doc.Clips[Index], "camera.mp4")),
+            "editor.workspace.tool.摄像头" => doc != null && Index >= 0 && (doc.Clips[Index].PrimaryCamera || File.Exists(doc.Track(doc.Clips[Index], "camera.mp4"))),
             "editor.workspace.tool.声音" => doc != null && Index >= 0 && new[] { "mic.wav", "system.wav" }.Any(n => File.Exists(doc.Track(doc.Clips[Index], n))),
             "editor.workspace.tool.光标" => doc != null && Index >= 0 && (doc.Clips[Index].SourceId == Guid.Empty ? pointerAvailable : File.Exists(doc.Track(doc.Clips[Index], "pointer.csv"))),
             _ => true

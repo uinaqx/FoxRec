@@ -421,6 +421,13 @@ internal sealed partial class Composer : IDisposable
                 (float)span * crop.Width * screen.Width, (float)span * crop.Height * screen.Height);
             float px = box.Left + (float)((p.X * screen.Width - src.Left) / src.Width) * sw;
             float py = box.Top + (float)((p.Y * screen.Height - src.Top) / src.Height) * sh;
+            using var primaryFilter = clip.PrimaryCamera ? CameraProfile.Brighten(s.CameraLight) : null;
+            if (clip.PrimaryCamera)
+            {
+                canvas.Save();
+                if (s.CameraMirror) { canvas.Translate(2 * box.MidX, 0); canvas.Scale(-1, 1); }
+                paint.ColorFilter = primaryFilter;
+            }
             if (s.FocusBlur)
             {
                 float sigma = Math.Max(1, unit * .01f * (float)Math.Clamp(s.FocusStrength, .05, 1));
@@ -431,6 +438,12 @@ internal sealed partial class Composer : IDisposable
                 canvas.DrawBitmap(screen, src, box, paint); canvas.Restore();
             }
             else canvas.DrawBitmap(screen, src, box, paint);
+            if (clip.PrimaryCamera)
+            {
+                if (!fastQuality) CameraProfile.Soften(canvas, screen, src, box, paint, unit, s.CameraBeauty);
+                paint.ColorFilter = null;
+                canvas.Restore();
+            }
             if (p.Visible && s.Cursor != "Hidden" && (!s.HideIdle || idle < Math.Clamp(s.IdleDelay, .1, 10)))
             {
                 double duration = PointerTrack.ClickDuration(s.ClickStyle);
@@ -479,20 +492,10 @@ internal sealed partial class Composer : IDisposable
             if (s.CameraMirror) { canvas.Translate(r.MidX, 0); canvas.Scale(-1, 1); canvas.Translate(-r.MidX, 0); }
             var camDst = Cover(r, camera.Width, camera.Height, frame.Zoom, frame.PanX, frame.PanY);
             using var camPaint = new SKPaint { IsAntialias = true, FilterQuality = paint.FilterQuality };
-            float light = (float)Math.Clamp(s.CameraLight, 0, 1);
-            float gain = 1 - light * .16f, lift = light * 46;
-            using var brighten = light > .001f ? SKColorFilter.CreateColorMatrix([
-                gain,0,0,0,lift, 0,gain,0,0,lift, 0,0,gain,0,lift, 0,0,0,1,0]) : null;
+            using var brighten = CameraProfile.Brighten(s.CameraLight);
             camPaint.ColorFilter = brighten;
             canvas.DrawBitmap(camera, camDst, camPaint);
-            if (s.CameraBeauty > 0 && !fastQuality)
-            {
-                float sigma = Math.Max(1, unit * .0028f);
-                using var blur = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
-                camPaint.ImageFilter = blur;
-                camPaint.Color = SKColors.White.WithAlpha((byte)(Math.Clamp(s.CameraBeauty, 0, 1) * 155));
-                canvas.DrawBitmap(camera, camDst, camPaint);
-            }
+            if (!fastQuality) CameraProfile.Soften(canvas, camera, SKRect.Create(camera.Width, camera.Height), camDst, camPaint, unit, s.CameraBeauty);
             canvas.Restore();
             if (!s.CameraFullscreen && s.CameraBorder > 0 && frame.Decoration > 0)
             {

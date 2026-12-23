@@ -149,6 +149,16 @@ internal sealed class RecorderIsland : Window
             var picker = CaptureDevices.Picker(bit);
             picker.Margin = new Thickness(0, 8, 0, 0);
             panel.Children.Add(picker);
+            if (bit == 4)
+            {
+                var studio = DS.PillButton(Text("取景与画面设置…", "Camera studio…"), () =>
+                {
+                    Dismiss();
+                    new CameraStudio(false, mode == "camera" ? Fps : 30) { Owner = this }.ShowDialog();
+                }, "camera", id: "recorder.camera.studio");
+                studio.Margin = new Thickness(0, 10, 0, 0);
+                panel.Children.Add(studio);
+            }
             var hint = DS.Text(id switch
             {
                 "microphone" => Text("独立保存为 mic.wav，可在编辑器调节音量", "Saved as mic.wav; adjustable in editor"),
@@ -250,6 +260,9 @@ internal sealed partial class Editor
     {
         if (mode == "camera")
         {
+            var studio = new CameraStudio(true, fps) { Owner = owner };
+            studio.ShowDialog();
+            if (!studio.Accepted) return false;
             var camera = new Desktop.Source(Text("仅摄像头", "Camera only"), "camera", IntPtr.Zero, default);
             return CaptureDevices.RoomForTake(owner, camera, null, fps, mask) && CaptureDevices.CountIn(owner, camera) && LaunchRecordingBar(camera, null, fps, mask | 4);
         }

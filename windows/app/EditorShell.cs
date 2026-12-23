@@ -230,11 +230,11 @@ internal sealed partial class Editor
             _ => s.Frame || s.MockupStyle == "dark" ? Text("深色样机", "Dark") : Text("无", "None")
         }, "画面", "样机");
         Rule();
-        bool pointer = File.Exists(doc.Track(c, "pointer.csv")), camera = File.Exists(doc.Track(c, "camera.mp4"));
+        bool pointer = File.Exists(doc.Track(c, "pointer.csv")), camera = c.PrimaryCamera || File.Exists(doc.Track(c, "camera.mp4"));
         bool audio = File.Exists(doc.Track(c, "system.wav")) || File.Exists(doc.Track(c, "mic.wav"));
         string missing = Text("没有素材", "No media");
         Row("cursor", Text("光标", "Cursor"), pointer ? $"{CursorLabel(s.Cursor)} · {s.CursorScale:0.##}×" : missing, "光标", enabled: pointer);
-        Row("camera", Text("摄像头", "Camera"), camera ? s.CameraHidden ? Text("已隐藏", "Hidden") : $"{s.CameraSize * 100:0}%" : missing, "摄像头", enabled: camera);
+        Row("camera", Text("摄像头", "Camera"), c.PrimaryCamera ? Text("主画面", "Main video") : camera ? s.CameraHidden ? Text("已隐藏", "Hidden") : $"{s.CameraSize * 100:0}%" : missing, "摄像头", enabled: camera);
         double clipStart = doc.Begin(Index);
         var tracks = doc.Layers.Where(l => l.Start < clipStart + c.Length && l.End > clipStart && !l.Frozen && !l.Muted &&
             l.Volume > 0 && l.Kind is "video" or "audio" or "html" && (doc.AssetById(l.AssetId)?.HasAudio == true || doc.LinkedSound(l))).ToList();

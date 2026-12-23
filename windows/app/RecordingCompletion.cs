@@ -213,6 +213,7 @@ internal sealed partial class Editor
             var next = take.Snapshot();
             using var imports = new Imports(next, CancellationToken.None);
             ScenePreset.Apply(next, ScenePreset.Named(preset), new System.Collections.Generic.HashSet<int> { 0 }, true, imports, CancellationToken.None);
+            if (take.Clips[0].PrimaryCamera) next.Clips[0] = CameraProfile.Restore(directory, next.Clips[0]);
             next.Validate();
             next.SaveDocument(default, true);
             imports.Commit();

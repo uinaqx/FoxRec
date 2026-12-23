@@ -26,6 +26,7 @@ internal sealed class AppSettingsData
     public bool DarkStage { get; set; }
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
     public bool TimelineSnap { get; set; } = true;
+    public CameraProfile? Studio { get; set; }
     public bool ShowCameraPreview { get; set; } = true;
     public bool Countdown { get; set; }
     public bool EditImmediately { get; set; }
@@ -123,6 +124,7 @@ internal static class SettingsStore
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
+    public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
     public static bool ShowCameraPreview { get => data.ShowCameraPreview; set { data.ShowCameraPreview = value; Save(); } }
     public static bool EditImmediately { get => data.EditImmediately; set { data.EditImmediately = value; Save(); } }
     public static bool Countdown { get => data.Countdown; set { data.Countdown = value; Save(); } }

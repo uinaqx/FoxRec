@@ -51,7 +51,7 @@ internal static class CaptureDevices
         }
         return result;
     }
-    static async Task<List<Device>> Enumerate()
+    internal static async Task<List<Device>> Enumerate()
     {
         using var process = Process.Start(new ProcessStartInfo(Helper, "--devices")
         {

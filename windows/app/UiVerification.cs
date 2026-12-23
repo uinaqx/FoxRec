@@ -712,6 +712,14 @@ internal sealed partial class Editor
             !CaptureMessages.MayOfferDesktopRetry("window", false, false, unavailable) &&
             !CaptureMessages.MayOfferDesktopRetry("monitor", false, true, unavailable) &&
             !CaptureMessages.MayOfferDesktopRetry("monitor", true, false, unavailable), "capture retry scope");
+        var cameraSetup = new CameraStudio(true, 60, exampleOnly: true);
+        cameraSetup.Show();
+        Assert(RecorderIsland.FindButton(cameraSetup, "studio.live") is { IsEnabled: false } &&
+            RecorderIsland.FindButton(cameraSetup, "studio.example") is { IsEnabled: true } &&
+            !cameraSetup.HasFrame && !cameraSetup.IsRehearsing, "studio should not open any device");
+        CaptureUi((FrameworkElement)cameraSetup.Content, Path.Combine(output, "camera-studio.png"));
+        ClickUi(cameraSetup, "studio.cancel");
+        Assert(!cameraSetup.Accepted && !cameraSetup.IsVisible, "studio cancellation");
         CameraMonitor.CheckFrameProtocol();
         log("PASS device parsing, physical region geometry, preview size changes and torn-frame rejection");
         bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
@@ -800,7 +808,7 @@ internal sealed partial class CameraMonitor
         using var writer = MemoryMappedFile.OpenExisting(monitor.Name, MemoryMappedFileRights.Write);
         using var view = writer.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Write);
         view.Write(0, 1);
-        view.Write(4, 3); view.Write(8, 2);
+        view.Write(4, 3); view.Write(8, 2); view.Write(12, (1920 << 16) | 1080);
         byte[] pixels = [
             211, 10, 19, 255, 59, 78, 245, 255, 29, 100, 100, 255,
             100, 72, 43, 255, 217, 24, 19, 255, 1, 78, 80, 255
@@ -813,6 +821,16 @@ internal sealed partial class CameraMonitor
         byte[] copy = new byte[pixels.Length];
         monitor.bitmap?.CopyPixels(copy, 12, 0);
         if (!copy.SequenceEqual(pixels)) throw new InvalidDataException("Incorrect camera preview pixels");
+        if (monitor.InputWidth != 1920 || monitor.InputHeight != 1080) throw new Exception("Camera input size");
+        monitor.Profile = new CameraProfile(1080, true);
+        monitor.bitmap!.CopyPixels(copy, 12, 0);
+        if (!copy.AsSpan(0,4).SequenceEqual(pixels.AsSpan(8,4))) throw new Exception("Camera preview mirror");
+        monitor.Profile = new CameraProfile(1080, true, .4, .8);
+        monitor.bitmap.CopyPixels(copy, 12, 0);
+        if (copy[0] < 40) throw new Exception("Camera preview light");
+        monitor.Profile = new CameraProfile();
+        monitor.bitmap.CopyPixels(copy, 12, 0);
+        if (!copy.SequenceEqual(pixels)) throw new InvalidDataException("Style changed camera input");
         view.Write(0, 3); view.Write(4, 10000); view.Write(0, 4);
         monitor.Next();
         if (monitor.bitmap?.PixelWidth != 3) throw new InvalidDataException("Invalid preview bounds accepted");

@@ -244,11 +244,14 @@ internal sealed class RecordingBar : Window
             (hevc ?? SettingsStore.CaptureHevc) ? "hevc" : "h264", SettingsStore.CompactWindow ? "1" : "0" }) psi.ArgumentList.Add(v);
         if ((mask & 4) != 0)
         {
-            try { preview = new CameraMonitor(); }
+            try { SettingsStore.Studio.Save(dir, source.Kind == "camera"); }
+            catch (Exception ex) { Warn(ex.Message); }
+            try { preview = new CameraMonitor { Profile = SettingsStore.Studio }; }
             catch (Exception ex) { Warn(ex.Message); }
         }
         psi.ArgumentList.Add(preview?.Name ?? "");
         psi.ArgumentList.Add(stats?.Name ?? "");
+        if ((mask & 4) != 0) psi.ArgumentList.Add(SettingsStore.Studio.Height.ToString());
         try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
         catch { preview?.Dispose(); stats?.Dispose(); throw; }
         if (preview != null && SettingsStore.ShowCameraPreview)

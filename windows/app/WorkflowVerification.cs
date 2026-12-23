@@ -10,6 +10,33 @@ namespace DogSC;
 
 internal static partial class Verification
 {
+    static void VerifyPrimaryCamera(string folder, CancellationToken ct)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(folder, "camera-primary")).FullName;
+        var path = Path.Combine(dir, "screen.mp4");
+        Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i",
+            "color=c=0xc0201d:size=320x180:rate=30:duration=1,drawbox=x=160:y=0:w=160:h=180:c=0x1933b2:t=fill",
+            "-c:v", "libx264", "-crf", "16", path], ct);
+        var original = File.ReadAllBytes(path);
+        new CameraProfile(720, true, .45, .7).Save(dir, true);
+        var p = Project.Open(Project.Create(dir, recorded: true).ProjectFile);
+        Check(p.Clips[0] is { PrimaryCamera: true, Scene: { CameraMirror: true, CameraBeauty: .45, CameraLight: .7, Padding: 0 } },
+            "primary camera appearance did not survive recovery");
+        using var shown = Media.RenderStillBitmap(p, .2, 180, ct);
+        var a = shown.GetPixel(50, 90); var b = shown.GetPixel(250, 90);
+        Check(a.Blue > a.Red + 70 && b.Red > b.Blue + 70 && b.Green > 50, "camera appearance, mirror and brightness");
+        var output = Path.Combine(dir, "edited.mp4");
+        Media.Export(p, output, 180, 30, false, ct, _ => { });
+        using var check = new Decoder(output, 0, 320, 180, 30, ct);
+        Check(check.Next() && Math.Abs(check.Frame.GetPixel(50, 90).Blue - a.Blue) < 7 &&
+            Math.Abs(check.Frame.GetPixel(250, 90).Red - b.Red) < 7, "primary camera export disagrees with preview");
+        var scene = p.Clips[0].Scene;
+        scene.CameraMirror = false; scene.CameraLight = scene.CameraBeauty = 0;
+        using var reset = Media.RenderStillBitmap(p, .2, 180, ct);
+        Check(reset.GetPixel(50, 90).Red > 170 && reset.GetPixel(50, 90).Green < 42 &&
+            reset.GetPixel(250, 90).Blue > 145 && File.ReadAllBytes(path).SequenceEqual(original), "reset changed original camera video");
+    }
+
     static void VerifyCameraTransitions(string folder, CancellationToken ct)
     {
         var dir = Directory.CreateDirectory(Path.Combine(folder, "camera-transitions")).FullName;
@@ -88,6 +115,8 @@ internal static partial class Verification
             Pass("shared immutable frame survives cache eviction without copying pixels");
 
             Pass(CheckPeaks(folder, ct));
+            VerifyPrimaryCamera(folder, ct);
+            Pass("camera-only mirror, smoothing and brightness, save and reopen, export, reset and untouched source");
             VerifyCameraTransitions(folder, ct);
             Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
 

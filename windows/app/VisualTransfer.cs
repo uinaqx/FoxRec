@@ -11,7 +11,7 @@ using static DogSC.L;
 
 namespace DogSC;
 
-public sealed record MainTrackLink(Guid SourceId, Guid Group, Scene Scene, string AssetFile);
+public sealed record MainTrackLink(Guid SourceId, Guid Group, Scene Scene, string AssetFile, bool PrimaryCamera = false);
 
 public sealed partial record Layer
 {
@@ -117,7 +117,7 @@ public sealed partial class Project
         double start = item.Kind == "video" && item.Frozen ? 0 : item.Offset;
         var insert = new Clip(start, start + duration * item.Speed, item.Speed, scene)
         {
-            SourceId = source, Group = group,
+            SourceId = source, Group = group, PrimaryCamera = restore && link!.PrimaryCamera,
             FreezeFrame = still ? item.Kind == "video" ? item.Offset : 0 : null,
             OverlayOrigin = item with { MainStyle = null }
         };
@@ -174,7 +174,7 @@ public sealed partial class Project
         var overlay = basis with
         {
             Id = Guid.NewGuid(), AssetId = companion?.AssetId ?? asset.Id,
-            MainStyle = new(clip.SourceId, clip.Group, clip.Scene with { }, asset.File), MainGroup = null,
+            MainStyle = new(clip.SourceId, clip.Group, clip.Scene with { }, asset.File, clip.PrimaryCamera), MainGroup = null,
             Start = start, End = start + clip.Length, Speed = clip.Speed, Frozen = basis.Kind == "video" && clip.Frozen,
             Offset = basis.Kind == "video" ? clip.Sample(clip.Start) : clip.Start, DetachedAudio = detached?.Id,
             Volume = linked ? 1 : companion?.Volume ?? basis.Volume,

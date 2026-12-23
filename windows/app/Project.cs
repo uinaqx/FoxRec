@@ -110,6 +110,8 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     public Guid Group { get; init; }
     public Guid Lineage { get; init; } = Guid.NewGuid();
     public double? FreezeFrame { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PrimaryCamera { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Layer? OverlayOrigin { get; init; }
     [JsonIgnore] public bool Frozen => FreezeFrame.HasValue;
@@ -206,6 +208,7 @@ public sealed partial class Project
             clip.Scene.ZoomEasing = new ZoomCurve();
             p.Effects.AddRange(Composer.CachedPointer(folder).Plan(clip, p.Effects, stopClick));
         }
+        p.Clips[0] = CameraProfile.Restore(folder, p.Clips[0]);
         var markerFile = Path.Combine(folder, "markers.txt");
         if (File.Exists(markerFile)) p.Markers = File.ReadLines(markerFile)
             .Select(v => double.TryParse(v, CultureInfo.InvariantCulture, out double seconds) ? seconds : -1)

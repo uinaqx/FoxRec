@@ -397,6 +397,17 @@ internal sealed partial class Editor
                 }));
             }
         }
+        else if (tabKey == "摄像头" && c.PrimaryCamera)
+        {
+            inspector.Children.Add(DS.Section(Text("摄像头主画面", "Camera as primary video"), [
+                DS.ToggleRow(Text("镜像摄像头", "Mirror camera"), s.CameraMirror, v => Edit(() => s.CameraMirror = v)),
+                DS.BarSlider(Text("柔肤", "Smooth"), s.CameraBeauty, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraBeauty = v),
+                    onPreview: v => Live(() => s.CameraBeauty = v)),
+                DS.BarSlider(Text("提亮", "Brighten"), s.CameraLight, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraLight = v),
+                    onPreview: v => Live(() => s.CameraLight = v)),
+                DS.PillButton(Text("恢复原画面", "Reset appearance"), () => Edit(() => { s.CameraMirror = false; s.CameraLight = s.CameraBeauty = 0; }), "refresh")
+            ]));
+        }
         else if (tabKey == "摄像头")
         {
             inspector.Children.Add(DS.Section(null, [DS.ToggleRow(Text("显示摄像头", "Show camera"), !s.CameraHidden, v => Edit(() => s.CameraHidden = !v))]));
