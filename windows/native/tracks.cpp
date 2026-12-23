@@ -381,17 +381,32 @@ struct PreviewWriter {
 // Normalize it while the camera owns the sample and pass only independent,
 // tightly packed NV12 buffers to the writer and preview.
 struct CameraPicture {
-    UINT32 width{}, height{}, stride{};
+    UINT32 width{}, height{}, stride{}, left{}, top{}, visibleW{}, visibleH{};
     bool yuy2{};
-    std::vector<BYTE> packed;
+    std::vector<BYTE> packed, storage;
     void format(IMFMediaType* type) {
         UINT32 w, h; GUID subtype{};
         check_hresult(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h));
         check_hresult(type->GetGUID(MF_MT_SUBTYPE, &subtype));
         if (w < 2 || h < 2 || (w & 1) || (h & 1) || w > 8192 || h > 8192 ||
-            (width && (width != w || height != h)) || (subtype != MFVideoFormat_NV12 && subtype != MFVideoFormat_YUY2))
+            (subtype != MFVideoFormat_NV12 && subtype != MFVideoFormat_YUY2))
             throw std::runtime_error("Unsupported camera format");
         width = w; height = h; yuy2 = subtype == MFVideoFormat_YUY2;
+        left = top = 0; visibleW = w; visibleH = h;
+        // The first decoded frame can announce padded storage. Only a
+        // change in the visible picture should end a recording.
+        for (const auto& key : {MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_GEOMETRIC_APERTURE}) {
+            MFVideoArea area{};
+            UINT32 size{};
+            if (FAILED(type->GetBlob(key, reinterpret_cast<UINT8*>(&area), sizeof(area), &size)) || size != sizeof(area)) continue;
+            int x = area.OffsetX.value, y = area.OffsetY.value, a = area.Area.cx, b = area.Area.cy;
+            if (x < 0 || y < 0 || a < 2 || b < 2 || a > int(w) || b > int(h) ||
+                x > int(w) - a || y > int(h) - b || ((x | y | a | b) & 1) || area.OffsetX.fract || area.OffsetY.fract) continue;
+            left = x; top = y; visibleW = a; visibleH = b;
+            if (a < int(w) || b < int(h)) break;
+        }
+        if (demoPreview) report("Decoded surface " + std::to_string(w) + "x" + std::to_string(h) +
+            " visible " + std::to_string(visibleW) + "x" + std::to_string(visibleH));
         if (FAILED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) || stride > 65536)
             stride = w * (yuy2 ? 2 : 1);
     }
@@ -421,14 +436,18 @@ struct CameraPicture {
         return ok ? S_OK : MF_E_INVALIDMEDIATYPE;
     }
     com_ptr<IMFMediaBuffer> copy(IMFSample* sample, PreviewWriter& preview, long long now) {
-        const DWORD size = width * height * 3 / 2;
+        const DWORD size = visibleW * visibleH * 3 / 2;
+        bool crop = width != visibleW || height != visibleH;
+        if (crop) storage.resize(size_t(width) * height * 3 / 2);
         com_ptr<IMFMediaBuffer> src, dst;
         check_hresult(sample->ConvertToContiguousBuffer(src.put()));
         check_hresult(MFCreateMemoryBuffer(size, dst.put()));
         BYTE* data = nullptr;
         check_hresult(dst->Lock(&data, nullptr, nullptr));
-        HRESULT hr = read(src.get(), data, size);
-        if (SUCCEEDED(hr)) preview.publish(data, size, width, height, now);
+        HRESULT hr = crop ? read(src.get(), storage.data(), static_cast<DWORD>(storage.size())) : read(src.get(), data, size);
+        if (SUCCEEDED(hr) && crop && !cropCameraNV12(storage.data(), storage.size(), width, height, left, top,
+                                                   visibleW, visibleH, data, size)) hr = MF_E_INVALIDMEDIATYPE;
+        if (SUCCEEDED(hr)) preview.publish(data, size, visibleW, visibleH, now);
         dst->Unlock();
         check_hresult(hr);
         check_hresult(dst->SetCurrentLength(size));
@@ -525,7 +544,7 @@ void cameraTrack(long long epoch) {
         com_ptr<IMFMediaType> actual; check_hresult(reader->GetCurrentMediaType(s,actual.put()));
         CameraPicture picture;
         picture.format(actual.get());
-        UINT32 w = picture.width, h = picture.height;
+        UINT32 w = picture.visibleW, h = picture.visibleH;
 
         UINT32 actualN, actualD;
         if (SUCCEEDED(MFGetAttributeRatio(actual.get(), MF_MT_FRAME_RATE, &actualN, &actualD)) && actualD)
@@ -564,12 +583,11 @@ void cameraTrack(long long epoch) {
             if(flags&(MF_SOURCE_READERF_ENDOFSTREAM|MF_SOURCE_READERF_ERROR)){if(!stopping)report("Camera stream ended.");break;}
             if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
                 com_ptr<IMFMediaType> changed;
-                UINT32 nw, nh;
-                if (FAILED(reader->GetCurrentMediaType(s, changed.put())) ||
-                    FAILED(MFGetAttributeSize(changed.get(), MF_MT_FRAME_SIZE, &nw, &nh)) || nw != w || nh != h) {
+                check_hresult(reader->GetCurrentMediaType(s, changed.put()));
+                picture.format(changed.get());
+                if (picture.visibleW != w || picture.visibleH != h) {
                     report("Camera format changed. Saved previous frames."); break;
                 }
-                picture.format(changed.get());
             }
             if (!sample) {
                 if (clock100() > deadline) { report("Empty camera stream."); break; }

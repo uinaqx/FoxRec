@@ -42,6 +42,13 @@ int main() {
     assert(!cameraNV12(yuy, 11, 2, 2, 6, true, packed, 6));
     assert(!cameraNV12(yuy, 12, 2, 2, 6, true, packed, 5));
     assert(!cameraNV12(padded, 12, 2, 2, SIZE_MAX, false, packed, 6));
+    const uint8_t aperture[24] = {0,0,0,0, 0,0,0,0, 0,0,16,235, 0,0,81,145, 7,7,7,7, 7,7,128,128};
+    assert(cropCameraNV12(aperture, sizeof(aperture), 4,4, 2,2, 2,2, packed,6));
+    assert(!std::memcmp(packed, nv12, 6) && packed[6] == 99);
+    assert(!cropCameraNV12(aperture, 23, 4,4, 2,2, 2,2, packed,6));
+    assert(!cropCameraNV12(aperture, 24, 4,4, 1,2, 2,2, packed,6));
+    assert(!cropCameraNV12(aperture, 24, 4,4, 2,2, 2,4, packed,6));
+    assert(!cropCameraNV12(aperture, 24, 4,4, 2,2, 2,2, packed,5));
     uint8_t preview[16]{};
     assert(cameraThumbnail(nv12, 6, 2, 2, preview, 2, 2));
     assert(preview[0] == 0 && preview[4] == 255 && preview[8] == preview[9] && preview[15] == 255);

@@ -92,6 +92,23 @@ inline bool cameraNV12(const uint8_t* input, size_t bytes, int w, int h, size_t 
     return true;
 }
 
+// A decoder can expose a macroblock-aligned storage surface but a smaller
+// display aperture. The UV plane starts after all storage rows, including
+// padding, not directly after the last visible luma row.
+inline bool cropCameraNV12(const uint8_t* input, size_t bytes, int w, int h, int left, int top,
+                           int visibleW, int visibleH, uint8_t* output, size_t capacity) {
+    if (!input || !output || w < 2 || h < 2 || w > 8192 || h > 8192 ||
+        visibleW < 2 || visibleH < 2 || visibleW > w || visibleH > h ||
+        left < 0 || top < 0 || left > w - visibleW || top > h - visibleH ||
+        ((w | h | visibleW | visibleH | left | top) & 1) ||
+        bytes < size_t(w) * h * 3 / 2 || capacity < size_t(visibleW) * visibleH * 3 / 2) return false;
+    for (int y = 0; y < visibleH; ++y)
+        std::memcpy(output + size_t(y) * visibleW, input + size_t(y + top) * w + left, visibleW);
+    for (int y = 0; y < visibleH / 2; ++y)
+        std::memcpy(output + size_t(visibleH + y) * visibleW, input + size_t(h + y + top / 2) * w + left, visibleW);
+    return true;
+}
+
 // A small NV12 to BGRA copy for the floating camera view. The encoder always
 // receives the unmodified NV12 input and never waits for the preview window.
 inline bool cameraThumbnail(const uint8_t* input, size_t bytes, int width, int height,
