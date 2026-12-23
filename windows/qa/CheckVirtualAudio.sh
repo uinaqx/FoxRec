@@ -3,9 +3,16 @@
 # Run through xvfb-run on an isolated Linux runner. No desktop audio is used.
 set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_OS == Linux && -n $DISPLAY && $EUID -ne 0 ]]
+stage=${1:?Select probe or full}
+[[ $stage == probe || $stage == full ]]
 root=$(mktemp -d)
+report="$RUNNER_TEMP/audio-report"
+mkdir -p "$report"
+# Keep the initialization log even if the runner cannot start a Wine process.
+note() { printf '%s  %s\n' "$(date -u +%T)" "$*" | tee -a "$report/$stage-clock.txt"; }
+note 'Preparing private desktop and synthetic audio'
 export HOME="$root/home" XDG_RUNTIME_DIR="$root/runtime" WINEPREFIX="$root/prefix"
-export WINEDEBUG=-all WINEARCH=win64 WINEDLLOVERRIDES='winealsa.drv,mshtml,winedbg.exe,winemenubuilder.exe='
+export WINEDEBUG=-all WINEARCH=win64 WINEDLLOVERRIDES='winealsa.drv,mscoree,mshtml,winedbg.exe,winemenubuilder.exe='
 export PULSE_RUNTIME_PATH="$XDG_RUNTIME_DIR" PULSE_SERVER="unix:$XDG_RUNTIME_DIR/private"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
 export OPENBLAS_NUM_THREADS=1
@@ -22,7 +29,7 @@ EOF
 pulseaudio -n -F "$root/synthetic.pa" --daemonize=no --use-pid-file=no --exit-idle-time=-1 --log-level=warning >"$root/pulse.log" 2>&1 &
 pulse=$!
 cleanup() {
-    wineserver -k || true
+    timeout -k 2s 10s wineserver -k || true
     kill "$pulse" 2>/dev/null || true
     if [[ -f $root/pulse.log ]]; then tail -8 "$root/pulse.log"; fi
 }
@@ -33,16 +40,18 @@ pactl list short sink-inputs
 [[ $(pactl get-default-sink) == FoxRecSystem && $(pactl get-default-source) == FoxRecMic ]]
 [[ $(pactl list short sinks | wc -l) == 2 && $(pactl list short sources | wc -l) == 3 ]]
 wine --version
-wine reg add 'HKCU\Software\Wine\Drivers' /v Audio /d pulse /f
-wineserver -w
-mkdir -p "$RUNNER_TEMP/audio-report"
-report="$RUNNER_TEMP/audio-report"
+note 'Initializing Wine prefix for the native recorder'
+# No .NET, browser installation or interactive prompts are needed. A prefix
+# service can outlive reg.exe indefinitely, so do not wait for server exit.
+timeout -k 10s 75s wine reg add 'HKCU\Software\Wine\Drivers' /v Audio /d pulse /f
+note 'Wine is ready'
 run_capture() {
     local name=$1 seconds=$2 folder="$root/$1"
     local exe="$PWD/audio-bin/FoxRec.Capture.exe"
     local failed=0
-    echo "Testing $name, $seconds active seconds"
-    timeout "$((seconds + 210))" wine audio-bin/LongCapture.exe "Z:${exe//\//\\}" "Z:${folder//\//\\}" "$seconds" --audio || failed=1
+    note "Testing $name, $seconds active seconds"
+    timeout -k 20s "$((seconds + 210))" wine audio-bin/LongCapture.exe "Z:${exe//\//\\}" "Z:${folder//\//\\}" "$seconds" --audio || failed=1
+    note "Recorder exited, failure flag $failed"
     if [[ -f "$folder/capture.log" ]]; then tail -10 "$folder/capture.log"; fi
     if [[ -f "$folder/encoder.log" ]]; then tail -10 "$folder/encoder.log"; fi
     for file in system-stats.json mic-stats.json capture-stats.json soak.csv; do
@@ -54,9 +63,14 @@ run_capture() {
             failed=1
         fi
     done
-    /usr/bin/python3 windows/qa/CheckLongCapture.py "$folder" --seconds "$seconds" 2>&1 | tee "$report/$name-video.txt" || failed=1
-    /usr/bin/python3 windows/qa/CheckAudioTones.py "$folder" 2>&1 | tee "$report/$name-audio.txt" || failed=1
+    note 'Decoding all video frames and checking pause colors'
+    timeout -k 5s 300s /usr/bin/python3 windows/qa/CheckLongCapture.py "$folder" --seconds "$seconds" 2>&1 | tee "$report/$name-video.txt" || failed=1
+    note 'Checking the spectrum of each second of both channels'
+    timeout -k 5s 300s /usr/bin/python3 windows/qa/CheckAudioTones.py "$folder" 2>&1 | tee "$report/$name-audio.txt" || failed=1
+    note "Completed $name, failure flag $failed"
     return "$failed"
 }
-run_capture probe 24
-run_capture full 3600
+case "$stage" in
+    probe) run_capture probe 24 ;;
+    full) run_capture full 3600 ;;
+esac

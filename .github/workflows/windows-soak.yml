@@ -148,8 +148,12 @@ jobs:
           tar -xf wine.tar.xz --strip-components=1 -C "$RUNNER_TEMP/wine"
           echo "$RUNNER_TEMP/wine/bin" >> "$GITHUB_PATH"
           sha256sum audio-bin/*.exe audio-bin/tools/ffmpeg.exe
-      - name: Record short and long tests, decode every frame and analyze both audio tracks
-        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh
+      - name: Preflight Wine, microphone and loopback on a private 24 second chart
+        timeout-minutes: 5
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh probe
+      - name: Record 3600 active seconds, decode every frame and analyze both audio tracks
+        timeout-minutes: 76
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh full
       - uses: actions/upload-artifact@v4
         if: always()
         with:
