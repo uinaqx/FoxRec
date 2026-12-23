@@ -25,6 +25,14 @@ static void run(int direction) {
 }
 
 int main() {
+    // A delayed microphone or active loopback can take two full seconds
+    // to produce the first packet even though IAudioClient::Start succeeded.
+    assert(!AudioWarmup::expired(20000000, false));
+    assert(AudioWarmup::expired(30000000, false));
+    assert(!AudioWarmup::expired(1199999, true));
+    assert(AudioWarmup::expired(1200000, true));
+    assert(AudioWarmup::overall > AudioWarmup::firstPacket);
+    std::cout << "PASS delayed microphone, active playback and idle loopback start bounds\n";
     ResumeWindow gate;
     assert(!gate.hold(false, false, 100, 30));
     assert(gate.hold(false, true, 200, 30));

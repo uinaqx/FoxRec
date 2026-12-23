@@ -5,6 +5,19 @@
 #include <cstring>
 #include <vector>
 
+// A client can start successfully well before its first capture packet.
+// A genuinely idle playback endpoint may never produce a loopback packet.
+// Deadlines use the recorder's monotonic clock in 100 ns units.
+struct AudioWarmup {
+    static constexpr std::int64_t overall = 40000000;
+    static constexpr std::int64_t firstPacket = 30000000;
+    static constexpr std::int64_t idlePlayback = 1200000;
+
+    static constexpr bool expired(std::int64_t elapsed, bool knownIdle) noexcept {
+        return elapsed >= (knownIdle ? idlePlayback : firstPacket);
+    }
+};
+
 // All positions here are measured in stereo frames at the negotiated 48 kHz.
 // Device packets are normally contiguous even when their QPC timestamps have
 // a few milliseconds of jitter. Correct real clock skew gradually, without

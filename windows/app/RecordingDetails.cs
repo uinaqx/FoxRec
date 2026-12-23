@@ -76,6 +76,12 @@ internal sealed class RecordingDetails
                 (Text("数据中断 / 时间戳异常", "Discontinuities / clock errors"), $"{Number(data, "discontinuities"):0} / {Number(data, "timestampErrors"):0}"),
                 (Text("最长包间隔", "Longest packet interval"), $"{Number(data, "maxPacketGapMs"):0.#} ms")
             ]));
+            if (data.TryGetProperty("firstPacketMs", out var wait) && wait.ValueKind == JsonValueKind.Number &&
+                wait.TryGetDouble(out var ms) && ms is >= 0 and < 1e10)
+                Sections[^1].Rows.Add((Text("首包等待", "First packet wait"), $"{ms:0.#} ms"));
+            if (data.TryGetProperty("leadingPaddingFrames", out var pad) && pad.ValueKind == JsonValueKind.Number &&
+                pad.TryGetInt64(out var frames) && frames >= 0 && frames <= output)
+                Sections[^1].Rows.Add((Text("音轨开头补齐", "Leading padding"), $"{1000d * frames / rate:0.#} ms"));
         }
     }
 }

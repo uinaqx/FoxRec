@@ -1,4 +1,5 @@
 #include "media.h"
+#include "audio_clock.h"
 #include "status.h"
 #include "software.h"
 #include "resume.h"
@@ -65,7 +66,7 @@ struct Take {
         if (mask & 2) tracks.emplace_back(audioTrack, false);
         // Start WASAPI in parallel before accepting the first video frame.
         // A slow or absent input must not hold up the screen indefinitely.
-        const auto deadline = clock100() + 18000000;
+        const auto deadline = clock100() + AudioWarmup::overall;
         while (audioReady.load() < static_cast<int>(tracks.size()) && !shouldStop(parent) && clock100() < deadline) Sleep(5);
     }
     void start(int mask, long long now) {
@@ -275,6 +276,9 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             wait.untilNext(nextDue - elapsed);
             continue;
         }
+        // Publish the clock only when the first complete frame is available.
+        // Reusing the time sampled before a cold BitBlt or GPU map would
+        // backdate the epoch into packets already discarded during warm-up.
         std::shared_ptr<BYTE> surface;
         if (desktop) {
             auto bounds = t.bounds();
@@ -282,7 +286,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 report("Monitor layout changed. Recording stopped and saved."); break;
             }
             surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h);
-            if (!take.epoch) take.start(mask, now);
+            if (!take.epoch) take.start(mask, clock100());
         } else if (auto latest = pool.TryGetNextFrame()) {
             for (int i = 0; i < 2; i++) {
                 if (fps == 60 && take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
@@ -313,7 +317,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 layout.copy(pixels.data(), static_cast<const BYTE*>(map.pData), map.RowPitch);
                 context->Unmap(staging.get(), 0);
                 ++delivered;
-                if (!take.epoch) take.start(mask, now);
+                if (!take.epoch) take.start(mask, clock100());
             }
         }
         // Start the clock on the first real frame, never write a black lead-in.

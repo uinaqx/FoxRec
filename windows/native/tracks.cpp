@@ -3,6 +3,7 @@
 #include "status.h"
 #include "audio_clock.h"
 #include <avrt.h>
+#include <audiopolicy.h>
 #include <cstring>
 #include <cwctype>
 #include <propsys.h>
@@ -97,11 +98,32 @@ struct AudioScheduling {
     ~AudioScheduling() { if (handle) AvRevertMmThreadCharacteristics(handle); }
 };
 
+// Ask only for playback activity, before starting the loopback client.
+// Session names, process identities and audio contents are never queried.
+// If the driver does not expose session state, prefer waiting for data.
+static bool idleOutput(IMMDevice* device) noexcept {
+    com_ptr<IAudioSessionManager2> manager;
+    if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, manager.put_void())) || !manager)
+        return false;
+    com_ptr<IAudioSessionEnumerator> sessions;
+    if (FAILED(manager->GetSessionEnumerator(sessions.put())) || !sessions) return false;
+    int count{};
+    if (FAILED(sessions->GetCount(&count)) || count < 0) return false;
+    for (int i = 0; i < count; i++) {
+        com_ptr<IAudioSessionControl> session;
+        AudioSessionState state{};
+        if (FAILED(sessions->GetSession(i, session.put())) || !session ||
+            FAILED(session->GetState(&state)) || state == AudioSessionStateActive) return false;
+    }
+    return true;
+}
+
 struct AudioHealth {
     uint64_t packets{}, supplied{}, silent{}, zero{}, padded{}, trimmed{}, resets{}, timestampErrors{};
     uint32_t capacity{};
-    long long last{}, maxGap{};
-    bool events{}, mmcss{};
+    long long last{}, maxGap{}, firstWait{-1};
+    uint64_t leadingPadding{};
+    bool events{}, mmcss{}, warmupExpired{};
     void write(const std::string& label, uint64_t output) const noexcept {
         // Counters only. A silent device and a capture interruption are
         // different, especially for idle system loopback.
@@ -111,6 +133,8 @@ struct AudioHealth {
                  << ",\"silentFrames\":" << silent << ",\"deviceZeroFrames\":" << zero
                  << ",\"insertedFrames\":" << padded << ",\"discardedFrames\":" << trimmed
                  << ",\"discontinuities\":" << resets << ",\"timestampErrors\":" << timestampErrors
+                 << ",\"firstPacketMs\":" << (firstWait < 0 ? -1. : firstWait / 10000.)
+                 << ",\"leadingPaddingFrames\":" << leadingPadding << ",\"warmupExpired\":" << (warmupExpired ? "true" : "false")
                  << ",\"maxPacketGapMs\":" << maxGap / 10000. << ",\"outputFrames\":" << output
                  << ",\"bufferFrames\":" << capacity << ",\"events\":" << (events ? "true" : "false")
                  << ",\"mmcss\":" << (mmcss ? "true" : "false") << "}\n";
@@ -215,7 +239,9 @@ void audioTrack(bool loopback) {
                 if (SUCCEEDED(client->GetBufferSize(&capacity))) health.capacity = capacity;
                 com_ptr<IAudioCaptureClient> input;
                 check_hresult(client->GetService(__uuidof(IAudioCaptureClient), input.put_void()));
+                const bool idle = !signalled && loopback && idleOutput(dev.get());
                 check_hresult(client->Start());
+                const auto started = clock100();
                 if (!wave) wave = std::make_unique<Wave>(folder / (label + ".wav"));
                 if (failures) report(label + ": device reconnected.");
                 AudioClock clock;
@@ -225,12 +251,14 @@ void audioTrack(bool loopback) {
                 // A successful Start does not mean the first audio packet has
                 // arrived. Let the microphone warm up before the screen clock
                 // starts. A quiet loopback device may send no packets at all.
-                const auto warmup = clock100() + (loopback ? 1200000LL : 12000000LL);
                 while (!stopping) {
                     UINT32 size = 0;
                     check_hresult(input->GetNextPacketSize(&size));
-                    if (!signalled && (size > 0 || clock100() >= warmup)) ready();
                     if (!size) {
+                        if (!signalled && AudioWarmup::expired(clock100() - started, idle)) {
+                            health.warmupExpired = true;
+                            ready();
+                        }
                         if (health.events) WaitForSingleObject(available.get(), 15);
                         else Sleep(5);
                         continue;
@@ -240,6 +268,8 @@ void audioTrack(bool loopback) {
                     auto result = input->GetBuffer(&data, &count, &status, &device, &qpc);
                     if (result == AUDCLNT_S_BUFFER_EMPTY) continue;
                     check_hresult(result);
+                    if (count && health.firstWait < 0) health.firstWait = clock100() - started;
+                    if (count && !signalled) ready();
                     const auto epoch = audioEpoch.load();
                     if (!epoch || paused.load() || !count) {
                         health.last = 0;
@@ -270,6 +300,7 @@ void audioTrack(bool loopback) {
                     health.last = now;
                     health.resets += (status & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
                     health.supplied += alignment.input;
+                    if (wave->bytes == 0) health.leadingPadding += alignment.silence;
                     health.padded += alignment.silence;
                     health.trimmed += alignment.skip;
                     if (silent) health.silent += alignment.input;
@@ -613,6 +644,12 @@ void cameraTrack(long long epoch) {
             check_hresult(copySample->AddBuffer(dstBuf.get()));
 
             if (lastPts < 0) {
+                // Match the screen path: start audio at the first complete
+                // image, not after the encoder and control loop acknowledge it.
+                if (cameraOnly) {
+                    received = clock100();
+                    audioEpoch.store(received);
+                }
                 start = time; firstReceived = received;
                 pauseAtStart = pauseTotal;
                 if (!cameraOnly) std::ofstream(folder / L"camera.offset") << std::setprecision(10) << (received - epoch - pauseTotal) / 1e7;

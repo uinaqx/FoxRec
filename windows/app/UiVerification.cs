@@ -274,10 +274,11 @@ internal sealed partial class Editor
         File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
             """{"source":"wgc","writer":"private-device","targetFps":60,"samples":600,"submitted":599,"seconds":10,"path":"private-file"}""");
         File.WriteAllText(Path.Combine(counterRoot, "mic-stats.json"),
-            """{"rate":48000,"outputFrames":480000,"inputFrames":479700,"insertedFrames":300,"private":"private-value"}""");
+            """{"rate":48000,"outputFrames":480000,"inputFrames":479700,"insertedFrames":300,"firstPacketMs":2003,"leadingPaddingFrames":240,"private":"private-value"}""");
         File.WriteAllText(Path.Combine(counterRoot, "system-stats.json"), "[broken");
         var report = new RecordingDetails(counterRoot, ProjectRecordings(d).First() with { Name = "private-recording" });
         Assert(report.Sections.Count == 3 && report.Summary.Contains("WGC") && report.Summary.Contains("599 / 600") &&
+            report.Summary.Contains("2003 ms") && report.Summary.Contains("5 ms") &&
             !report.Summary.Contains("private") && !report.Summary.Contains("report-secret"), "recording details allowlist");
         Exception? detailFailure = null;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>

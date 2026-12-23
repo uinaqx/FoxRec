@@ -35,6 +35,9 @@ def measures(file, expected, duration):
             print(f"{file.stem} source zero frames {data['deviceZeroFrames']}, silent flag {data['silentFrames']}, "
                   f"inserted {data['insertedFrames']}, interruptions {data['discontinuities']}, max packet interval "
                   f"{data['maxPacketGapMs']} ms, endpoint buffer {data['bufferFrames']} frames")
+            if "firstPacketMs" in data:
+                print(f"{file.stem} first packet {data['firstPacketMs']} ms after client start, "
+                      f"initial padding {data['leadingPaddingFrames']} frames, warmup expired {data['warmupExpired']}")
         k = np.arange(48000 // 2 + 1)
         own = (k >= expected - 5) & (k <= expected + 5)
         other = abs(k - (1320 - expected)) <= 5
@@ -42,10 +45,29 @@ def measures(file, expected, duration):
         margins = []
         hits = []
         silence = total = 0
-        for _ in range(int(length)):
-            samples = np.frombuffer(f.readframes(48000), dtype="<i2").reshape((-1, 2))
+        leading = longest = pending = 0
+        # A long recording can pass the average silence limit while losing
+        # the entire first syllable. Count consecutive all-zero stereo frames,
+        # retaining runs over one-second windows and the final partial window.
+        while chunk := f.readframes(48000):
+            samples = np.frombuffer(chunk, dtype="<i2").reshape((-1, 2))
+            both_zero = np.frombuffer(chunk, dtype="<u4") == 0
+            edges = np.flatnonzero(np.diff(both_zero, prepend=False, append=False))
+            starts, stops = edges[0::2], edges[1::2]
+            if starts.size:
+                lengths = stops - starts
+                if starts[0] == 0:
+                    lengths[0] += pending
+                    if leading == total // 2:
+                        leading = int(lengths[0])
+                longest = max(longest, int(lengths.max()))
+                pending = int(lengths[-1]) if stops[-1] == samples.shape[0] else 0
+            else:
+                pending = 0
             silence += np.count_nonzero(samples == 0)
             total += samples.size
+            if samples.shape[0] < 48000:
+                break
             spectrum = np.abs(np.fft.rfft(samples * taper, axis=0))
             peak = np.argmax(spectrum, axis=0)
             hits.append(bool(np.all(np.abs(peak - expected) <= 3)))
@@ -56,6 +78,10 @@ def measures(file, expected, duration):
         print(f"{file.name} {length:.6f} s at 48000 Hz, stereo. "
               f"Peak {expected} +/- 3 Hz on both channels in {sum(hits)}/{len(hits)} windows. "
               f"Median isolation {np.median(margins):.1f} dB. Zero samples {100*silence/total:.3f}%.")
+        print(f"{file.stem} leading silence {leading/48:.3f} ms, longest silence {longest/48:.3f} ms")
+        validate(total == 2 * f.getnframes(), "incomplete PCM payload")
+        validate(leading < 2400, "first 50 ms of the test signal missing")
+        validate(longest < 4800, "100 ms or more missing from the continuous test signal")
         validate(sum(hits) >= .98 * len(hits), "tone frequency changed")
         validate(np.median(margins) > 30, "channels or sources mixed")
         validate(silence < .015 * total, "too many zero samples")

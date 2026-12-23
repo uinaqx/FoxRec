@@ -71,6 +71,8 @@ run_capture() {
     return "$failed"
 }
 case "$stage" in
-    probe) run_capture probe 24 ;;
+    probe)
+        /usr/bin/python3 -B windows/qa/TestAudioTones.py
+        run_capture probe 24 ;;
     full) run_capture full 3600 ;;
 esac
