@@ -94,6 +94,7 @@ internal static partial class Verification
             var p = Project.Create(folder);
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
+            Pass(CheckVersions(p, folder));
             CheckLayerMotion(p);
             Pass("source-locked privacy mask through crop, tilt and zoom, keyframes, transitions and continuous suppression");
             VerifyDelivery(p, folder, ct);

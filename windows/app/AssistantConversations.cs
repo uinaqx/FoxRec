@@ -33,7 +33,7 @@ internal sealed partial class Editor
     {
         if (proposal != null || operation != null) return;
         change();
-        appliedRevision = appliedUndo = null;
+        appliedRevision = null; appliedUndo = null;
         shownTurn = null; lastRequest = null; assistantRequest = assistantMessage = "";
         showAssistantTools = false;
         RenderSidePanel(); sideScroll?.ScrollToEnd();
@@ -155,13 +155,13 @@ internal sealed partial class Editor
             return;
         }
         PausePlayer();
-        appliedRevision = appliedUndo = null;
+        appliedRevision = null; appliedUndo = null;
         lastRequest = request; lastEngine = EngineName; shownTurn = null;
         try
         {
             var result = LocalPlans.Build(doc, request, seek.Value, Range);
             result.Validate(doc);
-            proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+            proposalBase = JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
             proposal = result.Operations.Count == 0 ? null : result;
             assistantMessage = result.Summary;
             assistantRequest = "";

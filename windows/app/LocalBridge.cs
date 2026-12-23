@@ -184,10 +184,10 @@ internal sealed partial class Editor
         var result = EditPlan.Parse(args.GetRawText(), doc);
         if (result.Operations.Count == 0) throw new InvalidDataException("Empty proposal.");
         proposal = result;
-        appliedRevision = appliedUndo = null;
+        appliedRevision = null; appliedUndo = null;
         lastEngine = "MCP"; lastRequest = Text("复核本机 MCP 方案", "Review local MCP proposal"); shownTurn = null;
         assistantMessage = Text("来自本机 MCP 客户端 · ", "Local MCP proposal · ") + result.Summary;
-        proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        proposalBase = JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
         OpenSide("ai");
         return "Pending user review in FoxRec.";
     }

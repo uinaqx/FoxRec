@@ -177,10 +177,11 @@ public sealed partial class Project
             .Where(t => t >= 0 && t <= p.Duration).Order().ToList();
         p.Save(); return p;
     }
-    public static Project Open(string file)
+    public static Project Open(string file) => ReadDocument(file, Path.GetFullPath(file));
+    static Project ReadDocument(string file, string full)
     {
-        var full = Path.GetFullPath(file);
-        var p = JsonSerializer.Deserialize<Project>(File.ReadAllText(full), Json) ?? throw new InvalidDataException("Empty project");
+        using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var p = JsonSerializer.Deserialize<Project>(input, Json) ?? throw new InvalidDataException("Empty project");
         p.Folder = Path.GetDirectoryName(full)!;
         p.ProjectFileName = Path.GetFileName(full);
         p.Effects = (p.Effects ?? []).Where(e => e != null && e.Scene != null).ToList();
@@ -216,7 +217,7 @@ public sealed partial class Project
         // An import, CLI operation or recovery can save without an editor transaction.
         // Persist the final per-clip IDs so reopening never changes clip identity.
         CompleteEdit();
-        SaveJson(ProjectFile, JsonSerializer.Serialize(this, Json));
+        SaveDocument(default, false);
     }
     public (int Index, double Source) Map(double time)
     {

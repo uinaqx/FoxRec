@@ -198,7 +198,7 @@ internal sealed partial class Editor
         {
             var file = new Microsoft.Win32.OpenFileDialog { Filter = "FoxRec (*.foxrec;*.dogscwin)|*.foxrec;*.dogscwin" };
             if (file.ShowDialog(owner) != true) return false;
-            try { var p = Project.Open(file.FileName); Show(); Load(p); Activate(); return true; }
+            try { if (ReadOrRecover(owner, file.FileName) is not { } p) return false; Show(); Load(p); Activate(); return true; }
             catch (Exception ex) { MessageBox.Show(owner, ex.Message, "FoxRec"); return false; }
         }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample);
         island.Closed += (_, _) => { island = null; if (!recording && !IsVisible) { if (doc == null) Close(); else { Show(); Activate(); } } };

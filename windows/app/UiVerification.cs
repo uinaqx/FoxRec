@@ -548,6 +548,25 @@ internal sealed partial class Editor
         Assert(history!.Active.Turns.Count == 0 && history.Threads.Count > 1 && proposal == null &&
             d.Layers.Count == layerCount && !history.Remember, "new chat or local undo");
         log("PASS local command review, temporary conversations and one-step rollback");
+        CommitScene(() => d.Title = "First version"); Assert(FlushSave(true), "first version");
+        CommitScene(() => d.Title = "Second version"); Assert(FlushSave(true), "second version");
+        Exception? revisionFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var versions = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(versions != null, "version history window");
+                CaptureUi((FrameworkElement)versions!.Content, Path.Combine(output, "history.png"));
+                ClickUi(versions, "version.restore.0");
+            }
+            catch (Exception ex) { revisionFailure = ex; versions?.Close(); }
+        }));
+        RestoreVersion();
+        if (revisionFailure != null) throw revisionFailure;
+        Assert(d.Title == "First version", "version list restored the wrong revision");
+        Undo(); Assert(d.Title == "Second version", "could not undo restore");
+        log("PASS project version picker and undo restore");
     }
 }
 

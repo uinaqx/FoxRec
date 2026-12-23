@@ -15,13 +15,14 @@ namespace DogSC;
 internal sealed partial class Editor
 {
     string assistantRequest = "", assistantMessage = "", assistantLanguage = English ? "auto" : "zh", provider = "local";
-    string? proposalBase;
+    byte[]? proposalBase;
     EditPlan? proposal, review;
     readonly HashSet<int> skippedEdits = [];
-    string? appliedUndo, appliedRevision;
+    long? appliedUndo;
+    string? appliedRevision;
     int reviewPage;
     bool CanUndoProposal => appliedUndo != null && appliedRevision == revision && pendingUndo == null &&
-        operation == null && undo.TryPeek(out var next) && ReferenceEquals(appliedUndo, next);
+        operation == null && appliedUndo == undo.Head;
     void UndoProposal()
     {
         if (!CanUndoProposal)
@@ -32,15 +33,15 @@ internal sealed partial class Editor
         Undo();
     }
 
-    void AppliedPlan(EditPlan plan, string before, int count)
+    void AppliedPlan(EditPlan plan, byte[] before, long serial)
     {
-        if (undo.Count != count + 1 || undo.Peek() != before)
+        if (undo.Serial != serial + 1 || !undo.Peek().AsSpan().SequenceEqual(before))
         {
-            appliedRevision = appliedUndo = null;
+            appliedRevision = null; appliedUndo = null;
             assistantMessage = Text("未产生新的修改。", "No changes were made.");
             return;
         }
-        appliedUndo = undo.Peek();
+        appliedUndo = undo.Head;
         appliedRevision = revision;
         string details = string.Join("  ·  ", plan.Operations.GroupBy(o => o.Kind)
             .Select(group => $"{EditLabel(group.Key)} {group.Count()}"));
@@ -66,7 +67,7 @@ internal sealed partial class Editor
         history = doc == null ? null : new AssistantHistory(doc.ProjectFile);
         shownTurn = null; showAssistantTools = false;
         assistantRequest = assistantMessage = "";
-        appliedUndo = appliedRevision = null; reviewPage = 0;
+        appliedUndo = null; appliedRevision = null; reviewPage = 0;
         proposalBase = null; proposal = null; review = null; skippedEdits.Clear(); lastRequest = null;
     }
 
@@ -298,7 +299,7 @@ internal sealed partial class Editor
     async void ApplyProposal()
     {
         if (proposal == null || doc == null || operation != null) return;
-        if (proposalBase != JsonSerializer.Serialize(doc, FastUndoJson))
+        if (proposalBase == null || !proposalBase.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)))
         {
             proposal = null;
             assistantMessage = Text("时间线已修改，请重新生成方案。", "The timeline changed. Generate a new proposal.");
@@ -328,7 +329,7 @@ internal sealed partial class Editor
             else plan.Apply(next);
             next.Validate();
             var before = proposalBase!;
-            int undoCount = undo.Count;
+            long undoCount = undo.Serial;
             proposal = null; proposalBase = null; review = null; skippedEdits.Clear(); ClearSecondarySelection();
             Change(() => doc.Restore(next), retime: false);
             if (ReferenceEquals(doc.Layers, next.Layers)) batch.Commit();
@@ -353,8 +354,8 @@ internal sealed partial class Editor
         PausePlayer();
         var p = doc.Snapshot(); double time = seek.Value;
         using var src = operation = new CancellationTokenSource();
-        appliedRevision = appliedUndo = null;
-        proposal = null; proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        appliedRevision = null; appliedUndo = null;
+        proposal = null; proposalBase = JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
         var range = Range;
         lastEngine = EngineName; shownTurn = null; lastRequest = assistantRequest;
         assistantMessage = Text("正在生成剪辑方案…", "Generating a proposal…"); RenderSidePanel();
@@ -377,8 +378,8 @@ internal sealed partial class Editor
         var current = doc;
         var p = doc.Snapshot();
         using var src = operation = new CancellationTokenSource();
-        appliedRevision = appliedUndo = null;
-        proposal = null; proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        appliedRevision = null; appliedUndo = null;
+        proposal = null; proposalBase = JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
         lastEngine = Text("本机语音", "Local speech"); shownTurn = null;
         lastRequest = withCaptions ? Text("精简停顿并生成字幕", "Trim pauses and add captions") :
             findPauses ? Text("检测长停顿", "Find pauses") : Text("生成字幕", "Generate captions");

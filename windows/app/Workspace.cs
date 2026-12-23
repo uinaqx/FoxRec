@@ -23,7 +23,7 @@ internal sealed partial class Editor
     readonly Grid hudControls = new() { Height = 46, Margin = new Thickness(12, 0, 12, 6) };
     readonly Grid positionBar = new() { Background = Brushes.Transparent, Height = 12, Margin = new Thickness(24, 0, 24, 0), Cursor = Cursors.Hand };
     readonly Border elapsedBar = new() { HorizontalAlignment = HorizontalAlignment.Left, Background = DS.Highlight, Height = 3, CornerRadius = new CornerRadius(2) };
-    readonly Stack<string> redo = new();
+    readonly EditHistory redo = new();
     readonly List<Border> slotHosts = [];
     readonly Grid workspaceRoot = new();
     readonly Canvas ruler = new() { Height = 24, ClipToBounds = true, Background = Brushes.Transparent, Cursor = Cursors.Hand };
@@ -768,6 +768,7 @@ internal sealed partial class Editor
             (Text("导入 DogSC 工程…", "Import DogSC package…"), PickDogSC) };
         if (doc != null)
         {
+            options.Add((Text("项目历史版本…", "Project versions…"), RestoreVersion));
             options.Add((Text("悬浮备忘录", "Floating memo"), () => FloatingMemo.Open(this, () =>
             {
                 if (doc == null || operation != null || doc.Clips[doc.Map(seek.Value).Index].Frozen) return null;

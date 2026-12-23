@@ -24,8 +24,8 @@ internal sealed partial class Editor : Window
     readonly Slider seek = new() { Minimum = 0 };
     readonly Canvas primaryTrack = new() { Height = 54, ClipToBounds = false, Background = Brushes.Transparent };
     TextBlock time = new() { VerticalAlignment = VerticalAlignment.Center };
-    readonly Stack<string> undo = new();
-    string? pendingUndo;
+    readonly EditHistory undo = new();
+    byte[]? pendingUndo;
     Scene? copied; bool syncing, playing, wave, recording, createdEffectInGesture;
     int selectedClipIndex = -1;
     CancellationTokenSource? stillTask, operation, thumbs;
@@ -68,9 +68,7 @@ internal sealed partial class Editor : Window
     {
         if (doc == null) return;
         revision = Guid.NewGuid().ToString("N");
-        var d = doc;
-        string file = d.ProjectFile;
-        string json = JsonSerializer.Serialize(d, Project.Json);
+        var snapshot = doc.Snapshot();
         saveCts?.Cancel();
         dirty = true; saveError = null; SaveStatus();
         var cts = saveCts = new CancellationTokenSource();
@@ -81,15 +79,15 @@ internal sealed partial class Editor : Window
             try
             {
                 await Task.Delay(250, token);
-                await Task.Run(() =>
+                bool journaled = await Task.Run(() =>
                 {
-                    lock (saveGate)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        Project.SaveJson(file, json);
-                    }
+                    lock (saveGate) return snapshot.SaveDocument(token, true);
                 }, token);
-                if (saveCts == cts) { dirty = false; SaveStatus(); }
+                if (saveCts == cts)
+                {
+                    dirty = false; SaveStatus();
+                    if (!journaled) ShowToast(Text("项目已保存，但未能保留上一版。", "Saved. Previous version unavailable."));
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception e)
@@ -107,7 +105,10 @@ internal sealed partial class Editor : Window
         if (doc == null || !force && !dirty && pendingUndo == null) return true;
         try
         {
-            lock (saveGate) doc.Save();
+            doc.CompleteEdit();
+            lock (saveGate)
+                if (!doc.SaveDocument(default, true))
+                    ShowToast(Text("项目已保存，但未能保留上一版。", "Saved. Previous version unavailable."));
             dirty = false; saveError = null; SaveStatus();
             return true;
         }
@@ -198,7 +199,7 @@ internal sealed partial class Editor : Window
     internal void Open(string path)
     {
         if (operation != null) return;
-        try { Load(Project.Open(path)); } catch (Exception e) { Error(e); }
+        try { if (ReadOrRecover(this, path) is { } loaded) Load(loaded); } catch (Exception e) { Error(e); }
     }
 
     void Load(Project p)
@@ -702,7 +703,7 @@ internal sealed partial class Editor : Window
         if (doc == null || Index < 0 || operation != null) return;
         PausePlayer();
         stillTask?.Cancel();
-        pendingUndo ??= JsonSerializer.Serialize(doc, FastUndoJson);
+        pendingUndo ??= JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
         edit();
         long now = Environment.TickCount64;
         if (now - lastFastPreviewMs < 16) return;
@@ -716,10 +717,10 @@ internal sealed partial class Editor : Window
         try
         {
             PausePlayer();
-            var before = pendingUndo ?? JsonSerializer.Serialize(doc, FastUndoJson);
+            var before = pendingUndo ?? JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
             pendingUndo = null;
             edit();
-            if (before == JsonSerializer.Serialize(doc, FastUndoJson))
+            if (before.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)))
             {
                 createdEffectInGesture = false;
                 QueueStill(true);
@@ -744,7 +745,7 @@ internal sealed partial class Editor : Window
         try
         {
             PausePlayer();
-            var before = pendingUndo ?? JsonSerializer.Serialize(doc, FastUndoJson);
+            var before = pendingUndo ?? JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
             pendingUndo = null;
             var old = doc.Snapshot();
             try
@@ -752,7 +753,7 @@ internal sealed partial class Editor : Window
                 edit();
                 if (retime) doc.ReconcileTiming(old);
                 doc.CompleteEdit();
-                if (before == JsonSerializer.Serialize(doc, FastUndoJson)) return;
+                if (before.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson))) return;
             }
             catch { doc.Restore(old); throw; }
             ScheduleSave();
@@ -764,18 +765,18 @@ internal sealed partial class Editor : Window
 
     void Undo() { if (RestoreHistory(undo, redo)) ShowToast(Text("已撤销", "Undone")); }
     void Redo() { if (RestoreHistory(redo, undo)) ShowToast(Text("已重做", "Redone")); }
-    bool RestoreHistory(Stack<string> from, Stack<string> to)
+    bool RestoreHistory(EditHistory from, EditHistory to)
     {
         if (doc == null || from.Count == 0 || operation != null) return false;
         PausePlayer();
         pendingUndo = null; createdEffectInGesture = false;
         var old = JsonSerializer.Deserialize<Project>(from.Peek())!;
-        if (ReferenceEquals(from.Peek(), appliedUndo))
+        if (from == undo && from.Head == appliedUndo)
         {
-            appliedUndo = appliedRevision = null;
+            appliedUndo = null; appliedRevision = null;
             assistantMessage = Text("已撤销这次助手修改。", "Assistant changes undone.");
         }
-        to.Push(JsonSerializer.Serialize(doc, FastUndoJson)); from.Pop();
+        to.Push(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)); from.Pop();
         doc.Restore(old); ClearSecondarySelection();
         Title = doc.DisplayTitle + " · FoxRec";
         ScheduleSave(); Refresh(structural: true); return true;
