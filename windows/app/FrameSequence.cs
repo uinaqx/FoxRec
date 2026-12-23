@@ -38,13 +38,14 @@ internal static partial class Media
         Decoder? decoder;
         string? file;
         double next, rate;
+        internal CameraSequence Camera { get; } = new();
 
         internal Decoder Get(string path, double at, int w, int h, double fps, int count, CancellationToken ct)
         {
             if (decoder == null || !string.Equals(file, path, StringComparison.OrdinalIgnoreCase) ||
                 decoder.Frame.Width != w || decoder.Frame.Height != h || Math.Abs(rate - fps) > 1e-7 || Math.Abs(at - next) > .000001)
             {
-                Dispose();
+                CloseScreen();
                 decoder = new Decoder(path, at, w, h, fps, ct);
                 file = path;
                 rate = fps;
@@ -52,11 +53,16 @@ internal static partial class Media
             next = at + count / fps;
             return decoder;
         }
-        public void Dispose()
+        internal void CloseScreen()
         {
             decoder?.Dispose();
             decoder = null;
             file = null;
+        }
+        public void Dispose()
+        {
+            CloseScreen();
+            Camera.Dispose();
         }
     }
 }

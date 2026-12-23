@@ -100,6 +100,17 @@ internal static partial class Verification
             frozen.Clips = [clip with { FreezeFrame = 1 }];
             ExportTest("hold", frozen);
             if (sample.Length <= 15) ExportTest("example", sample);
+            // Use a synthetic camera below both versions' size limits so
+            // this comparison isolates decoder continuity, not resolution.
+            var dir = Directory.CreateDirectory(Path.Combine(folder, "cuts")).FullName;
+            string path = Path.Combine(dir, "camera.mp4");
+            Tools.Run(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=2",
+                "-c:v", "libx264", "-crf", "14", "-threads", "2", path], ct);
+            File.Copy(path, Path.Combine(dir, "screen.mp4"));
+            var interview = Project.Create(dir);
+            interview.Clips = Enumerable.Range(0, 20).Select(i => new Clip(i / 10d, (i + 1) / 10d, 1,
+                new Scene { ScreenHidden = true, CameraFullscreen = true, CameraIntro = false, Intro = false })).ToList();
+            ExportTest("camera-cuts", interview);
             Log("PASS");
             return 0;
         }

@@ -136,7 +136,7 @@ internal static partial class Media
     static readonly object stillCacheGate = new();
     static string? cachedMediaPath;
     static int cachedW, cachedH;
-    static readonly LinkedList<((long Time, long Offset) FrameKey, SKBitmap Screen, SKBitmap? Camera)> frameLru = new();
+    static readonly LinkedList<((long Time, long Offset) FrameKey, SKBitmap Screen, SKBitmap? Camera, CameraDemand Demand)> frameLru = new();
 
     // Each consumer owns its SKBitmap handle. ExtractSubset shares Skia's
     // ref-counted pixels, so eviction can safely dispose the cache handle
@@ -173,7 +173,8 @@ internal static partial class Media
         return File.Exists(path) && double.TryParse(File.ReadAllText(path), CultureInfo.InvariantCulture, out var v) ? v : 0;
     }
 
-    static (SKBitmap Screen, SKBitmap? Camera) DecodeSourceCached(Project p, double sourceTime, double cameraLead, int w, int h, CancellationToken ct)
+    static (SKBitmap Screen, SKBitmap? Camera) DecodeSourceCached(Project p, double sourceTime, double cameraLead,
+        int w, int h, CameraDemand demand, CancellationToken ct)
     {
         var (sw, sh) = SourceSize(p, w, h);
         var key = ((long)Math.Round(sourceTime * 10000), (long)Math.Round(cameraLead * 10000));
@@ -187,7 +188,7 @@ internal static partial class Media
             }
             for (var node = frameLru.First; node != null; node = node.Next)
             {
-                if (node.Value.FrameKey == key)
+                if (node.Value.FrameKey == key && node.Value.Demand == demand)
                 {
                     frameLru.Remove(node); frameLru.AddFirst(node);
                     return (node.Value.Screen.SharePixels(), node.Value.Camera?.SharePixels());
@@ -202,8 +203,13 @@ internal static partial class Media
             if (File.Exists(camera) && sourceTime + cameraLead >= Offset(p))
             {
                 double position = sourceTime + cameraLead - Offset(p);
-                if (position < Tools.Probe(camera).Seconds) cam = Camera(camera, position, w, 30, ct, true);
-                cam?.Next();
+                var meta = Tools.Probe(camera, ct);
+                if (position < meta.Seconds)
+                {
+                    var (cw, ch) = demand.Fit(meta.W, meta.H);
+                    cam = new Decoder(camera, position, cw, ch, 30, ct, single: true);
+                    cam.Next();
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException)
@@ -211,6 +217,7 @@ internal static partial class Media
             cam?.Dispose();
             cam = null;
         }
+        catch { cam?.Dispose(); throw; }
         using var camGuard = cam;
         ct.ThrowIfCancellationRequested();
         // Single-frame decoders cannot write to these pixels again.
@@ -222,7 +229,7 @@ internal static partial class Media
         {
             if (string.Equals(cachedMediaPath, p.Media, StringComparison.OrdinalIgnoreCase) && cachedW == sw && cachedH == sh)
             {
-                frameLru.AddFirst((key, screenCopy.SharePixels(), camCopy?.SharePixels()));
+                frameLru.AddFirst((key, screenCopy.SharePixels(), camCopy?.SharePixels(), demand));
                 while (frameLru.Count > Math.Clamp(160 * 1024 * 1024 / (screenCopy.ByteCount + (camCopy?.ByteCount ?? 0)), 2, 64))
                 {
                     var last = frameLru.Last!.Value; frameLru.RemoveLast();
@@ -233,18 +240,22 @@ internal static partial class Media
         return (screenCopy, camCopy);
     }
 
-    static bool TryCopyCachedPair(Project p, double sourceTime, double cameraLead, int sw, int sh, out SKBitmap? scr, out SKBitmap? cam)
+    static bool TryCopyCachedPair(Project edit, Clip clip, Project input, double sourceTime, double cameraLead,
+        int width, int height, out SKBitmap? scr, out SKBitmap? cam)
     {
+        var (sw, sh) = SourceSize(input, width, height);
         var key = ((long)Math.Round(sourceTime * 10000), (long)Math.Round(cameraLead * 10000));
         scr = null; cam = null;
         lock (stillCacheGate)
         {
-            if (string.Equals(cachedMediaPath, p.Media, StringComparison.OrdinalIgnoreCase) && cachedW == sw && cachedH == sh)
+            if (string.Equals(cachedMediaPath, input.Media, StringComparison.OrdinalIgnoreCase) && cachedW == sw && cachedH == sh)
             {
                 for (var node = frameLru.First; node != null; node = node.Next)
                 {
                     if (node.Value.FrameKey == key)
                     {
+                        if (node.Value.Camera != null && node.Value.Demand != CameraDemand.For(edit, clip, width, height))
+                            continue;
                         scr = node.Value.Screen.SharePixels(); cam = node.Value.Camera?.SharePixels();
                         return true;
                     }
@@ -290,11 +301,11 @@ internal static partial class Media
     public static bool TryRenderFastTo(Project p, double timeline, int height, ref SKBitmap? target, bool fastQuality = true)
     {
         var (i, clip, input, t, sample, cameraLead) = Locate(p, timeline);
-        var (w, h) = p.Size(height); var (sw, sh) = SourceSize(input, w, h);
+        var (w, h) = p.Size(height);
         SKBitmap? scr, cam;
         if (p.SceneAt(clip, t).ScreenHidden && !File.Exists(p.Track(clip, "camera.mp4")))
         { scr = new SKBitmap(2, 2); cam = null; }
-        else if (!TryCopyCachedPair(input, sample, cameraLead, sw, sh, out scr, out cam) || scr == null) return false;
+        else if (!TryCopyCachedPair(p, clip, input, sample, cameraLead, w, h, out scr, out cam) || scr == null) return false;
         using (scr) using (cam)
         {
             EnsureBitmap(ref target, w, h);
@@ -325,8 +336,10 @@ internal static partial class Media
     {
         var (i, clip, input, t, sample, cameraLead) = Locate(p, timeline);
         var (w, h) = p.Size(height);
-        var (scr, cam) = p.SceneAt(clip, t).ScreenHidden && !File.Exists(p.Track(clip, "camera.mp4"))
-            ? (new SKBitmap(2, 2), (SKBitmap?)null) : DecodeSourceCached(input, sample, cameraLead, w, h, ct);
+        bool hasCamera = File.Exists(p.Track(clip, "camera.mp4"));
+        var (scr, cam) = p.SceneAt(clip, t).ScreenHidden && !hasCamera
+            ? (new SKBitmap(2, 2), (SKBitmap?)null)
+            : DecodeSourceCached(input, sample, cameraLead, w, h, hasCamera ? CameraDemand.For(p, clip, w, h) : default, ct);
         var dest = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
         try
         {
@@ -372,11 +385,6 @@ internal static partial class Media
         using var image = SKImage.FromBitmap(bmp); using var png = image.Encode(SKEncodedImageFormat.Png, 85);
         return png.ToArray();
     }
-    static Decoder Camera(string path, double t, int w, double fps, CancellationToken ct, bool single = false)
-    {
-        var meta = Tools.Probe(path); var cw = Math.Max(2, Math.Min(meta.W, w / 2) / 2 * 2);
-        return new(path, t, cw, Math.Max(2, (int)(cw * (double)meta.H / meta.W) / 2 * 2), fps, ct, single: single);
-    }
     // A freeze locks source time, but timed overlays, captions, intros or
     // effect spans can still change the visible result on the edit clock.
     static bool CanHold(Project p, Clip clip, double firstTime = 0) => clip.Frozen &&
@@ -394,57 +402,45 @@ internal static partial class Media
         double at = Math.Clamp(clip.Sample(start), 0, Math.Max(0, input.Duration - .00001));
         bool hide = clip.Scene.ScreenHidden && !p.Effects.Any(e => e.Kind == EffectKind.Canvas && e.Group == clip.Group && !e.Scene.ScreenHidden);
         using var blank = hide ? new SKBitmap(2, 2) : null;
-        if (hide || clip.Frozen) sequence?.Dispose();
+        if (hide || clip.Frozen) sequence?.CloseScreen();
         using var local = !hide && (sequence == null || clip.Frozen) ?
             new Decoder(input.Media, at, sw, sh, clip.Frozen ? 30 : fps / clip.Speed, ct) : null;
         var screen = hide ? null : local ?? sequence!.Get(input.Media, at, sw, sh, fps / clip.Speed, count, ct);
         var camera = Path.Combine(input.Folder, "camera.mp4");
         var offset = Offset(input);
-        var cameraInfo = File.Exists(camera) ? Tools.Probe(camera) : default;
-        Decoder? cam = null;
-        double lastCamera = double.NegativeInfinity, priorRate = 0;
+        var cameraInfo = File.Exists(camera) ? Tools.Probe(camera, ct) : default;
+        using var localCamera = sequence == null ? new CameraSequence() : null;
+        var reader = sequence?.Camera ?? localCamera!;
+        var cameraSize = cameraInfo.Seconds > 0
+            ? CameraDemand.For(p, clip, width, height).Fit(cameraInfo.W, cameraInfo.H) : default;
+        if (cameraInfo.Seconds <= 0) reader.Dispose();
         using var owned = acquire == null ? new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque) : null;
         bool hold = owned != null && clip.Frozen && CanHold(p, clip,
             composer.ClipStart(clipIndex < 0 ? p.Clips.IndexOf(clip) : clipIndex) + (start - clip.Start) / clip.Speed);
-        try
+        for (int i = 0; i < count; i++)
         {
-            for (int i = 0; i < count; i++)
+            ct.ThrowIfCancellationRequested();
+            if (i > 0 && hold) { visit(owned!, i); continue; }
+            var source = Math.Min(clip.End - .0000001, start + i * clip.Speed / fps);
+            if (i == 0 || !clip.Frozen) screen?.Next();
+            if (cameraInfo.Seconds <= 0)
             {
-                ct.ThrowIfCancellationRequested();
-                if (i > 0 && hold) { visit(owned!, i); continue; }
-                var source = Math.Min(clip.End - .0000001, start + i * clip.Speed / fps);
-                if (i == 0 || !clip.Frozen) screen?.Next();
-                if (cameraInfo.Seconds <= 0)
-                {
-                    var frame = owned ?? acquire!();
-                    composer.Draw(frame, screen?.Frame ?? blank!, null, clip, source, clipIndex, renderFps: fps, ct: ct);
-                    visit(frame, i);
-                    continue;
-                }
-                var scene = p.EffectAt(EffectKind.Camera, source, clip.Group)?.Scene ?? clip.Scene;
-                var adjustment = p.CameraCorrection(clip.SourceId, clip.Sample(source));
-                double cameraTime = clip.Sample(source) - offset + scene.CameraLead + adjustment.Shift;
-                // A hidden target can still contribute pixels during entry and return.
-                bool show = adjustment.Rate > .0001 && cameraTime >= 0 && cameraTime < cameraInfo.Seconds &&
-                    scene.CameraSize > 0 && CameraLayout.At(p, clip, source, width, height, cameraInfo.W / (double)cameraInfo.H).Opacity > 0;
-                if (show)
-                {
-                    double step = clip.Frozen ? 0 : clip.Speed * adjustment.Rate / fps;
-                    if (cam == null || Math.Abs(priorRate - adjustment.Rate) > .000001 || Math.Abs(cameraTime - lastCamera - step) > .00001)
-                    {
-                        cam?.Dispose();
-                        priorRate = adjustment.Rate;
-                        cam = Camera(camera, cameraTime, width, Math.Clamp(fps / (clip.Speed * priorRate), .1, 480), ct);
-                        cam.Next();
-                    }
-                    else if (!clip.Frozen) cam.Next();
-                    lastCamera = cameraTime;
-                }
-                var output = owned ?? acquire!();
-                composer.Draw(output, screen?.Frame ?? blank!, show ? cam!.Frame : null, clip, source, clipIndex, renderFps: fps, ct: ct);
-                visit(output, i);
+                var frame = owned ?? acquire!();
+                composer.Draw(frame, screen?.Frame ?? blank!, null, clip, source, clipIndex, renderFps: fps, ct: ct);
+                visit(frame, i);
+                continue;
             }
+            var scene = p.EffectAt(EffectKind.Camera, source, clip.Group)?.Scene ?? clip.Scene;
+            var adjustment = p.CameraCorrection(clip.SourceId, clip.Sample(source));
+            double cameraTime = clip.Sample(source) - offset + scene.CameraLead + adjustment.Shift;
+            // A hidden target can still contribute pixels during entry and return.
+            bool show = adjustment.Rate > .0001 && cameraTime >= 0 && cameraTime < cameraInfo.Seconds &&
+                scene.CameraSize > 0 && CameraLayout.At(p, clip, source, width, height, cameraInfo.W / (double)cameraInfo.H).Opacity > 0;
+            double step = clip.Frozen ? 0 : clip.Speed * adjustment.Rate / fps;
+            var cam = show ? reader.Read(camera, cameraTime, cameraSize.W, cameraSize.H, step, ct) : null;
+            var output = owned ?? acquire!();
+            composer.Draw(output, screen?.Frame ?? blank!, cam, clip, source, clipIndex, renderFps: fps, ct: ct);
+            visit(output, i);
         }
-        finally { cam?.Dispose(); }
     }
 }

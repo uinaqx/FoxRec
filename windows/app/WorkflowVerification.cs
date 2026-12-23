@@ -143,6 +143,7 @@ internal static partial class Verification
             Pass("pinned and external projects, damaged and legacy manifests, recovery race protection and history removal");
             VerifyCameraTransitions(folder, ct);
             Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
+            Pass(CheckCameraSampling(folder, ct));
             VerifyCameraLetterbox(folder, ct);
             Pass("camera aperture, dark and damaged frames, grey padding, source scope, bypass, undo and 30 exported frames");
 
