@@ -36,6 +36,7 @@ internal static partial class Verification
         batch.Commit();
         var loaded = Project.Open(p.ProjectFile);
         CheckBridgeTools(loaded);
+        CheckReviewJobs(loaded.Snapshot(), ct);
         using var first = Media.RenderStillBitmap(loaded, 1, 180, ct);
         using var second = Media.RenderStillBitmap(loaded, 1.45, 180, ct);
         foreach (var (x, y) in new[] { (2, 2), (160, 90), (317, 177) })

@@ -67,7 +67,7 @@ internal sealed partial class Editor
     double gapThreshold = .9;
     void ResetAssistant()
     {
-        bridge?.Dispose(); bridge = null; sharePointer = false;
+        RevokeReview(); bridge?.Dispose(); bridge = null; sharePointer = false;
         revision = Guid.NewGuid().ToString("N");
         history = doc == null ? null : new AssistantHistory(doc.ProjectFile);
         shownTurn = null; showAssistantTools = false;
@@ -78,7 +78,11 @@ internal sealed partial class Editor
 
     void AssistantPanel(StackPanel body)
     {
+        if (ShowReviewCard(body)) return;
         AssistantHeader(body);
+        if (handoff?.Ready == true && operation == null)
+            body.Children.Add(DS.PillButton(Text("清除本次共享", "Clear shared result"),
+                () => { RevokeReview(); assistantMessage = ""; RenderSidePanel(); }, "shield", id: "assistant.review.clear"));
         if (!string.IsNullOrWhiteSpace(lastRequest) && (shownTurn == null || lastRequest != shownTurn.Question ||
             shownTurn.Reply == assistantMessage)) Question(body, lastRequest);
         if (operation != null)
@@ -253,8 +257,8 @@ internal sealed partial class Editor
         body.Children.Add(DS.Section("MCP", [
             DS.ToggleRow(Text("允许本机 MCP 协作", "Allow local MCP"), bridge != null, ToggleBridge),
             allowPointer,
-            DS.InfoNote("shield", Text("仅当前项目。本机同用户进程可读字幕、时间线和素材编号、类型、尺寸。修改需在此确认。",
-                "Local processes running as you can read this project's captions, timing, asset IDs, types and dimensions. Edits require review.")),
+            DS.InfoNote("shield", Text("仅当前项目。本机同用户进程可读字幕、时间线和素材编号、类型、尺寸。修改、共享画面和语音、导入与下载需逐次确认。",
+                "Local processes running as you can read this project's captions, timing, asset IDs, types and dimensions. Edits, frames, speech, imports and downloads require separate approval.")),
             DS.PillButton(Text("复制 MCP 配置", "Copy MCP config"), () =>
             {
                 System.Windows.Clipboard.SetText(JsonSerializer.Serialize(new { mcpServers = new { foxrec = new

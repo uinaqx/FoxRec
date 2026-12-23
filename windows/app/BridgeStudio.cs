@@ -82,10 +82,12 @@ internal static partial class BridgeCatalog
                 type = "object", properties = new { id = StringSchema, start = time, end = time, text = StringSchema, secondary = StringSchema },
                 required = new[] { "start", "end", "text" }, additionalProperties = false
             } } }, "revision", "cues");
-        yield return Spec("html_create", "Place an editable overlay using a packaged layout from template_read. Use name as the title. Plain text fields only. No scripts or paths." + edit,
-            new { revision = StringSchema, name = StringSchema, templatePath = StringSchema, placement = Choice("overlay"),
-                start = time, duration = Range(.4, 20), subtitle = StringSchema, badge = StringSchema, accent = StringSchema },
-            "revision", "name", "templatePath", "start");
+        yield return Spec("html_create", "Choose a packaged templatePath with text fields, or supply complete HTML with a dogsc-duration meta tag. Specify start or a transcript speechAnchor. Main inserts a clip. Inline HTML and main placement request separate review via review_result." + edit,
+            new { revision = StringSchema, name = StringSchema, templatePath = StringSchema, html = StringSchema, placement = Choice("overlay", "main"),
+                start = time, duration = Range(.4, 20), subtitle = StringSchema, badge = StringSchema, accent = StringSchema,
+                speechAnchor = new { type = "object", additionalProperties = false, required = new[] { "analysisId", "word" },
+                    properties = new { analysisId = StringSchema, word = new { type = "integer", minimum = 1 }, localTime = time } } },
+            "revision", "name");
         yield return Spec("sound_create", "Synthesize a 48 kHz stereo sound asset from timed events. Optional start places it on the timeline. Relative times in seconds, pitch in Hz, pan -1 left to 1 right. Limit 60 s including a 50 ms tail." + edit,
             new { revision = StringSchema, name = StringSchema, start = time, volume = Range(0, 1.5),
                 events = new { type = "array", minItems = 1, maxItems = 256, items = new

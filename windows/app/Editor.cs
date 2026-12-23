@@ -70,6 +70,7 @@ internal sealed partial class Editor : Window
     {
         if (doc == null) return;
         revision = Guid.NewGuid().ToString("N");
+        ReviewRevisionChanged();
         var snapshot = doc.Snapshot();
         saveCts?.Cancel();
         dirty = true; saveError = null; SaveStatus();
@@ -142,7 +143,7 @@ internal sealed partial class Editor : Window
             if (sourcePreview is { IsMouseOver: false }) CloseSourcePreview();
         };
         Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; return; } if (recording) { e.Cancel = true; return; } stillTask?.Cancel(); thumbs?.Cancel(); PausePlayer(refreshUi: false); InvalidateMix(); if (!FlushSave()) { e.Cancel = true; return; } previewScratch?.Dispose(); previewScratch = null; };
-        Closed += (_, _) => { ResetPictures(); Media.ClearCache(); bridge?.Dispose(); bridge = null; };
+        Closed += (_, _) => { ResetPictures(); Media.ClearCache(); RevokeReview(); bridge?.Dispose(); bridge = null; };
         Chrome(); Empty();
         Loaded += (_, _) =>
         {

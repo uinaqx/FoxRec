@@ -119,7 +119,7 @@ internal sealed partial class Editor
         if (mediaFooter != null) sidePanel.Children.Add(mediaFooter);
         if (doc != null && sideMode == "ai" && operation == null && proposal == null)
         {
-            var prompt = ComposePrompt(); DockPanel.SetDock(prompt, Dock.Bottom); sidePanel.Children.Add(prompt);
+            var prompt = handoff is { Pending: true } job ? ReviewActions(job) : ComposePrompt(); DockPanel.SetDock(prompt, Dock.Bottom); sidePanel.Children.Add(prompt);
         }
         var body = new StackPanel { Margin = new Thickness(11, 7, 11, 10) };
         sideScroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };

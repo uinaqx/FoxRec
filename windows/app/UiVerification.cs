@@ -944,6 +944,8 @@ internal sealed partial class Editor
         {
             await Verification.CheckStdioTools(revision);
             log("PASS MCP subprocess initialize, tools/list and tools/call against the active project");
+            await CheckReviewPanel(output);
+            log("PASS 39 MCP tools, explicit PNG review, original-frame refusal, revocation and expired request protection");
             var data = await LocalBridge.Request("""{"name":"read_timeline","arguments":{}}""");
             Assert(data.Contains(revision) && !data.Contains(".mp4"), "local timeline");
             const string pointerQuery = """{"name":"pointer_events","arguments":{"limit":2}}""";
@@ -997,7 +999,7 @@ internal sealed partial class Editor
             try { await LocalBridge.Request(message); throw new Exception("stale plan accepted"); }
             catch (InvalidDataException) { }
         }
-        finally { bridge.Dispose(); bridge = null; sharePointer = false; }
+        finally { RevokeReview(); bridge.Dispose(); bridge = null; sharePointer = false; }
         log("PASS same-user MCP read, review, apply, undo and stale revision rejection");
         Width = 1440; Height = 900; ArrangeWorkspace();
         OpenSide("ai");

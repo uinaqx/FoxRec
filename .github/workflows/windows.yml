@@ -50,6 +50,8 @@ jobs:
           $dir = (Resolve-Path "$dist/FoxRec-win-$arch").Path
           "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
       - name: Test editor, audio, preview and export
+        env:
+          FOXREC_TEST_PUBLIC_MEDIA: "1"
         timeout-minutes: 15
         run: |
           & "$env:FOXREC_APP/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional" -CameraReference "$PWD/windows/qa/fixtures/astronaut.png"

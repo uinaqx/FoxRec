@@ -290,8 +290,18 @@ internal static partial class Verification
             Check(tools.Distinct().Count() == 2 + BridgeCatalog.Definitions.Count &&
                 tools.Contains("timeline_insert_black") && tools.Contains("read_timeline") && tools.Contains("pointer_events") &&
                 tools.Contains("sound_create") && tools.Contains("html_create") && tools.Contains("subtitles_set"), "incomplete MCP tools");
+            Check(tools.Length == 39 && new[] { "media_import", "image_download", "sound_download", "html_update", "html_preview",
+                "canvas_snapshot", "audio_transcribe", "audio_analyze_edits", "subtitles_set_from_words", "subtitles_align_to_speech",
+                "audio_export", "review_result" }.All(tools.Contains), "MCP media and analysis tools");
             var result = await Call(3, "tools/call", new { name = "project_summary", arguments = new { } });
             Check(result.GetProperty("content")[0].GetProperty("text").GetString()!.Contains(revision), "bridge selected wrong timeline");
+            var ask = await Call(4, "tools/call", new { name = "canvas_snapshot", arguments = new { revision, view = "source", time = 0 } });
+            var pending = ask.GetProperty("content")[0].GetProperty("text").GetString()!;
+            var job = JsonSerializer.Deserialize<JsonElement>(pending);
+            Check(job.GetProperty("status").GetString() == "pending" && !pending.Contains(".png"), "unapproved client snapshot");
+            var poll = await Call(5, "tools/call", new { name = "review_result", arguments = new { requestId = job.GetProperty("requestId").GetString() } });
+            string reply = poll.GetProperty("content")[0].GetProperty("text").GetString()!;
+            Check(reply.Contains("pending") && !reply.Contains(".png"), "premature path in review_result");
             controller.StandardInput.Close();
             await controller.WaitForExitAsync(timeout.Token);
             Check(controller.ExitCode == 0, "bridge exit");

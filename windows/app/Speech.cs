@@ -116,7 +116,7 @@ internal static partial class Speech
         }
     }
 
-    internal static List<Segment> Analyze(Project p, string mode, string language, CancellationToken ct)
+    internal static List<Segment> Analyze(Project p, string mode, string language, CancellationToken ct, Action<PeakIndex?>? peaks = null)
     {
         var work = Directory.CreateTempSubdirectory("FoxRec-speech-");
         try
@@ -130,6 +130,7 @@ internal static partial class Speech
                     c.Scene.SystemMuted = true;
             p.Layers.RemoveAll(l => l.Kind is not ("audio" or "video" or "html") || l.AudioRole != "voice");
             AudioMix.Render(p, audio, work.FullName, p.Length, ct);
+            peaks?.Invoke(PeakIndex.Read(audio, ct));
             ct.ThrowIfCancellationRequested();
             var psi = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FoxRec.exe"))
             {

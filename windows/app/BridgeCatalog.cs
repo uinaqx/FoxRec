@@ -27,7 +27,7 @@ internal static partial class BridgeCatalog
     } };
 
     internal static readonly Dictionary<string, JsonElement> Definitions =
-        Tools().Concat(StudioTools()).ToDictionary(tool => tool.GetProperty("name").GetString()!, StringComparer.Ordinal);
+        Tools().Concat(StudioTools()).Concat(RequestTools()).ToDictionary(tool => tool.GetProperty("name").GetString()!, StringComparer.Ordinal);
 
     static JsonElement Spec(string name, string description, object properties, params string[] required) =>
         JsonSerializer.SerializeToElement(new { name, description,

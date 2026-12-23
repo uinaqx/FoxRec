@@ -91,6 +91,8 @@ internal static partial class BridgeCatalog
                 commands.Add(ReplaceCaptions(args.GetProperty("cues"), p));
                 break;
             case "html_create":
+                if (args.TryGetProperty("html", out _) || !args.TryGetProperty("start", out _) || Option("placement", "overlay") != "overlay")
+                    throw new InvalidDataException("Inline pages, speech anchors and main-track placement need separate review.");
                 var template = MotionTemplate.All(English).FirstOrDefault(t => t.Key == Option("templatePath", ""))
                     ?? throw new InvalidDataException("Unknown packaged template.");
                 summary = Text("添加可编辑的模板动效", "Add an editable template");

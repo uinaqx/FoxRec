@@ -91,6 +91,10 @@ internal static class SnapshotRunner
                 side.Invoke(ed, ["ai"]);
                 await Task.Delay(200);
                 RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-assistant.png");
+                await ed.ShowExampleReview(sampleTime);
+                await Task.Delay(200);
+                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-share.png");
+                ed.ClearExampleReview();
                 side.Invoke(ed, ["media"]);
                 typeof(Editor).GetField("sidebarOpen", flags)!.SetValue(ed, null);
                 typeof(Editor).GetField("overview", flags)!.SetValue(ed, false);

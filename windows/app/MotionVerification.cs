@@ -114,6 +114,8 @@ internal static partial class Verification
                 try { MotionTemplate.Design(rejected, true); throw new Exception("invalid graphic"); } catch (InvalidDataException) { }
             }
             Pass("Assistant-authored titles are literal text. Unsupported styles, durations and colors rejected.");
+            await CheckMotionRequests(folder, page, movie, source, token);
+            Pass("Approved motion replacement, saved and inline previews, standalone SVG rendering and retention of manual fields");
             await Task.Run(() => CheckPresenter(folder, token), token);
             Pass("Presenter slot, masked camera, placement timing, decoded AAC, move and mute");
             return 0;

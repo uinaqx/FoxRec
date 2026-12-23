@@ -13,7 +13,8 @@ using static DogSC.L;
 namespace DogSC;
 
 // Session-only bridge. The editor creates the pipe only after the user opts in.
-// Commands expose structured data, never a shell, project paths or media bytes.
+// Project media stays private. Separate review is required for each
+// temporary export, speech analysis, import and external motion page.
 internal sealed class LocalBridge : IDisposable
 {
     static readonly string PipeName = "FoxRec-Editor-" + Process.GetCurrentProcess().SessionId;
@@ -159,7 +160,7 @@ internal sealed partial class Editor
 
     void ToggleBridge(bool enable)
     {
-        bridge?.Dispose(); bridge = null; sharePointer = false;
+        RevokeReview(); bridge?.Dispose(); bridge = null; sharePointer = false;
         if (enable)
         {
             try
@@ -173,12 +174,20 @@ internal sealed partial class Editor
     }
     async Task<string> HandleBridge(string request)
     {
-        if (bridge == null || doc == null || operation != null || recording || pendingUndo != null || timelineDrag != null)
+        if (bridge == null || doc == null)
             throw new InvalidOperationException("Editor is not ready.");
         using var message = JsonDocument.Parse(request);
         string tool = message.RootElement.GetProperty("name").GetString() ?? "";
         var args = message.RootElement.TryGetProperty("arguments", out var options) ? options : JsonSerializer.SerializeToElement(new { });
         if (tool is not ("read_timeline" or "propose_edits")) BridgeCatalog.CheckArguments(tool, args);
+        if (tool == "review_result")
+        {
+            if (handoff == null || !handoff.Running && handoff.Revision != revision)
+                throw new InvalidDataException("Missing or expired request.");
+            return handoff.Read(args);
+        }
+        if (operation != null || recording || pendingUndo != null || timelineDrag != null)
+            throw new InvalidOperationException("Editor is not ready.");
         if (tool == "pointer_events")
         {
             if (!sharePointer) throw new InvalidOperationException("Cursor sharing is off. Enable it separately in the MCP section.");
@@ -195,7 +204,25 @@ internal sealed partial class Editor
             return BridgeCatalog.Read(tool, args, doc, revision, seek.Value);
         if (args.GetProperty("revision").GetString() != revision) throw new InvalidDataException("Timeline changed. Read the timeline again.");
         if (proposal != null) throw new InvalidOperationException("A proposal is already pending review.");
-        var result = tool == "propose_edits" ? EditPlan.Parse(args.GetRawText(), doc) : BridgeCatalog.Propose(tool, args, doc);
+        if (handoff?.Pending == true) throw new InvalidOperationException("A request is awaiting review.");
+        if (tool == "html_create")
+        {
+            args = BridgeCatalog.AnchorMotion(args, handoff, revision);
+            if (args.TryGetProperty("html", out _) || args.TryGetProperty("placement", out var target) && target.ValueEquals("main"))
+                return QueueReview(tool, args);
+        }
+        if (BridgeRequest.Recognizes(tool)) return QueueReview(tool, args);
+        var result = tool switch
+        {
+            "propose_edits" => EditPlan.Parse(args.GetRawText(), doc),
+            "subtitles_set_from_words" => BridgeCatalog.FromWords(handoff, args, doc, revision),
+            _ => BridgeCatalog.Propose(tool, args, doc)
+        };
+        return PublishBridgePlan(result);
+    }
+
+    string PublishBridgePlan(EditPlan result)
+    {
         if (result.Operations.Count == 0) throw new InvalidDataException("Empty proposal.");
         proposal = result;
         appliedRevision = null; appliedUndo = null;

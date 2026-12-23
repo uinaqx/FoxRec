@@ -147,6 +147,9 @@ internal static partial class Verification
             CheckSolidCards(folder, ct);
             Pass("black and solid cards, original-clock cut proposals, ripple of voice, captions and markers, reopen and full export");
             Pass("MCP pages for 50000 captions, bounded replies, IDs and metadata only, manual caption protection and reviewable edits");
+            Pass("MCP reviewed PNG and M4A, import selection, scoped words, pauses, waveform permissions, captions and media validation");
+            if (Environment.GetEnvironmentVariable("FOXREC_TEST_PUBLIC_MEDIA") == "1")
+                Pass("MCP reviewed HTTPS image download of the public FoxRec icon");
             VerifyCameraLetterbox(folder, ct);
             Pass("camera aperture, dark and damaged frames, grey padding, source scope, bypass, undo and 30 exported frames");
 
@@ -295,7 +298,14 @@ internal static partial class Verification
                 Check(narration.Layers.Count == 2 && narration.Layers[1].AudioRole == "voice" && narration.Layers[0].AudioRole == "effect", "generated layers");
                 narration.Layers[0].FadeIn = .03; narration.Layers[0].FadeOut = .1;
                 AudioMix.Render(narration, Path.Combine(folder, "narration.m4a"), folder, narration.Length, ct);
-                var detected = Speech.Analyze(narration.Snapshot(), "speech", "zh", ct);
+                using var transcriptTask = Job("audio_analyze_edits", new { revision = "v1", language = "zh", includeWaveform = true, includeWords = true }, narration);
+                transcriptTask.Start();
+                transcriptTask.Execute(narration, media, [], null, ct).GetAwaiter().GetResult();
+                transcriptTask.Complete("v1");
+                var detected = transcriptTask.Transcript!.Evidence.Speech;
+                Check(Result(transcriptTask, "waveform").GetProperty("items").EnumerateArray().Any(bin => bin.GetProperty("peakDbFS").GetDouble() > -60) &&
+                    Result(transcriptTask, "words").GetProperty("total").GetInt32() > 0, "MCP voice analysis");
+                Pass("MCP measured speech waveform and timed tokens from an offline Mandarin voice");
                 string transcript = string.Concat(detected.Select(s => s.Text));
                 Check(transcript.Contains("录制") || transcript.Contains("软件"), "could not re-transcribe narration " + transcript);
                 File.WriteAllText(Path.Combine(folder, "transcript.txt"), transcript);
