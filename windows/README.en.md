@@ -30,6 +30,8 @@ Click or scroll over the source name to switch modes. Enable the microphone, sys
 
 Use **…** to set the frame rate, countdown and automatic or manual zoom. Select the red button and choose the target. Camera-only mode opens Camera studio first. **Try sample video** uses a bundled file and leaves the camera off. **Preview camera** opens the selected device and shows its actual dimensions. Mirror, smoothing and brightness remain editable after recording.
 
+New picture-in-picture recordings check several camera frames for consistent padding. Select a main clip and use **Camera → Camera source for this take** to turn trimming off or detect bars in an older project. This affects the clips from that take and preserves the original camera file. Use the regular crop tool for camera-only recordings.
+
 If the source picker warns about off-screen areas, move the window onto the visible desktop and refresh the list. Some apps leave those areas black. The storage estimate includes enabled audio tracks and the preferred camera size (1080p for Auto).
 
 The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and software encoding for a display or region and includes anything covering that area. FoxRec never switches from window capture to the entire desktop on its own. Check the result with a short take before an important session.
@@ -45,6 +47,8 @@ The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and
 **Prepare script** lets you rehearse before a take. Open the prompter with the pencil icon during recording. **Read here** starts from the text caret. Use the arrow keys or wheel to move through the lines, Home to start over and the row control to choose one, three or five lines. **Follow voice** is optional and requires an enabled microphone. It uses only new audio from the current microphone recording and runs locally. You can switch to manual reading if the speaker departs from the script or the computer is busy.
 
 The completion card appears after the original recording and editable project are saved. Enter opens the editor. Esc keeps the take and returns to the recording bar. The trash button gives you five seconds to undo with `Ctrl+Z` or Esc. For immediate editing, enable **Go straight to editing** in recording settings.
+
+In **Opening**, drag the first row or any right grip to change total duration. Drag the body of a later row to adjust the shared stagger. Use the left and right arrow keys for small changes. Hold Shift for larger steps.
 
 ## Edit and deliver
 

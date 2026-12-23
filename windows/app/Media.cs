@@ -24,14 +24,18 @@ internal static class Tools
         foreach (var a in args) psi.ArgumentList.Add(a);
         return Process.Start(psi) ?? throw new InvalidOperationException(path);
     }
-    public static (int W, int H, double Seconds, double Fps) Probe(string path)
+    public static (int W, int H, double Seconds, double Fps) Probe(string path) => Probe(path, default);
+    internal static (int W, int H, double Seconds, double Fps) Probe(string path, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         string full = Path.GetFullPath(path);
         var fi = new FileInfo(full);
         if (fi.Exists && probeCache.TryGetValue(full, out var hit) && hit.Len == fi.Length && hit.Ticks == fi.LastWriteTimeUtc.Ticks)
             return (hit.W, hit.H, hit.Seconds, hit.Fps);
         using var p = Start("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate:format=duration", "-of", "json", full], output: true);
+        using var reg = token.Register(() => Kill(p));
         var errors = p.StandardError.ReadToEndAsync(); var data = p.StandardOutput.ReadToEnd(); p.WaitForExit(); var error = errors.GetAwaiter().GetResult();
+        token.ThrowIfCancellationRequested();
         if (p.ExitCode != 0) throw new IOException(error);
         using var json = JsonDocument.Parse(data); var s = json.RootElement.GetProperty("streams")[0];
         var rate = s.GetProperty("avg_frame_rate").GetString()?.Split('/') ?? [];

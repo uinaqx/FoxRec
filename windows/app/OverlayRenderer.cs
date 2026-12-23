@@ -23,7 +23,7 @@ internal sealed partial class Composer
         foreach (var frame in borrowedFrames) frame.Dispose();
         borrowedFrames.Clear();
     }
-    static SKRect Cover(SKRect box, int width, int height, double zoom, double x, double y)
+    static SKRect Cover(SKRect box, float width, float height, double zoom, double x, double y)
     {
         float scale = Math.Max(box.Width / width, box.Height / height) * (float)Math.Clamp(zoom, 1, 5);
         return SKRect.Create(box.Left + (box.Width - width * scale) * (float)Math.Clamp(x, 0, 1),

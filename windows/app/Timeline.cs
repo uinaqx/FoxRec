@@ -3,12 +3,15 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace DogSC;
 
 public sealed record RecordingSource(Guid Id, string Name, int Width, int Height, double Duration, double AudioLead, List<double> Markers)
 {
     public string? ImportKey { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CameraCrop? CameraContentCrop { get; init; }
 }
 public sealed record ProjectAsset(Guid Id, string Name, string File, string Kind, double Duration, int Width, int Height, bool HasAudio)
 {
@@ -125,7 +128,7 @@ public sealed partial class Project
         return new Project
         {
             Folder = SourceFolder(record.Id), Width = record.Width, Height = record.Height, Duration = record.Duration,
-            AudioLead = record.AudioLead, Markers = record.Markers
+            AudioLead = record.AudioLead, Markers = record.Markers, CameraContentCrop = record.CameraContentCrop
         };
     }
 
@@ -176,7 +179,8 @@ public sealed partial class Project
         static bool ValidSize(int width, int height, double duration) =>
             width is >= 2 and <= 32768 && height is >= 2 and <= 32768 && duration is > 0 and < 1e8;
         if (Version != 1 || !ValidSize(Width, Height, Duration) || !File.Exists(Media) ||
-            Clips is not { Count: > 0 } || Sources.Any(s => s == null || s.Id == Guid.Empty || s.Markers == null ||
+            CameraContentCrop is { Valid: false } || Clips is not { Count: > 0 } ||
+            Sources.Any(s => s == null || s.Id == Guid.Empty || s.Markers == null || s.CameraContentCrop is { Valid: false } ||
                 !ValidSize(s.Width, s.Height, s.Duration)) || Sources.Select(s => s.Id).Distinct().Count() != Sources.Count ||
             Clips.Any(c => c == null || c.Scene == null || c.Start < 0 || c.End <= c.Start || c.Speed is < .25 or > 100 ||
                 c.SourceId != Guid.Empty && Source(c) == null || c.End > Limit(c) + .001 ||
@@ -221,6 +225,7 @@ public sealed partial class Project
     public void Restore(Project state)
     {
         Opening = state.Opening; Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
+        CameraContentCrop = state.CameraContentCrop;
         Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;
         CameraAnchors = state.CameraAnchors; MicrophoneAnchors = state.MicrophoneAnchors; CaptionStyle = state.CaptionStyle; DuckMusic = state.DuckMusic; NormalizeVoice = state.NormalizeVoice; Voice = state.Voice;
     }

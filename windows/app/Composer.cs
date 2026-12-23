@@ -490,12 +490,14 @@ internal sealed partial class Composer : IDisposable
             }
             canvas.Save(); canvas.ClipPath(mask, SKClipOperation.Intersect, true);
             if (s.CameraMirror) { canvas.Translate(r.MidX, 0); canvas.Scale(-1, 1); canvas.Translate(-r.MidX, 0); }
-            var camDst = Cover(r, camera.Width, camera.Height, frame.Zoom, frame.PanX, frame.PanY);
+            var camSrc = project.CameraAperture(clip) is { Enabled: true } crop
+                ? crop.Bounds(camera.Width, camera.Height) : SKRect.Create(camera.Width, camera.Height);
+            var camDst = Cover(r, camSrc.Width, camSrc.Height, frame.Zoom, frame.PanX, frame.PanY);
             using var camPaint = new SKPaint { IsAntialias = true, FilterQuality = paint.FilterQuality };
             using var brighten = CameraProfile.Brighten(s.CameraLight);
             camPaint.ColorFilter = brighten;
-            canvas.DrawBitmap(camera, camDst, camPaint);
-            if (!fastQuality) CameraProfile.Soften(canvas, camera, SKRect.Create(camera.Width, camera.Height), camDst, camPaint, unit, s.CameraBeauty);
+            canvas.DrawBitmap(camera, camSrc, camDst, camPaint);
+            if (!fastQuality) CameraProfile.Soften(canvas, camera, camSrc, camDst, camPaint, unit, s.CameraBeauty);
             canvas.Restore();
             if (!s.CameraFullscreen && s.CameraBorder > 0 && frame.Decoration > 0)
             {

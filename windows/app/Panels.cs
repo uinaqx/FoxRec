@@ -24,6 +24,32 @@ internal sealed partial class Editor
         Content = content, ShowInTaskbar = false, Background = DS.PanelSurface, FontFamily = App.InterfaceFont
     };
 
+    async Task DetectCameraBars(Project project, Clip clip)
+    {
+        if (operation != null || doc != project || Index < 0) return;
+        PausePlayer();
+        using var stop = operation = new CancellationTokenSource();
+        ShowToast(Text("正在检查摄像头黑边，按 Esc 取消", "Checking camera bars. Esc cancels."));
+        try
+        {
+            var path = project.Track(clip, "camera.mp4");
+            var crop = await Task.Run(() => CameraLetterbox.Detect(path, stop.Token, automatic: false), stop.Token);
+            stop.Token.ThrowIfCancellationRequested();
+            if (doc != project || operation != stop) return;
+            operation = null;
+            if (crop == null)
+            {
+                ShowToast(Text("未检测到稳定黑边，已保留现有取景", "No consistent bars found. Framing unchanged."));
+                return;
+            }
+            CommitScene(() => project.SetCameraAperture(clip, crop), true);
+            ShowToast(Text("已调整当前录制的摄像头画面，可撤销", "Camera framing updated for this take. Ctrl+Z to undo."));
+        }
+        catch (OperationCanceledException) { ShowToast(Text("已取消检测", "Detection cancelled")); }
+        catch (Exception ex) { Error(ex); }
+        finally { if (operation == stop) operation = null; }
+    }
+
     void Inspect(bool preserveScroll = false)
     {
         double savedScroll = preserveScroll ? inspectorScroll.VerticalOffset : 0;
@@ -446,6 +472,20 @@ internal sealed partial class Editor
                         DS.BarSlider(Text("进入", "In"), s.CameraEnterDuration, 0, 3, .05, v => $"{v:0.00} s", v => Edit(() => s.CameraEnterDuration = v)),
                         DS.BarSlider(Text("返回", "Return"), s.CameraExitDuration, 0, 3, .05, v => $"{v:0.00} s", v => Edit(() => s.CameraExitDuration = v))
                     ]));
+                if (ActiveEffect == null && File.Exists(doc.Track(c, "camera.mp4")))
+                {
+                    var project = doc;
+                    var items = new List<UIElement>();
+                    if (project.CameraAperture(c) is { } crop)
+                    {
+                        items.Add(DS.ToggleRow(Text("裁去摄像头黑边", "Trim camera bars"), crop.Enabled,
+                            value => Edit(() => project.SetCameraAperture(c, crop with { Enabled = value }))));
+                        items.Add(DS.Text(Text($"保留宽 {crop.Width:P0} · 高 {crop.Height:P0}", $"Keep {crop.Width:P0} width · {crop.Height:P0} height"), 11, DS.SecondaryText));
+                    }
+                    items.Add(DS.PillButton(Text("检测黑边", "Detect bars"), () => _ = DetectCameraBars(project, c),
+                        "crop", id: "camera.detectBars"));
+                    inspector.Children.Add(DS.Section(Text("当前录制的相机画面", "Camera source for this take"), [..items]));
+                }
                 inspector.Children.Add(DS.Section(Text("蒙版取景", "Camera framing"), [
                     DS.BarSlider(Text("取景倍率", "Zoom"), s.CameraZoom, 1, 4, .05, v => $"{v:0.##}×", v => Edit(() => s.CameraZoom = v), onPreview: v => Live(() => s.CameraZoom = v)),
                     DS.BarSlider(Text("水平位置", "Pan X"), s.CameraPanX, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraPanX = v), onPreview: v => Live(() => s.CameraPanX = v)),

@@ -211,6 +211,8 @@ public sealed partial class Project
             p.Effects.AddRange(Composer.CachedPointer(folder).Plan(clip, p.Effects, stopClick));
         }
         p.Clips[0] = CameraProfile.Restore(folder, p.Clips[0]);
+        if (recorded && !p.Clips[0].PrimaryCamera)
+            p.CameraContentCrop = CameraLetterbox.Detect(Path.Combine(folder, "camera.mp4"), default);
         var markerFile = Path.Combine(folder, "markers.txt");
         if (File.Exists(markerFile)) p.Markers = File.ReadLines(markerFile)
             .Select(v => double.TryParse(v, CultureInfo.InvariantCulture, out double seconds) ? seconds : -1)
@@ -240,6 +242,7 @@ public sealed partial class Project
         Height = Height,
         Duration = Duration,
         AudioLead = AudioLead,
+        CameraContentCrop = CameraContentCrop,
         Ratio = Ratio,
         Opening = Opening == null ? null : Opening with { Order = [..Opening.Order], Included = [..Opening.Included] },
         Folder = Folder,

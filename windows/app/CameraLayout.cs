@@ -41,6 +41,7 @@ internal readonly record struct CameraLayout(SKRect Box, float Radius, float Opa
     }
     internal static CameraLayout At(Project p, Clip clip, double source, float width, float height, double aspect)
     {
+        if (p.CameraAperture(clip) is { Enabled: true } crop) aspect *= crop.Width / crop.Height;
         var basis = Resolve(clip.Scene, width, height, aspect);
         var span = p.EffectAt(EffectKind.Camera, source, clip.Group);
         if (span == null)

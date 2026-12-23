@@ -184,8 +184,20 @@ internal static class DogPackage
                 if (media.Get("pointerEvents").ValueKind == JsonValueKind.Object || File.Exists(Path.Combine(root, "events", "pointer.jsonl")))
                     PointerCsv(Resolve(root, events), Path.Combine(dir, "pointer.csv"), token);
             }
+            CameraCrop? CameraBounds(JsonElement source, string dir)
+            {
+                var input = source.Get("cameraContentCrop");
+                if (input.ValueKind == JsonValueKind.Object)
+                {
+                    var crop = new CameraCrop(input.Num("x"), input.Num("y"), input.Num("width"), input.Num("height"));
+                    if (crop.Valid) return crop;
+                    notes.Add(Text("无效的摄像头画面范围已忽略。", "Skipped an invalid camera crop."));
+                }
+                return CameraLetterbox.Detect(Path.Combine(dir, "camera.mp4"), token);
+            }
             ConvertTracks(doc.Get("media"), folder, Guid.Empty);
             var p = Project.Create(folder);
+            p.CameraContentCrop = CameraBounds(doc, folder);
             p.Title = doc.Str("title", Path.GetFileNameWithoutExtension(root));
             var canvas = doc.Get("canvas");
             string ratio = canvas.Str("aspectRatio");
@@ -202,7 +214,8 @@ internal static class DogPackage
                 string dir = p.SourceFolder(id);
                 ConvertTracks(source.Get("media"), dir, id);
                 var info = Tools.Probe(Path.Combine(dir, "screen.mp4"));
-                p.Sources.Add(new(id, source.Str("name"), info.W, info.H, info.Seconds, 0, Markers(id)));
+                p.Sources.Add(new(id, source.Str("name"), info.W, info.H, info.Seconds, 0, Markers(id))
+                    { CameraContentCrop = CameraBounds(source, dir) });
             }
             p.CameraAnchors = cameraAnchors.OrderBy(a => a.Time).ToList();
             p.MicrophoneAnchors = micAnchors.OrderBy(a => a.Time).ToList();

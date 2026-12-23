@@ -142,6 +142,8 @@ internal static partial class Verification
             Pass("pinned and external projects, damaged and legacy manifests, recovery race protection and history removal");
             VerifyCameraTransitions(folder, ct);
             Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
+            VerifyCameraLetterbox(folder, ct);
+            Pass("camera aperture, dark and damaged frames, grey padding, source scope, bypass, undo and 30 exported frames");
 
             var original = Project.Open(Path.Combine(example, "project.dogscwin"));
             var files = new[] { "screen.mp4", "system.wav", "pointer.csv" };
@@ -384,7 +386,8 @@ internal static partial class Verification
                 {"time":0.3,"location":{"x":0.4,"y":0.85},"kind":"leftClick","cursorAssetID":"system.pointing-hand"}
                 """);
             const string manifest = """
-                {"version":28,"title":"DogSC 多段工程","media":{"screen":{"relativePath":"take.mp4"},
+                {"version":28,"title":"DogSC 多段工程","cameraContentCrop":{"x":0,"y":0.1,"width":1,"height":0.8},
+                "media":{"screen":{"relativePath":"take.mp4"},
                 "camera":{"relativePath":"take.mp4","sourceStartTime":0.1,"startOffset":0.15,
                     "syncAnchors":[{"sourceTime":0.5,"offset":0.05},{"sourceTime":1.2,"offset":0.02}]},
                 "microphone":{"relativePath":"take.mp4","startOffset":0.08,"syncAnchors":[{"sourceTime":0.7,"offset":0.02}]},"pointerEvents":{"relativePath":"points.jsonl"}},
@@ -406,6 +409,7 @@ internal static partial class Verification
             File.WriteAllText(manifestPath, manifest);
             var converted = DogPackage.Import(manifestPath, Path.Combine(folder, "converted"), ct);
             Check(converted.Clips.Count == 2 && Math.Abs(converted.Length - .9) < 1e-6 &&
+                converted.CameraContentCrop == new CameraCrop(0, .1, 1, .8) &&
                 converted.Captions.Single().Text == "演示\nDemo" && converted.Effects[0].Scene.PushIn &&
                 converted.Ratio == "9:16" && converted.Clips[0].Scene.MockupStyle == "browserDark" &&
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&

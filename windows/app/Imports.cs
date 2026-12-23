@@ -426,7 +426,7 @@ internal sealed class Imports : IDisposable
                 }
                 p.Sources.Add(new(id, incoming.Source(reference)?.Name ?? incoming.DisplayTitle, source.Width, source.Height,
                                   source.Duration, source.AudioLead, [.. source.Markers])
-                { ImportKey = recording == incoming.Clips[0].SourceId ? key : null });
+                { ImportKey = recording == incoming.Clips[0].SourceId ? key : null, CameraContentCrop = source.CameraContentCrop });
             }
             return id;
         }
