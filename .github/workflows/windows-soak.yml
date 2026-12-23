@@ -1,6 +1,12 @@
 name: Windows extended recording
 on:
   workflow_dispatch:
+    inputs:
+      encoding_load:
+        description: Record for 10 minutes while a second encoder processes a 1080p30 test pattern
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -15,7 +21,7 @@ jobs:
             runner: windows-2025
           - arch: arm64
             runner: windows-11-arm
-    name: 60 minute ${{ matrix.arch }} ${{ matrix.mode }} recording
+    name: ${{ inputs.encoding_load && '10 minute concurrent encode' || '60 minute' }} ${{ matrix.arch }} ${{ matrix.mode }} recording
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 85
     steps:
@@ -58,21 +64,10 @@ jobs:
           python -B windows/qa/CheckCadence.py "$env:RUNNER_TEMP/cadence" "$env:CAPTURE_BIN/tools"
       - name: Check every frame including pause boundaries
         shell: pwsh
+        env:
+          ENCODING_LOAD: ${{ inputs.encoding_load }}
         run: |
-          $dir = "$env:RUNNER_TEMP/soak"
-          $app = "$env:CAPTURE_BIN/FoxRec.Capture.exe"
-          $mode = '${{ matrix.mode }}'
-          if ('${{ matrix.arch }}' -eq 'arm64') {
-            ./ChartDesktop.exe $app $dir ./LongCapture.exe $mode
-          } else {
-            $opts = @()
-            if ($mode -eq 'wgc') { $opts += '--wgc' }
-            ./LongCapture.exe $app $dir 3600 @opts
-          }
-          if ($LASTEXITCODE) { throw "Recording interrupted (exit $LASTEXITCODE)" }
-          Get-Content "$dir/capture-stats.json"
-          if ((Get-Content "$dir/capture-stats.json" | ConvertFrom-Json).source -ne '${{ matrix.mode }}') { throw 'Unexpected recording backend' }
-          python windows/qa/CheckLongCapture.py $dir --seconds 3600 --tools "$env:CAPTURE_BIN/tools"
+          ./windows/qa/CheckExtended.ps1 -Mode '${{ matrix.mode }}' -WithEncoder:($env:ENCODING_LOAD -eq 'true')
       - name: Verify window closure and capture-process interruption
         if: ${{ !cancelled() && matrix.mode == 'wgc' }}
         shell: pwsh
@@ -85,3 +80,13 @@ jobs:
         run: |
           Get-ChildItem "$env:RUNNER_TEMP/soak/*log", "$env:RUNNER_TEMP/recovery/*/*log" -ErrorAction SilentlyContinue |
             ForEach-Object { $_.Name; Get-Content $_ -Tail 12 }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: timing-${{ matrix.arch }}-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/soak/capture-stats.json
+            ${{ runner.temp }}/soak/soak.csv
+            ${{ runner.temp }}/soak/timing.csv
+          if-no-files-found: ignore
+          retention-days: 2

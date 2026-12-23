@@ -28,7 +28,9 @@ static bool matches(const wchar_t* key, const wchar_t* value) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    bool extended = argc == 5;
+    bool extended = argc == 5 || argc == 6;
+    const std::wstring duration = argc == 6 ? argv[5] : L"3600";
+    if (duration != L"3600" && duration != L"600") return 2;
     if ((!extended && argc != 3) || !matches(L"GITHUB_ACTIONS", L"true") ||
         !matches(L"RUNNER_ENVIRONMENT", L"github-hosted")) return 2;
     const fs::path app = extended ? fs::absolute(argv[1]) : fs::absolute(argv[1]) / L"FoxRec.exe";
@@ -58,7 +60,7 @@ int wmain(int argc, wchar_t** argv) {
         const std::wstring mode(argv[4]);
         if (!fs::is_regular_file(tool) || (mode != L"wgc" && mode != L"gdi")) return 2;
         auto args = L"\"" + tool.wstring() + L"\" \"" + app.wstring() + L"\" \"" + root.wstring() +
-            L"\" 3600" + (mode == L"wgc" ? L" --wgc" : L"");
+            L"\" " + duration + (mode == L"wgc" ? L" --wgc" : L"");
         STARTUPINFOW startup{sizeof(startup)};
         startup.lpDesktop = surface.data();
         PROCESS_INFORMATION child{};

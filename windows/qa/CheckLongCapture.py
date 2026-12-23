@@ -107,7 +107,8 @@ def verify(folder, seconds, tools=None):
         switches.pop()
     check(len(switches) == len(expected), f"color transitions {len(switches)}, expected {len(expected)}")
     lags = sorted(abs(a - b) for a, b in zip(switches, expected))
-    check(not lags or lags[-1] < 0.5, "excessive transition delay")
+    for target, actual in zip(expected, switches):
+        check(abs(target - actual) < .5, f"excessive transition delay: expected {target}s, observed {actual:.4f}s")
     print(f"PASS {count} H.264 frames decoded, {duration:.3f} s video, {len(switches)} transitions, no paused red frames")
     print(f"{clock['pauses']} pauses ({paused:.3f} s), max color transition delay {max(lags, default=0):.3f} s")
     print(f"{stats['samples']} samples, {stats['submitted']} submitted, {stats['submitted']/duration:.2f}/s, "
