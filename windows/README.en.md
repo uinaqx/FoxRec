@@ -52,7 +52,19 @@ The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and
 
 The completion card appears after the original recording and editable project are saved. Enter opens the editor. Esc keeps the take and returns to the recording bar. The trash button gives you five seconds to undo with `Ctrl+Z` or Esc. For immediate editing, enable **Go straight to editing** in recording settings.
 
+## Preview and trim
+
 Hover over a media card and click the eye icon or choose **Preview on canvas** from its menu. Space toggles playback. The arrow keys move one frame at a time or one second for audio. Home and End jump to either end. Esc returns to the project's original position. The source preview plays the screen video without independent recording tracks. An HTML item can only preview its previously rendered video. Use the button at the upper right to add the media to your project.
+
+Turn on **Skim** above the timeline. While paused, move the pointer along any track to preview a frame without moving the playhead. The small time label follows the pointer. Move away to return to the paused frame. Skimming is off by default.
+
+Use `S` to split, `Q` to trim the left side or `W` to trim the right. These commands use the pointer when skimming and the playhead otherwise. A single selected caption, overlay or effect takes priority. Trimming the main track closes the gap. Alt-click a main clip to cut directly. Hold Ctrl during a drag to bypass snapping. Press Esc to cancel the drag.
+
+Hover over a cut or right-click the main clip to restore a removed section. You can also restore a trimmed beginning or ending. A join button appears when clips share continuous source material and matching settings. Shift-click to select consecutive main clips. `Alt+X` opens export for the entire span between the first and last selected clip, including any clips in between.
+
+Copy a screenshot, then press `Ctrl+V` to paste it as an editable sticker. PNG transparency is preserved. **+ → Paste image** explicitly uses the system clipboard even after copying a timeline clip. When a range is selected, the sticker occupies that range.
+
+Right-click a main clip and select **Insert black at playhead** for a two-second pause. **Insert colour card** accepts a six-digit hex colour and a custom duration. Later clips, captions and audio move with the edit. You can also type `black 2` or `solid 1.5 #134A62` in the local assistant and review the proposal before applying it.
 
 Switch between **Floating bar** with a dotted work area and **Wide bar** under **Settings → Editor**. Neither background appears in the export.
 
@@ -63,9 +75,10 @@ In **Opening**, drag the first row or any right grip to change total duration. D
 ## Edit and deliver
 
 - Use `Ctrl+Shift+O` to search recent projects and pin favorites. `Ctrl+O` opens a project file. `Ctrl+S` saves it.
+- `Ctrl+Alt+L` toggles the sidebar. `Ctrl+Alt+I` imports recordings. `Ctrl+[` returns to project settings.
 - Use `B` for the blade, `V` for selection, `K` for a layer keyframe and `M` for a marker. Jump between markers with `[` and `]`. Use `F11` to review full screen and `Ctrl+Shift+E` to save the current frame.
 - For chapter delivery, name the markers and choose the chapter option in video or audio export. Each chapter gets its own file. A manifest and optional time-shifted SRT captions accompany them.
-- For offline speech editing, use the captions panel or open the assistant with `Ctrl+K`. External assistants and MCP are optional. Review the proposed edits before applying them. Saving conversations is opt-in.
+- For offline speech editing, use the captions panel or open the assistant with `Ctrl+K`. External assistants and MCP are optional. Review the proposed edits before applying them. Saving conversations is opt-in. When enabled, local MCP clients running as you can read the current timeline, caption text and project media IDs, types, durations and dimensions. Use `project_summary` to get the revision, then `timeline_get` or `subtitles_get` for pages. File paths and media contents stay out of these responses.
 - Press `F1` for the guided tour and `Ctrl+/` for shortcuts.
 
 ## Keep your work safe

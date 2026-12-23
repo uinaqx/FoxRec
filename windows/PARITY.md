@@ -11,9 +11,13 @@
 | 录制完成卡 | 原视频缩略图、时长、尺寸、保存、进入编辑和 5 秒撤销。Windows 可开启录完直接进入编辑器。 | [原版交互](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCApp/Capture/RecordingCompletionWindow.swift)与独立进程 UI Automation。对模拟回收站检查撤销、关闭与计时到期。 |
 | 最近项目 | 从录制浮条或编辑器搜索标题和路径、置顶及恢复。原视频按需取帧。 | 检查跨目录打开、分页、旧清单、损坏清单和恢复写入冲突。 |
 | 素材预览 | 在项目或素材库卡片上悬停点眼睛。视频、音频、图片和已渲染动效拥有独立的播放位置。 | 快速拖动后换素材，检查 Esc、插入、撤销和编辑前后的工程内容。 |
+| 扫视 | 开启后，暂停时将指针移到时间线即可在画布预览该帧。播放头不动。S、Q、W 在悬停位置执行。 | 对照[原版悬停预览](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCApp/Editor/Playback/EditorPlaybackHoverPreview.swift)，验证连续移动、取消后解码返回、播放头、工程内容和剪辑落点。 |
+| 切点修复 | 从主轨接缝合并连续同源片段或补回被剪掉的区间，也可独立还原片头与片尾。Shift 单击连续选择，Alt 单击直接分割。 | 参考[原版工程操作](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/RecorderCore/ProjectTimelineEditing.swift)，逐项检查时长、速度和撤销。 |
+| 粘贴截图 | Ctrl+V 从 Windows 剪贴板粘贴图片或复制内部片段。可在「+」菜单中指定粘贴图片。 | 模拟剪贴板 PNG，核对半透明像素、选区、素材复用与重做。 |
 | 画布快捷条 | 选中遮罩调节强度、复制或换类型。贴图可以选择入场、隐藏录屏、恢复原画面。屏幕 3D 片段有四种倾斜预设。 | 对照[原版悬浮条](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCApp/Editor/Canvas/EditorCanvasOverlayQuickControls.swift)，检查位置、遮罩切换和撤销。 |
 | 多段主轨 | 插入、合轨、拖动、修剪、分割、波纹删除、变速、定格、缩略图、波形、吸附和标记。 | 对照变速和定格前后的源时间。检验 100 个不足一帧的切点与原连续画面。 |
 | 主轨与叠加轨互移 | 选中图片、视频或动效后用右键菜单或上下拖动。录屏移出主轨保留分轨声音，素材卡另外支持无声画中画。 | 保存重开、跨项目合并、复制粘贴和连续撤销。核对关键帧、蒙版、分离声音和经校准的混音。 |
+| 黑场 | 在播放头插入两秒黑场，也可选色和自定义时长。后续音频、字幕、贴图和标记随主轨后移。 | 对照[原版插入逻辑](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCApp/Editor/Inspector/EditorPostProductionInspectors.swift)，检查同步删剪与插入、导出颜色、素材重开、选色和撤销。 |
 | 画面、布局与样机 | 自定义比例、画布直接裁切、留白、边框、阴影、圆角、动态材质、图片和循环视频背景。 | 预览与导出共用画面布局。覆盖 9∶16、1∶1、自定义尺寸、片段预设和多层合成。 |
 | 运镜与光标 | 点击自动生成缩放片段，支持手动聚焦、跟随、3D、缓缓推进、六种缓动、光标形状、倾斜、按压反馈与静止隐藏。 | 对照 [自动运镜规划](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/RecorderCore/AutoZoomPlanner.swift) 和 [曲线计算](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/RecorderCore/ZoomAnimation.swift)，检验切点连续性、控制点和 240 Hz 光标采样。 |
 | 开场与层动画 | 聚拢、侧滑、轻 3D，设置元素参与、顺序、间隔和时长。贴图与文字可做位置、缩放、旋转和透明度关键帧。 | 27 种元素、样式和节奏组合。核对时序条右端拖动、主体间隔和键盘步长。相同时间切分前后逐像素比较，确认开场不重启。 |
@@ -37,5 +41,6 @@
 - Windows 通过系统已有的投屏窗口或 USB 采集设备接入手机、平板。没有使用 macOS 的 iPhone / iPad 直连采集接口。
 - 原版 SwiftUI 视图描述、图标和算法由 Windows 控件与渲染器承接。字体、窗口边框、系统光标、桌面壁纸和部分滤镜的最终像素会有差别。Windows 使用系统通知区域和手动版本检查。面部柔肤使用本地 YuNet 检测框和五个定位点，轮廓与 macOS Vision 会有差别。
 - 导入器读取完整的 `.dogscproject` 目录及第 23–28 版 `project.json`，生成独立 Windows 工程。保留原件，检查 `import-notes.txt` 中的外部路径和缺失素材。系统壁纸和绝对路径需要在 Windows 重新选择。工程没有反向写回 macOS 的功能。
+- Windows 端有[本机 MCP 工具说明](交接.md)并兼容[原版工具目录](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCAgentProtocol/AgentToolCatalog.swift)中的部分名称。写操作生成待复核方案，素材使用当前项目的编号。原版的网络素材下载、直接读取文件路径与传输画布截图没有向 MCP 开放。
 - 外部 HTML 只有经过确认才会执行渲染。对工程中缺少渲染结果的 HTML，可以先保留源文件，导出前再处理。不要确认来历不明的脚本。
 - 真实摄像头、蓝牙设备、不同显卡编码器和混合 DPI 多屏无法由单一云桌面完整代表。详见[验收记录](验收记录.md)。
