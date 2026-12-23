@@ -78,10 +78,30 @@ internal static class AudioMix
         }
     }
 
+    // An edit to picture timing can split the main track hundreds of
+    // times without changing a single audio sample. Join those sections
+    // before building FFmpeg inputs, retaining every sync anchor and cut.
+    internal static List<Clip> Sections(Project p, double start, double end)
+    {
+        var result = new List<Clip>();
+        var anchors = p.MicrophoneAnchors.Select(a => (a.SourceId, a.Time)).ToHashSet();
+        foreach (var c in Slices(p, start, end))
+        {
+            if (result.Count > 0 && result[^1] is { } a && a.SourceId == c.SourceId &&
+                !a.Frozen && !c.Frozen && Math.Abs(a.End - c.Start) < 1e-8 && a.Speed == c.Speed &&
+                a.Scene.MicMuted == c.Scene.MicMuted && a.Scene.SystemMuted == c.Scene.SystemMuted &&
+                a.Scene.MicVolume == c.Scene.MicVolume && a.Scene.SystemVolume == c.Scene.SystemVolume &&
+                !anchors.Contains((c.SourceId, c.Start)))
+                result[^1] = a with { End = c.End };
+            else result.Add(c);
+        }
+        return result;
+    }
+
     internal static void Render(Project p, string output, string work, double duration, CancellationToken ct, double start = 0)
     {
         ct.ThrowIfCancellationRequested();
-        var clips = Slices(p, start, start + duration).ToList();
+        var clips = Sections(p, start, start + duration);
         if (clips.Count == 0) throw new InvalidDataException("Empty audio interval");
         var parts = new List<string>();
         bool pcm = output.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);

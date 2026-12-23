@@ -439,6 +439,7 @@ internal sealed partial class Editor
         silent.Clips[0].Scene.MicMuted = !silent.Clips[0].Scene.MicMuted;
         Assert(AudioMix.PreviewKey(silent) != AudioMix.PreviewKey(d), "audio edit kept stale samples");
         log("PASS hour-scale timecodes, reuse across visual edits and audio cache invalidation");
+        await CheckPreviewAudio(output, log);
         // Exercise a cut and cancel while the producer can be blocked on its
         // buffer budget. Older tasks must never paint over the next position.
         double cutAt = d.Clips[0].Length;

@@ -21,7 +21,7 @@ internal sealed partial class Editor
     {
         var file = cachedPreviewMix;
         cachedPreviewMix = previewMixKey = null;
-        if (file != null) try { File.Delete(file); } catch (IOException) { }
+        if (file != null) _ = PreviewAudio.Remove(file);
     }
     async Task<string> PreviewMix(Project snap, CancellationToken ct)
     {
@@ -158,7 +158,8 @@ internal sealed partial class Editor
             var display = previewBitmap;
             var bounds = new Int32Rect(0, 0, width, height);
             int byteCount = checked(width * height * 4);
-            string? mix = AudioMix.NeedsMix(snap) ? await PreviewMix(snap, ct) : null;
+            bool mixed = AudioMix.NeedsMix(snap);
+            await using var windows = mixed && snap.Length > 60 ? new PreviewAudio(snap, start, ct) : null;
             ct.ThrowIfCancellationRequested();
 
             // Every enqueued frame holds one of these buffers. There is no
@@ -178,7 +179,13 @@ internal sealed partial class Editor
             try
             {
                 int current = snap.Map(start).Index;
-                OpenAudio(snap, snap.Clips[current], mix);
+                if (windows != null) await windows.Advance();
+                else
+                {
+                    string? mix = mixed ? await PreviewMix(snap, ct) : null;
+                    ct.ThrowIfCancellationRequested();
+                    OpenAudio(snap, snap.Clips[current], mix);
+                }
                 var clock = new Stopwatch();
                 double stalled = 0;
                 while (await queue.Reader.WaitToReadAsync(ct))
@@ -202,18 +209,27 @@ internal sealed partial class Editor
                         var clip = snap.Clips[frame.ClipIndex];
                         if (frame.ClipIndex != current)
                         {
-                            if (mix == null && (frame.ClipIndex != current + 1 || !CanContinueAudio(snap.Clips[current], clip)))
+                            if (!mixed && (frame.ClipIndex != current + 1 || !CanContinueAudio(snap.Clips[current], clip)))
                             {
                                 OpenAudio(snap, clip, null);
                                 resync = true;
                             }
                             current = frame.ClipIndex;
                         }
+                        if (windows != null && start + t >= windows.End - .000001)
+                        {
+                            double waiting = clock.Elapsed.TotalSeconds;
+                            await windows.Advance();
+                            ct.ThrowIfCancellationRequested();
+                            stalled += clock.Elapsed.TotalSeconds - waiting;
+                            resync = true;
+                        }
                         display.WritePixels(bounds, frame.Bitmap.GetPixels(), byteCount, frame.Bitmap.RowBytes);
                         if (!ReferenceEquals(still.Source, display)) still.Source = display;
                         if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
                         double lead = snap.Source(clip)?.AudioLead ?? snap.AudioLead;
-                        SyncAudio(mix == null ? frame.Source + lead : start + t, frame.Number == 0 || resync);
+                        if (windows != null) windows.Sync(start + t, frame.Number == 0 || resync);
+                        else SyncAudio(!mixed ? frame.Source + lead : start + t, frame.Number == 0 || resync);
                         SetTime(start + t, false);
                     }
                     finally { available.Add(frame.Bitmap); }
