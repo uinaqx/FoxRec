@@ -52,7 +52,12 @@ jobs:
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 8
         run: |
-          & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,wgc,window -Output "$env:RUNNER_TEMP/chart"
+          if ('${{ matrix.arch }}' -eq 'arm64') {
+            & ./windows/qa/ChartDesktop.cmd
+            if ($LASTEXITCODE) { throw "Isolated desktop verification failed ($LASTEXITCODE)" }
+          } else {
+            & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,wgc,window -Output "$env:RUNNER_TEMP/chart"
+          }
       - name: Measure preview and 1080p delivery
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         run: |
