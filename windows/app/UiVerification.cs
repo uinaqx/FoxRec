@@ -827,7 +827,7 @@ internal sealed partial class CameraMonitor
         if (!copy.AsSpan(0,4).SequenceEqual(pixels.AsSpan(8,4))) throw new Exception("Camera preview mirror");
         monitor.Profile = new CameraProfile(1080, true, .4, .8);
         monitor.bitmap.CopyPixels(copy, 12, 0);
-        if (copy[0] < 40) throw new Exception("Camera preview light");
+        if (copy[0] < 40 || copy[0] == 255 || copy[1] == 255) throw new Exception("Camera preview light");
         monitor.Profile = new CameraProfile();
         monitor.bitmap.CopyPixels(copy, 12, 0);
         if (!copy.SequenceEqual(pixels)) throw new InvalidDataException("Style changed camera input");

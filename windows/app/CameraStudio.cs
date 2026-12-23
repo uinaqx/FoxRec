@@ -229,6 +229,7 @@ internal sealed class CameraStudio : Window
         catch (Exception) { if (!closed && preview == null) status.Text = Text("无法查询设备，请刷新重试。", "Cannot read devices. Try refreshing."); }
         finally { if (!closed) Controls(); }
     }
+    internal void PlayExample() => Begin(true);
     void Begin(bool demo)
     {
         if (preview != null || busy || closed || !demo && (!ready || demoOnly)) return;

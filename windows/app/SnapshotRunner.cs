@@ -149,6 +149,34 @@ internal static class SnapshotRunner
                 RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 144, "snap-recorder-mirror.png");
                 island.Close();
 
+                var studio = new CameraStudio(false, 30, exampleOnly: true) { Left = -4000, Top = -4000 };
+                studio.Show();
+                if (Editor.ExamplePath() != null)
+                {
+                    studio.PlayExample();
+                    for (int i = 0; i < 180 && !studio.HasFrame && studio.IsRehearsing; ++i) await Task.Delay(75);
+                    if (!studio.HasFrame) throw new InvalidOperationException("The bundled camera preview did not reach WPF.");
+                }
+                await Task.Delay(180);
+                RenderVisual((FrameworkElement)studio.Content, (int)Math.Ceiling(studio.ActualWidth), (int)Math.Ceiling(studio.ActualHeight), 144, "snap-studio.png");
+                studio.Close();
+                for (int i = 0; i < 140 && studio.IsVisible; ++i) await Task.Delay(60);
+                if (studio.IsVisible) throw new TimeoutException("Camera preview did not close.");
+
+                // Synthetic draft only. Do not load a personal prompter script into the QA archive.
+                var sampleScript = Path.Combine(outDir, "script-" + Guid.NewGuid().ToString("N") + ".txt");
+                var prompter = new Teleprompter(capture: false, scriptPath: sampleScript) { Left = -4000, Top = -4000 };
+                prompter.Show();
+                prompter.Field.Text = L.Text("欢迎使用 FoxRec。\r\n现在开始录制第一段。\r\n然后剪掉停顿并添加字幕。",
+                    "Welcome to FoxRec.\r\nNow record the first take.\r\nTrim pauses and add captions.");
+                prompter.Field.CaretIndex = prompter.Field.Text.IndexOf('\n') + 1;
+                prompter.UpdateLayout();
+                RecorderIsland.FindButton(prompter, "notes.lines")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                await Task.Delay(200);
+                RenderVisual((FrameworkElement)prompter.Content, (int)Math.Ceiling(prompter.ActualWidth), (int)Math.Ceiling(prompter.ActualHeight), 144, "snap-prompter.png");
+                prompter.Close();
+                File.Delete(sampleScript);
+
                 var receipt = new RecordingCompletion(current, "", () => { }) { Left = -4000, Top = -4000 };
                 receipt.Show();
                 for (int i = 0; i < 140 && !receipt.HasPreview; ++i) await Task.Delay(80);

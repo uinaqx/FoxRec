@@ -12,6 +12,25 @@ internal static partial class Verification
 {
     static void VerifyPrimaryCamera(string folder, CancellationToken ct)
     {
+        using (var source = new SKBitmap(8, 8))
+        using (var destination = new SKBitmap(8, 8))
+        using (var canvas = new SKCanvas(destination))
+        {
+            foreach (var level in new[] { 0, 16, 64, 128, 192, 240, 255 })
+            {
+                source.Erase(new SKColor((byte)level, (byte)level, (byte)level));
+                foreach (var intensity in new[] { 0d, .01, .2, .7, 1d })
+                {
+                    using var filter = CameraProfile.Brighten(intensity);
+                    using var paint = new SKPaint { ColorFilter = filter };
+                    canvas.DrawBitmap(source, 0, 0, paint);
+                    var sample = destination.GetPixel(3, 3);
+                    double expected = level + (255 - level) * intensity * 46 / 255;
+                    Check(Math.Abs(sample.Red - expected) <= 1 && sample.Red == sample.Green && sample.Green == sample.Blue,
+                        $"camera exposure {level} at {intensity} was {sample}");
+                }
+            }
+        }
         var dir = Directory.CreateDirectory(Path.Combine(folder, "camera-primary")).FullName;
         var path = Path.Combine(dir, "screen.mp4");
         Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i",
@@ -24,7 +43,7 @@ internal static partial class Verification
             "primary camera appearance did not survive recovery");
         using var shown = Media.RenderStillBitmap(p, .2, 180, ct);
         var a = shown.GetPixel(50, 90); var b = shown.GetPixel(250, 90);
-        Check(a.Blue > a.Red + 70 && b.Red > b.Blue + 70 && b.Green > 50, "camera appearance, mirror and brightness");
+        Check(a.Blue > a.Red + 70 && b.Red > b.Blue + 70 && b.Green > 50, $"camera appearance, mirror and brightness {a} / {b}");
         var output = Path.Combine(dir, "edited.mp4");
         Media.Export(p, output, 180, 30, false, ct, _ => { });
         using var check = new Decoder(output, 0, 320, 180, 30, ct);

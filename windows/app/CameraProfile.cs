@@ -40,8 +40,10 @@ internal sealed record CameraProfile(int Height = 0, bool Mirror = false, double
     // the picture-in-picture renderer. Keep the original recorded pixels intact.
     internal static SKColorFilter? Brighten(double value)
     {
-        float light = (float)Math.Clamp(value, 0, 1), gain = 1 - light * .16f, lift = light * 46;
-        return light > .001f ? SKColorFilter.CreateColorMatrix([
+        // Skia interprets matrix offsets in [0,1]. Keep the white point
+        // fixed, lifting black by at most 46 of the 255 output levels.
+        float lift = (float)Math.Clamp(value, 0, 1) * (46f / 255f), gain = 1 - lift;
+        return lift > 0 ? SKColorFilter.CreateColorMatrix([
             gain,0,0,0,lift, 0,gain,0,0,lift, 0,0,gain,0,lift, 0,0,0,1,0]) : null;
     }
     internal static void Soften(SKCanvas canvas, SKBitmap input, SKRect source, SKRect target,
