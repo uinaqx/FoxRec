@@ -17,6 +17,7 @@ internal sealed record Proposal(string Kind, double Start = 0, double End = 0, s
     string? Style = null, string? Subtitle = null, string? Badge = null, string? Accent = null,
     Guid? MediaId = null, double? Width = null, double? Height = null, double? Opacity = null)
 {
+    internal TimelinePatch? Change { get; init; }
     internal SoundScore? Score { get; init; }
     internal Caption[]? Captions { get; init; }
     internal ProjectOption? Option { get; init; }
@@ -70,7 +71,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
         if (Operations == null || Operations.Count > 2000) throw new InvalidDataException("Invalid operation count");
         foreach (var op in Operations)
         {
-            if (op == null || op.Kind is not ("setting" or "score" or "captionList" or "asset" or "solid" or "graphic" or "cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
+            if (op == null || op.Kind is not ("patch" or "removeItem" or "setting" or "score" or "captionList" or "asset" or "solid" or "graphic" or "cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
                 op.Width is <= 0 or > 1 || op.Height is <= 0 or > 1 || op.Opacity is < 0 or > 1 ||
                 !double.IsFinite(op.Amount) || !double.IsFinite(op.X) || !double.IsFinite(op.Y) ||
                 !double.IsFinite(op.Start) || !double.IsFinite(op.End) || op.Text?.Length > 5000 || op.X is < 0 or > 1 || op.Y is < 0 or > 1)
@@ -82,6 +83,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
             if (op.Kind is "asset" or "graphic" or "cut" or "title" or "zoom" or "3d" or "pixelate" or "caption" or "spotlight" or "blur" &&
                 (op.Start < 0 || op.End > p.Length + .001 || op.End - op.Start < .01))
                 throw new InvalidDataException(L.Text("剪辑方案中的时间超出当前工程。", "Proposed timing is outside the project."));
+            if (op.Kind is "patch" or "removeItem" && op.Change == null) throw new InvalidDataException("Missing timeline item.");
             if (op.Kind == "setting" && op.Option == null) throw new InvalidDataException("Missing project setting.");
             if (op.Kind == "captionList")
             {
@@ -137,6 +139,8 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
     internal void Apply(Project p, Imports? imports = null)
     {
         Validate(p);
+        if (Operations.Any(o => o.Change != null))
+            TimelinePatch.Apply(p, Operations.Select(o => o.Change).OfType<TimelinePatch>().ToList());
         var originalCues = p.Captions.ToArray();
         foreach (var op in Operations)
         {

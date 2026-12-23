@@ -138,6 +138,7 @@ internal static partial class Verification
             studio.Validate();
         }
         CheckPointerPages(source.Snapshot(), revision);
+        CheckTimelineProposals(p.Snapshot());
         Reject(() => EditPlan.Parse("""{"summary":"x","operations":[{"kind":"setting","option":{"key":"ratio","ratio":"1:1"}}]}""", p));
 
         p.Captions = Enumerable.Range(0, 50000).Select(i => new Caption(i * .25, i * .25 + .2, $"长字幕 {i}\nTest {i}")).ToList();
@@ -148,6 +149,68 @@ internal static partial class Verification
         p.Captions = Enumerable.Range(0, 200).Select(i => new Caption(i, i + .5, new string('片', 5000))).ToList();
         int next = Read("subtitles_get", new { limit = 200, revision }).GetProperty("nextOffset").GetInt32();
         Check(next is > 0 and < 200, "oversized page not split");
+    }
+
+    static void CheckTimelineProposals(Project p)
+    {
+        const string revision = "test";
+        var voice = p.Layers.First(l => l.Kind == "audio") with { Start = 1.1, End = 1.4, Speed = 1, Offset = 0 };
+        var photo = p.Layers.First(l => l.Kind == "image");
+        var movie = p.Layers.First(l => l.Kind == "video");
+        var motion = p.Effects[^1];
+        var cue = new Caption(1.1, 1.7, "Follow this source");
+        p.Clips = [new(0, 3, 1, new())];
+        p.Layers = [photo, movie, voice];
+        p.Captions = [cue, new Caption(2.1, 2.4, "Keep") { Edited = true }];
+        EditPlan Plan(string name, object input)
+        {
+            // A proposal outlives the JSON-RPC request that created it.
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(input));
+            BridgeCatalog.CheckArguments(name, doc.RootElement);
+            return BridgeCatalog.Propose(name, doc.RootElement, p);
+        }
+        static void Refuse(Action call)
+        {
+            try { call(); throw new Exception("An invalid timeline patch was accepted."); }
+            catch (InvalidDataException) { }
+        }
+        EditPlan Update(params object[] changes) => Plan("timeline_update", new { revision, changes });
+        var main = p.Clips[0].Lineage;
+        var speed = new { id = main, patch = new { source = new { start = .1, end = 2.9, speed = 2 }, micVolume = .7 } };
+        var audio = new { id = voice.Id, patch = new { volume = .23, fadeIn = .02 } };
+        var picture = new { id = photo.Id, patch = new { x = .73, y = .27, opacity = .56, width = .45 } };
+        var video = new { id = movie.Id, patch = new { maskShape = "圆角矩形", maskCornerRadius = .08, cameraMode = "pictureInPicture" } };
+        var zoom = new { id = motion.Id, patch = new { scale = 2.3, x = .2, y = .6, enterDuration = .22 } };
+        var caption = new { id = cue.Id, patch = new { start = 1.2, end = 1.8 } };
+        Refuse(() => Update(speed, speed));
+        Refuse(() => Update(speed, new { id = Guid.NewGuid(), patch = new { width = .2 } }));
+        Refuse(() => Update(new { id = main, patch = new { source = new { speed = 0 } } }));
+        Refuse(() => Update(new { id = main, patch = new { source = new { end = 60 } } }));
+        Refuse(() => Update(new { id = voice.Id, patch = new { width = .45 } }));
+        Refuse(() => Update(new { id = p.Captions[^1].Id, patch = new { start = 2.2 } }));
+        Refuse(() => Update(new { id = cue.Id, patch = new { end = 2.3 } }));
+        Refuse(() => Plan("timeline_remove", new { revision, ids = new[] { p.Captions[^1].Id } }));
+        var proposal = Update(speed, audio, picture, video, zoom, caption);
+        Check(p.Clips.Single().Speed == 1 && photo.X != .73 && p.Captions[0].Start == 1.1 && motion.Scene.Zoom != 2.3,
+            "timeline mutated before review");
+        var partial = p.Snapshot();
+        (proposal with { Operations = [proposal.Operations[1]] }).Apply(partial);
+        Check(partial.Clips[0].Speed == 1 && partial.Layers[2].Volume == .23, "skipped change applied");
+        var modified = p.Snapshot();
+        proposal.Apply(modified); modified.Validate();
+        Check(Math.Abs(modified.Length - 1.4) < 1e-6 && modified.Clips[0].Scene.MicVolume == .7, "main source edit");
+        Check(Math.Abs(modified.Captions[0].Start - .55) < .000001 &&
+            Math.Abs(modified.Captions[0].End - .85) < .000001 && modified.Captions[1].Edited, "edited subtitles lost during ripple");
+        var result = modified.Layers.Single(l => l.Id == voice.Id);
+        Check(Math.Abs(result.Start - .5) < .000001 && result.Speed == 2 && result.Volume == .23 && result.FadeIn == .02,
+            "sound timing and gain after ripple");
+        Check(modified.Layers.Single(l => l.Id == photo.Id) is { X: .73, Y: .27, Opacity: .56, Size: .45 } &&
+            modified.Layers.Single(l => l.Id == movie.Id) is { BehindCamera: true, Radius: .16 }, "visual patch lost");
+        Check(modified.Effects[^1].Scene is { Zoom: 2.3, FocusX: .2, FocusY: .6, EnterDuration: .22 }, "motion patch");
+        var remove = Plan("timeline_remove", new { revision, ids = new[] { motion.Id, voice.Id, cue.Id } });
+        remove.Apply(p);
+        Check(!p.Effects.Any(e => e.Id == motion.Id) && !p.Layers.Any(l => l.Id == voice.Id) && p.Captions.Single().Edited,
+            "mixed secondary removal");
     }
 
     static void CheckPointerPages(Project p, string revision)

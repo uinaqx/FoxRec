@@ -39,7 +39,7 @@ internal static partial class BridgeCatalog
         var page = new { offset = Offset, limit = Limit, revision = StringSchema };
         yield return Spec("project_summary", "Read the playhead, canvas size, counts, duration and revision.", new { });
         yield return Spec("settings_get", "Read active project presentation and mixing options. No machine settings.", new { });
-        yield return Spec("timeline_get", "Page through primary clips in playback order. Use nextOffset and revision.", page);
+        yield return Spec("timeline_get", "Page through main clips in playback order, then layers, source effects and captions. Use nextOffset and revision.", page);
         yield return Spec("timeline_inspect", "Page through main clips, layers, captions and source-time effects. Optionally filter by IDs.",
             new { offset = Offset, limit = Limit, revision = StringSchema, ids = Ids });
         yield return Spec("subtitles_get", "Read a page of captions, secondary text and edited flags with stable IDs.", page);
@@ -48,7 +48,7 @@ internal static partial class BridgeCatalog
                 kind = new { type = "string", @enum = new[] { "video", "image", "audio", "html", "animation" } } });
         yield return Spec("timeline_cut", "Remove non-overlapping output ranges." + edit,
             new { revision = StringSchema, ranges = TimeRanges }, "revision", "ranges");
-        yield return Spec("timeline_remove", "Remove selected primary clip IDs from timeline_get." + edit,
+        yield return Spec("timeline_remove", "Remove main clips, layers, effects and non-manual captions by ID from timeline_get." + edit,
             new { revision = StringSchema, ids = Ids }, "revision", "ids");
         yield return Spec("timeline_insert_black", "Insert a black card, duration defaults to two seconds." + edit,
             new { revision = StringSchema, start = Number, duration = Number }, "revision", "start");
@@ -83,23 +83,31 @@ internal static partial class BridgeCatalog
         return result;
     }
 
-    static IEnumerable<(Guid Id, object Item)> Items(Project project, bool details)
+    static IEnumerable<(Guid Id, object Item)> Items(Project project)
     {
         double at = 0;
         foreach (var c in project.Clips)
         {
             double stop = at + c.Length;
             yield return (c.Lineage, new { id = c.Lineage, kind = "main", start = at, end = stop, speed = c.Speed,
-                frozen = c.Frozen, group = c.Group, sourceStart = c.Start, sourceEnd = c.End });
+                frozen = c.Frozen, group = c.Group, sourceStart = c.Start, sourceEnd = c.End,
+                source = new { start = c.Start, end = c.End, speed = c.Speed }, sourceLimit = project.Limit(c),
+                micVolume = c.Scene.MicVolume, micMuted = c.Scene.MicMuted, systemVolume = c.Scene.SystemVolume,
+                systemMuted = c.Scene.SystemMuted });
             at = stop;
         }
-        if (!details) yield break;
         foreach (var l in project.Layers)
             yield return (l.Id, new { id = l.Id, kind = l.Kind, start = l.Start, end = l.End, x = l.X, y = l.Y,
-                size = l.Size, opacity = l.Opacity, muted = l.Muted, assetId = l.AssetId });
+                size = l.Size, width = l.Size, height = l.Height, opacity = l.Opacity, muted = l.Muted, assetId = l.AssetId,
+                volume = l.Volume, fadeIn = l.FadeIn, fadeOut = l.FadeOut, keyframes = l.Keys?.Length ?? 0,
+                cameraMode = l.BehindCamera ? "pictureInPicture" : "videoInFront", maskCornerRadius = l.Radius / 2,
+                maskShape = l.Shape == "circle" ? "圆形" : l.Radius > 0 ? "圆角矩形" : "矩形" });
         foreach (var item in project.Effects)
             yield return (item.Id, new { id = item.Id, kind = "effect", effect = item.Kind.ToString(),
-                group = item.Group, sourceStart = item.Start, sourceEnd = item.End });
+                group = item.Group, sourceStart = item.Start, sourceEnd = item.End, scale = item.Scene.Zoom,
+                x = item.Scene.FocusX, y = item.Scene.FocusY, enterDuration = item.Scene.EnterDuration,
+                exitDuration = item.Scene.ExitDuration, cameraHidden = item.Scene.CameraHidden, cameraMirror = item.Scene.CameraMirror,
+                hideIdle = item.Scene.HideIdle, clicks = item.Scene.Clicks, shadow = item.Scene.Shadow });
         foreach (var cue in project.Captions)
             yield return (cue.Id, new { id = cue.Id, kind = "caption", start = cue.Start, end = cue.End, edited = cue.Edited });
     }
@@ -141,7 +149,7 @@ internal static partial class BridgeCatalog
             case "timeline_get":
             case "timeline_inspect":
                 var ids = args.TryGetProperty("ids", out var list) ? Selection(list) : null;
-                return Page(args, revision, Items(project, name == "timeline_inspect")
+                return Page(args, revision, Items(project)
                     .Where(x => ids == null || ids.Contains(x.Id)).Select(x => x.Item));
             case "subtitles_get":
                 return Page(args, revision, project.Captions.Select((c, index) =>

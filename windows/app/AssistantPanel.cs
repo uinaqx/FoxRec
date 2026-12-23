@@ -50,6 +50,7 @@ internal sealed partial class Editor
     }
     static string EditLabel(string kind) => kind switch
     {
+        "patch" => Text("修改片段", "Update item"), "removeItem" => Text("移除片段", "Remove item"),
         "setting" => Text("工程设置", "Project setting"), "score" => Text("合成音效", "Synthesize sound"),
         "captionList" => Text("替换字幕", "Replace captions"),
         "solid" => Text("插入色卡", "Colour card"),

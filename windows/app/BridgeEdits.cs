@@ -112,6 +112,18 @@ internal static partial class BridgeCatalog
                 foreach (var r in args.GetProperty("ranges").EnumerateArray())
                     commands.Add(new("cut", r.GetProperty("start").GetDouble(), r.GetProperty("end").GetDouble()));
                 break;
+            case "timeline_update":
+                var updates = new HashSet<Guid>();
+                var staged = new List<TimelinePatch>();
+                foreach (var change in args.GetProperty("changes").EnumerateArray())
+                {
+                    if (!change.GetProperty("id").TryGetGuid(out var target) || target == Guid.Empty || !updates.Add(target))
+                        throw new InvalidDataException("Use one patch per timeline item.");
+                    staged.Add(new TimelinePatch(target, change.GetProperty("patch").Clone()));
+                }
+                commands = TimelinePatch.Apply(p.Snapshot(), staged);
+                summary = Text("修改时间线上的选定对象", "Update selected timeline items");
+                break;
             case "timeline_remove":
                 var ids = Selection(args.GetProperty("ids"));
                 double at = 0;
@@ -120,8 +132,12 @@ internal static partial class BridgeCatalog
                     if (ids.Remove(c.Lineage)) commands.Add(new("cut", at, at + c.Length));
                     at += c.Length;
                 }
-                if (ids.Count != 0) throw new InvalidDataException("Missing primary clip.");
-                summary = Text("移除所选主片段", "Remove selected main clips");
+                if (ids.Count != 0)
+                {
+                    var removable = p.Snapshot();
+                    foreach (var id in ids) commands.Add(new TimelinePatch(id, default).Change(removable));
+                }
+                summary = Text("移除所选时间线对象", "Remove selected timeline items");
                 break;
             case "zoom_add":
             case "motion3d_add":

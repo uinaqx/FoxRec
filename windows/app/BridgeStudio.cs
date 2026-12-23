@@ -48,6 +48,27 @@ internal static partial class BridgeCatalog
         yield return Spec("pointer_events", "Recorded clicks and optional moves on the edited timeline. Requires separate cursor sharing. Times are in seconds. Coordinates are normalized in the recording.",
             new { from = time, to = time, offset = Offset, limit = Limit, revision = StringSchema,
                 kinds = new { type = "array", minItems = 1, maxItems = 2, uniqueItems = true, items = Choice("click", "move") } });
+        var gain = Range(0, 2);
+        var position = Range(0, 1);
+        var patch = new
+        {
+            type = "object", minProperties = 1, additionalProperties = false,
+            properties = new
+            {
+                source = new { type = "object", minProperties = 1, additionalProperties = false,
+                    properties = new { start = time, end = time, speed = Range(.25, 100) } },
+                micMuted = flag, micVolume = gain, systemMuted = flag, systemVolume = gain,
+                start = time, end = time, x = position, y = position, width = Range(.01, 1), height = Range(.01, 1),
+                opacity = position, volume = gain, muted = flag, fadeIn = time, fadeOut = time,
+                cameraMode = Choice("pictureInPicture", "videoInFront"), maskShape = Choice("矩形", "圆角矩形", "圆形"),
+                maskCornerRadius = Range(0, .5), scale = Range(1, 6), enterDuration = Range(0, 3), exitDuration = Range(0, 3),
+                hideIdle = flag, clicks = flag, cameraHidden = flag, cameraMirror = flag, shadow = flag
+            }
+        };
+        yield return Spec("timeline_update", "Patch timeline_inspect IDs. Main clips use source {start,end,speed} and mic/system levels. Existing layers and automatic captions use output times before main changes. Position keys are preserved. Motion uses x,y,scale and transition durations." + edit,
+            new { revision = StringSchema, changes = new { type = "array", minItems = 1, maxItems = 2000,
+                items = new { type = "object", additionalProperties = false, required = new[] { "id", "patch" },
+                    properties = new { id = StringSchema, patch } } } }, "revision", "changes");
         yield return Spec("settings_set", "Patch project-only presentation and mixing settings. Each field can be reviewed separately." + edit,
             new { revision = StringSchema, patch = new { type = "object", additionalProperties = false, minProperties = 1,
                 properties = new { ratio = Choice("Source", "16:9", "9:16", "4:3", "3:4", "1:1", "4:5", "21:9", "2.39:1", "1:2.39"),
