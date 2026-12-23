@@ -51,7 +51,9 @@ int wmain(int argc, wchar_t** argv) {
     }
     ReturnTo cleanup{original.handle};
     bool ok = true;
-    for (auto mode : {L"gdi", L"gdi-hevc", L"wgc", L"window"}) {
+    // Only display capture needs an unobscured desktop. The independent
+    // HWND capture test uses the shell desktop (run by VerifyWindows.ps1).
+    for (auto mode : {L"gdi", L"gdi-hevc", L"wgc"}) {
         fs::path output = root / mode;
         auto args = L"\"" + app.wstring() + L"\" --verify-capture " + mode + L" \"" + output.wstring() + L"\"";
         STARTUPINFOW startup{sizeof(startup)};

@@ -53,6 +53,7 @@ jobs:
         timeout-minutes: 8
         run: |
           if ('${{ matrix.arch }}' -eq 'arm64') {
+            & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture window -Output "$env:RUNNER_TEMP/window-check"
             & ./windows/qa/ChartDesktop.cmd
             if ($LASTEXITCODE) { throw "Isolated desktop verification failed ($LASTEXITCODE)" }
           } else {
