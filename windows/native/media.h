@@ -46,7 +46,11 @@ inline std::atomic_bool previewDelivered{false};
 inline fs::path folder;
 inline std::mutex logMutex;
 inline void report(std::string line) {
-    if (previewOnly) return; // No capture.log or project files during rehearsal.
+    if (previewOnly) {
+        // Only the bundled example writes diagnostics to the test console.
+        if (demoPreview) fprintf(stderr, "%s\n", line.c_str());
+        return;
+    }
     std::lock_guard guard(logMutex);
     std::ofstream(folder / L"capture.log",std::ios::app) << line << "\n";
 }

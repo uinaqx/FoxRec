@@ -463,7 +463,12 @@ void cameraTrack(long long epoch) {
             auto demo = app / L"Demo" / L"screen.mp4";
             if (!fs::is_regular_file(demo)) demo = app.parent_path() / L"Demo" / L"screen.mp4";
             if (!fs::is_regular_file(demo)) throw std::runtime_error("Missing camera example");
+            report("Opening bundled video");
+            // The AVC decoder already emits NV12. Do not require a hardware
+            // video processor on a virtual or remote Windows desktop.
+            readerAttr->DeleteItem(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING);
             check_hresult(MFCreateSourceReaderFromURL(demo.c_str(), readerAttr.get(), reader.put()));
+            report("Selecting video stream");
             check_hresult(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE));
             check_hresult(reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE));
         } else if (FAILED(MFCreateSourceReaderFromMediaSource(source.get(), readerAttr.get(), reader.put()))) {
@@ -502,6 +507,7 @@ void cameraTrack(long long epoch) {
             MFSetAttributeSize(type.get(), MF_MT_FRAME_SIZE, x, y);
             MFSetAttributeRatio(type.get(), MF_MT_FRAME_RATE, n, d);
         }
+        if (demoPreview) report("Negotiating preview format");
         HRESULT negotiated = reader->SetCurrentMediaType(s, nullptr, type.get());
         if (FAILED(negotiated)) {
             type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_YUY2);
@@ -527,6 +533,7 @@ void cameraTrack(long long epoch) {
         auto tempPath = folder / (cameraOnly ? L"screen.mp4" : L"camera-recording.mp4");
         auto movie = previewOnly ? nullptr : openMovie(tempPath, w, h, rate, MFVideoFormat_NV12, cameraOnly);
         PreviewWriter preview;
+        if (demoPreview) report("Preview size " + std::to_string(w) + "x" + std::to_string(h));
         if (previewOnly && !preview.view) throw std::runtime_error("Cannot connect camera preview");
         long long start = -1, firstReceived = 0, pauseAtStart = 0, lastPts = -1;
         auto deadline = clock100() + 120000000;
@@ -631,7 +638,7 @@ void cameraTrack(long long epoch) {
         }
     } catch(winrt::hresult_error const& e){
         reader = nullptr; if (source) { source->Shutdown(); source = nullptr; }
-        report("camera: "+winrt::to_string(e.message()));
+        report("camera: " + winrt::to_string(e.message()) + " HRESULT " + std::to_string(e.code().value));
     } catch(std::exception const& e){
         reader = nullptr; if (source) { source->Shutdown(); source = nullptr; }
         report(std::string("camera: ")+e.what());

@@ -7,7 +7,7 @@ $stop = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$name-stop")
 $app = $null
 try {
     $root = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/studio-check").FullName
-    $app = Start-Process "$env:FOXREC_APP/FoxRec.Capture.exe" -WorkingDirectory $root -PassThru -WindowStyle Hidden `
+    $app = Start-Process "$env:FOXREC_APP/FoxRec.Capture.exe" -WorkingDirectory $root -PassThru -WindowStyle Hidden -RedirectStandardError "$env:RUNNER_TEMP/preview.log" `
         -ArgumentList @('--demo-preview', $name, $PID, 'example', 1080, 30)
     $count = 0
     $last = 0
@@ -38,6 +38,7 @@ try {
 } finally {
     $null = $stop.Set()
     if ($app -and !$app.WaitForExit(3000)) { $app.Kill() }
+    if (Test-Path "$env:RUNNER_TEMP/preview.log") { Get-Content "$env:RUNNER_TEMP/preview.log" }
     $stop.Dispose()
     $view.Dispose()
     $map.Dispose()
