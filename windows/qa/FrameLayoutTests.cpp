@@ -1,5 +1,6 @@
 // g++ -std=c++20 -O2 windows/qa/FrameLayoutTests.cpp -o frame-test
 #include "../native/frame.h"
+#include "../native/camera_modes.h"
 #include <cassert>
 #include <iostream>
 
@@ -45,5 +46,15 @@ int main() {
     assert(cameraThumbnail(nv12, 6, 2, 2, preview, 2, 2));
     assert(preview[0] == 0 && preview[4] == 255 && preview[8] == preview[9] && preview[15] == 255);
     assert(!cameraThumbnail(nv12, 5, 2, 2, preview, 2, 2));
+    assert(cameraModeScore(1920, 1080, 30, 1, true, 720, 30) < 0);
+    assert(cameraModeScore(1280, 720, 30000, 1001, true, 720, 30) > 0);
+    assert(cameraModeScore(720, 1280, 30, 1, true, 720, 30) > 0);
+    assert(cameraModeScore(640, 480, 30, 1, true, 480, 30) > 0);
+    assert(cameraModeScore(3840, 2160, 30, 1, true, 0, 30) < 0);
+    assert(cameraModeScore(3840, 2160, 30, 1, true, 2160, 30) > 0);
+    assert(cameraModeScore(1280, 720, 60, 1, true, 0, 30) < 0);
+    assert(cameraModeScore(1280, 720, 30, 0, true, 0, 30) < 0);
+    assert(cameraModeScore(1281, 720, 30, 1, true, 0, 30) < 0);
+    assert(cameraModeScore(1280, 720, 30, 1, true, 0, 30) > cameraModeScore(1280, 720, 30, 1, false, 0, 30));
     std::cout << "PASS camera conversion, padded row pitch, letterbox placement, pointer mapping, bitrate\n";
 }

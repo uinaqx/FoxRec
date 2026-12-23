@@ -54,6 +54,9 @@ jobs:
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 5
         run: ./windows/qa/CheckMotion.ps1
+      - name: Verify the camera preview with the bundled video
+        timeout-minutes: 2
+        run: ./windows/qa/CheckStudio.ps1
       - name: Test capture on synthetic chart
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 8

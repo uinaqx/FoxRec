@@ -326,15 +326,39 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     if (!frames) throw std::runtime_error("No screen frames were recorded.");
 }
 
+// A private stop event and the editor process both bound the preview
+// lifetime. This path has no microphone, writer, recording or project folder.
+static int runPreview(wchar_t** args) {
+    previewMap = args[2];
+    if (!std::wstring_view(previewMap).starts_with(L"Local\\FoxRec-preview-")) return 2;
+    winrt::handle parent(OpenProcess(SYNCHRONIZE, FALSE, std::stoul(args[3])));
+    winrt::handle finished(OpenEventW(SYNCHRONIZE, FALSE, (previewMap + L"-stop").c_str()));
+    if (!parent || !finished) return 2;
+    cameraId = args[4];
+    cameraHeight = _wtoi(args[5]);
+    cameraFps = _wtoi(args[6]);
+    if (cameraFps != 30 && cameraFps != 60) return 2;
+    HANDLE ends[]{parent.get(), finished.get()};
+    if (WaitForMultipleObjects(2, ends, FALSE, 0) != WAIT_TIMEOUT) return 0;
+    std::thread camera([] { cameraTrack(0); cameraDone.store(true); });
+    while (!cameraDone.load() && WaitForMultipleObjects(2, ends, FALSE, 40) == WAIT_TIMEOUT) {}
+    stopping.store(true);
+    camera.join();
+    return previewDelivered.load() ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t** argv) {
     bool devices = argc == 2 && std::wstring(argv[1]) == L"--devices";
-    if (!devices && (argc < 10 || argc > 18)) return 2;
-    if (!devices) folder = argv[1];
+    demoPreview = argc == 7 && std::wstring_view(argv[1]) == L"--demo-preview";
+    previewOnly = demoPreview || (argc == 7 && std::wstring_view(argv[1]) == L"--camera-preview");
+    if (!devices && !previewOnly && (argc < 10 || argc > 19)) return 2;
+    if (!devices && !previewOnly) folder = argv[1];
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         winrt::init_apartment();
         check_hresult(MFStartup(MF_VERSION));
         if (devices) { listDevices(); MFShutdown(); return 0; }
+        if (previewOnly) { auto result = runPreview(argv); MFShutdown(); return result; }
         // Every take must start in a new folder. Never truncate existing footage.
         for (const auto name : {L"screen.mp4", L"pointer.csv", L"system.wav", L"mic.wav", L"camera.mp4", L"camera-recording.mp4",
                                 L"mic-stats.json", L"system-stats.json", L"capture-stats.json"})
@@ -362,6 +386,7 @@ int wmain(int argc, wchar_t** argv) {
         cameraFps = cameraOnly ? rate : 30;
         if (argc >= 17 && std::wstring_view(argv[16]).starts_with(L"Local\\FoxRec-preview-")) previewMap = argv[16];
         if (argc >= 18) liveStatus.connect(argv[17]);
+        if (argc >= 19) cameraHeight = _wtoi(argv[18]);
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
         else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop");

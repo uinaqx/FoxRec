@@ -1,4 +1,5 @@
 #include "media.h"
+#include "camera_modes.h"
 #include "status.h"
 #include "audio_clock.h"
 #include <avrt.h>
@@ -350,7 +351,7 @@ struct CameraCallback final : IMFSourceReaderCallback {
 };
 
 struct PreviewWriter {
-    struct View { volatile LONG serial; int width, height, reserved; BYTE pixels[320 * 240 * 4]; };
+    struct View { volatile LONG serial; int width, height, sourceSize; BYTE pixels[320 * 240 * 4]; };
     winrt::handle mapping;
     View* view{};
     long long last{};
@@ -368,6 +369,8 @@ struct PreviewWriter {
         InterlockedIncrement(&view->serial);
         if (cameraThumbnail(bytes, length, width, height, view->pixels, w, h)) {
             view->width = w; view->height = h;
+            view->sourceSize = (width << 16) | height;
+            if (previewOnly) previewDelivered.store(true);
         }
         InterlockedIncrement(&view->serial);
         last = now;
@@ -438,8 +441,10 @@ void cameraTrack(long long epoch) {
     com_ptr<IMFSourceReader> reader;
     try {
         winrt::init_apartment();
-        auto first = Cameras().select();
-        check_hresult(first->ActivateObject(__uuidof(IMFMediaSource),source.put_void()));
+        if (!demoPreview) {
+            auto first = Cameras().select();
+            check_hresult(first->ActivateObject(__uuidof(IMFMediaSource),source.put_void()));
+        }
 
         com_ptr<CameraCallback> cb;
         cb.attach(new CameraCallback());
@@ -448,7 +453,20 @@ void cameraTrack(long long epoch) {
         com_ptr<IMFAttributes> readerAttr; check_hresult(MFCreateAttributes(readerAttr.put(), 2));
         readerAttr->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
         readerAttr->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, cb.get());
-        if (FAILED(MFCreateSourceReaderFromMediaSource(source.get(), readerAttr.get(), reader.put()))) {
+        if (demoPreview) {
+            // This mode never touches a device, even if the bundled video is missing.
+            std::wstring path(32768, L'\0');
+            DWORD len = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+            if (!len || len >= path.size()) throw std::runtime_error("Application path unavailable");
+            path.resize(len);
+            auto app = fs::path(path).parent_path();
+            auto demo = app / L"Demo" / L"screen.mp4";
+            if (!fs::is_regular_file(demo)) demo = app.parent_path() / L"Demo" / L"screen.mp4";
+            if (!fs::is_regular_file(demo)) throw std::runtime_error("Missing camera example");
+            check_hresult(MFCreateSourceReaderFromURL(demo.c_str(), readerAttr.get(), reader.put()));
+            check_hresult(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE));
+            check_hresult(reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE));
+        } else if (FAILED(MFCreateSourceReaderFromMediaSource(source.get(), readerAttr.get(), reader.put()))) {
             reader = nullptr;
             readerAttr->DeleteItem(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING);
             check_hresult(MFCreateSourceReaderFromMediaSource(source.get(), readerAttr.get(), reader.put()));
@@ -458,7 +476,7 @@ void cameraTrack(long long epoch) {
         check_hresult(MFCreateMediaType(type.put()));
         type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);type->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_NV12);
         const DWORD s=MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-        // Prefer a native NV12 mode up to 1080p at the requested cadence. If
+        // Prefer a native NV12 mode at the requested size and cadence. If
         // none exists allow the source reader's converter to negotiate NV12.
         int rate = cameraFps;
         double bestScore = -1;
@@ -469,11 +487,8 @@ void cameraTrack(long long epoch) {
             UINT32 x, y, n, d; GUID subtype;
             if (FAILED(MFGetAttributeSize(candidate.get(), MF_MT_FRAME_SIZE, &x, &y)) ||
                 FAILED(MFGetAttributeRatio(candidate.get(), MF_MT_FRAME_RATE, &n, &d)) ||
-                FAILED(candidate->GetGUID(MF_MT_SUBTYPE, &subtype)) ||
-                !x || !y || !d || x > 1920 || y > 1080 || x % 2 || y % 2 || n < 12 * d ||
-                double(n) / d > cameraFps + .5) continue;
-            double score = double(x) * y * std::min(1., double(n) / d / cameraFps);
-            if (subtype == MFVideoFormat_NV12) score += 1;
+                FAILED(candidate->GetGUID(MF_MT_SUBTYPE, &subtype))) continue;
+            double score = cameraModeScore(x, y, n, d, subtype == MFVideoFormat_NV12, cameraHeight, cameraFps);
             if (score > bestScore) {
                 bestScore = score;
                 best = candidate;
@@ -510,8 +525,9 @@ void cameraTrack(long long epoch) {
         if (SUCCEEDED(MFGetAttributeRatio(actual.get(), MF_MT_FRAME_RATE, &actualN, &actualD)) && actualD)
             rate = std::clamp(int(double(actualN) / actualD + .5), 1, 120);
         auto tempPath = folder / (cameraOnly ? L"screen.mp4" : L"camera-recording.mp4");
-        auto movie = openMovie(tempPath, w, h, rate, MFVideoFormat_NV12, cameraOnly);
+        auto movie = previewOnly ? nullptr : openMovie(tempPath, w, h, rate, MFVideoFormat_NV12, cameraOnly);
         PreviewWriter preview;
+        if (previewOnly && !preview.view) throw std::runtime_error("Cannot connect camera preview");
         long long start = -1, firstReceived = 0, pauseAtStart = 0, lastPts = -1;
         auto deadline = clock100() + 120000000;
 
@@ -557,7 +573,15 @@ void cameraTrack(long long epoch) {
             if (paused.load()) continue;
             auto pauseTotal = pausedTotal100.load();
 
+            if (demoPreview) {
+                if (start < 0) { start = time; firstReceived = received; }
+                const auto due = firstReceived + std::clamp<long long>(time - start, 0, 900000000);
+                while (!stopping && clock100() < due) Sleep(5);
+                received = clock100();
+            }
+            if (previewOnly && received - preview.last < 666666) continue;
             auto dstBuf = picture.copy(sample.get(), preview, received);
+            if (previewOnly) continue;
             sample = nullptr;
             com_ptr<IMFSample> copySample;
             check_hresult(MFCreateSample(copySample.put()));
@@ -594,10 +618,11 @@ void cameraTrack(long long epoch) {
         }
 
         // Strict deadlock-free teardown: finalize MP4 first (independent buffers), drop any last sample, then release reader & shutdown source.
-        movie->close(lastPts >= 0);
+        if (movie) movie->close(lastPts >= 0);
         { std::lock_guard lock(cb->mtx); cb->sample = nullptr; }
         reader = nullptr;
         if (source) { source->Shutdown(); source = nullptr; }
+        if (previewOnly) return;
         std::error_code ec;
         if (lastPts < 0) fs::remove(tempPath, ec);
         else if (!cameraOnly) {
