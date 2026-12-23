@@ -30,6 +30,8 @@ Click or scroll over the source name to switch modes. Enable the microphone, sys
 
 Use **…** to set the frame rate, countdown and automatic or manual zoom. Select the red button and choose the target. Camera-only mode opens Camera studio first. **Try sample video** uses a bundled file and leaves the camera off. **Preview camera** opens the selected device and shows its actual dimensions. Mirror, smoothing and brightness remain editable after recording.
 
+If the source picker warns about off-screen areas, move the window onto the visible desktop and refresh the list. Some apps leave those areas black. The storage estimate includes enabled audio tracks and the preferred camera size (1080p for Auto).
+
 The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and software encoding for a display or region and includes anything covering that area. FoxRec never switches from window capture to the entire desktop on its own. Check the result with a short take before an important session.
 
 | While recording | Shortcut or control |

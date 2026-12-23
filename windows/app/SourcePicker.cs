@@ -137,9 +137,11 @@ internal sealed partial class Editor
         footer.Children.Add(confirm); footer.Children.Add(cancel); panel.Children.Add(footer);
         using var thumbnail = new WindowThumbnail();
         var sources = new List<Desktop.Source>();
-        long? free = CaptureDevices.AvailableStorage();
-        estimate.ToolTip = Text("包含所选音轨，摄像头按 1080p 估算。实际用量取决于画面、编码和设备。",
-            "Includes enabled audio. Camera estimated at 1080p. Actual use depends on motion, codec and device.");
+        var screens = new List<Desktop.Rect>();
+        long? free = null;
+        estimate.ToolTip = Text("包含所选音轨和摄像头。按首选相机分辨率估算，自动为 1080p。实际用量取决于画面、编码和设备。",
+            "Includes enabled audio and camera at the preferred size (Auto estimates 1080p). Actual use depends on motion, codec and device.");
+        AutomationProperties.SetAutomationId(estimate, "recorder.estimate");
 
         void Present()
         {
@@ -148,6 +150,7 @@ internal sealed partial class Editor
             confirm.IsEnabled = list.SelectedItem != null;
             if (list.SelectedItem is not Desktop.Source item)
             {
+                estimate.Foreground = DS.SecondaryText;
                 estimate.Text = Text("没有符合条件的来源。请还原最小化的窗口，再刷新列表。", "No matching sources. Restore minimized windows and refresh the list.");
                 return;
             }
@@ -159,6 +162,12 @@ internal sealed partial class Editor
                 $"{b.R - b.L} × {b.B - b.T}   ·   {fps} FPS   ·   {codec}\n" + CaptureDevices.Capacity(rate, free);
             if (windows)
             {
+                if (screens.Count != 0 && !Desktop.FullyOnScreen(b, screens))
+                {
+                    estimate.Foreground = DS.DestructiveInk;
+                    estimate.Text += Text("\n窗口超出屏幕的部分可能录成黑色。建议移回屏幕内，再刷新列表。",
+                        "\nOff-screen areas may appear black. Move the window fully on screen and refresh.");
+                }
                 if (!thumbnail.Show(dialog, preview, item))
                 {
                     var label = DS.Text(item.Name, 12, DS.SecondaryText);
@@ -200,7 +209,10 @@ internal sealed partial class Editor
         }
         void RefreshList()
         {
-            sources = Desktop.Sources().Where(s => s.Kind == (windows ? "window" : "monitor")).ToList();
+            var layout = Desktop.Sources();
+            screens = layout.Where(s => s.Kind == "monitor").Select(s => s.Bounds).ToList();
+            sources = layout.Where(s => s.Kind == (windows ? "window" : "monitor")).ToList();
+            free = CaptureDevices.AvailableStorage();
             ApplyFilter();
         }
         refresh.Click += (_, _) => RefreshList();

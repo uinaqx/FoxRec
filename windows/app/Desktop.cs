@@ -39,6 +39,29 @@ internal static class Desktop
     [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32")] public static extern short GetAsyncKeyState(int vKey);
     public sealed record Source(string Name, string Kind, IntPtr Handle, Rect Bounds, uint ProcessId = 0) { public override string ToString() => Name; }
+
+    // All coordinates are physical pixels. A window may span two displays
+    // without falling off screen, or cross a gap in an L-shaped desktop.
+    internal static bool FullyOnScreen(Rect window, IReadOnlyList<Rect> displays)
+    {
+        if (window.R <= window.L || window.B <= window.T) return false;
+        var edges = displays.SelectMany(r => new[] { r.L, r.R })
+            .Where(x => x > window.L && x < window.R).Append(window.L).Append(window.R)
+            .Distinct().Order().ToArray();
+        var topDown = displays.OrderBy(r => r.T).ToArray();
+        for (int i = 1; i < edges.Length; ++i)
+        {
+            int covered = window.T;
+            foreach (var r in topDown)
+            {
+                if (r.T > covered) break;
+                if (r.L <= edges[i - 1] && r.R >= edges[i]) covered = Math.Max(covered, r.B);
+                if (covered >= window.B) break;
+            }
+            if (covered < window.B) return false;
+        }
+        return true;
+    }
     public static bool StillAvailable(Source source)
     {
         if (source.Kind == "camera") return true;

@@ -716,8 +716,24 @@ internal sealed partial class Editor
         log("PASS export panel, compact workspace and save button");
         long cost = CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 0);
         Assert(CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 3) - cost == 23040000 &&
-            CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 7) > cost * 1.5 &&
+            CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 7) - cost == 23040000 +
+                CaptureDevices.CameraBytes(SettingsStore.Studio.Height, 30, false) &&
+            CaptureDevices.CameraBytes(0, 30, false) == 93312000 &&
+            CaptureDevices.CameraBytes(480, 30, false) == 18446400 &&
+            CaptureDevices.CameraBytes(720, 30, false) == 41472000 &&
+            CaptureDevices.CameraBytes(2160, 60, false) == 525000000 &&
+            CaptureDevices.CameraBytes(2160, 60, true) == 466560000 &&
             CaptureDevices.Capacity(cost, cost * 5 + 64L * 1024 * 1024).Contains("5"), "space including independent audio and camera");
+        var left = new Desktop.Rect { L = -1920, T = -120, R = 0, B = 960 };
+        var right = new Desktop.Rect { L = 0, T = 0, R = 1920, B = 1080 };
+        var across = new Desktop.Rect { L = -960, T = 0, R = 960, B = 960 };
+        var lower = new Desktop.Rect { L = -1920, T = 960, R = 0, B = 2040 };
+        Assert(Desktop.FullyOnScreen(left, [left]) && Desktop.FullyOnScreen(across, [right, left]) &&
+            Desktop.FullyOnScreen(across with { B = 1080 }, [lower, right, left, left]) &&
+            !Desktop.FullyOnScreen(across, [right]) && !Desktop.FullyOnScreen(across, [right, left with { R = -1 }]) &&
+            !Desktop.FullyOnScreen(across with { T = -1 }, [left, right]) &&
+            !Desktop.FullyOnScreen(across with { B = 1080 }, [lower with { T = 961 }, right, left]),
+            "window spanning adjacent, overlapping or disconnected monitor rectangles");
         var parsed = CaptureDevices.Parse("mic\tendpoint-1\t话筒\r\ncamera\tuvc\tUSB Camera\r\nbad\r\n");
         Assert(parsed.Count == 2 && parsed[0].Bit == 2 && parsed[0].Label == "话筒", "device names");
         var box = AreaGeometry.Fit(-1, 101, 765, 401, 1920, 1080, 16, 9);

@@ -122,16 +122,24 @@ internal static class CaptureDevices
         return root;
     }
 
-    // Use the encoder targets in frame.h. WASAPI writes stereo 16-bit
-    // PCM at 48 kHz. A secondary camera normally records 1080p30 AVC.
+    // Match frame.h and the ceiling in camera_modes.h. A camera recorded
+    // alongside the screen uses AVC at up to 30 fps even for a 60 fps take.
+    static long VideoBytes(int w, int h, int fps, bool hevc, bool compact) =>
+        Math.Clamp((long)w * h * fps / (hevc ? (compact ? 12 : 8) : 5), 1_200_000L, 70_000_000L) * 60 / 8;
+
+    internal static long CameraBytes(int height, int fps, bool hevc)
+    {
+        int h = height is 480 or 720 or 2160 ? height : 1080;
+        return VideoBytes(h == 480 ? 854 : h * 16 / 9, h, fps, hevc, false);
+    }
+
+    static long AudioBytes(int inputs) =>
+        ((inputs & 1) + ((inputs >> 1) & 1)) * 48000L * 4 * 60;
+
     internal static long BytesPerMinute(int w, int h, int fps, bool window, int inputs)
     {
-        long bits = Math.Clamp((long)w * h * fps / (SettingsStore.CaptureHevc ? (window && SettingsStore.CompactWindow ? 12 : 8) : 5),
-                               1_200_000L, 70_000_000L);
-        long bytes = bits * 60 / 8;
-        if ((inputs & 1) != 0) bytes += 48000 * 4 * 60;
-        if ((inputs & 2) != 0) bytes += 48000 * 4 * 60;
-        if ((inputs & 4) != 0) bytes += 1920L * 1080 * 30 / 5 * 60 / 8;
+        long bytes = VideoBytes(w, h, fps, SettingsStore.CaptureHevc, window && SettingsStore.CompactWindow) + AudioBytes(inputs);
+        if ((inputs & 4) != 0) bytes += CameraBytes(SettingsStore.Studio.Height, 30, false);
         return bytes;
     }
     internal static string Estimate(int w, int h, int fps, bool window, int inputs = 0)
@@ -165,7 +173,8 @@ internal static class CaptureDevices
     {
         var box = crop ?? target.Bounds;
         bool camera = target.Kind == "camera";
-        long rate = BytesPerMinute(camera ? 1920 : box.R - box.L, camera ? 1080 : box.B - box.T, fps, target.Kind == "window", camera ? mask & 3 : mask);
+        long rate = camera ? CameraBytes(SettingsStore.Studio.Height, fps, SettingsStore.CaptureHevc) + AudioBytes(mask)
+            : BytesPerMinute(box.R - box.L, box.B - box.T, fps, target.Kind == "window", mask);
         if (AvailableStorage() is not long free || free > rate + 64L * 1024 * 1024) return true;
         return MessageBox.Show(owner, Capacity(rate, free) + "\n\n" +
             Text("剩余空间较少，录制可能提前结束。仍要开始吗？", "Low disk space can end the recording early. Start anyway?"),
