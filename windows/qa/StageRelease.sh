@@ -8,6 +8,35 @@ tag="windows-$version"
 git archive --format=zip --prefix=FoxRec/ --output="$release/FoxRec-source.zip" "$GITHUB_SHA"
 cp windows/验收记录.md "$release/FoxRec-Windows-QA.md"
 cd "$release"
+# Merge only the expected reports, with reproducible timestamps. Verify that
+# the archive covers all four packages and both locales at this exact commit.
+python3 - <<'PYTHON'
+import os
+from pathlib import Path
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+version = "Commit " + os.environ["GITHUB_SHA"]
+with ZipFile("FoxRec-QA.zip", "a") as qa:
+    if qa.read("commit.txt").decode("utf-8-sig").strip() != version:
+        raise SystemExit("Wrong QA revision")
+    for locale in ("zh", "en"):
+        if qa.read(f"UI/{locale}/locale.txt").decode().strip() != locale:
+            raise SystemExit("Wrong screenshot locale")
+        for name in ("completion", "studio", "prompter", "editor-overview", "editor-dark", "editor-motion-curve"):
+            if not qa.read(f"UI/{locale}/snap-{name}.png").startswith(b"\x89PNG\r\n\x1a\n"):
+                raise SystemExit(f"Invalid screenshot {locale}/{name}")
+    if any(name.startswith("UI/") and not name.endswith((".png", "locale.txt", "/")) for name in qa.namelist()):
+        raise SystemExit("Unexpected file in UI results")
+    for arch in ("x64", "arm64"):
+        for model in ("base", "small"):
+            path = Path(f"{arch}-{model}")
+            if (path / "commit.txt").read_text(encoding="utf-8-sig").strip() != version:
+                raise SystemExit("Wrong report revision")
+            files = sorted(path.glob("*.txt"))
+            if len(files) != 12:
+                raise SystemExit(f"Incomplete reports for {path}")
+            for item in files:
+                qa.writestr(ZipInfo(item.as_posix()), item.read_bytes(), compress_type=ZIP_DEFLATED)
+PYTHON
 for arch in x64 arm64; do
   for suffix in '.zip' '-compact.zip' '-compact-Setup.exe'; do
     name="FoxRec-Windows-$arch$suffix"

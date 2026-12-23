@@ -23,13 +23,22 @@ function Verify-Video([string]$path, [int]$height, [int]$fps) {
 }
 Verify-Video $small 1080 30
 Verify-Video $large 2160 60
-$proc = Start-Process "$dir/FoxRec.exe" -Wait -PassThru -ArgumentList @('--snapshot',('"{0}"' -f $sample),('"{0}"' -f "$qa/UI"))
-if ($proc.ExitCode -or !(Test-Path "$qa/UI/snap-editor-overview.png")) { throw 'UI snapshot failed' }
-foreach ($item in 'functional/media/verification','functional/ui/editor','functional/editing/workflow','motion/motion','motion-ui/editor','chart/gdi/test','chart/gdi-hevc/test','chart/wgc/test','chart/window/test') {
-    $label = $item.Replace('/','-')
-    $body = [IO.File]::ReadAllText("$env:RUNNER_TEMP/$item.txt")
-    $body = $body.Replace($env:RUNNER_TEMP, '%TEMP%').Replace($env:USERPROFILE,'%USERPROFILE%')
-    [IO.File]::WriteAllText("$qa/$label.txt", $body)
+foreach ($locale in 'zh','en') {
+    $screens = Join-Path $qa "UI/$locale"
+    $proc = Start-Process "$dir/FoxRec.exe" -Wait -PassThru -ArgumentList @('--snapshot',('"{0}"' -f $sample),('"{0}"' -f $screens),$locale)
+    if ($proc.ExitCode -or (Get-Content "$screens/locale.txt" -Raw) -ne $locale) {
+        if (Test-Path "$screens/error.txt") { Get-Content -LiteralPath "$screens/error.txt" }
+        throw "UI snapshot failed for $locale"
+    }
+    foreach ($state in 'completion','studio','prompter','recorder-island','settings') {
+        if ((Get-Item "$screens/snap-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
+    }
+    foreach ($state in 'overview','dark','motion-curve','small-200dpi','opening','assistant') {
+        if ((Get-Item "$screens/snap-editor-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
+    }
 }
+$zh = (Get-FileHash "$qa/UI/zh/snap-settings.png").Hash
+$en = (Get-FileHash "$qa/UI/en/snap-settings.png").Hash
+if ($zh -eq $en) { throw 'Language change did not update the settings UI' }
 "Commit $env:GITHUB_SHA" | Set-Content -LiteralPath "$qa/commit.txt"
 [IO.Compression.ZipFile]::CreateFromDirectory($qa,"$Folder/FoxRec-QA.zip")

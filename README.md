@@ -1,60 +1,71 @@
 <p align="center">
-  <img src="docs/images/foxrec-icon.png" width="94" alt="FoxRec">
+  <img src="docs/images/foxrec-icon.png" width="92" alt="FoxRec">
 </p>
 
 <h1 align="center">FoxRec for Windows</h1>
 
 <p align="center">
-  录屏、剪辑、运镜与本地字幕<br>
-  Windows 11 · x64 / ARM64 · 简体中文 / English · 0.3.1 Windows Preview
+  录屏、剪辑、运镜、字幕与配音，在一个工程里完成<br>
+  Windows 11 · x64 / ARM64 · 简体中文 / English · 0.4.0
 </p>
 
 <p align="center">
-  <a href="windows/README.md">开始使用</a> ·
-  <a href="windows/交接.md">构建与架构</a> ·
-  <a href="windows/验收记录.md">测试范围</a> ·
-  <a href="https://github.com/uinaqx/FoxRec/releases">已公开的历史版本</a> ·
-  <a href="https://github.com/uinaqx/FoxRec/issues">反馈</a>
+  <a href="https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-x64-compact-Setup.exe"><strong>下载 x64 安装版</strong></a> ·
+  <a href="https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-arm64-compact-Setup.exe"><strong>下载 ARM64 安装版</strong></a> ·
+  <a href="https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0">便携版、示例和校验值</a>
 </p>
 
-<p align="center"><img src="docs/images/foxrec-recorder.png" width="410" alt="选择显示器、麦克风、摄像头和系统声音的录制浮条"></p>
+<p align="center"><img src="docs/images/foxrec-recorder.png" width="410" alt="显示器、麦克风、摄像头、系统声音与录制开关"></p>
 
-![Windows 编辑器中的示例工程。左侧为素材，中间为预览，右侧为检查器，下方为多轨时间线。](docs/images/foxrec-editor.png)
+![FoxRec 编辑器。左侧管理素材，中间预览成片，右侧调节当前片段，下方编辑字幕、画面、配音与运镜。](docs/images/foxrec-editor.png)
 
-FoxRec 延续了神烦老狗（laogou717）的开源项目 [DogSC](https://github.com/laogou717/dogsc/tree/5322419) 的录制浮条、剪辑布局与运镜交互。此预览版以 DogSC 0.3.1 为参考，保留 FoxRec 名称和旧版 Windows 工程兼容性。Windows 程序位于 [windows](windows)，根目录中的 Swift 代码和资源保留作原始实现参考。
+FoxRec 从神烦老狗的开源项目 [DogSC 0.3.1](https://github.com/laogou717/dogsc/tree/532241918aa390b93f94ccc7608ec8f4ce234999) 移植而来。Windows 端使用 WPF、C++/WinRT 和 SkiaSharp，保留了原版录制浮条、三栏编辑器、独立运镜轨和可编辑工程。录制完成后可以继续修改光标、镜头、摄像头位置和分轨声音。
 
 ## 先试一次剪辑
 
-1. 在常见的 Intel 或 AMD 电脑上运行 x64 安装程序，或完整解压便携包后打开 `FoxRec-win-x64\FoxRec.exe`。Windows on ARM 请选择 `FoxRec-win-arm64\FoxRec.exe`。
-2. 点击录制浮条的「…」→「打开示例副本」。程序会将示例复制到录制目录，保留原件。
-3. 按空格预览。在时间线上点选片段，按 `S` 分割或 `F` 定格。试着更改背景、调整运镜或修改字幕。
-4. 按 `Ctrl+E` 选择导出格式。第一次可以选 1080p、30 FPS、H.264 和「高质量」。
+1. Intel 或 AMD 64 位电脑选 **x64**，Windows on ARM 电脑选 **ARM64**。安装版包含离线语音模型。免安装版请完整解压后运行 `FoxRec.exe`。
+2. 在录制浮条的「…」中打开示例副本。按空格播放，按 `S` 分割，按 `F` 定格，按 `Ctrl+Z` 撤销。
+3. 选中一条字幕修改文字，或在「运镜」中拖动焦点、调整倍率和曲线。`F11` 可全屏预览，`F1` 可重看操作引导。
+4. 按 `Ctrl+E` 导出。第一次可以选 H.264、1080p 和 30 FPS。只需要一段时，先用 `I` 和 `O` 设置范围。
 
-## 可以做什么
+[使用手册](windows/README.md) · [观看 1080p 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-demo.mp4) · [4K 60 FPS 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-demo-4K60.mp4) · [问题反馈](https://github.com/uinaqx/FoxRec/issues)
 
-| 工作 | Windows 版功能 |
+## 从录制到交付
+
+| 工作 | Windows 功能 |
 | --- | --- |
-| 录制 | 显示器、窗口、区域、摄像头、已有投屏窗口。可选 30/60 FPS、倒计时、暂停、标记、提词器和手动聚焦。系统声音、麦克风与摄像头可分轨保存。 |
-| 剪辑 | 合并录屏和视频，拖动排序、修剪、波纹删除、变速、定格、吸附、撤销与重做。支持独立画面、光标、摄像头和运镜效果。 |
-| 画面 | 画布比例、裁切、样机、动态背景、贴图、摄像头蒙版、拖拽取景、多点同步、自动缩放、缓缓推进和 3D 运镜。 |
-| 字幕与声音 | 本地转写、附加英语译文、双语 SRT、长停顿检测、配音与音效、音频分离、淡入淡出、压低配乐及响度调整。 |
-| 动效与协作 | 可编辑参数的 HTML 动效、可选本机命令行助手和 MCP。先查看修改方案，再选择应用哪些操作。 |
-| 工程与导出 | 打开 `.foxrec` 和 `.dogscwin`，转换部分 macOS `.dogscproject` 工程。导出 H.264 或 HEVC 视频、M4A 或可继续编辑的原始素材。 |
+| 录制 | 显示器、窗口、区域、仅摄像头和已有投屏窗口。30/60 FPS，实时音量与磁盘余量，暂停、定时停止、标记、语音跟读提词器与独立备忘录。结束后可预览、保存或进入编辑。 |
+| 主轨与叠加轨 | 多段合轨、拖放互移、修剪、波纹删除、变速、定格、框选和吸附。时间线可放大到 64 倍，按需绘制缩略图与波形。 |
+| 运镜 | 点击生成可编辑片段，跟随光标、手动定位、缓缓推进和 3D 透视。支持六种缓动、可拖动的曲线控制点和开场元素排序。 |
+| 画面 | 自定义比例、锁定比例裁切、样机、动态背景、画中画、贴图和关键帧。可将隐私遮罩固定在源画面上，让它跟随裁切和缩放。 |
+| 声音 | 麦克风与系统声分轨，人声降噪、低切、去齿音、压缩、响度自适应、背景压低、声音分离和多点同步。 |
+| 字幕与动效 | 本机识别、双语字幕、SRT / WebVTT、批量校对，10 个中英文 HTML 动效模板。可直接修改画布文字、配色和摄像头取景。 |
+| 辅助剪辑 | 离线查找停顿和重复口播，支持本机指令、可选外部助手和 MCP。修改方案可以逐项审阅和撤销。 |
+| 导出 | H.264 / HEVC、M4A、GIF、PNG 和原始素材工程。按标记分章导出时可同时生成独立 SRT 与章节清单。 |
 
-![运镜检查器与片段时间线](docs/images/foxrec-motion.png)
+<details>
+<summary>查看深色工作区与运镜设置</summary>
 
-## 在 Windows 构建
+![深色编辑界面](docs/images/foxrec-dark.png)
 
-安装 .NET 10 SDK、Visual Studio C++ 桌面开发工具和 Windows 11 SDK 10.0.26100 或更新版本。在仓库根目录打开 PowerShell。
+![运镜缓动与 3D 成片预览](docs/images/foxrec-motion.png)
+
+</details>
+
+## 性能和验证
+
+在相同云主机上对比上一版主分支，交替运行三次取中位数。约 6.84 秒的示例工程导出为 1080p 视频，x64 耗时从 9.01 秒降至 4.69 秒，ARM64 从 13.65 秒降至 5.79 秒。两套对照均导出 205 帧，示例 SSIM 约为 0.9954。素材、显卡、磁盘和编码器会影响实际结果。[同机对照日志](https://github.com/uinaqx/FoxRec/actions/runs/51390976941)和[验收记录](windows/验收记录.md)列出了测试条件。
+
+安装程序与可执行文件尚未进行 Authenticode 签名。请从本仓库的 Releases 下载并核对 SHA-256。手机和平板通过 Windows 上已有的投屏窗口或 USB 采集设备接入。不同显卡、外设和多屏缩放组合的覆盖范围见 [DogSC 功能对照](windows/PARITY.md)。
+
+## 从源码构建
+
+在 Windows 开发机安装 .NET 10 SDK、Visual Studio C++ 桌面开发工具与 Windows 11 SDK。从仓库根目录运行以下命令生成 x64 便携版。
 
 ```powershell
-.\windows\build.ps1 -Compact -Zip
+.\windows\build.ps1 -Arch x64 -Compact -Zip
 ```
 
-产物位于 `windows\dist`。构建脚本会准备 FFmpeg 和离线语音模型并核对 SHA-256。安装程序另需支持 amd64-unicode 的 NSIS。完整构建、依赖缓存、ARM64 与回归命令见[开发说明](windows/交接.md)。
+输出目录为 `windows\dist`。ARM64、安装包、离线构建与命令行导出见[开发说明](windows/交接.md)。Windows 源码在 [windows](windows) 中，根目录的 Swift 实现保留作 macOS 参考。
 
-## 平台差异和许可
-
-- 手机或平板通过电脑上已有的投屏窗口或 USB 采集卡接入。macOS 系统资源、部分 HTML 编辑信息和外部助手能力有差异。导入重要工程前请保留原件。
-- x64 的界面与兼容采集已在 Wine 测试桌面跑通。原生 Windows 的 WGC、摄像头、麦克风、混合 DPI 多屏和 ARM64 整机仍需实机验收。详见[验收记录](windows/验收记录.md)。
-- FoxRec 与原始 DogSC 源码采用 [MIT 许可](LICENSE)。随包工具、模型和字体分别遵循各自的[第三方声明](windows/notices/THIRD-PARTY.md)。
+FoxRec 和 DogSC 源码采用 [MIT 许可](LICENSE)。随附工具、模型和字体遵循各自的[第三方声明](windows/notices/THIRD-PARTY.md)。

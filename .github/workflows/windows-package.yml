@@ -41,8 +41,23 @@ jobs:
         run: ./windows/qa/VerifyPortable.ps1 -Arch ${{ matrix.arch }} -Model ${{ matrix.model }}
       - name: Test HTML transparency and editing
         run: ./windows/qa/CheckMotion.ps1
+      - name: Verify the camera preview with the bundled video
+        timeout-minutes: 2
+        run: ./windows/qa/CheckStudio.ps1
       - name: Test real screen and window capture of the test chart
         run: ./windows/qa/CheckCharts.ps1
+      - name: Drive the extracted application from recording to export
+        if: matrix.model == 'base'
+        shell: powershell
+        run: ./windows/qa/HostedJourney.ps1 -Exe "$env:FOXREC_APP/FoxRec.exe" -Output "$env:RUNNER_TEMP/journey"
+      - name: Collect camera, audio, motion and editor checks
+        run: ./windows/qa/CollectReports.ps1 -Arch ${{ matrix.arch }} -Model ${{ matrix.model }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-reports-${{ matrix.arch }}-${{ matrix.model }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 1
       - name: Export and decode sample videos
         if: matrix.arch == 'x64' && matrix.model == 'base'
         run: ./windows/qa/VerifyExamples.ps1 -Folder proof
