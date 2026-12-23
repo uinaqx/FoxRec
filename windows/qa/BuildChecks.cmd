@@ -12,3 +12,4 @@ call "%vs%\VC\Auxiliary\Build\%tools%" >nul || exit /b 1
 for %%T in (LongCapture AudioClockTests FrameLayoutTests RawStreamTests ChartDesktop DynamicCapture) do (
     cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE "%~dp0%%T.cpp" /link user32.lib gdi32.lib winmm.lib psapi.lib dwmapi.lib d3d11.lib dxgi.lib || exit /b 1
 )
+cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE "%~dp0CadenceTests.cpp" /link windowsapp.lib mfplat.lib mf.lib mfreadwrite.lib mfuuid.lib ole32.lib user32.lib gdi32.lib || exit /b 1

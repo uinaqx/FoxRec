@@ -13,6 +13,34 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def check_presentations(stats, times, pts, count, duration):
+    """Account for both VFR delivery and Media Foundation's CFR gap filling."""
+    rate, submitted = stats["targetFps"], stats["submitted"]
+    print(f"Media Foundation: {len(times)} samples, {submitted} submitted, {count} decoded, "
+          f"{len(pts)} timestamps, {duration:.6f} s")
+    check(submitted == stats["samples"] == len(times) > 1, "unaccounted input samples")
+    check(count == len(pts) and count >= submitted, "incomplete decode or missing timestamps")
+    check(abs(pts[0]) < .001 and abs(pts[-1] + 1 / rate - duration) < .001, "incomplete endpoints")
+    # The recorder assigns a sample to the active tick, or the next one
+    # after its predecessor. Times in pointer.csv are rounded to 1 us.
+    # Bound both ends of ambiguous ticks without inventing an extra slot.
+    first = last = -1
+    for index, t in enumerate(times):
+        first = max(first + 1, int((t - .000001) * rate))
+        last = max(last + 1, int((t + .000001) * rate))
+        if count == submitted:
+            check(first / rate - .001 <= pts[index] <= last / rate + .001,
+                  f"presentation disagrees with input sample {index}")
+    check(first <= round(duration * rate) - 1 <= last, "duration disagrees with input clock")
+    if count > submitted:
+        # Extra pictures are only valid when *every* tick is present,
+        # including the last sampled slot. Reject partial or shifted fills.
+        check(first <= count - 1 <= last, "incomplete CFR grid")
+        for i, timestamp in enumerate(pts):
+            check(abs(timestamp - i / rate) <= .001, f"off-grid timestamp at frame {i}")
+        print(f"Verified complete {rate} fps timeline with {count - submitted} filled ticks")
+
+
 def verify(folder, seconds, tools=None):
     probe = str(tools / "ffprobe.exe") if tools else "ffprobe"
     decode = str(tools / "ffmpeg.exe") if tools else "ffmpeg"
@@ -38,8 +66,7 @@ def verify(folder, seconds, tools=None):
     stream = metadata[0]
     check((stream["width"], stream["height"], stats["targetFps"], stream["codec_name"]) ==
           (640, 360, 30, "h264"), "stream format")
-    # Media Foundation retains source timestamps. A dropped screen sample
-    # must not shift all later transitions by treating the file as CFR.
+    # Use the actual timestamps even when Media Foundation fills gaps.
     variable = stats.get("writer") == "media-foundation"
     if variable:
         pts_output = subprocess.check_output([
@@ -64,8 +91,7 @@ def verify(folder, seconds, tools=None):
     count = len(pixels) // 3
     check(len(pixels) == count * 3, "partial frame")
     if variable:
-        check(count == len(pts) == stats["submitted"] and pts[0] < .1 and abs(pts[-1] - duration) < .25,
-              "incomplete decode or missing timestamps")
+        check_presentations(stats, times, pts, count, duration)
     else:
         check(abs(count / 30 - duration) < 0.034, "incomplete decode")
     switches, green = [], False

@@ -47,6 +47,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'Geometry check failed' }
           ./RawStreamTests.exe "$env:RUNNER_TEMP/frames.mkv"
           if ($LASTEXITCODE) { throw 'Color check failed' }
+      - name: Verify recorded frame IDs across four missing scheduler ticks
+        if: matrix.mode == 'wgc'
+        shell: pwsh
+        run: |
+          python -B windows/qa/CheckCadence.py
+          if ($LASTEXITCODE) { throw 'Presentation validation failed' }
+          ./CadenceTests.exe "$env:RUNNER_TEMP/cadence"
+          if ($LASTEXITCODE) { throw 'Could not write Media Foundation test frames' }
+          python -B windows/qa/CheckCadence.py "$env:RUNNER_TEMP/cadence" "$env:CAPTURE_BIN/tools"
       - name: Check every frame including pause boundaries
         shell: pwsh
         run: |
