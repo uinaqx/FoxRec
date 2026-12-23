@@ -110,6 +110,7 @@ internal sealed partial class Composer : IDisposable
         lock (assetGate)
         {
             ClearLayerCache();
+            ClearBackdrops();
             rawImageCache.Clear();
             scaledBgCache.Clear();
             scaledBgOrder.Clear();
@@ -342,23 +343,7 @@ internal sealed partial class Composer : IDisposable
             scaledBg = VideoLayer(layer, movie, when, output.Width, renderFps, fastQuality, ct);
         }
         else scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
-        if (scaledBg != null)
-        {
-            float sigma = (float)Math.Clamp(s.BackgroundBlur, 0, 1) * unit * .05f;
-            using var blur = sigma > .01f ? SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp) : null;
-            using var backgroundPaint = new SKPaint { ImageFilter = blur, FilterQuality = paint.FilterQuality };
-            canvas.DrawBitmap(scaledBg, Cover(SKRect.Create(w, h), scaledBg.Width, scaledBg.Height, 1, .5, .5), backgroundPaint);
-        }
-        else
-        {
-            if (!SKColor.TryParse(s.Background, out var bg)) bg = new SKColor(23, 54, 87);
-            canvas.Clear(bg);
-            using (var shader = SKShader.CreateLinearGradient(new(0, 0), new(w, h), [bg.WithAlpha(0), new SKColor(0, 0, 0, 100)], null, SKShaderTileMode.Clamp))
-            {
-                using var gradient = new SKPaint { Shader = shader }; canvas.DrawRect(0, 0, w, h, gradient);
-            }
-            if (s.Material != null) Materials.Draw(canvas, w, h, s, sample);
-        }
+        Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample);
         if (!s.ScreenHidden)
         {
             var (p, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
@@ -553,5 +538,5 @@ internal sealed partial class Composer : IDisposable
         }
         c.Restore();
     }
-    public void Dispose() { paint.Dispose(); DisposeLayers(); }
+    public void Dispose() { paint.Dispose(); fluid?.Dispose(); DisposeLayers(); }
 }

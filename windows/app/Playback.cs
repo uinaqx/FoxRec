@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using SkiaSharp;
 
 namespace DogSC;
 
@@ -96,12 +97,12 @@ internal sealed partial class Editor
             catch { }
         }
     }
-    readonly record struct PreviewFrame(int Number, int ClipIndex, double Source, byte[] Bytes);
+    readonly record struct PreviewFrame(int Number, int ClipIndex, double Source, SKBitmap Bitmap);
 
     // Render a small, bounded number of frames ahead of the UI. Decoding and
     // starting the next clip never block the WPF dispatcher or its media clock.
     static void ProducePreview(Project snap, double start, int width, int height, int fps,
-        ChannelWriter<PreviewFrame> frames, BlockingCollection<byte[]> available, CancellationToken ct)
+        ChannelWriter<PreviewFrame> frames, BlockingCollection<SKBitmap> available, CancellationToken ct)
     {
         try
         {
@@ -117,12 +118,10 @@ internal sealed partial class Editor
                 {
                     if (image.Width != width || image.Height != height || image.ByteCount < bytes)
                         throw new IOException("Unexpected preview frame size");
-                    var buffer = available.Take(ct);
-                    System.Runtime.InteropServices.Marshal.Copy(image.GetPixels(), buffer, 0, bytes);
                     double source = range.Source + n * clip.Speed / fps;
-                    if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, buffer)))
+                    if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, image)))
                         throw new OperationCanceledException(ct);
-                }, range.ClipIndex, sequence);
+                }, range.ClipIndex, sequence, () => available.Take(ct));
             }
             frames.TryComplete();
         }
@@ -163,9 +162,16 @@ internal sealed partial class Editor
 
             // Every enqueued frame holds one of these buffers. There is no
             // per-frame allocation on the large object heap during playback.
-            using var available = new BlockingCollection<byte[]>();
+            using var available = new BlockingCollection<SKBitmap>();
             int capacity = Math.Clamp(36 * 1024 * 1024 / byteCount, 2, 12);
-            for (int i = 0; i < capacity; ++i) available.Add(GC.AllocateUninitializedArray<byte>(byteCount));
+            var pool = new List<SKBitmap>(capacity);
+            // The producer writes into a free slot. A slot stays exclusively
+            // owned by the UI until WritePixels or a deliberate frame drop.
+            for (int i = 0; i < capacity; ++i)
+            {
+                var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                pool.Add(bitmap); available.Add(bitmap);
+            }
             var queue = Channel.CreateUnbounded<PreviewFrame>(new() { SingleReader = true, SingleWriter = true });
             var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, queue.Writer, available, ct));
             try
@@ -202,14 +208,14 @@ internal sealed partial class Editor
                             }
                             current = frame.ClipIndex;
                         }
-                        display.WritePixels(bounds, frame.Bytes, width * 4, 0);
+                        display.WritePixels(bounds, frame.Bitmap.GetPixels(), byteCount, frame.Bitmap.RowBytes);
                         if (!ReferenceEquals(still.Source, display)) still.Source = display;
                         if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
                         double lead = snap.Source(clip)?.AudioLead ?? snap.AudioLead;
                         SyncAudio(mix == null ? frame.Source + lead : start + t, frame.Number == 0 || resync);
                         SetTime(start + t, false);
                     }
-                    finally { available.Add(frame.Bytes); }
+                    finally { available.Add(frame.Bitmap); }
                 }
                 double tail = snap.Length - start + stalled - clock.Elapsed.TotalSeconds;
                 if (tail > .001) await Task.Delay(TimeSpan.FromSeconds(tail), ct);
@@ -218,7 +224,8 @@ internal sealed partial class Editor
             finally
             {
                 src.Cancel();
-                await producer;
+                try { await producer; }
+                finally { foreach (var bitmap in pool) bitmap.Dispose(); }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

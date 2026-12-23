@@ -48,6 +48,7 @@ internal class App : Application
         if (args.Length > 0 && args[0] is "--voices" or "--narrate") return AudioCreation.Worker(args);
         if (args.Length > 0 && args[0] == "--export") return ExportCommand.Run(args);
         if (args is ["--mcp"]) return LocalBridge.RunStdio();
+        if (args is ["--benchmark", var project, var destination]) return Verification.Benchmark(project, destination);
         if (args.Length > 0 && args[0] == "--speech") return Speech.Worker(args);
         if (args.Length == 3 && args[0] == "--verify-workflow") return Verification.Workflow(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
         if (args.Length > 0 && args[0] == "--verify") return Verification.Run(args);

@@ -14,6 +14,7 @@ namespace DogSC;
 internal sealed record Material(string Name, string Label, string? Background, string? Stroke, string? Dot, double Fraction);
 internal static class Materials
 {
+    public static bool IsFluid(string? key) => key == "auroraFluid";
     public static void Draw(SKCanvas canvas, float w, float h, Scene scene, double time)
     {
         var views = SwiftViews.Shared;

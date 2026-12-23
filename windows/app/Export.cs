@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace DogSC;
@@ -95,40 +94,30 @@ internal static partial class Media
             {
                 var (w, h) = p.Size(height);
                 int bitrate = profile.VideoRate(w, h, fps);
+                bool staticMovie = total > 1 && p.Clips.Count == 1 && CanHold(p, p.Clips[0]);
+                var filter = "scale=out_color_matrix=bt709";
+                if (staticMovie) filter += $",tpad=stop_mode=clone:stop={total - 1}";
                 var args = new List<string>
                 {
                     "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
                     "-video_size", $"{w}x{h}", "-framerate", fps.ToString(), "-i", "pipe:0", "-i", audio,
                     "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy", "-c:v", profile.Hevc ? "libx265" : "libx264",
                     "-threads", "4", "-preset", "veryfast", "-b:v", bitrate.ToString(), "-pix_fmt", "yuv420p",
-                    "-vf", "scale=out_color_matrix=bt709", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"
+                    "-vf", filter, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"
                 };
                 if (profile.Hevc) args.AddRange(["-tag:v", "hvc1", "-x265-params", "pools=4:frame-threads=2:log-level=error"]);
                 args.AddRange(["-movflags", "+faststart", temp]);
-                using var composer = new Composer(p);
                 using var encoder = Tools.Start("ffmpeg", args, input: true);
                 using var reg = ct.Register(() => Tools.Kill(encoder));
                 var errors = encoder.StandardError.ReadToEndAsync();
                 try
                 {
-                    var bytes = new byte[checked(w * h * 4)];
-                    using var sequence = new FrameSequence();
-                    int done = 0;
-                    foreach (var range in Ranges(p, 0, total, fps))
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        Frames(p, p.Clips[range.ClipIndex], range.Source, range.Count, w, h, fps, composer, ct, (frame, i) =>
-                        {
-                            Marshal.Copy(frame.GetPixels(), bytes, 0, bytes.Length);
-                            encoder.StandardInput.BaseStream.Write(bytes);
-                            done++;
-                            if (done % 6 == 0 || done == total) progress(.03 + .95 * done / total);
-                        }, range.ClipIndex, sequence);
-                    }
+                    StreamFrames(p, encoder.StandardInput.BaseStream, w, h, 0, staticMovie ? 1 : total, fps, ct,
+                        staticMovie ? _ => { } : progress);
                     encoder.StandardInput.Close();
                     encoder.WaitForExit();
                     ct.ThrowIfCancellationRequested();
-                    if (encoder.ExitCode != 0 || done != total) throw new IOException(errors.GetAwaiter().GetResult());
+                    if (encoder.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
                 }
                 catch (IOException e)
                 {

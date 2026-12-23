@@ -53,10 +53,18 @@ jobs:
         timeout-minutes: 8
         run: |
           & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,wgc,window -Output "$env:RUNNER_TEMP/chart"
+      - name: Measure preview and 1080p delivery
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
+        run: |
+          $project = (Resolve-Path "$env:FOXREC_APP/../Demo/project.foxrec").Path
+          $dest = "$env:RUNNER_TEMP/perf"
+          $app = Start-Process "$env:FOXREC_APP/FoxRec.exe" -Wait -PassThru -ArgumentList @('--benchmark',('"{0}"' -f $project),('"{0}"' -f $dest))
+          Get-Content "$dest/benchmark.txt"
+          if ($app.ExitCode -ne 0) { throw 'Performance test failed' }
       - name: Diagnostic reports
         if: failure()
         run: |
-          foreach ($f in 'chart/*/capture.log','functional/*/*.log') {
+          foreach ($f in 'chart/*/capture.log','chart/*/encoder.log','functional/*/*.log') {
             Get-ChildItem -Path "$env:RUNNER_TEMP/$f" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name; Get-Content -Tail 15 $_ }
           }
           if (Test-Path "$env:LOCALAPPDATA/FoxRec/crash.log") { Get-Content -Tail 60 "$env:LOCALAPPDATA/FoxRec/crash.log" }

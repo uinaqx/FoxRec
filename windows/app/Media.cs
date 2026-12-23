@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -53,7 +52,7 @@ internal sealed class Decoder : IDisposable
     readonly Process process;
     readonly Task<string> errors;
     readonly CancellationTokenRegistration reg;
-    readonly byte[] bytes;
+    readonly SKPixmap pixels;
     public SKBitmap Frame { get; }
     bool seen, ended;
     readonly CancellationToken token;
@@ -62,7 +61,7 @@ internal sealed class Decoder : IDisposable
         token = ct;
         ct.ThrowIfCancellationRequested();
         Frame = new(w, h, SKColorType.Bgra8888, alpha ? SKAlphaType.Unpremul : SKAlphaType.Opaque);
-        bytes = new byte[Frame.ByteCount];
+        pixels = Frame.PeekPixels() ?? throw new OutOfMemoryException();
         // Keep keyframe preroll until the fps filter selects the most recent
         // timestamp at or before each sample. Rounding an average frame rate
         // can show a future frame after a backward seek, especially with VFR.
@@ -76,10 +75,12 @@ internal sealed class Decoder : IDisposable
     {
         token.ThrowIfCancellationRequested();
         if (ended) return false;
-        int used = 0; while (used < bytes.Length) { int n = process.StandardOutput.BaseStream.Read(bytes, used, bytes.Length - used); if (n == 0) break; used += n; }
-        if (used == bytes.Length)
+        // The decoder owns both the bitmap and its writable view until Dispose.
+        // Read directly into it. An incomplete frame must never reach the renderer.
+        var bytes = pixels.GetPixelSpan<byte>();
+        int used = process.StandardOutput.BaseStream.ReadAtLeast(bytes, Frame.ByteCount, throwOnEndOfStream: false);
+        if (used == Frame.ByteCount)
         {
-            Marshal.Copy(bytes, 0, Frame.GetPixels(), used);
             Frame.NotifyPixelsChanged();
             seen = true;
             return true;
@@ -88,6 +89,7 @@ internal sealed class Decoder : IDisposable
         process.WaitForExit();
         token.ThrowIfCancellationRequested();
         if (process.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
+        if (used != 0) throw new InvalidDataException(L.Text("视频帧不完整。", "Incomplete video frame."));
         if (!seen) throw new IOException(L.Text("无法读取视频帧。", "No decodable video frame."));
         return false;
     }
@@ -97,6 +99,7 @@ internal sealed class Decoder : IDisposable
         Tools.Kill(process);
         try { process.WaitForExit(1500); } catch { }
         try { process.Dispose(); } catch { }
+        pixels.Dispose();
         Frame.Dispose();
     }
 }
@@ -347,10 +350,16 @@ internal static partial class Media
         var meta = Tools.Probe(path); var cw = Math.Max(2, Math.Min(meta.W, w / 2) / 2 * 2);
         return new(path, t, cw, Math.Max(2, (int)(cw * (double)meta.H / meta.W) / 2 * 2), fps, ct);
     }
+    // A freeze locks source time, but timed overlays, captions, intros or
+    // effect spans can still change the visible result on the edit clock.
+    static bool CanHold(Project p, Clip clip) => clip.Frozen && !clip.Scene.Intro &&
+        !p.Effects.Any(e => e.Group == clip.Group) && !p.Layers.Any(l => l.Kind != "audio") &&
+        (!p.CaptionStyle.Visible || p.Captions.Count == 0);
+
     // A single source-time sampler feeds both interactive playback and encoded output.
     public static void Frames(Project p, Clip clip, double start, int count, int width, int height, int fps,
                               Composer composer, CancellationToken ct, Action<SKBitmap, int> visit, int clipIndex = -1,
-                              FrameSequence? sequence = null)
+                              FrameSequence? sequence = null, Func<SKBitmap>? acquire = null)
     {
         var input = p.ForSource(clip);
         var (sw, sh) = SourceSize(input, width, height);
@@ -366,12 +375,14 @@ internal static partial class Media
         var cameraInfo = File.Exists(camera) ? Tools.Probe(camera) : default;
         Decoder? cam = null;
         double lastCamera = double.NegativeInfinity, priorRate = 0;
-        using var output = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using var owned = acquire == null ? new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque) : null;
+        bool hold = owned != null && CanHold(p, clip);
         try
         {
             for (int i = 0; i < count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (i > 0 && hold) { visit(owned!, i); continue; }
                 var source = Math.Min(clip.End - .0000001, start + i * clip.Speed / fps);
                 if (i == 0 || !clip.Frozen) screen?.Next();
                 var scene = p.SceneAt(clip, source);
@@ -393,6 +404,7 @@ internal static partial class Media
                     else if (!clip.Frozen) cam.Next();
                     lastCamera = cameraTime;
                 }
+                var output = owned ?? acquire!();
                 composer.Draw(output, screen?.Frame ?? blank!, show ? cam!.Frame : null, clip, source, clipIndex, renderFps: fps, ct: ct);
                 visit(output, i);
             }
