@@ -26,9 +26,36 @@ for ($i = 1; $i -lt $pts.Count; $i++) {
     if ($gap -le 0) { throw "Non-increasing timestamp at frame $i" }
     $maximum = [Math]::Max($gap, $maximum)
 }
-if ($pts.Count -lt 30 -or $pts[0] -gt .1 -or $maximum -ge .5 -or [Math]::Abs([double]$video.duration - $pts[-1]) -ge .25 -or
-    ($stats.writer -eq 'media-foundation' -and $pts.Count -ne $stats.submitted)) { throw "Incomplete or stalled recording: $($pts.Count) frames, $maximum s max gap" }
-& "$env:FOXREC_APP/tools/ffmpeg.exe" -nostdin -v error -xerror -i $movie -map 0:v -f null -
+# Media Foundation can fill a missed scheduler tick with a repeated frame.
+# Verify the complete tick grid in that case and retain the true submitted
+# count separately. A file with a missing sample must still fail this test.
+$expected = [int][Math]::Round([double]$stats.seconds * $stats.targetFps)
+$inputTimes = @(Import-Csv "$folder/pointer.csv" | ForEach-Object { [double]$_.time })
+if ($inputTimes.Count -ne $stats.samples -or $stats.submitted -gt $stats.samples -or $stats.submitted -lt 30 -or
+    [Math]::Abs($inputTimes[-1] - [double]$video.duration) -ge .22) { throw 'Capture and cursor samples do not agree' }
+if ($pts.Count -lt $stats.submitted -or $pts.Count -gt $expected -or $pts[0] -gt .1 -or $maximum -ge .5 -or
+    [Math]::Abs([double]$video.duration - [double]$stats.seconds) -gt .035 -or [Math]::Abs([double]$video.duration - $pts[-1]) -ge .25) {
+    throw "Incomplete or stalled recording: $($stats.submitted) submitted, $($pts.Count) decoded, $expected ticks, $maximum s max gap"
+}
+if ($pts.Count -ne $stats.submitted) {
+    if ($pts.Count -ne $expected) { throw 'Incomplete CFR presentation grid' }
+    for ($i = 0; $i -lt $pts.Count; $i++) {
+        if ([Math]::Abs($pts[$i] - $i / $stats.targetFps) -gt .001) { throw "Off-grid timestamp at frame $i" }
+    }
+}
+# Check opposite colors above and below the midline on every decoded frame.
+& "$env:FOXREC_APP/tools/ffmpeg.exe" -nostdin -v error -xerror -i $movie -map 0:v -vf 'crop=64:400,scale=1:2:flags=neighbor,format=rgb24' -fps_mode passthrough -f rawvideo "$folder/chart.rgb"
 if ($LASTEXITCODE) { throw 'Full HD recording decode failed' }
-$report = 'PASS {0} 1920x1080 frames, 60 fps target, {1:F2} fps encoded, maximum timestamp gap {2:F4} s' -f $pts.Count, ($pts.Count / [double]$video.duration), $maximum
+$pixels = [IO.File]::ReadAllBytes("$folder/chart.rgb")
+if ($pixels.Length -ne $pts.Count * 6) { throw 'Missing RGB samples' }
+$flipped = $false
+for ($i = 0; $i -lt $pts.Count; $i++) {
+    $k = $i * 6
+    $top = [int]$pixels[$k+2] - $pixels[$k+1]
+    $bottom = [int]$pixels[$k+5] - $pixels[$k+4]
+    if ($top -lt -45 -and $bottom -gt 45 -and $i -gt 0) { $flipped = $true }
+    elseif ($flipped -or $top -lt 45 -or $bottom -gt -45) { throw "Unexpected or paused color at frame $i" }
+}
+if (!$flipped) { throw 'No post-pause transition' }
+$report = 'PASS 1920x1080, 60 fps target, {0} submitted, {1} decoded, {2:F2} fps encoded, maximum timestamp gap {3:F4} s, all colors correct' -f $stats.submitted, $pts.Count, ($pts.Count / [double]$video.duration), $maximum
 $report | Tee-Object -FilePath "$folder/test.txt" -Append
