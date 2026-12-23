@@ -200,8 +200,9 @@ internal sealed partial class Editor
             segment.Children.Add(header);
             segment.ToolTip = doc.Source(c)?.Name ?? doc.DisplayTitle;
             segment.Children.Add(DS.Text(Text("所选片段的设置可单独修改。", "Edit this clip independently."), 11, DS.Highlight));
-            inspector.Children.Add(DS.Section(null, [segment]));
+            inspector.Children.Add(DS.Section(null, [segment, SourceSummary(c)]));
         }
+        else inspector.Children.Add(DS.Section(null, [SourceSummary(c)]));
         void Row(string icon, string label, string value, string tab, string? sub = null, bool enabled = true)
         {
             var row = new DockPanel { Height = 30, Margin = new Thickness(3, 0, 3, 0) };

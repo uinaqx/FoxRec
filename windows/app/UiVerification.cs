@@ -189,6 +189,41 @@ internal sealed partial class Editor
         if (sidePanel.Visibility != Visibility.Visible) Click(Text("素材、字幕与 AI", "Media, captions and AI"));
         Assert(sourcePictures.TryGetValue(Guid.Empty, out var cover) && cover.Background is ImageBrush, "recording preview missing");
         Capture("overview");
+        string counterRoot = Directory.CreateDirectory(Path.Combine(output, "report-secret-path")).FullName;
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
+            """{"source":"wgc","writer":"private-device","targetFps":60,"samples":600,"submitted":599,"seconds":10,"path":"private-file"}""");
+        File.WriteAllText(Path.Combine(counterRoot, "mic-stats.json"),
+            """{"rate":48000,"outputFrames":480000,"inputFrames":479700,"insertedFrames":300,"private":"private-value"}""");
+        File.WriteAllText(Path.Combine(counterRoot, "system-stats.json"), "[broken");
+        var report = new RecordingDetails(counterRoot, ProjectRecordings(d).First() with { Name = "private-recording" });
+        Assert(report.Sections.Count == 3 && report.Summary.Contains("WGC") && report.Summary.Contains("599 / 600") &&
+            !report.Summary.Contains("private") && !report.Summary.Contains("report-secret"), "recording details allowlist");
+        Exception? detailFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(dialog != null && RecorderIsland.FindButton(dialog, "details.copy") != null, "details dialog");
+                CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "recording-details.png"));
+                ClickUi(dialog, "details.close");
+            }
+            catch (Exception e) { detailFailure = e; dialog?.Close(); }
+        }));
+        var counters = new List<string>();
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(counterRoot, "*-stats.json"))
+            {
+                string dest = Path.Combine(d.Folder, Path.GetFileName(file));
+                if (File.Exists(dest)) continue;
+                File.Copy(file, dest); counters.Add(dest);
+            }
+            Click("editor.source.details");
+        }
+        finally { foreach (var file in counters) File.Delete(file); }
+        if (detailFailure != null) throw detailFailure;
+        log("PASS source details, incomplete diagnostics, private path, name and unexpected key exclusion");
         bool wasList = mediaList;
         Click("media.view.list");
         Assert(mediaList, "list mode");

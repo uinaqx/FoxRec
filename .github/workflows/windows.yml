@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.405
+      - name: Check WPF icon references
+        run: ./windows/qa/CheckIcons.ps1
       - name: Verify native machine and SDK
         run: |
           Get-ComputerInfo -Property WindowsProductName,OsVersion,OsBuildNumber,CsProcessors
