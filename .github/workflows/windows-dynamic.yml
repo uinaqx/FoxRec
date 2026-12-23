@@ -1,0 +1,52 @@
+name: Windows moving window capture
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/foxrec-windows-0.4.0]
+    paths: ['.github/workflows/windows-dynamic.yml','windows/qa/DynamicCapture.cpp','windows/qa/CheckDynamic.py']
+permissions:
+  contents: read
+jobs:
+  record:
+    strategy:
+      fail-fast: false
+      matrix:
+        fps: [30, 60]
+        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    name: 1080p ${{ matrix.fps }} fps target on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile the native recorder and moving chart
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $arch) { throw 'Native host required' }
+          ./windows/native/build.cmd $arch
+          if ($LASTEXITCODE) { throw 'Native compilation failed' }
+          ./windows/qa/BuildChecks.cmd $arch
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          ./windows/prepare-tools.ps1 -Arch $arch -Compact
+          $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
+          $bin = "$PWD/windows/native/out$part"
+          New-Item -Type Directory -Force "$bin/tools" | Out-Null
+          Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$bin/tools"
+          "CAPTURE_BIN=$bin" | Out-File $env:GITHUB_ENV -Append
+      - name: Capture only the synthetic 1920 x 1080 window for 60 seconds
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP/motion-window"
+          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} 60
+          if ($LASTEXITCODE) {
+            if (Test-Path "$dir/capture.log") { Get-Content "$dir/capture.log" }
+            throw 'Recording failed'
+          }
+          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 60 "$env:CAPTURE_BIN/tools"
