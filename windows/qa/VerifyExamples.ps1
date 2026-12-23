@@ -23,6 +23,7 @@ function Verify-Video([string]$path, [int]$height, [int]$fps) {
 }
 Verify-Video $small 1080 30
 Verify-Video $large 2160 60
+Add-Type -AssemblyName System.Drawing
 foreach ($locale in 'zh','en') {
     $screens = Join-Path $qa "UI/$locale"
     $proc = Start-Process "$dir/FoxRec.exe" -Wait -PassThru -ArgumentList @('--snapshot',('"{0}"' -f $sample),('"{0}"' -f $screens),$locale)
@@ -35,6 +36,13 @@ foreach ($locale in 'zh','en') {
     }
     foreach ($state in 'overview','dark','motion-curve','color','small-200dpi','opening','assistant') {
         if ((Get-Item "$screens/snap-editor-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
+    }
+    foreach ($state in 'studio','prompter','settings','settings-recording','recorder-island') {
+        $bitmap = [System.Drawing.Bitmap]::new("$screens/snap-$state.png")
+        try {
+            $expected = if ($state -eq 'recorder-island') { 0 } else { 255 }
+            if ($bitmap.GetPixel(1,1).A -ne $expected) { throw "Missing or incorrect window background $locale/$state" }
+        } finally { $bitmap.Dispose() }
     }
 }
 $zh = (Get-FileHash "$qa/UI/zh/snap-settings.png").Hash

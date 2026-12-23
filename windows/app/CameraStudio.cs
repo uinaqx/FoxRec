@@ -69,7 +69,9 @@ internal sealed class CameraStudio : Window
     CameraProfile profile = SettingsStore.Studio;
     string camera = SettingsStore.Device(4);
     Preview? preview;
-    bool busy, closed, ready;
+    bool busy, closed, ready, refreshing;
+    string? disconnected;
+    bool CanCapture => ready && !demoOnly && !refreshing && !string.Equals(camera, disconnected, StringComparison.OrdinalIgnoreCase);
     internal bool Accepted { get; private set; }
     internal bool IsRehearsing => preview != null;
     internal bool HasFrame => preview?.Monitor.InputWidth > 0;
@@ -114,7 +116,17 @@ internal sealed class CameraStudio : Window
         devices.Margin = new Thickness(0, 8, 0, 10);
         AutomationProperties.SetAutomationId(devices, "studio.device");
         AutomationProperties.SetName(devices, Text("摄像头", "Camera"));
-        devices.SelectionChanged += (_, _) => { if (devices.SelectedItem is CaptureDevices.Device d) camera = d.Id; };
+        if (demoOnly)
+        {
+            devices.ItemsSource = new[] { Text("示例视频", "Sample video") };
+            devices.SelectedIndex = 0;
+        }
+        devices.SelectionChanged += (_, _) =>
+        {
+            if (devices.SelectedItem is not CaptureDevices.Device d) return;
+            camera = d.Id;
+            if (!refreshing && preview == null && !busy) Idle();
+        };
         sidebar.Children.Add(devices);
         string resolution = Text("首选采集分辨率", "Preferred resolution");
         sidebar.Children.Add(DS.Text(resolution, 12, DS.SecondaryText));
@@ -198,41 +210,53 @@ internal sealed class CameraStudio : Window
     void Controls()
     {
         bool idle = !busy && preview == null;
-        live.IsEnabled = devices.IsEnabled = idle && !demoOnly && ready;
-        refresh.IsEnabled = idle && !demoOnly;
+        live.IsEnabled = idle && CanCapture;
+        devices.IsEnabled = idle && !demoOnly && !refreshing && ready;
+        refresh.IsEnabled = idle && !demoOnly && !refreshing;
         height.IsEnabled = idle;
         live.Visibility = example.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         stop.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         stop.IsEnabled = !busy;
-        save.IsEnabled = !busy && !demoOnly && (!record || ready);
+        save.IsEnabled = !busy && !demoOnly && !refreshing && (!record || CanCapture);
     }
     void Idle()
     {
         frame.Child = SwiftViews.Shared.Icon("camera", 45, Brushes.Gray);
-        status.Text = Text("摄像头尚未开启。可先用示例试调。", "Camera off. You can try the sample first.");
+        status.Text = ready && !CanCapture
+            ? Text("上次选择的摄像头未连接。请选择其他设备或重新连接后刷新。", "Previous camera offline. Choose another device or reconnect and refresh.")
+            : Text("摄像头尚未开启。可先用示例试调。", "Camera off. You can try the sample first.");
         Controls();
     }
     async Task Refresh()
     {
-        ready = false;
-        Controls(); refresh.IsEnabled = false;
+        if (refreshing || demoOnly) return;
+        ready = false; refreshing = true;
+        Controls();
+        status.Text = Text("正在查找摄像头…", "Finding cameras…");
         try
         {
             var choices = (await CaptureDevices.Enumerate()).Where(d => d.Bit == 4).ToList();
             if (closed) return;
             ready = choices.Count != 0;
             choices.Insert(0, new(4, "", Text("自动选择摄像头", "Automatic camera")));
-            if (!choices.Any(d => d.Id == camera)) choices.Add(new(4, camera, Text("上次选择的设备未连接", "Previous device offline")));
-            devices.ItemsSource = choices; devices.SelectedItem = choices.First(d => d.Id == camera);
-            if (!ready && preview == null) status.Text = Text("未找到摄像头，可连接后刷新或使用示例。", "No camera. Connect one and refresh, or use the sample.");
+            disconnected = choices.Any(d => string.Equals(d.Id, camera, StringComparison.OrdinalIgnoreCase)) ? null : camera;
+            if (disconnected != null) choices.Add(new(4, disconnected, Text("上次选择的设备未连接", "Previous device offline")));
+            devices.ItemsSource = choices;
+            devices.SelectedItem = choices.First(d => string.Equals(d.Id, camera, StringComparison.OrdinalIgnoreCase));
+            refreshing = false;
+            if (preview == null && !busy)
+            {
+                Idle();
+                if (!ready) status.Text = Text("未找到摄像头，可连接后刷新或使用示例。", "No camera. Connect one and refresh, or use the sample.");
+            }
         }
         catch (Exception) { if (!closed && preview == null) status.Text = Text("无法查询设备，请刷新重试。", "Cannot read devices. Try refreshing."); }
-        finally { if (!closed) Controls(); }
+        finally { refreshing = false; if (!closed) Controls(); }
     }
     internal void PlayExample() => Begin(true);
     void Begin(bool demo)
     {
-        if (preview != null || busy || closed || !demo && (!ready || demoOnly)) return;
+        if (preview != null || busy || closed || !demo && !CanCapture) return;
         try
         {
             var current = preview = new Preview(demo, profile, camera, fps);

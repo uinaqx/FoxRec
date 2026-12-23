@@ -99,7 +99,7 @@ internal sealed partial class Editor
         int w = (int)Math.Ceiling(element.ActualWidth + element.Margin.Left + element.Margin.Right);
         int h = (int)Math.Ceiling(element.ActualHeight + element.Margin.Top + element.Margin.Bottom);
         var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(element);
+        SnapshotRunner.RenderContent(bitmap, element);
         var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(path);
         png.Save(file);

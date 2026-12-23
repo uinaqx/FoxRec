@@ -10,6 +10,22 @@ namespace DogSC;
 
 internal static class SnapshotRunner
 {
+    // Rendering just Window.Content omits the native window background.
+    // Keep only intentionally transparent overlays (e.g. the recording bar)
+    // transparent when viewed on a different desktop theme.
+    internal static void RenderContent(RenderTargetBitmap bitmap, FrameworkElement root)
+    {
+        if (Window.GetWindow(root) is { AllowsTransparency: false, Background: { } background } window &&
+            ReferenceEquals(window.Content, root))
+        {
+            var surface = new DrawingVisual();
+            using (var dc = surface.RenderOpen())
+                dc.DrawRectangle(background, null, new Rect(0, 0, bitmap.Width, bitmap.Height));
+            bitmap.Render(surface);
+        }
+        bitmap.Render(root);
+    }
+
     public static int Run(string projectPath, string outDir)
     {
         Directory.CreateDirectory(outDir);
@@ -25,7 +41,7 @@ internal static class SnapshotRunner
             int pxW = Math.Max(1, (int)Math.Round((root.ActualWidth + root.Margin.Left + root.Margin.Right) * dpi / 96.0));
             int pxH = Math.Max(1, (int)Math.Round((root.ActualHeight + root.Margin.Top + root.Margin.Bottom) * dpi / 96.0));
             var rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
-            rtb.Render(root);
+            RenderContent(rtb, root);
             var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(rtb));
             using var fs = File.Create(Path.Combine(outDir, file));
             enc.Save(fs);
