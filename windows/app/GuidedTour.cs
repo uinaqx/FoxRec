@@ -41,6 +41,7 @@ internal sealed class GuidedTour(Window owner)
         owner.LocationChanged += Moved;
         owner.SizeChanged += Resized;
         owner.PreviewMouseDown += OtherAction;
+        owner.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(Invoked), true);
         owner.PreviewKeyDown += Key;
         owner.Closed += Moved;
         owner.IsVisibleChanged += Visibility;
@@ -117,6 +118,10 @@ internal sealed class GuidedTour(Window owner)
         else if (e.Key == System.Windows.Input.Key.Left) { Show(Math.Max(0, index - 1)); e.Handled = true; }
         else Stop();
     }
+    void Invoked(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is ButtonBase button && Window.GetWindow(button) == owner) Stop();
+    }
     void OtherAction(object sender, MouseButtonEventArgs e) => Stop();
     void Moved(object? sender, EventArgs e) => Stop();
     void Resized(object sender, SizeChangedEventArgs e) => Stop();
@@ -129,6 +134,7 @@ internal sealed class GuidedTour(Window owner)
         owner.LocationChanged -= Moved;
         owner.SizeChanged -= Resized;
         owner.PreviewMouseDown -= OtherAction;
+        owner.RemoveHandler(ButtonBase.ClickEvent, new RoutedEventHandler(Invoked));
         owner.PreviewKeyDown -= Key;
         owner.Closed -= Moved;
         owner.IsVisibleChanged -= Visibility;

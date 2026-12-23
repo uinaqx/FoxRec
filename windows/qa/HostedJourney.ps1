@@ -120,8 +120,17 @@ try {
     Press-Control $editor '播放' -ByName
     $null = Wait-For 'playing' { $range.Current.Value -gt 1.3 }
     Press-Control $editor '暂停' -ByName
-    $null = $app.CloseMainWindow()
-    if (!$app.WaitForExit(15000)) { throw 'Editor did not close' }
+    $null = Find-Control $editor '播放' -ByName
+    # The recording island, tips, and project are separate top-level windows.
+    # Close the actual editor used above, not an arbitrary process window.
+    $windowPattern = $editor.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+    $windowPattern.Close()
+    if (!$app.WaitForExit(15000)) {
+        $app.Refresh()
+        Write-Host "Editor responsive $($app.Responding), title $($app.MainWindowTitle)"
+        if (Test-Path "$profileDir/crash.log") { Get-Content "$profileDir/crash.log" -Tail 20 }
+        throw 'Editor did not close'
+    }
     $dest = Join-Path $Output '首条视频.mp4'
     $export = Start-Process $Exe -Wait -PassThru -ArgumentList @('--export',('"{0}"' -f $doc),('"{0}"' -f $dest),720,30,'h264','standard')
     if ($export.ExitCode) { throw 'Reopening and exporting the user-edited project failed' }
