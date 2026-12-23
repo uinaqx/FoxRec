@@ -92,7 +92,7 @@ internal static class Desktop
             return true;
         }, IntPtr.Zero); return list;
     }
-    public static void PositionOverlay(Window window, Source source, bool upperRight = false)
+    public static void PositionOverlay(Window window, Source source, bool upperRight = false, bool topCenter = false)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         var monitor = source.Kind == "monitor" ? source.Handle : MonitorFromWindow(source.Kind == "window" ? source.Handle : hwnd, 2);
@@ -105,7 +105,7 @@ internal static class Desktop
             int gap = (int)(24 * Math.Max(1, GetDpiForWindow(hwnd) / 96d));
             int w = rect.R - rect.L, h = rect.B - rect.T;
             int x = upperRight ? area.R - w - gap : (area.L + area.R - w) / 2;
-            int y = upperRight ? area.T + gap : area.B - h - gap;
+            int y = upperRight || topCenter ? area.T + gap : area.B - h - gap;
             SetWindowPos(hwnd, new IntPtr(-1), Math.Max(area.L, x), Math.Max(area.T, y), 0, 0, 0x11);
         }
         Position();
@@ -150,7 +150,8 @@ internal sealed class RecordingBar : Window
     bool spaceWarned;
     double? stopAt;
     bool finished, isPaused, stopPending, acknowledgedPause, affinityOk;
-    long logLength;
+    readonly CaptureJournal journal = new();
+    readonly MicrophoneNotice micNotice = new();
     double acknowledgedSeconds;
     TextBlock? notification;
     readonly long startup = Stopwatch.GetTimestamp();
@@ -549,6 +550,7 @@ internal sealed class RecordingBar : Window
         exitAction = mode;
         string sFile = Path.Combine(folder, ".stop");
         stopPending = true;
+        micNotice.Dismiss();
         notes?.Close();
         stopRequestedTicks = Stopwatch.GetTimestamp();
         statusDot.Fill = DS.SecondaryText;
@@ -569,6 +571,7 @@ internal sealed class RecordingBar : Window
             Desktop.UnregisterHotKey(hwnd, 3);
             Desktop.UnregisterHotKey(hwnd, 4);
             if (focusHotkeyRegistered) { Desktop.UnregisterHotKey(hwnd, 2); focusHotkeyRegistered = false; }
+            micNotice.Dismiss();
             notes?.Close(); preview?.Dispose(); stats?.Dispose(); capture.Dispose(); Close();
             if (exitAction is "discard" or "restart")
             {
@@ -597,18 +600,24 @@ internal sealed class RecordingBar : Window
             Warn(L.Text("录制初始化超时，请检查设备与系统权限。", "Capture timed out. Check your device and Windows permissions."));
             Stop("complete");
         }
-        try
+        string? warning = null;
+        MicrophoneNotice.State? micState = null;
+        foreach (string message in journal.Read(Path.Combine(folder, "capture.log")))
         {
-            var log = new FileInfo(Path.Combine(folder, "capture.log"));
-            if (log.Exists && log.Length > logLength)
-            {
-                using var reader = new StreamReader(new FileStream(log.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-                var message = reader.ReadToEnd().Trim().Split('\n').LastOrDefault();
-                if (!string.IsNullOrEmpty(message)) Warn(CaptureMessages.Explain(message));
-                logLength = log.Length;
-            }
+            warning = CaptureMessages.Explain(message);
+            if (!stopPending && micTrack != null && MicrophoneNotice.Parse(message) is { } state)
+                micState = state;
         }
-        catch (IOException) { }
+        if (micState != null)
+        {
+            micNotice.Show(micState.Value);
+            if (micState == MicrophoneNotice.State.Lost)
+                warning = L.Text("麦克风录音已停止。录制仍在继续，请检查设备与权限。", "Microphone stopped. Recording continues. Check device and permissions.");
+            else if (micState == MicrophoneNotice.State.Reconnecting)
+                warning = L.Text("麦克风已断开，正在重连原设备。", "Microphone disconnected. Reconnecting to the same device.");
+            else warning = L.Text("麦克风已重新连接。", "Microphone reconnected.");
+        }
+        if (warning != null) Warn(warning);
         if (epoch > 0)
         {
             ReadClock();

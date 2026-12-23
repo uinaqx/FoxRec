@@ -245,6 +245,7 @@ internal sealed partial class Editor
     internal void Record()
     {
         if (recording || operation != null) return;
+        StopAudition();
         if (completion != null) { RevealWindow(); return; }
         if (island != null) { island.Activate(); return; }
         if (!FlushSave()) return;

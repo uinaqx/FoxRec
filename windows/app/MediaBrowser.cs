@@ -26,6 +26,7 @@ internal sealed partial class Editor
 
     void StopAudition()
     {
+        CloseSourcePreview();
         var player = audition; audition = null; auditioning = null;
         player?.Close();
     }
@@ -201,7 +202,8 @@ internal sealed partial class Editor
 
     FrameworkElement BrowserCard(string title, string detail, string id, Border art, Action activate,
         Func<List<(string, Action)>> menu, Guid? key = null, string? drag = null, Guid? dragId = null,
-        string? listen = null, Action? favorite = null, string? libraryPath = null, string? help = null, bool missing = false)
+        string? listen = null, Action? favorite = null, string? libraryPath = null, string? help = null, bool missing = false,
+        Action? monitor = null)
     {
         var label = DS.Text(title, 11.5, DS.PrimaryText, FontWeights.Medium);
         label.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -280,13 +282,21 @@ internal sealed partial class Editor
             }
             tools.Children.Add(command);
         }
+        string preview = Text("在画布预览", "Preview on canvas");
+        if (monitor != null) Command("eye", preview, _ => monitor());
         if (listen != null) Command("play", Text("试听或停止", "Play or stop audio"), _ => Audition(listen));
         if (favorite != null) Command("bookmark", Text("收藏到素材库", "Save to library"), _ => favorite());
-        Command("chevronDown", Text("素材操作", "Media options"), b => Menu(b, menu()), true);
+        void Options(Button anchor)
+        {
+            var options = menu();
+            if (monitor != null) options.Insert(0, (preview, monitor));
+            Menu(anchor, options);
+        }
+        Command("chevronDown", Text("素材操作", "Media options"), Options, true);
         var fit = new Viewbox { Child = tools, StretchDirection = StretchDirection.DownOnly,
             VerticalAlignment = tools.VerticalAlignment, HorizontalAlignment = HorizontalAlignment.Right };
         root.Children.Add(fit);
-        tile.PreviewMouseRightButtonUp += (_, e) => { e.Handled = true; Menu(tile, menu()); };
+        tile.PreviewMouseRightButtonUp += (_, e) => { e.Handled = true; Options(tile); };
         return root;
     }
 }

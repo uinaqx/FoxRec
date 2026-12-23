@@ -303,6 +303,53 @@ internal sealed partial class Editor
             files.Commit();
         }
         Change(() => d.Restore(media), retime: false);
+        double positionBeforePreview = seek.Value;
+        var beforeMonitor = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(d, FastUndoJson);
+        async Task<AssetMonitor> MonitorReady()
+        {
+            for (int i = 0; i < 220 && sourcePreview is not { Ready: true }; ++i) await Task.Delay(50);
+            if (sourcePreview is not { Ready: true } result) throw new Exception("Asset monitor did not load");
+            UpdateLayout();
+            return result;
+        }
+        Click("media.take." + Guid.Empty.ToString("N") + ".eye");
+        var rawMonitor = await MonitorReady();
+        Assert(rawMonitor.Picture != null && !playing && !rawMonitor.Playing, "start with an independent paused source");
+        rawMonitor.Seek(.8);
+        rawMonitor.Seek(1.2);
+        rawMonitor.Step(1);
+        Assert(rawMonitor.Position > 1.2 && rawMonitor.Position < 1.3, "frame stepping in source");
+        Click("media.monitor.play");
+        for (int i = 0; i < 200 && rawMonitor.Position < 1.4; ++i) await Task.Delay(50);
+        Assert(rawMonitor.Playing && rawMonitor.Position >= 1.4 && !playing, "live source playback");
+        Click("media.monitor.play");
+        Assert(!rawMonitor.Playing, "pause source playback");
+        Capture("video-source");
+        rawMonitor.Seek(.15);
+        rawMonitor.Seek(1.1);
+        Click("media.item." + testAsset.Id + ".eye");
+        var pictureMonitor = await MonitorReady();
+        Assert(rawMonitor.Picture == null && pictureMonitor.Picture != null && !pictureMonitor.Playing, "release previous decoder");
+        var escape = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(pictureMonitor)!, Environment.TickCount, System.Windows.Input.Key.Escape)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        pictureMonitor.RaiseEvent(escape);
+        Assert(escape.Handled && sourcePreview == null && positionBeforePreview == seek.Value &&
+            beforeMonitor.SequenceEqual(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(d, FastUndoJson)),
+            "source preview mutated project");
+        PreviewSource(Path.Combine(d.Folder, "system.wav"), "audio", "QA audio", "Insert", () => throw new Exception("Audio inserted"));
+        var audioMonitor = await MonitorReady();
+        audioMonitor.Seek(1.2);
+        Assert(audioMonitor.Picture == null && audioMonitor.Position == 1.2 && !audioMonitor.Playing, "audio source cursor");
+        Click("media.monitor.close");
+        Assert(sourcePreview == null && positionBeforePreview == seek.Value, "leave audio without moving the playhead");
+        Click("media.item." + testAsset.Id + ".eye");
+        await MonitorReady();
+        Click("media.monitor.insert");
+        Assert(sourcePreview == null && d.Layers.Single().AssetId == testAsset.Id, "monitor insertion");
+        Undo();
+        Assert(d.Layers.Count == 0, "undo source insertion");
+        log("PASS independent source transport, scrub cancellation, still image, escape, no project mutation and insert");
         Click("media.item." + testAsset.Id);
         Assert(d.Layers.Single().AssetId == testAsset.Id, "media tile insertion");
         int primaryBefore = d.Clips.Count;
@@ -781,6 +828,29 @@ internal sealed partial class Editor
             !Desktop.FullyOnScreen(across with { B = 1080 }, [lower with { T = 961 }, right, left]),
             "window spanning adjacent, overlapping or disconnected monitor rectangles");
         var parsed = CaptureDevices.Parse("mic\tendpoint-1\t话筒\r\ncamera\tuvc\tUSB Camera\r\nbad\r\n");
+        string testLog = Path.Combine(output, "device-events.log");
+        var journal = new CaptureJournal();
+        File.WriteAllText(testLog, "mic: device interrupted, reconnecting.\r\ncamera: unavailable\r\nmic: device re");
+        var batch = journal.Read(testLog);
+        Assert(batch.Length == 2 && MicrophoneNotice.Parse(batch[0]) == MicrophoneNotice.State.Reconnecting &&
+            MicrophoneNotice.Parse(batch[1]) == null && journal.Read(testLog).Length == 0, "multiple device messages and partial line");
+        File.AppendAllText(testLog, "connected.\r\nmic: access denied\r\n");
+        var events = journal.Read(testLog);
+        Assert(events.Length == 2 && MicrophoneNotice.Parse(events[0]) == MicrophoneNotice.State.Normal &&
+            MicrophoneNotice.Parse(events[1]) == MicrophoneNotice.State.Lost, "microphone recovery and failure");
+        var notice = new MicrophoneNotice();
+        notice.Show(MicrophoneNotice.State.Reconnecting);
+        if (notice.Card is { } alert)
+        {
+            Assert(!alert.ShowActivated && !alert.ShowInTaskbar && !alert.IsActive, "microphone notice stole focus");
+            CaptureUi((FrameworkElement)alert.Content, Path.Combine(output, "mic-retry.png"));
+            notice.Show(MicrophoneNotice.State.Normal);
+            Assert(notice.Card == null && !alert.IsVisible, "notice remained on reconnect");
+            notice.Show(MicrophoneNotice.State.Lost);
+            if (notice.Card is { } failure) ClickUi(failure, "recorder.mic.dismiss");
+            Assert(notice.Card == null, "dismiss microphone notice");
+        }
+        log("PASS microphone event ordering, partial writes, non-activating notice or exclusion fallback");
         Assert(parsed.Count == 2 && parsed[0].Bit == 2 && parsed[0].Label == "话筒", "device names");
         var box = AreaGeometry.Fit(-1, 101, 765, 401, 1920, 1080, 16, 9);
         Assert(box.L == 0 && (box.R - box.L) * 9 == (box.B - box.T) * 16 && (box.B - box.T) % 2 == 0, "capture area");

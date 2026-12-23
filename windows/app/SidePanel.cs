@@ -204,7 +204,8 @@ internal sealed partial class Editor
                         (Text("复制到此项目", "Copy into this project"), Copy),
                         (Text("从素材库移除", "Remove from library"), () => ShelveFavorite(path)),
                         (Text("在文件夹中显示", "Show in folder"), () => FileLocations.OpenFolder(Imports.Library))
-                    ], listen: kind == "audio" ? path : null, libraryPath: path, help: Text("复制到此项目", "Copy into this project")));
+                    ], listen: kind == "audio" ? path : null, libraryPath: path, help: Text("复制到此项目", "Copy into this project"),
+                        monitor: kind == "html" ? null : () => PreviewSource(path, kind, name, Text("加入项目", "Import"), Copy)));
                 }
             }
             else
@@ -266,7 +267,9 @@ internal sealed partial class Editor
                         Text("单击添加，Ctrl 或 Shift 多选，右键查看更多", "Click to add. Ctrl or Shift to select. Right-click for options."));
                     list.Children.Add(BrowserCard(a.Name, detail, "media.item." + a.Id, preview, ActivateAsset, Actions,
                         a.Id, missing || deferred ? null : DragAsset, a.Id, a.Kind == "audio" && !missing ? path : null,
-                        missing ? null : () => AddFavorite(a), help: help, missing: missing));
+                        missing ? null : () => AddFavorite(a), help: help, missing: missing,
+                        monitor: missing || deferred ? null : () => PreviewSource(
+                            a.Kind == "html" ? d.Asset(a.Rendered)! : path, a.Kind, a.Name, Text("添加到播放头", "Add here"), ActivateAsset)));
                 }
             }
             empty.Child = list.Children.Count != 0 ? null : DS.InfoNote("search", assetSearch.Length > 0

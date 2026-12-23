@@ -194,7 +194,9 @@ internal sealed partial class Editor
             (Text("重命名录制…", "Rename recording…"), Rename),
             (Text("收藏录屏画面", "Save screen video to library"), SaveVideo),
             (Text("在文件夹中显示", "Show in folder"), () => FileLocations.OpenFolder(folder))
-        ], drag: DragRecording, dragId: source.Id, favorite: SaveVideo, help: help);
+        ], drag: DragRecording, dragId: source.Id, favorite: SaveVideo, help: help,
+            monitor: () => PreviewSource(file, "video", source.Name + Text(" · 录屏原画", " · Screen only"),
+                Text("插入主轨", "Insert"), () => AddRecording(source, false, seek.Value)));
         if (clip != null)
         {
             var input = d.ForSource(clip);

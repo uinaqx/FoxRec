@@ -137,6 +137,10 @@ internal sealed partial class Editor : Window
             QueueStill(immediate: true);
         };
         KeyDown += Keys;
+        PreviewMouseDown += (_, _) =>
+        {
+            if (sourcePreview is { IsMouseOver: false }) CloseSourcePreview();
+        };
         Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; return; } if (recording) { e.Cancel = true; return; } stillTask?.Cancel(); thumbs?.Cancel(); PausePlayer(refreshUi: false); InvalidateMix(); if (!FlushSave()) { e.Cancel = true; return; } previewScratch?.Dispose(); previewScratch = null; };
         Closed += (_, _) => { ResetPictures(); Media.ClearCache(); bridge?.Dispose(); bridge = null; };
         Chrome(); Empty();
@@ -881,6 +885,11 @@ internal sealed partial class Editor : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
+        if (sourcePreview != null)
+        {
+            if (e.Key == Key.Escape) { CloseSourcePreview(); e.Handled = true; }
+            return;
+        }
         if (cropSurface != null) return;
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
