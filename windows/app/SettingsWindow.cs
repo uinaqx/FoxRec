@@ -19,6 +19,7 @@ internal sealed class AppSettingsData
     public double? InspectorWidth { get; set; }
     public double? TimelineHeight { get; set; }
     public bool? LibraryVisible { get; set; }
+    public string? RecordingPreset { get; set; }
     public bool RecorderTourSeen { get; set; }
     public bool EditorTourSeen { get; set; }
     public int MediaSize { get; set; } = 108;
@@ -126,6 +127,7 @@ internal static class SettingsStore
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
     public static bool CompatibilityCapture { get => data.CompatibilityCapture; set { data.CompatibilityCapture = value; Save(); } }
     public static bool CompactWindow { get => data.CompactWindow; set { data.CompactWindow = value; Save(); } }
+    internal static string? RecordingPreset { get => data.RecordingPreset; set { data.RecordingPreset = value; Save(); } }
     public static bool HardwareExport { get => data.HardwareExport; set { data.HardwareExport = value; Save(); } }
     public static bool ExportHevc { get => data.ExportHevc; set { data.ExportHevc = value; Save(); } }
     public static int ExportQuality { get => Math.Clamp(data.ExportQuality, 0, 2); set { data.ExportQuality = value; Save(); } }

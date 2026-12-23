@@ -788,20 +788,6 @@ internal sealed partial class Editor
         Menu(anchor, options);
     }
 
-    void PresetMenu(Button anchor)
-    {
-        if (doc == null || Index < 0) return;
-        Menu(anchor, [(Text("保存场景预设…", "Save scene preset…"), () =>
-        {
-            var dialog = new SaveFileDialog { Filter = "FoxRec scene|*.foxrecscene;*.dogscscene", FileName = "Scene.foxrecscene" };
-            if (dialog.ShowDialog(this) == true) { try { ScenePreset.Save(doc, ActiveEffect?.Scene ?? doc.Clips[Index].Scene, dialog.FileName); ShowToast(Text("场景预设已保存", "Preset saved")); } catch (Exception ex) { Error(ex); } }
-        }), (Text("应用场景预设…", "Apply scene preset…"), () =>
-        {
-            var dialog = new OpenFileDialog { Filter = "FoxRec scene|*.foxrecscene;*.dogscscene" };
-            if (dialog.ShowDialog(this) == true) { try { var scene = ScenePreset.Load(doc, dialog.FileName); CommitScene(() => { if (ActiveEffect is { } e) e.Scene = scene; else doc.Clips[Index] = doc.Clips[Index] with { Scene = scene }; }, rebuildInspector: true); ShowToast(Text("已应用场景预设", "Preset applied")); } catch (Exception ex) { Error(ex); } }
-        })]);
-    }
-
     void EditTools()
     {
         timelineLeftTools.Children.Clear();

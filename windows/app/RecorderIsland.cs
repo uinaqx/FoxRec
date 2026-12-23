@@ -286,6 +286,11 @@ internal sealed partial class Editor
                         throw new IOException(Text("没有生成主视频。请确认程序文件完整，Windows N 版本需安装媒体功能包。",
                             "No main video was saved. Check the app files and the Media Feature Pack on Windows N."));
                     Load(Project.Create(dir));
+                    if (SettingsStore.RecordingPreset is { Length: > 0 } preset)
+                    {
+                        try { ApplyPreset(ScenePreset.Named(preset), [0], true, auto: true); }
+                        catch (Exception) { ShowToast(Text("默认预设不可用，已保留新录制。", "Default preset unavailable. Your recording was saved.")); }
+                    }
                     if (message.Length > 0) ShowToast(message);
                 }
                 catch (Exception ex) { Error(new IOException((message.Length > 0 ? message : ex.Message) + Environment.NewLine + dir)); }

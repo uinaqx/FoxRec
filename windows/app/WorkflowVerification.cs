@@ -99,6 +99,8 @@ internal static partial class Verification
             Pass("cursor click anchoring, 240 Hz spring, direction, idle jump, four motion styles and 17 cursor glyphs");
             CheckMotionData(p, folder, ct);
             Pass("DogSC motion sound envelopes, mono and stereo sample banks, timestamps, camera slot framing and adjacent cuts");
+            CheckPresets(p);
+            Pass("portable scene with embedded video and sticker, selected clips, preserved mix and sync, cancellation and rollback");
             CheckSchedule(p);
             Pass("indexed cuts and overlap precedence match reference over 1024 clips, 800 effects and three sources");
             CheckLayerMotion(p);

@@ -102,6 +102,44 @@ internal sealed class Imports : IDisposable
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+    internal string ExtractPreset(System.IO.Compression.ZipArchiveEntry entry)
+    {
+        ct.ThrowIfCancellationRequested();
+        var kind = Kind(entry.Name);
+        if (entry.Length <= 0 || kind is not ("image" or "video")) throw new InvalidDataException("Invalid preset media");
+        if (Path.GetPathRoot(p.Folder) is string root && new DriveInfo(root).AvailableFreeSpace < entry.Length + 32L * 1024 * 1024)
+            throw new IOException(L.Text("剩余空间不足以导入预设。", "Not enough disk space for the preset."));
+        var file = $"preset-{Guid.NewGuid():N}{Path.GetExtension(entry.Name)}";
+        var path = p.Asset(file)!;
+        using (var input = entry.Open())
+        using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            created.Add(path);
+            byte[] bytes = new byte[65536];
+            int read;
+            while ((read = input.Read(bytes)) > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (output.Position + read > entry.Length) throw new InvalidDataException("Preset length mismatch");
+                output.Write(bytes, 0, read);
+            }
+            if (output.Length != entry.Length) throw new EndOfStreamException();
+        }
+        if (kind == "video")
+        {
+            var meta = Inspect(path, ct);
+            if (meta.Width < 2 || meta.Height < 2) throw new InvalidDataException("Invalid video background");
+            p.Assets.Add(new(Guid.NewGuid(), entry.Name, file, kind, meta.Duration, meta.Width, meta.Height, meta.Audio) { InBin = false });
+        }
+        else
+        {
+            using var stream = File.OpenRead(path);
+            using var codec = SkiaSharp.SKCodec.Create(stream) ?? throw new InvalidDataException("Invalid preset image");
+            if ((long)codec.Info.Width * codec.Info.Height > 100_000_000) throw new InvalidDataException("Image too large");
+        }
+        return file;
+    }
+
     internal ProjectAsset PrepareTemplate(MotionTemplate template)
     {
         string file = $"motion-{Guid.NewGuid():N}.html";

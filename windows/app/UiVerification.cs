@@ -339,6 +339,30 @@ internal sealed partial class Editor
         Undo();
         log("PASS overview, inspector, motion, split, clip copy and insert, hold, undo/redo");
 
+        var lookPath = Path.Combine(output, "演示.foxrecscene");
+        ScenePreset.Save(d, new Scene { Padding = .145, Radius = .05, CursorScale = 1.5 }, lookPath);
+        var beforeStyle = d.Clips.Select(c => c.Scene.Padding).ToArray();
+        Exception? scopeFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(dialog != null, "preset scope");
+                CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "preset-scope.png"));
+                if (d.Clips.Count > 1) ClickUi(dialog, Text("全部片段", "All clips"));
+                ClickUi(dialog, "preset.apply");
+            }
+            catch (Exception e) { scopeFailure = e; dialog?.Close(); }
+        }));
+        PresetScope(lookPath);
+        if (scopeFailure != null) throw scopeFailure;
+        await Ready();
+        Assert(d.Clips.All(c => c.Scene.Padding == .145), "application scope");
+        Undo();
+        Assert(beforeStyle.SequenceEqual(d.Clips.Select(c => c.Scene.Padding)), "undo scene preset");
+        log("PASS scoped preset dialog, all-segment application and one-step undo");
+
         var captions = new List<Caption> { new(.12, 1.25, "打开项目，调整画面\nOpen the project and frame the shot"), new(1.35, 2.5, "剪辑与运镜") };
         Change(() => d.Captions = captions);
         Click("editor.side.captions");
