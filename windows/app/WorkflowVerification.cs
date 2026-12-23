@@ -95,6 +95,8 @@ internal static partial class Verification
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             Pass(CheckVersions(p, folder));
+            CheckChapterExport(p, folder, ct);
+            Pass("frame-aligned MP4 chapters, M4A CLI, clipped bilingual SRT, Unicode, duplicate names and atomic cancellation");
             Pass(CheckVoiceProcessing(p, folder, ct));
             CheckZoom(p, folder);
             Pass("six zoom curves, custom tangent fallback, asymmetric exit, editable click groups, stop button, speed and cut continuity");

@@ -554,6 +554,8 @@ internal sealed partial class Editor
         SetTime(.61, true); await Task.Delay(180);
         Assert(!playing && Math.Abs(seek.Value - .61) < .001, "a cancelled player moved the playhead");
         log("PASS playback across cuts, repeated stop/start and cancellation isolation");
+        var oldMarkers = d.Markers;
+        d.Markers = [d.Clips[0].Start + d.Clips[0].Length * d.Clips[0].Speed * .45];
         Exception? dialogFailure = null;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
@@ -564,6 +566,10 @@ internal sealed partial class Editor
                 CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "export.png"));
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == "HEVC"), "export codec");
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == Text("极致", "Maximum")), "export quality");
+                ClickUi(dialog, Text("全片", "All"));
+                ClickUi(dialog, Text("按章节", "By chapter"));
+                dialog.UpdateLayout();
+                CaptureUi((FrameworkElement)dialog.Content, Path.Combine(output, "chapter-export.png"));
                 ClickUi(dialog, "GIF");
                 ClickUi(dialog, "15 FPS");
                 ClickUi(dialog, Text("当前片段", "Current clip"));
@@ -574,7 +580,7 @@ internal sealed partial class Editor
             catch (Exception e) { dialogFailure = e; }
             finally { dialog?.Close(); }
         }));
-        ExportDialog();
+        try { ExportDialog(); } finally { d.Markers = oldMarkers; }
         if (dialogFailure != null) throw dialogFailure;
         Width = 840; Height = 600; sidebarOpen = null; ArrangeWorkspace();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

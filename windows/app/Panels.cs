@@ -521,6 +521,7 @@ internal sealed partial class Editor
         var d = doc.Snapshot();
         var profile = new ExportProfile(SettingsStore.ExportHevc, SettingsStore.ExportQuality, SettingsStore.HardwareExport);
         string outputKind = initialKind;
+        bool splitChapters = false, includeCaptions = false;
         int resolutionIndex = initialKind == "frame" ? 0 : 1;
         int fpsValue = 30, gifFps = 15, gifHeight = 480;
         double playhead = Math.Clamp(seek.Value, 0, d.Length);
@@ -538,6 +539,8 @@ internal sealed partial class Editor
             "selection" when selected is { } part => new(part.Start, part.End),
             _ => new(0, d.Length)
         };
+        List<Chapter> ChapterList() => outputKind is "video" or "audio"
+            ? ChapterDelivery.Plan(d, CurrentRange(), outputKind == "audio", fpsValue) : [];
         int HeightPx() => outputKind == "gif" ? gifHeight : new[] { 0, 1080, 1440, 2160, 720 }[resolutionIndex];
         string Extension() => outputKind switch { "audio" => ".m4a", "frame" => ".png", "gif" => ".gif", "video" => ".mp4", _ => "" };
         string folder = SettingsStore.ExportFolder;
@@ -627,7 +630,9 @@ internal sealed partial class Editor
             Detach(progressPct);
             leftHost.Children.Clear();
             leftHost.IsEnabled = localCts == null;
-            string ext = Extension();
+            var chapters = ChapterList();
+            bool split = splitChapters && chapters.Count > 1;
+            string ext = split ? "-chapters" : Extension();
             var interval = CurrentRange();
 
             // Destination card
@@ -664,6 +669,19 @@ internal sealed partial class Editor
                     DS.Segmented(ranges.ToArray(), scope, v => { scope = v; completedPath = null; Rebuild(); }, insideTile: true)
                 ], boxed: false));
 
+            if (chapters.Count > 1)
+            {
+                var chapterOptions = new List<UIElement>
+                {
+                    DS.Segmented([(false, Text("单个文件", "Single file"), (string?)null),
+                        (true, Text("按章节", "By chapter"), "bookmark")], split,
+                        v => { splitChapters = v; completedPath = null; Rebuild(); }, true)
+                };
+                if (split && d.Captions.Count > 0)
+                    chapterOptions.Add(DS.ToggleRow(Text("另存全部语言的 SRT", "Include all languages as SRT"), includeCaptions,
+                        v => { includeCaptions = v; completedPath = null; Rebuild(); }));
+                leftHost.Children.Add(DS.Section(Text($"标记分章 · {chapters.Count} 段", $"Chapters · {chapters.Count} parts"), [..chapterOptions]));
+            }
             if (outputKind is "video" or "frame")
                 leftHost.Children.Add(DS.Section(Text("分辨率", "Resolution"), [
                     DS.Segmented([(0, Text("原始", "Source"), (string?)null), (4, "720p", null), (1, "1080p", null), (2, "1440p", null), (3, "4K", null)],
@@ -755,6 +773,21 @@ internal sealed partial class Editor
                 if (scope != "all" && outputKind != "source") Row(Text("范围", "Range"), $"{Timecode(interval.Start)} – {Timecode(interval.End)}");
                 Row(Text("时长", "Duration"), Timecode(interval.Duration));
             }
+            if (split)
+            {
+                Row(Text("输出文件", "Files"), $"{chapters.Count} × {Extension().TrimStart('.').ToUpperInvariant()}" +
+                    (includeCaptions && d.Captions.Count > 0 ? " + SRT" : ""));
+                var parts = new StackPanel();
+                foreach (var item in chapters.Take(100))
+                {
+                    var label = DS.Text(Timecode(item.Range.Start) + "    " + item.Title, 11.5, DS.SecondaryText);
+                    label.TextTrimming = TextTrimming.CharacterEllipsis; label.ToolTip = item.Title;
+                    label.Margin = new Thickness(0, 2, 0, 2);
+                    parts.Children.Add(label);
+                }
+                if (chapters.Count > 100) parts.Children.Add(DS.Text($"+ {chapters.Count - 100}", 11.5, DS.SecondaryText));
+                summary.Children.Add(new ScrollViewer { Content = parts, MaxHeight = 108, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            }
             summary.Children.Add(DS.PillButton(Text("打开导出目录", "Open export folder"), () => FileLocations.OpenFolder(folder), "folder"));
             rightHost.Child = summary;
 
@@ -815,7 +848,10 @@ internal sealed partial class Editor
             if (localCts != null) return;
             bool audio = outputKind == "audio", raw = outputKind == "source";
             var interval = CurrentRange();
-            string target = Path.Combine(folder, SanitizeFileName(baseName) + (raw ? "-original" : Extension()));
+            bool split = splitChapters && ChapterList().Count > 1;
+            string target = Path.Combine(folder, SanitizeFileName(baseName) + (raw ? "-original" : split ? "-chapters" : Extension()));
+            if (split && (File.Exists(target) || Directory.Exists(target)))
+            { Error(new IOException(Text("章节目录已存在，请更换名称。", "Choose a new folder name for the chapters."))); return; }
             if (Media.ProtectedFile(d, target))
             { Error(new IOException(Text("请选择其他文件名以保留项目素材。", "Choose another filename to preserve the source media."))); return; }
             if (!raw && File.Exists(target) && MessageBox.Show(win, Text($"替换已有文件 {Path.GetFileName(target)}？", $"Replace {Path.GetFileName(target)}?"),
@@ -845,7 +881,9 @@ internal sealed partial class Editor
                 await Task.Run(() =>
                 {
                     void Progress(double n) => ((IProgress<double>)prog).Report(n);
-                    if (raw) Media.ExportRaw(d, target, cts.Token, Progress);
+                    if (split) ChapterDelivery.Export(d, target, interval, heightPx, fpsValue, audio, includeCaptions, profile,
+                        cts.Token, Progress, name => ((IProgress<string>)activeEncoder).Report(name));
+                    else if (raw) Media.ExportRaw(d, target, cts.Token, Progress);
                     else if (outputKind == "gif") Media.ExportGif(d, target, interval, heightPx, gifFps, cts.Token, Progress);
                     else if (outputKind == "frame") Media.SaveFrame(d, target, playhead, heightPx, cts.Token);
                     else Media.ExportWithProfile(d, target, heightPx, fpsValue, audio, profile, cts.Token, Progress, interval,
