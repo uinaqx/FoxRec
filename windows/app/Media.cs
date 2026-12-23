@@ -14,15 +14,18 @@ namespace DogSC;
 
 internal static class Tools
 {
+    static readonly MediaWorkers Workers = new();
     static readonly ConcurrentDictionary<string, (long Len, long Ticks, int W, int H, double Seconds, double Fps)> probeCache = new(StringComparer.OrdinalIgnoreCase);
     public static string N(double n) => n.ToString("0.########", CultureInfo.InvariantCulture);
-    public static Process Start(string name, IEnumerable<string> args, bool input = false, bool output = false)
+    public static Process Start(string name, IEnumerable<string> args, bool input = false, bool output = false) =>
+        Workers.Start(MediaStartInfo(name, args, input, output), out _);
+    internal static ProcessStartInfo MediaStartInfo(string name, IEnumerable<string> args, bool input, bool output)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "tools", name + ".exe");
         if (!File.Exists(path)) throw new FileNotFoundException("Missing media tool", path);
         var psi = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = input, RedirectStandardOutput = output, RedirectStandardError = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
-        return Process.Start(psi) ?? throw new InvalidOperationException(path);
+        return psi;
     }
     public static (int W, int H, double Seconds, double Fps) Probe(string path) => Probe(path, default);
     internal static (int W, int H, double Seconds, double Fps) Probe(string path, CancellationToken token)

@@ -118,6 +118,8 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        Verification.VerifyWorkerExit();
+        log("PASS blocked FFmpeg worker exits on closing the last editor job handle");
         await VerifyRecentWindow(d, output);
         log("PASS recent project poster, search, pinning, pagination and selected path");
         const string releases = """
