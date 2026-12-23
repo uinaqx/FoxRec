@@ -5,6 +5,12 @@
 #include <iostream>
 
 int main() {
+    assert(keepCaptureFrame(60, 1000000, 833333));
+    assert(keepCaptureFrame(60, 1000000, 750001));
+    assert(!keepCaptureFrame(60, 1000000, 750000));
+    assert(!keepCaptureFrame(60, 1000000, 1000001));
+    assert(!keepCaptureFrame(60, 1000000, 0));
+    assert(!keepCaptureFrame(30, 1000000, 833333));
     FrameLayout frame;
     frame.reset(2, 2, 2, 2);
     const uint8_t samples[]{0,0,0,255, 255,0,0,255, 16,16,16,16,

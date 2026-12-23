@@ -169,7 +169,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         stream.IsCursorCaptureEnabled(false);
         // Recent WGC implementations can filter a compositor update that
         // lands just before the application sampling deadline. Allow nearby
-        // updates, then pick the newest surface at the requested output rate.
+        // updates without changing the requested output rate.
         if constexpr (requires { stream.MinUpdateInterval(8ms); }) {
             try { stream.MinUpdateInterval(fps == 60 ? 8ms : 14ms); }
             catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
@@ -285,9 +285,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             if (!take.epoch) take.start(mask, now);
         } else if (auto latest = pool.TryGetNextFrame()) {
             for (int i = 0; i < 2; i++) {
+                if (fps == 60 && take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
                 auto next = pool.TryGetNextFrame();
                 if (!next) break;
                 ++superseded;
+                latest.Close();
                 latest = std::move(next);
             }
             auto content = latest.ContentSize();

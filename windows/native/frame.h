@@ -5,6 +5,14 @@
 #include <cstring>
 #include <vector>
 
+// Both timestamps use the compositor's QPC time base (100 ns ticks).
+// At 60 Hz two surfaces can arrive in one output interval and none in the
+// next. Preserve their order within a 25 ms budget. With stale timestamps,
+// slower capture settings or a backlog, catch up to the newest surface.
+inline bool keepCaptureFrame(int fps, int64_t now, int64_t timestamp) noexcept {
+    return fps == 60 && timestamp > 0 && timestamp <= now && now - timestamp < 250000;
+}
+
 // A WGC window can change size mid-recording. Keep the writer's dimensions
 // stable and use exactly the same letterbox for the pixels and pointer track.
 struct FrameLayout {
