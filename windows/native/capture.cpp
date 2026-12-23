@@ -28,9 +28,18 @@ struct Target {
 };
 
 std::string cursorName(HCURSOR c) {
-    static auto hand = LoadCursorW(nullptr, IDC_HAND), ibeam = LoadCursorW(nullptr, IDC_IBEAM),
-                cross = LoadCursorW(nullptr, IDC_CROSS);
-    return c == hand ? "hand" : c == ibeam ? "text" : c == cross ? "cross" : "arrow";
+    struct Entry { HCURSOR cursor; const char* shape; };
+    static const Entry shapes[] = {
+        {LoadCursorW(nullptr, IDC_ARROW), "arrow"}, {LoadCursorW(nullptr, IDC_HAND), "hand"},
+        {LoadCursorW(nullptr, IDC_IBEAM), "text"}, {LoadCursorW(nullptr, IDC_CROSS), "cross"},
+        {LoadCursorW(nullptr, IDC_SIZEALL), "move"}, {LoadCursorW(nullptr, IDC_SIZENS), "ns"},
+        {LoadCursorW(nullptr, IDC_SIZEWE), "ew"}, {LoadCursorW(nullptr, IDC_SIZENESW), "nesw"},
+        {LoadCursorW(nullptr, IDC_SIZENWSE), "nwse"}, {LoadCursorW(nullptr, IDC_NO), "no"},
+        {LoadCursorW(nullptr, IDC_WAIT), "wait"}, {LoadCursorW(nullptr, IDC_APPSTARTING), "busy"},
+        {LoadCursorW(nullptr, IDC_HELP), "help"}
+    };
+    if (c) for (const auto& entry : shapes) if (entry.cursor == c) return entry.shape;
+    return "arrow";
 }
 
 bool shouldStop(HANDLE parent) {

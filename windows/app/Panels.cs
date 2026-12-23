@@ -355,16 +355,10 @@ internal sealed partial class Editor
         }
         else if (tabKey == "光标")
         {
-            var styleItems = new List<UIElement>
-            {
-                DS.Segmented(
-                    [("Recorded", Text("录制", "Recorded"), (string?)null), ("Arrow", Text("箭头", "Arrow"), (string?)null), ("Dot", Text("圆点", "Dot"), (string?)null), ("Hidden", Text("隐藏", "Hidden"), (string?)null)],
-                    s.Cursor, v => Edit(() => s.Cursor = v), insideTile: true)
-            };
+            var styleItems = new List<UIElement> { CursorChoices(s) };
             if (s.Cursor != "Hidden")
             {
                 styleItems.Add(DS.BarSlider(Text("大小", "Size"), s.CursorScale, .25, 4, .05, v => v.ToString("0.##") + "×", v => Edit(() => s.CursorScale = v)));
-                styleItems.Add(DS.Segmented([("hand", Text("手势", "Hand"), (string?)null), ("text", Text("文本", "Text"), (string?)null), ("cross", Text("十字", "Cross"), (string?)null)], s.Cursor, v => Edit(() => s.Cursor = v)));
                 styleItems.Add(DS.ToggleRow(Text("点击时按下", "Press on click"), s.PressOnClick, v => Edit(() => s.PressOnClick = v)));
                 styleItems.Add(DS.ToggleRow(Text("静止后隐藏", "Hide when idle"), s.HideIdle, v => Edit(() => s.HideIdle = v)));
                 if (s.HideIdle) styleItems.Add(DS.BarSlider(Text("隐藏延时", "Idle delay"), s.IdleDelay, .1, 8, .1, v => $"{v:0.0}s", v => Edit(() => s.IdleDelay = v)));
@@ -372,6 +366,7 @@ internal sealed partial class Editor
             inspector.Children.Add(DS.Section(Text("光标样式", "Cursor style"), styleItems.ToArray()));
             if (s.Cursor != "Hidden")
             {
+                inspector.Children.Add(PointerRhythm(s));
                 var clickItems = new List<UIElement> { DS.ToggleRow(Text("点击反馈", "Click feedback"), s.Clicks, v => Edit(() => s.Clicks = v)) };
                 if (s.Clicks)
                 {

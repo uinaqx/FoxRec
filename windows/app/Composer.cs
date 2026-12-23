@@ -348,7 +348,8 @@ internal sealed partial class Composer : IDisposable
             screen = WithSourceMasks(screen, timeline);
             using var screenTreatment = TreatmentPaint(1 - treatment.HideScreen, treatment.ScreenBlur, unit);
             if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
-            var (p, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
+            var (_, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
+            var (p, rotation) = pointer.Display(sample + s.CursorOffset, s);
             var smooth = pointer.SmoothCursorAt(sample + s.CursorOffset);
             var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY, smooth.X, smooth.Y);
 
@@ -359,7 +360,7 @@ internal sealed partial class Composer : IDisposable
                 var prev = project.Clips[clipIndex - 1];
                 var end = Math.Max(prev.Start, prev.End - .001);
                 var lastScene = project.SceneAt(prev, end);
-                var before = Pointer(prev).At(prev.Sample(end) + lastScene.CursorOffset).P;
+                var before = Pointer(prev).Display(prev.Sample(end) + lastScene.CursorOffset, lastScene).Sample;
                 if (before.Visible && lastScene.Cursor != "Hidden" && (prev.SourceId != clip.SourceId || Math.Abs(prev.End - clip.Start) > .002))
                 {
                     double ease = Smoothstep(sinceCut / .18);
@@ -414,10 +415,11 @@ internal sealed partial class Composer : IDisposable
             else canvas.DrawBitmap(screen, src, box, paint);
             if (p.Visible && s.Cursor != "Hidden" && (!s.HideIdle || idle < Math.Clamp(s.IdleDelay, .1, 10)))
             {
-                if (s.Clicks && click < .42) ClickFeedback(canvas, s, px, py, unit, click / .42);
-                double down = s.PressOnClick && click < .2 ? 1 - .16 * Math.Sin(Math.PI * click / .2) : 1;
+                double duration = PointerTrack.ClickDuration(s.ClickStyle);
+                if (s.Clicks && duration > 0 && click < duration) ClickFeedback(canvas, s, px, py, unit, click / duration);
+                double down = s.PressOnClick ? PointerTrack.PressScale(click) : 1;
                 float cursorPx = Math.Max(10, unit * .037f * (float)(Math.Clamp(s.CursorScale, .25, 4) * down));
-                DrawCursor(canvas, px, py, cursorPx, s.Cursor == "Recorded" ? p.Shape : s.Cursor);
+                DrawCursor(canvas, px, py, cursorPx, s.Cursor == "Recorded" ? p.Shape : s.Cursor, (float)rotation, sample);
             }
             if (mockup == "phone")
             {
@@ -488,30 +490,6 @@ internal sealed partial class Composer : IDisposable
         DrawLayers(canvas, output, timeline, false, renderFps, fastQuality, ct);
         DrawCaptions(canvas, w, h, timeline);
         canvas.Flush();
-    }
-    static void DrawCursor(SKCanvas c, float x, float y, float size, string? shape)
-    {
-        c.Save(); c.Translate(x, y); c.Scale(size / 24);
-        using var pen = new SKPaint { IsAntialias = true, Color = SKColors.White, StrokeWidth = 2, StrokeJoin = SKStrokeJoin.Round };
-        if (shape == "Dot") { c.DrawCircle(0, 0, 5, pen); pen.Color = SKColors.Black; c.DrawCircle(0, 0, 3, pen); }
-        else if (shape == "text" || shape == "cross")
-        {
-            foreach (var color in new[] { SKColors.White, SKColors.Black })
-            {
-                pen.Color = color; pen.StrokeWidth = color == SKColors.White ? 3 : 1.3f;
-                c.DrawLine(0, -8, 0, 8, pen);
-                if (shape == "cross") c.DrawLine(-8, 0, 8, 0, pen);
-                else { c.DrawLine(-4, -8, 4, -8, pen); c.DrawLine(-4, 8, 4, 8, pen); }
-            }
-        }
-        else
-        {
-            using var path = new SKPath(); path.MoveTo(0, 0);
-            if (shape == "hand") { path.LineTo(3, -2); path.LineTo(5, 7); path.LineTo(14, 8); path.LineTo(14, 16); path.LineTo(9, 22); path.LineTo(4, 20); path.LineTo(-3, 10); path.LineTo(1, 10); }
-            else { path.LineTo(2, 21); path.LineTo(7, 15); path.LineTo(11, 23); path.LineTo(15, 21); path.LineTo(11, 13); path.LineTo(19, 12); }
-            path.Close(); pen.Style = SKPaintStyle.Stroke; c.DrawPath(path, pen); pen.Style = SKPaintStyle.Fill; pen.Color = SKColors.Black; c.DrawPath(path, pen);
-        }
-        c.Restore();
     }
     public void Dispose() { paint.Dispose(); fluid?.Dispose(); maskedScreen?.Dispose(); DisposeLayers(); }
 }

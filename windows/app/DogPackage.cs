@@ -221,6 +221,7 @@ internal static class DogPackage
                 var screen = style.Get("canvas").Or(canvas);
                 var camera = style.Get("camera").Or(doc.Get("camera"));
                 var cursor = style.Get("cursor").Or(doc.Get("cursorStyle"));
+                var motion = style.Get("motion").Or(doc.Get("motion"));
                 var crop = segment.Get("crop").Or(canvas.Get("crop"));
                 var audio = doc.Get("audio");
                 var background = screen.Get("backgroundSource");
@@ -258,7 +259,11 @@ internal static class DogPackage
                     CameraZoom = camera.Num("contentScale", 1), CameraBeauty = camera.Get("beauty").Num("smoothing"), CameraLight = camera.Get("beauty").Num("whitening"),
                     CameraShape = camera.Str("shape") switch { "圆形" => "circle", "方形" => "square", "纵向" => "portrait", "横向" => "wide", _ => "rounded" },
                     Cursor = cursor.Str("assetID") switch { "system.hidden" => "Hidden", "system.touch-dot" => "Dot", "system.arrow" => "Arrow",
-                        "system.pointing-hand" => "hand", "system.crosshair" => "cross", "system.ibeam" => "text", _ => "Recorded" },
+                        "system.pointing-hand" => "hand", "system.crosshair" => "cross", "system.ibeam" => "text",
+                        "system.open-hand" => "open", "system.closed-hand" => "grab", "system.not-allowed" => "no", _ => "Recorded" },
+                    CursorMotion = motion.Str("cursor") switch { "适中" => "medium", "快速" => "rapid", "无" => "none", _ => "smooth" },
+                    CursorTilt = cursor.Num("motionTiltStrength", 2), CursorMass = motion.Num("cursorSpringMass", 2.8),
+                    CursorStiffness = motion.Num("cursorSpringStiffness", 450), CursorDamping = motion.Num("cursorSpringDamping", 66),
                     CursorScale = cursor.Num("size", 1.25), HideIdle = cursor.Flag("hideWhenIdle"), IdleDelay = cursor.Num("idleDelay", 1.2),
                     Clicks = cursor.Str("clickEffectStyle") != "none", ClickStyle = cursor.Str("clickEffectStyle", "ripple"),
                     ClickColor = cursor.Str("clickColor", "#5BDBF2"), ClickScale = cursor.Num("clickScale", 1),
@@ -340,7 +345,8 @@ internal static class DogPackage
             string shape = e.Str("cursorAssetID") switch
             {
                 "system.ibeam" => "text", "system.crosshair" => "cross",
-                "system.pointing-hand" or "system.open-hand" or "system.closed-hand" => "hand", _ => "arrow"
+                "system.pointing-hand" => "hand", "system.open-hand" => "open", "system.closed-hand" => "grab",
+                "system.not-allowed" => "no", "system.touch-dot" => "Dot", _ => "arrow"
             };
             int visible = e.Str("cursorAssetID") == "system.hidden" ? 0 : 1;
             string start = $"{Tools.N(e.Num("time"))},{Tools.N(pt.Num("x"))},{Tools.N(pt.Num("y"))}";

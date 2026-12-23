@@ -53,6 +53,11 @@ public sealed record Scene
     public double OpeningDuration { get; set; } = .7;
     public string Cursor { get; set; } = "Recorded";
     public double CursorScale { get; set; } = 1;
+    public string CursorMotion { get; set; } = "smooth";
+    public double CursorTilt { get; set; } = 2;
+    public double CursorMass { get; set; } = 2.8;
+    public double CursorStiffness { get; set; } = 450;
+    public double CursorDamping { get; set; } = 66;
     public bool Clicks { get; set; } = true;
     public string ClickColor { get; set; } = "#5BDBF2";
     public string ClickStyle { get; set; } = "ripple";
@@ -254,7 +259,7 @@ public sealed partial class Project
         name.IndexOfAny(['/', '\\', ':', '\0']) < 0 && !Path.IsPathRooted(name) && name == Path.GetFileName(name);
 }
 public readonly record struct CursorSample(double T, double X, double Y, int Buttons, bool Visible, string Shape);
-public sealed class PointerTrack
+public sealed partial class PointerTrack
 {
     readonly List<CursorSample> points = [];
     readonly List<double> motion = [], clicks = [];
@@ -263,14 +268,17 @@ public sealed class PointerTrack
     public PointerTrack(string folder)
     {
         var path = Path.Combine(folder, "pointer.csv"); if (!File.Exists(path)) return;
+        Span<Range> fields = stackalloc Range[7];
         foreach (var line in File.ReadLines(path).Skip(1))
         {
-            var a = line.Split(','); if (a.Length != 6) continue;
-            if (!double.TryParse(a[0], CultureInfo.InvariantCulture, out var t) ||
-               !double.TryParse(a[1], CultureInfo.InvariantCulture, out var x) || !double.TryParse(a[2], CultureInfo.InvariantCulture, out var y) || !int.TryParse(a[3], out var buttons)) continue;
+            var a = line.AsSpan();
+            if (a.Split(fields, ',') != 6) continue;
+            if (!double.TryParse(a[fields[0]], CultureInfo.InvariantCulture, out var t) ||
+               !double.TryParse(a[fields[1]], CultureInfo.InvariantCulture, out var x) || !double.TryParse(a[fields[2]], CultureInfo.InvariantCulture, out var y) ||
+               !int.TryParse(a[fields[3]], out var buttons)) continue;
             if (!double.IsFinite(t) || t < 0 || (points.Count != 0 && t < points[^1].T) ||
                 !double.IsFinite(x) || !double.IsFinite(y)) continue;
-            var p = new CursorSample(t, Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), buttons, a[4] == "1", a[5]); var previous = points.Count > 0 ? points[^1] : default;
+            var p = new CursorSample(t, Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), buttons, a[fields[4]].SequenceEqual("1"), Shape(a[fields[5]])); var previous = points.Count > 0 ? points[^1] : default;
             if (p.Visible && (p.Buttons & ~previous.Buttons) != 0) clicks.Add(t);
             if (Math.Abs(p.X - previous.X) + Math.Abs(p.Y - previous.Y) > .001 || p.Buttons != previous.Buttons) motion.Add(t);
             points.Add(p);
