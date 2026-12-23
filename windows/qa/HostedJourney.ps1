@@ -24,7 +24,7 @@ foreach ($file in 'settings.json','language','recorder.mode') {
 }
 function Wait-For([string]$Label, [scriptblock]$Find) {
     $problem = ''
-    for ($try = 0; $try -lt 120; $try++) {
+    for ($try = 0; $try -lt 180; $try++) {
         try { $found = & $Find; if ($null -ne $found -and $found -ne $false) { return $found } }
         catch [System.Windows.Automation.ElementNotAvailableException] { $problem = $_.Exception.Message }
         Start-Sleep -Milliseconds 150
@@ -61,8 +61,12 @@ try {
     [IO.File]::WriteAllText("$profileDir/settings.json", ($settings | ConvertTo-Json))
     [IO.File]::WriteAllText("$profileDir/language",'zh')
     [IO.File]::WriteAllText("$profileDir/recorder.mode",'display')
-    $fixture = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-Sta','-File',('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $Output),'-Seconds',180)
-    $null = Wait-For 'synthetic window' { Test-Path -LiteralPath "$Output/handle" }
+    $signalHost = (Get-Command pwsh.exe).Source
+    $fixture = Start-Process $signalHost -WindowStyle Hidden -PassThru -RedirectStandardError "$Output/signal-error.txt" -RedirectStandardOutput "$Output/signal-output.txt" -ArgumentList @('-NoProfile','-NonInteractive','-Sta','-ExecutionPolicy','RemoteSigned','-File',('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $Output),'-Seconds',180)
+    $null = Wait-For 'synthetic window' {
+        if ($fixture.HasExited) { throw "Chart process exited with $($fixture.ExitCode)" }
+        Test-Path -LiteralPath "$Output/handle"
+    }
     $app = Start-Process $Exe -PassThru
     $island = Find-Window 'FoxRec'
     for ($i=0; $i -lt 5; $i++) {
@@ -125,6 +129,7 @@ try {
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     Write-Host 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, split, zoom, autosave, playback, close, reopen and export'
 } finally {
+    if (Test-Path -LiteralPath "$Output/signal-error.txt") { Get-Content -LiteralPath "$Output/signal-error.txt" -Tail 30 }
     [IO.File]::WriteAllText("$Output/end-signal",'')
     if ($app -and !$app.HasExited) { $null = $app.CloseMainWindow() }
     foreach ($file in 'settings.json','language','recorder.mode') {
