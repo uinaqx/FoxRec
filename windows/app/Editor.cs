@@ -279,7 +279,14 @@ internal sealed partial class Editor : Window
                 System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
-    void Error(Exception e) { ShowToast(e.Message); MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    void Error(Exception e)
+    {
+        // Headless verification must report the original stack to its caller
+        // instead of blocking the runner on a modal dialog.
+        if (!interactive) throw new InvalidOperationException("Editor workflow failed", e);
+        ShowToast(e.Message);
+        MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
     internal void NotifyError(string message) => ShowToast(message);
     void SetTime(double t, bool select = false) { syncing = true; seek.Value = Math.Clamp(t, 0, seek.Maximum); syncing = false; if (select) SelectAt(t); Clock(); }
     void Clock() { time.Text = Timecode(seek.Value); PositionHead(); }
