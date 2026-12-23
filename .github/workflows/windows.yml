@@ -48,6 +48,14 @@ jobs:
         timeout-minutes: 15
         run: |
           & "$env:FOXREC_APP/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional"
+      - name: Verify offline HTML rendering and transparent video
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
+        timeout-minutes: 5
+        run: |
+          $dest = "$env:RUNNER_TEMP/motion"
+          $app = Start-Process "$env:FOXREC_APP/FoxRec.exe" -Wait -PassThru -ArgumentList @('--verify-html',('"{0}"' -f $dest))
+          Get-Content "$dest/motion.txt"
+          if ($app.ExitCode -ne 0) { throw 'HTML check failed' }
       - name: Test capture on synthetic chart
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 8

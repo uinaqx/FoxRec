@@ -18,6 +18,7 @@ public sealed record ProjectAsset(Guid Id, string Name, string File, string Kind
     public bool InBin { get; init; } = true;
     public string? Rendered { get; init; }
     public Dictionary<string, string>? Fields { get; init; }
+    public Dictionary<string, MotionEdit>? ElementEdits { get; init; }
 }
 public sealed record Caption(double Start, double End, string Text)
 {
@@ -158,6 +159,15 @@ public sealed partial class Project
                 id != Guid.Empty && !Sources.Any(s => s.Id == id))) ||
             Assets.Select(a => a.Id).Distinct().Count() != Assets.Count)
             throw new InvalidDataException(L.Text("项目或原始素材无效", "Invalid project or source media"));
+        foreach (var a in Assets)
+        {
+            if (a.Kind != "html") continue;
+            if (!HtmlMotion.IsPage(a.File) || a.Fields is { Count: > 128 } || a.ElementEdits is { Count: > 256 } ||
+                a.Fields?.Any(kv => kv.Key.Length > 512 || kv.Value is null or { Length: > 65536 }) == true ||
+                a.ElementEdits?.Any(kv => kv.Key.Length > 1024 || kv.Value == null || !kv.Value.Valid ||
+                    kv.Value.ImageId is Guid imageId && AssetById(imageId)?.Kind != "image") == true)
+                throw new InvalidDataException("Invalid HTML motion edits");
+        }
         if (Length > 1e7) throw new InvalidDataException("Invalid timeline duration");
         CompleteEdit();
         foreach (var clip in Clips.DistinctBy(c => c.SourceId))

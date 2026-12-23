@@ -50,6 +50,7 @@ internal class App : Application
         if (args is ["--mcp"]) return LocalBridge.RunStdio();
         if (args is ["--benchmark", var project, var destination]) return Verification.Benchmark(project, destination);
         if (args.Length > 0 && args[0] == "--speech") return Speech.Worker(args);
+        if (args is ["--verify-html", var motionOutput]) return Verification.Motion(Path.GetFullPath(motionOutput)).GetAwaiter().GetResult();
         if (args.Length == 3 && args[0] == "--verify-workflow") return Verification.Workflow(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
         if (args.Length > 0 && args[0] == "--verify") return Verification.Run(args);
         if (args.Length >= 3 && args[0] == "--snapshot") return SnapshotRunner.Run(args[1], args[2]);

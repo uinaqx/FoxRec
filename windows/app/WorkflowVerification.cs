@@ -336,7 +336,8 @@ internal static partial class Verification
                 "canvas":{"aspectRatio":"16:9","backgroundSource":{"kind":"projectVideo","relativePath":"screen.mp4"}},
                 "timeline":{"sourceSequence":{"kind":"edited","segments":[
                     {"sourceStart":0,"sourceDuration":1.2,"media":{"path":"clock.mp4","imagePath":"image.png","usesFrameStyle":true}},
-                    {"sourceStart":0,"sourceDuration":1.4,"media":{"path":"clock.mp4","motionPath":"title.html","properties":{"title":{"string":{"_0":"编辑标题"}}}}}]},
+                    {"sourceStart":0,"sourceDuration":1.4,"media":{"path":"clock.mp4","motionPath":"title.html","properties":{"title":{"string":{"_0":"编辑标题"}},"visible":{"boolean":{"_0":true}}},
+                    "elementEdits":{"param:title":{"dx":21.5,"dy":-3,"fontWeight":600,"image":"image.png","rotation":5,"fill":"#321ABC","opacity":0.8},"#external":{"image":"/private/not-in-package.png"}}}}]},
                 "animationClips":[{"timing":{"startTime":0,"duration":0.6},"sourcePath":"title.html","timeOffset":0.2}],
                 "audioClips":[{"timing":{"startTime":0,"duration":0.5},"sourcePath":"screen.mp4","kind":"effect","fadeIn":0.1,"fadeOut":0.2}]}}
                 """);
@@ -347,6 +348,20 @@ internal static partial class Verification
                 inserts.Layers.Count(l => l.Kind == "html") == 2 && inserts.Layers.Any(l => l.AudioRole == "effect" && l.FadeOut == .2) &&
                 motionAsset.Fields?["title"] == "编辑标题" && motionAsset.Rendered == null && File.Exists(inserts.Asset(motionAsset.File)),
                 "deferred scene inserts");
+            Check(motionAsset.Fields?["visible"] == "1" && motionAsset.ElementEdits?["param:title"] is
+                { Dx: 21.5, Dy: -3, Scale: 1, FontWeight: 600, ImageId: Guid picture, Rotation: 5, Fill: "#321ABC", Opacity: .8 } &&
+                inserts.AssetById(picture)?.Kind == "image" && motionAsset.ElementEdits["#external"].ImageId == null,
+                "motion edits and package image reference");
+            var another = original.Snapshot();
+            using (var merge = new Imports(another, ct))
+            {
+                merge.AppendProject(inserts.ProjectFile);
+                var remapped = another.Assets.First(a => a.Kind == "html").ElementEdits!["param:title"];
+                Check(remapped.ImageId != motionAsset.ElementEdits!["param:title"].ImageId &&
+                    another.AssetById(remapped.ImageId!.Value)?.Kind == "image", "motion image remapping");
+                another.Validate();
+            }
+            Pass("motion properties, local image edits, external image isolation, merging projects without running scripts");
             Check(inserts.VideoBackground(inserts.Clips[0].Scene.BackgroundImage) != null, "background video not linked");
             using (var insertPreview = Media.RenderStillBitmap(inserts, .8, 270, ct))
                 Check(insertPreview.Width == 480 && Media.TryFastStill(inserts, .8, 270) != null, "video background preview cache");

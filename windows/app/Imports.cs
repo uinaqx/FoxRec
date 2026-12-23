@@ -107,7 +107,8 @@ internal sealed class Imports : IDisposable
         return asset;
     }
 
-    internal ProjectAsset ImportAsset(string path, Guid? replace = null, Dictionary<string, string>? fields = null, bool deferMotion = false)
+    internal ProjectAsset ImportAsset(string path, Guid? replace = null, Dictionary<string, string>? fields = null, bool deferMotion = false,
+        Dictionary<string, MotionEdit>? elementEdits = null)
     {
         string kind = Kind(path);
         if (replace == null && kind != "html")
@@ -139,6 +140,8 @@ internal sealed class Imports : IDisposable
         string? rendered = null;
         if (kind == "html")
         {
+            if (replace is Guid previous && p.AssetById(previous) is { } motion && fields != null)
+                elementEdits ??= motion.ElementEdits;
             var info = HtmlMotion.Describe(path);
             duration = info.Duration; width = 1280; height = 720;
             if (fields != null)
@@ -149,13 +152,13 @@ internal sealed class Imports : IDisposable
                 rendered = $"motion-{Guid.NewGuid():N}.mov";
                 string file = p.Asset(rendered)!;
                 created.Add(file);
-                HtmlMotion.Render(path, file, fields, duration, ct).GetAwaiter().GetResult();
+                HtmlMotion.RenderEdited(path, file, fields, duration, elementEdits, p, ct).GetAwaiter().GetResult();
             }
         }
         if (replace is Guid id && p.AssetById(id)?.Kind != kind) throw new InvalidDataException("Media types differ");
         var name = fields != null && replace is Guid prior ? p.AssetById(prior)?.Name ?? Path.GetFileName(path) : Path.GetFileName(path);
         var asset = new ProjectAsset(replace ?? Guid.NewGuid(), name, CopyAsset(path), kind, duration, width, height, audio)
-        { Rendered = rendered, Fields = fields };
+        { Rendered = rendered, Fields = fields, ElementEdits = elementEdits };
         if (replace is Guid target && p.AssetById(target) is { } old)
         {
             foreach (var scene in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene)))
@@ -353,7 +356,9 @@ internal sealed class Imports : IDisposable
                 Id = Batch(assets, asset.Id),
                 RecordingId = asset.RecordingId is Guid take ? CopyRecording(take) : null,
                 File = asset.RecordingId.HasValue ? "screen.mp4" : FileFor(asset.File)!,
-                Rendered = FileFor(asset.Rendered)
+                Rendered = FileFor(asset.Rendered),
+                ElementEdits = asset.ElementEdits?.ToDictionary(kv => kv.Key, kv =>
+                    kv.Value.ImageId is Guid id ? kv.Value with { ImageId = Batch(assets, id) } : kv.Value)
             });
         var layerIds = new Dictionary<Guid, Guid>();
         foreach (var l in incoming.Layers)

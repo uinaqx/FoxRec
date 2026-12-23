@@ -71,9 +71,13 @@ internal static class DogPackage
             if (value.ValueKind == JsonValueKind.Object)
                 foreach (var kind in new[] { "string", "number", "boolean", "color" })
                     if (value.Get(kind).Get("_0") is { ValueKind: not JsonValueKind.Undefined } nested) { value = nested; break; }
-            if (value.ValueKind == JsonValueKind.Object) value = value.Get("value");
+            if (value.ValueKind == JsonValueKind.Object) value = value.Get("hexString").ValueKind == JsonValueKind.String ? value.Get("hexString") : value.Get("value");
             if (value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
-                values[pair.Name] = value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
+            {
+                var field = HtmlMotion.FieldValue(value);
+                if (pair.Value.Get("color").ValueKind == JsonValueKind.Object && !field.StartsWith('#')) field = "#" + field;
+                values[pair.Name] = field;
+            }
         }
         return values;
     }
@@ -159,7 +163,7 @@ internal static class DogPackage
             p.CameraAnchors = cameraAnchors.OrderBy(a => a.Time).ToList();
             p.MicrophoneAnchors = micAnchors.OrderBy(a => a.Time).ToList();
             using var batch = new Imports(p, token);
-            var localAssets = new Dictionary<string, ProjectAsset>(StringComparer.OrdinalIgnoreCase);
+            var localAssets = new Dictionary<string, ProjectAsset>(StringComparer.Ordinal);
             ProjectAsset Media(string relative)
             {
                 if (HtmlMotion.IsPage(relative)) throw new InvalidDataException("Import HTML motion separately");
@@ -167,6 +171,7 @@ internal static class DogPackage
                     localAssets[relative] = asset = batch.ImportAsset(Resolve(root, relative));
                 return asset;
             }
+            var editOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             ProjectAsset? Motion(string relative, JsonElement item)
             {
                 if (!HtmlMotion.IsPage(relative) || Path.IsPathRooted(relative))
@@ -176,13 +181,35 @@ internal static class DogPackage
                 }
                 string file = Resolve(root, relative);
                 var fields = ParameterValues(item);
-                string key = relative + "|" + JsonSerializer.Serialize(fields);
+                var edits = new Dictionary<string, MotionEdit>();
+                if (item.Get("elementEdits") is { ValueKind: JsonValueKind.Object } elements)
+                    foreach (var pair in elements.EnumerateObject())
+                    {
+                        if (edits.Count >= 256 || pair.Name.Length > 1024) throw new InvalidDataException("Too many motion properties");
+                        var edit = pair.Value.Deserialize<MotionEdit>(editOptions);
+                        if (edit == null || !edit.Valid) throw new InvalidDataException("Invalid motion element");
+                        // DogSC stores replacements as Mac file paths. Only copy a
+                        // regular image already inside the supplied project package.
+                        Guid? image = null;
+                        if (pair.Value.Str("image") is { Length: > 0 } path)
+                        {
+                            try
+                            {
+                                if (Imports.Kind(path) != "image") throw new InvalidDataException("Invalid image");
+                                image = Media(path).Id;
+                            }
+                            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
+                            {
+                                notes.Add(Text("动效中有外部或缺失的图片，请在画面元素中重新选择。", "Relink external or missing motion images in the element editor."));
+                            }
+                        }
+                        edits[pair.Name] = edit with { ImageId = image };
+                    }
+                string key = relative + "|" + JsonSerializer.Serialize(fields) + "|" + JsonSerializer.Serialize(edits);
                 if (localAssets.TryGetValue(key, out var previous)) return previous;
                 if (!renderTrustedMotions)
                     notes.Add(Text("HTML 已复制但未执行。选中动效素材并确认渲染后即可预览和导出。", "HTML was copied without running scripts. Select each motion asset and render it before export."));
-                if (item.Get("elementEdits").ValueKind == JsonValueKind.Object && item.Get("elementEdits").EnumerateObject().Any())
-                    notes.Add(Text("HTML 的单个元素位置和样式修改需复核。", "Review individual HTML element positions and styles."));
-                return localAssets[key] = batch.ImportAsset(file, fields: fields, deferMotion: !renderTrustedMotions);
+                return localAssets[key] = batch.ImportAsset(file, fields: fields, deferMotion: !renderTrustedMotions, elementEdits: edits);
             }
             var timeline = doc.Get("timeline");
             var sequence = timeline.Get("sourceSequence");

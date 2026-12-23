@@ -1,0 +1,76 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using SkiaSharp;
+
+namespace DogSC;
+
+internal static partial class Verification
+{
+    internal static async Task<int> Motion(string folder)
+    {
+        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) return 2;
+        Directory.CreateDirectory(folder);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var token = timeout.Token;
+        string report = Path.Combine(folder, "motion.txt");
+        void Pass(string step) => File.AppendAllText(report, "PASS " + step + Environment.NewLine);
+        try
+        {
+            const string page = """
+                <!doctype html><meta name="dogsc-duration" content="0.4">
+                <script id="dogsc-params" type="application/json">{"label":"开始","ink":"#2255FF","enabled":true,"size":32}</script>
+                <style>body{width:100vw;height:100vh;--ink:red}#card{position:absolute;left:70px;top:80px;background:var(--ink);width:300px;height:140px}
+                div[data-param]{position:absolute;top:260px;left:40px;font-size:32px}#art{position:absolute;left:500px;width:80px;height:100px;background:yellow}</style>
+                <div id="card"></div><div data-param="label" data-split="chars"></div><div id="art"></div>
+                <script>window.dogsc = {seek:t=>document.querySelector('#card').style.transform='translateX('+(t*400)+'px)'}</script>
+                """;
+            var source = Path.Combine(folder, "test.html");
+            File.WriteAllText(source, page);
+            var info = HtmlMotion.Describe(source);
+            Check(Math.Abs(info.Duration - .4) < 1e-9 && info.Fields["enabled"] == "1" && info.Fields["size"] == "32", "parameter types");
+            using var session = await HtmlMotion.Session.Open(token);
+            await session.Prepare(page, info.Fields);
+            using (var first = SKBitmap.Decode(await session.Frame(0)))
+            {
+                Check(first.Width == 1280 && first.Height == 720 && first.GetPixel(0, 0).Alpha == 0, "size or transparency");
+                Check(first.GetPixel(80, 90) == SKColor.Parse("#2255FF"), "parameter precedence");
+            }
+            var list = await session.Elements();
+            Check(list.Single(e => e.Key == "param:label").Text == "开始" && list.Length == 4, "text units or selectors");
+            Pass("Offline browser, transparent 1280x720 frame, parameter precedence, split text and element keys");
+            var edits = new Dictionary<string, MotionEdit>
+            {
+                ["param:label"] = new() { Text = "A👋 <span>中文", FontWeight = 700, Color = "#008833" },
+                ["#card"] = new() { Dx = 10, Dy = 15, Fill = "#FF5522", Radius = 20, Opacity = .5 },
+                ["#art"] = new() { Hidden = true }
+            };
+            await session.Prepare(page, info.Fields, edits);
+            using (var changed = SKBitmap.Decode(await session.Frame(.25)))
+            {
+                var color = changed.GetPixel(220, 160);
+                Check(color.Red >= 250 && color.Green is > 81 and < 90 && color.Alpha is > 123 and < 132, "edited alpha/fill");
+                Check(changed.GetPixel(100, 160).Alpha == 0 && changed.GetPixel(510, 60).Alpha == 0, "motion or hidden state");
+            }
+            list = await session.Elements();
+            Check(list.Single(e => e.Key == "param:label") is { Bold: true, Color: "#008833", Text: "A👋 <span>中文" } &&
+                list.Single(e => e.Key == "#card") is { Left: 180, Top: 95, Width: 300, Height: 140 }, "element geometry and literal text");
+            Pass("Time scrubbing, move, recolor, typography, literal input, hide and translucency");
+            string movie = Path.Combine(folder, "render.mov");
+            await HtmlMotion.Encode(session, movie, info.Duration, token);
+            var output = Tools.Probe(movie);
+            Check(output is { W: 1280, H: 720, Fps: 30 } && Math.Abs(output.Seconds - .4) < .001 && File.ReadAllText(source) == page, "duration or source changed");
+            using (var decode = new Decoder(movie, 0, 1280, 720, 30, token, alpha: true))
+            {
+                decode.Next();
+                Check(decode.Frame.GetPixel(120, 140).Alpha is > 123 and < 132 && decode.Frame.GetPixel(0, 0).Alpha == 0, "movie alpha");
+            }
+            Pass("Unmodified source, transparent movie renders from time zero after scrubbing, decoded by editor");
+            return 0;
+        }
+        catch (Exception ex) { File.AppendAllText(report, "FAIL " + ex); return 1; }
+    }
+}

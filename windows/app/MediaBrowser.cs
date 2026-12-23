@@ -50,6 +50,7 @@ internal sealed partial class Editor
 
     static bool AssetUsed(Project d, ProjectAsset asset) =>
         d.Layers.Any(l => l.AssetId == asset.Id) ||
+        d.Assets.Any(a => a.ElementEdits?.Values.Any(e => e.ImageId == asset.Id) == true) ||
         d.Clips.Select(c => c.Scene).Concat(d.Effects.Select(e => e.Scene))
             .Any(s => s.BackgroundImage == asset.File || s.Sticker == asset.File);
 
