@@ -308,7 +308,12 @@ internal sealed partial class Editor
                 createStartX = Math.Clamp(clickX, 0, lw);
                 createPreview = null;
                 createLabel = null;
-                lane.CaptureMouse();
+                BeginTimelineDrag(lane, () =>
+                {
+                    creating = false;
+                    if (createPreview != null) lane.Children.Remove(createPreview);
+                    createPreview = null;
+                });
                 e.Handled = true;
             };
             lane.MouseMove += (_, e) =>
@@ -345,7 +350,7 @@ internal sealed partial class Editor
                 if (!creating || doc == null) return;
                 creating = false;
                 isTimelineDragging = false;
-                lane.ReleaseMouseCapture();
+                ReleaseTimelineDrag(lane);
                 HideDragHud();
                 double lw = Math.Max(1, TrackWidth());
                 double endX = Math.Clamp(e.GetPosition(lane).X, 0, lw);
@@ -448,7 +453,7 @@ internal sealed partial class Editor
                     double TrySnapSrc(double src, double tolSrc, out double snappedOutX, out bool snapped)
                     {
                         snapped = false; snappedOutX = 0;
-                        if (!snapEnabled || doc == null) return src;
+                        if (!ShouldSnap || doc == null) return src;
                         var targets = new List<double> { capturedClip.Start, capturedClip.End };
                         var head = doc.Map(seek.Value);
                         if (doc.Clips[head.Index].Group == capturedClip.Group) targets.Add(head.Source);
@@ -572,14 +577,21 @@ internal sealed partial class Editor
                         dragMode = lx <= edge ? 2 : lx >= pill.ActualWidth - edge ? 3 : 1;
                         dragStartX = e.GetPosition(lane).X; origStart = capturedSpan.Start; origEnd = capturedSpan.End;
                         moved = false; lifted = false;
-                        pill.CaptureMouse(); e.Handled = true;
+                        PausePlayer();
+                        BeginTimelineDrag(pill, () =>
+                        {
+                            dragMode = 0;
+                            capturedSpan.Start = origStart;
+                            capturedSpan.End = origEnd;
+                        });
+                        e.Handled = true;
                     };
 
                     pill.MouseLeftButtonUp += (_, e) =>
                     {
                         if (dragMode == 0) return;
                         dragMode = 0; isTimelineDragging = false;
-                        pill.ReleaseMouseCapture();
+                        ReleaseTimelineDrag(pill);
                         pill.Effect = null;
                         Panel.SetZIndex(pill, 0);
                         HideDragHud(); HideSnapGuide();

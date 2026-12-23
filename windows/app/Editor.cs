@@ -493,7 +493,7 @@ internal sealed partial class Editor : Window
                     if (dragMode == 2)
                     {
                         double ns = Math.Clamp(origStart + dtSrc, 0, Math.Max(0, origEnd - 0.12));
-                        if (snapEnabled)
+                        if (ShouldSnap)
                         {
                             double outEdge = doc.Begin(clipIdx) + (ns - origStart) / curClip.Speed;
                             var targets = MarkerTimes().Append(seek.Value);
@@ -520,7 +520,7 @@ internal sealed partial class Editor : Window
                     else
                     {
                         double ne = Math.Clamp(origEnd + dtSrc, Math.Min(doc.Limit(curClip), origStart + 0.12), doc.Limit(curClip));
-                        if (snapEnabled)
+                        if (ShouldSnap)
                         {
                             double outEdge = doc.Begin(clipIdx) + (ne - origStart) / curClip.Speed;
                             var targets = MarkerTimes().Append(seek.Value);
@@ -640,7 +640,14 @@ internal sealed partial class Editor : Window
                 origStart = doc.Clips[clipIdx].Start;
                 origEnd = doc.Clips[clipIdx].End;
                 dragged = false; lifted = false; targetInsert = -1; lastTargetInsert = -1;
-                card.CaptureMouse();
+                var original = doc.Clips[clipIdx];
+                BeginTimelineDrag(card, () =>
+                {
+                    dragMode = 0;
+                    dropLine.Visibility = Visibility.Collapsed;
+                    if (clipIdx < doc.Clips.Count && doc.Clips[clipIdx].Lineage == original.Lineage)
+                        doc.Clips[clipIdx] = original;
+                });
                 e.Handled = true;
             };
 
@@ -649,7 +656,7 @@ internal sealed partial class Editor : Window
                 if (dragMode == 0 || doc == null || clipIdx >= doc.Clips.Count) return;
                 int mode = dragMode;
                 dragMode = 0; isTimelineDragging = false;
-                card.ReleaseMouseCapture();
+                ReleaseTimelineDrag(card);
                 dropLine.Visibility = Visibility.Collapsed;
                 HideDragHud(); HideSnapGuide();
                 e.Handled = true;
@@ -894,6 +901,7 @@ internal sealed partial class Editor : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
+        if (timelineDrag != null) return;
         if (sourcePreview != null)
         {
             if (e.Key == Key.Escape) { CloseSourcePreview(); e.Handled = true; }
@@ -908,11 +916,18 @@ internal sealed partial class Editor : Window
             e.Handled = true;
             return;
         }
+        double? pointer = skimTarget;
         if (e.Key is not (Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.System)) EndSkim();
         if (e.Key == Key.F1 && doc != null) { e.Handled = true; GuideEditor(); return; }
         if (e.Key == Key.F11) { e.Handled = true; FullScreenReview(); return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        if (e.Key == Key.System && e.SystemKey is Key.Left or Key.Right && CanMoveGroup())
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.X && doc != null)
+            ExportDialog(selectedClips: true);
+        else if (Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Control) && key == Key.L) ToggleSidebar();
+        else if (Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Control) && key == Key.I && doc != null) AppendRecording();
+        else if (ctrl && e.Key == Key.OemOpenBrackets && doc != null) GoBack();
+        else if (e.Key == Key.System && e.SystemKey is Key.Left or Key.Right && CanMoveGroup())
             MoveGroup((e.SystemKey == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));
         else if (chosenAssets.Count > 0 && e.Key == Key.Delete && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
             SetInBin(chosenAssets, false);
@@ -935,7 +950,11 @@ internal sealed partial class Editor : Window
         }
         else if (ctrl && e.Key == Key.C && doc != null && Index >= 0) CopySelection();
         else if (ctrl && e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) PasteEffects(true);
-        else if (ctrl && e.Key == Key.V) PasteCommand();
+        else if (ctrl && e.Key == Key.V)
+        {
+            if (pointer is double at) { SetTime(at, true); QueueStill(true); }
+            PasteCommand();
+        }
         else if (ctrl && e.Key == Key.OemQuestion) Shortcuts();
         else if (ctrl && e.Key == Key.K) OpenSide("ai");
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.K && ActiveLayer is { } current) ToggleKey(current);

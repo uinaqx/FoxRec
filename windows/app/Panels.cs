@@ -570,10 +570,19 @@ internal sealed partial class Editor
         win.ShowDialog();
     }
 
-    void ExportDialog(string initialKind = "video")
+    (double Start, double End) SelectedMainRange()
+    {
+        var d = doc!;
+        int first = d.Clips.FindIndex(c => Selected(Part.Clip, c.Lineage));
+        int last = d.Clips.FindLastIndex(c => Selected(Part.Clip, c.Lineage));
+        if (first < 0) first = last = Index;
+        return (d.Begin(first), d.Begin(last + 1));
+    }
+
+    void ExportDialog(string initialKind = "video", bool selectedClips = false)
     {
         if (doc == null || operation != null) return;
-        var selected = Range;
+        var selected = selectedClips ? SelectedMainRange() : Range;
         PausePlayer(); if (!FlushSave()) return;
         var d = doc.Snapshot();
         var profile = new ExportProfile(SettingsStore.ExportHevc, SettingsStore.ExportQuality, SettingsStore.HardwareExport);

@@ -521,6 +521,8 @@ internal sealed partial class Editor
         await CheckSkimming(output);
         log("PASS coalesced timeline skimming, playhead isolation, late seek cancellation, pointer split, Q/W ripple and undo");
         log("PASS consecutive selection, adjacent clip joining, independent opening, middle and ending restoration");
+        await CheckDragCancellation();
+        log("PASS Escape and lost mouse capture undo an in-flight trim without modifying history or the saved project");
         await CheckPastedPicture();
         log("PASS transparent clipboard PNG to editable overlay, timing, deduplication, redo and undo without system clipboard access");
         SetTime(.8, true);
@@ -819,6 +821,14 @@ internal sealed partial class Editor
         Width = 840; Height = 600; sidebarOpen = null; ArrangeWorkspace();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Assert(leftColumn.ActualWidth == 0 && stageHost.ActualWidth > 320, "compact workspace");
+        ZoomAt(1); UpdateLayout();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert(timelineScroll.ScrollableWidth < .51 && timelineScroll.HorizontalOffset < .51 &&
+            Math.Abs(filmTracks.Width - TrackWidth()) < .51, "fit must include scrollbar and show both ends");
+        Assert(timelineLeftTools.TranslatePoint(new Point(timelineLeftTools.ActualWidth, 0), timelineTopBar).X <=
+            timelineCenterMode.TranslatePoint(new Point(), timelineTopBar).X + .5 &&
+            timelineCenterMode.TranslatePoint(new Point(timelineCenterMode.ActualWidth, 0), timelineTopBar).X <=
+            timelineRightTools.TranslatePoint(new Point(), timelineTopBar).X + .5, "compact timeline toolbar overlap");
         Capture("compact");
         Click("editor.save");
         log("PASS export panel, compact workspace and save button");

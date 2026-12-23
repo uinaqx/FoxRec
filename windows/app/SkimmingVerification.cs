@@ -77,6 +77,7 @@ internal sealed partial class Editor
         UpdateLayout();
         SelectClipRange(1);
         Check(group.Count == 2 && p.Clips.Take(2).All(c => Selected(Part.Clip, c.Lineage)), "contiguous selection");
+        Check(SelectedMainRange() is { Start: 0, End: 4 } && Range == null, "export selected clips without changing I/O");
         ClearSecondarySelection();
         ShowJunction(p.Begin(1) / p.Length * TrackWidth());
         Check(cutRepair?.Tag is Junction { Merge: true }, "missing join action");

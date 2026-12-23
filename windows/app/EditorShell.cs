@@ -70,16 +70,20 @@ internal sealed partial class Editor
         Grid.SetRow(grip, 1); Grid.SetColumn(grip, media ? 0 : 2); workspaceRoot.Children.Add(grip);
     }
 
+    void ToggleSidebar()
+    {
+        sidebarOpen = leftColumn.ActualWidth < 50;
+        RememberPanes();
+        ArrangeWorkspace(); RenderSidePanel();
+    }
+
     FrameworkElement ProjectButtons()
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(FolderMenuButton());
-        row.Children.Add(Tool("layout", Text("素材、字幕与 AI", "Media, captions and AI"), _ =>
-        {
-            sidebarOpen = leftColumn.ActualWidth < 50;
-            RememberPanes();
-            ArrangeWorkspace(); RenderSidePanel();
-        }));
+        var toggle = Tool("layout", Text("素材、字幕与 AI", "Media, captions and AI"), _ => ToggleSidebar());
+        toggle.ToolTip += " · Ctrl+Alt+L";
+        row.Children.Add(toggle);
         return row;
     }
 
@@ -343,6 +347,9 @@ internal sealed partial class Editor
         Row(Text("悬停剪切点", "Hover at cut"), Text("合并片段或还原缺口", "Join clips or restore a cut"));
         Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
+        Row("Alt + X", Text("导出选中主片段范围", "Export selected main clip range"));
+        Row("Ctrl + Alt + L / I", Text("显示或隐藏侧栏、导入录屏", "Toggle sidebar, import recording"));
+        Row("Ctrl + [", Text("返回全片设置", "Back to project settings"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
         Row("K", Text("添加或移除画面关键帧", "Add or remove a layer keyframe"));
         Row("F11  ·  Esc", Text("进入、退出全屏预览", "Full-screen preview, exit"));
@@ -352,6 +359,8 @@ internal sealed partial class Editor
         Row("Q / W", Text("修剪左侧或右侧，主轨自动合拢", "Trim left or right, ripple on main"));
         Row("Alt + " + Text("单击", "click"), Text("在指针处分割主片段", "Split main clip at pointer"));
         Row(Text("扫视", "Skim") + " · S / Q / W", Text("悬停预览并在指针处剪辑", "Preview and edit at the pointer"));
+        Row("Ctrl + " + Text("拖动中按住", "hold during drag"), Text("暂时关闭时间线吸附", "Temporarily disable snapping"));
+        Row("Esc", Text("取消时间线拖动", "Cancel a timeline drag"));
         Row("Shift + " + Text("拖动标尺", "drag ruler"), Text("选择时间范围", "Select a time range"));
         Row("D / Delete", Text("删除选中内容并合拢主轨", "Delete selection and close the gap"));
         Row("Ctrl + C / V", Text("复制片段、粘贴片段或图片", "Copy clip, paste clip or image"));

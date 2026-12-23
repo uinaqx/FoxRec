@@ -225,6 +225,7 @@ internal sealed partial class Editor
         Canvas.SetLeft(hoverGuide, 0);
         Canvas.SetTop(hoverGuide, 18);
         ConnectGroupSelection();
+        ConnectDragCancellation();
         timelineOverlay.Children.Add(hoverGuide);
         timelineOverlay.Children.Add(snapGuide);
         timelineOverlay.Children.Add(dragHudPill);
@@ -269,6 +270,14 @@ internal sealed partial class Editor
         Gutter();
         timelineScroll.ScrollChanged += (_, e) =>
         {
+            // SizeChanged can run before WPF reserves the vertical scrollbar.
+            // Always use the settled viewport, including after adding a lane.
+            if (doc != null && e.ViewportWidthChange != 0 && timelineScroll.ViewportWidth > 40 &&
+                Math.Abs(filmTracks.Width - TrackWidth()) > .5)
+            {
+                ResizeFilm();
+                if (timelineZoom <= 1) timelineScroll.ScrollToHorizontalOffset(0);
+            }
             if (skimTarget.HasValue && filmTracks.IsMouseOver && (e.HorizontalChange != 0 || e.ExtentWidthChange != 0))
                 HoverTimeline(Mouse.GetPosition(filmTracks).X);
             if (doc != null && Math.Abs(timelineScroll.HorizontalOffset - rulerOrigin) > Math.Max(48, timelineScroll.ViewportWidth * .4))
@@ -371,15 +380,17 @@ internal sealed partial class Editor
             {
                 BeginRange(e); e.Handled = true; return;
             }
-            PausePlayer(); isTimelineDragging = true; hoverGuide.Visibility = Visibility.Collapsed;
-            ruler.CaptureMouse(); Scrub(e, true); e.Handled = true;
+            PausePlayer();
+            if (!BeginTimelineDrag(ruler, () => { })) return;
+            isTimelineDragging = true; hoverGuide.Visibility = Visibility.Collapsed;
+            Scrub(e, true); e.Handled = true;
         };
         ruler.MouseMove += (_, e) => { if (selectingRange) UpdateRange(e); else if (ruler.IsMouseCaptured) Scrub(e, false); };
         ruler.MouseLeftButtonUp += (_, _) =>
         {
             if (ruler.IsMouseCaptured)
             {
-                selectingRange = false; ruler.ReleaseMouseCapture(); isTimelineDragging = false;
+                selectingRange = false; ReleaseTimelineDrag(ruler);
                 HideDragHud(); HideSnapGuide();
                 SnapPlayhead();
                 QueueStill(immediate: true);
@@ -400,7 +411,7 @@ internal sealed partial class Editor
 
     void SnapPlayhead()
     {
-        if (doc == null || !snapEnabled) return;
+        if (doc == null || !ShouldSnap) return;
         double t = seek.Value;
         var edges = doc.SnapTimes().Concat(MarkerTimes());
         var near = edges.MinBy(v => Math.Abs(t - v));

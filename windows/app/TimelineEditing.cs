@@ -41,9 +41,11 @@ internal sealed partial class Editor
     void BeginRange(MouseEventArgs e)
     {
         if (doc == null) return;
-        PausePlayer(); ClearSecondarySelection();
+        PausePlayer();
+        var original = (rangeStart, rangeEnd);
+        if (!BeginTimelineDrag(ruler, () => (rangeStart, rangeEnd) = original)) return;
+        ClearSecondarySelection();
         isTimelineDragging = selectingRange = true;
-        ruler.CaptureMouse();
         rangeStart = rangeEnd = Math.Clamp(e.GetPosition(ruler).X / TrackWidth(), 0, 1) * doc.Length;
         SetTime(rangeStart, true); DrawRange(); RenderScrubPreview(true);
     }
@@ -306,7 +308,7 @@ internal sealed partial class Editor
                     }
                     moved = false;
                     anchor = e.GetPosition(lane).X; edge = Edge(e.GetPosition(pill).X);
-                    pill.CaptureMouse(); isTimelineDragging = true;
+                    isTimelineDragging = BeginTimelineDrag(pill, () => { a = start; b = end; moved = false; });
                 };
                 pill.MouseMove += (_, e) =>
                 {
@@ -317,7 +319,7 @@ internal sealed partial class Editor
                     double delta = (x - anchor) / TrackWidth() * d.Length;
                     double Snap(double value)
                     {
-                        if (!snapEnabled) return value;
+                        if (!ShouldSnap) return value;
                         var targets = d.CutTimes().Concat(d.MarkerTimes()).Append(seek.Value)
                             .Concat(bars.Where(r => r.Pill != pill).SelectMany(r => new[] { r.Begin, r.End }));
                         double best = targets.MinBy(n => Math.Abs(n - value));
@@ -349,11 +351,10 @@ internal sealed partial class Editor
                     pill.BorderThickness = new Thickness(1.6);
                     ShowDragHud(x, 2, OverPrimary(e) ? Text("移至主轨", "Move to main track") : $"{Timecode(a)} – {Timecode(b)}");
                 };
-                pill.LostMouseCapture += (_, _) => { isTimelineDragging = false; HideDragHud(); HideSnapGuide(); };
                 pill.MouseLeftButtonUp += (_, e) =>
                 {
                     if (!pill.IsMouseCaptured) return;
-                    pill.ReleaseMouseCapture(); e.Handled = true;
+                    ReleaseTimelineDrag(pill); e.Handled = true;
                     if (!moved) { Select(); return; }
                     if (item != null && OverPrimary(e))
                     {

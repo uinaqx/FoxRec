@@ -127,6 +127,7 @@ internal sealed partial class Editor
             if (!moving && !(background || ctrl && ruler.IsMouseOver)) return;
             PausePlayer();
             from = e.GetPosition(filmTracks);
+            var previous = new HashSet<Target>(group);
             hits = GroupBounds(); initial.Clear();
             if (!moving)
             {
@@ -134,8 +135,14 @@ internal sealed partial class Editor
                 ClearSecondarySelection();
                 group.UnionWith(initial);
             }
-            delta = 0; dragged = false; isTimelineDragging = true;
-            filmTracks.CaptureMouse(); e.Handled = true;
+            delta = 0; dragged = false;
+            isTimelineDragging = BeginTimelineDrag(filmTracks, () =>
+            {
+                hits = null;
+                group.Clear(); group.UnionWith(previous);
+                marquee.Visibility = Visibility.Collapsed;
+            });
+            e.Handled = true;
         };
         filmTracks.PreviewMouseMove += (_, e) =>
         {
@@ -147,7 +154,7 @@ internal sealed partial class Editor
             {
                 double distance = (at.X - from.X) * doc.Length / TrackWidth();
                 var limits = GroupExtent(doc, group);
-                if (snapEnabled)
+                if (ShouldSnap)
                 {
                     var target = doc.CutTimes().Concat(doc.MarkerTimes()).Append(seek.Value)
                         .SelectMany(t => new[] { t - limits.Start, t - limits.End }).MinBy(d => Math.Abs(d - distance));
@@ -176,7 +183,7 @@ internal sealed partial class Editor
         filmTracks.PreviewMouseLeftButtonUp += (_, e) =>
         {
             if (hits == null || !filmTracks.IsMouseCaptured || doc == null) return;
-            hits = null; filmTracks.ReleaseMouseCapture();
+            hits = null; ReleaseTimelineDrag(filmTracks);
             isTimelineDragging = false; marquee.Visibility = Visibility.Collapsed; HideDragHud();
             if (moving && dragged) MoveGroup(delta);
             else if (!moving && !dragged)
@@ -184,12 +191,6 @@ internal sealed partial class Editor
                 JumpTo(Math.Clamp(from.X / TrackWidth(), 0, 1) * doc.Length);
             }
             DrawGroup(); RefreshClipSelectionVisuals(); Inspect(); e.Handled = true;
-        };
-        filmTracks.LostMouseCapture += (_, _) =>
-        {
-            if (hits == null || filmTracks.IsMouseCaptured) return;
-            hits = null; marquee.Visibility = Visibility.Collapsed; isTimelineDragging = false;
-            HideDragHud(); DrawGroup();
         };
     }
 
