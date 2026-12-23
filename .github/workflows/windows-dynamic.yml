@@ -1,9 +1,6 @@
 name: Windows moving window capture
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/foxrec-windows-0.4.0]
-    paths: ['.github/workflows/windows-dynamic.yml','windows/qa/DynamicCapture.cpp','windows/qa/CheckDynamic.py']
 permissions:
   contents: read
 jobs:

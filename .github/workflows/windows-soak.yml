@@ -1,9 +1,6 @@
 name: Windows extended recording
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/foxrec-windows-0.4.0]
-    paths: ['.github/workflows/windows-soak.yml', 'windows/qa/LongCapture.cpp']
 permissions:
   contents: read
 jobs:

@@ -1,9 +1,6 @@
 name: Windows performance and image comparison
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/foxrec-windows-0.4.0]
-    paths: ['.github/workflows/windows-comparison.yml', 'windows/qa/ComparePerformance.ps1']
 permissions:
   contents: read
 

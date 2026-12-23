@@ -7,9 +7,6 @@ on:
         required: false
         type: string
         default: ''
-  push:
-    branches: [codex/foxrec-windows-0.4.0]
-    paths: ['.github/workflows/windows-package.yml', 'windows/qa/VerifyInstall.ps1', 'windows/qa/PrepareNSIS.sh', 'windows/qa/VerifyExamples.ps1', 'windows/qa/VerifyPortable.ps1', 'windows/qa/StageRelease.sh', 'windows/setup.nsi', 'windows/build-installer.ps1']
 permissions:
   contents: read
 jobs:

@@ -2,7 +2,10 @@ name: Windows desktop checks
 on:
   workflow_dispatch:
   push:
-    branches: [codex/foxrec-windows-0.4.0]
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  pull_request:
+    branches: [main]
     paths: ['windows/**', '.github/workflows/windows.yml']
 permissions:
   contents: read

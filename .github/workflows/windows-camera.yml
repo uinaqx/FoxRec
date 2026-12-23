@@ -1,9 +1,6 @@
 name: Windows camera pipeline
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/foxrec-windows-0.4.0]
-    paths: ['.github/workflows/windows-camera.yml','windows/native/**','windows/qa/CheckStudio.ps1']
 permissions:
   contents: read
 jobs:
