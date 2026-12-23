@@ -2,6 +2,11 @@ name: Windows extended recording
 on:
   workflow_dispatch:
     inputs:
+      virtual_audio:
+        description: Run the Windows x64 recorder on an isolated Wine desktop with two synthetic audio endpoints
+        type: boolean
+        required: false
+        default: false
       encoding_load:
         description: Record for 10 minutes while a second encoder processes a 1080p30 test pattern
         type: boolean
@@ -11,6 +16,7 @@ permissions:
   contents: read
 jobs:
   capture:
+    if: ${{ !inputs.virtual_audio }}
     strategy:
       fail-fast: false
       matrix:
@@ -90,3 +96,64 @@ jobs:
             ${{ runner.temp }}/soak/timing.csv
           if-no-files-found: ignore
           retention-days: 2
+
+  audio-build:
+    if: inputs.virtual_audio
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile the same MSVC recorder, test window and software encoder bundle
+        shell: pwsh
+        run: |
+          ./windows/native/build.cmd x64
+          if ($LASTEXITCODE) { throw 'Native compilation failed' }
+          ./windows/qa/BuildChecks.cmd x64
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          ./windows/prepare-tools.ps1 -Arch x64 -Compact
+          New-Item -Type Directory -Force audio-bin/tools | Out-Null
+          Copy-Item windows/native/out/FoxRec.Capture.exe, LongCapture.exe audio-bin
+          Copy-Item windows/vendor/ffmpeg.exe, windows/vendor/*.dll audio-bin/tools
+          Get-FileHash audio-bin/*.exe, audio-bin/tools/ffmpeg.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtual-audio-bin
+          path: audio-bin/
+          if-no-files-found: error
+          retention-days: 1
+
+  audio:
+    needs: audio-build
+    name: 60 minute x64 Windows binary with synthetic microphone and loopback in Wine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: virtual-audio-bin
+          path: audio-bin
+      - name: Prepare private video and audio test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth pulseaudio pulseaudio-utils ffmpeg python3-numpy
+          curl --retry 3 --fail --location --silent --show-error -o wine.tar.xz https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz
+          echo '39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314  wine.tar.xz' | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/wine"
+          tar -xf wine.tar.xz --strip-components=1 -C "$RUNNER_TEMP/wine"
+          echo "$RUNNER_TEMP/wine/bin" >> "$GITHUB_PATH"
+          sha256sum audio-bin/*.exe audio-bin/tools/ffmpeg.exe
+      - name: Record short and long tests, decode every frame and analyze both audio tracks
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-audio-results
+          path: ${{ runner.temp }}/audio-report/
+          if-no-files-found: warn
+          retention-days: 7
