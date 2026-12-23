@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <dwmapi.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 #include <psapi.h>
 #include <algorithm>
 #include <cmath>
@@ -23,15 +25,56 @@ static long long now() {
     return t.QuadPart / f.QuadPart * ticks + t.QuadPart % f.QuadPart * ticks / f.QuadPart;
 }
 
-static HDC backing{};
-static LRESULT CALLBACK chartProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
-    if (msg == WM_PAINT && backing) {
-        PAINTSTRUCT paint{};
-        auto display = BeginPaint(hwnd, &paint);
-        BitBlt(display, 0, 0, width, height, backing, 0, 0, SRCCOPY);
-        EndPaint(hwnd, &paint);
-        return 0;
+// GetDC on a normal top-level GDI window clips pixels outside the
+// physical monitor. Use a complete presentation surface so that the WGC
+// session must preserve the outer sync cells on a 1024 x 768 desktop.
+struct Presentation {
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    Microsoft::WRL::ComPtr<IDXGISwapChain> swap;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> back;
+    void* pixels{};
+    HDC canvas{};
+    HBITMAP bitmap{};
+    HGDIOBJ prior{};
+    explicit Presentation(HWND window) {
+        DXGI_SWAP_CHAIN_DESC d{};
+        d.BufferDesc.Width = width;
+        d.BufferDesc.Height = height;
+        d.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        d.BufferCount = 2;
+        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        d.OutputWindow = window;
+        d.Windowed = TRUE;
+        if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                nullptr, 0, D3D11_SDK_VERSION, &d, swap.GetAddressOf(), device.GetAddressOf(), nullptr, context.GetAddressOf())) ||
+            FAILED(swap->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) throw std::runtime_error("Cannot create 1080p swap chain");
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        canvas = CreateCompatibleDC(nullptr);
+        bitmap = CreateDIBSection(canvas, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+        if (!bitmap || !canvas || !pixels) throw std::runtime_error("No drawing surface");
+        prior = SelectObject(canvas, bitmap);
+        SetBkMode(canvas, TRANSPARENT);
+        SetTextColor(canvas, RGB(245, 248, 250));
     }
+    void present() {
+        GdiFlush();
+        context->UpdateSubresource(back.Get(), 0, nullptr, pixels, width * 4, 0);
+        if (FAILED(swap->Present(0, 0))) throw std::runtime_error("Failed to present full test surface");
+    }
+    ~Presentation() {
+        SelectObject(canvas, prior); DeleteObject(bitmap); DeleteDC(canvas);
+    }
+};
+
+static LRESULT CALLBACK chartProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_GETMINMAXINFO) {
         auto limits = reinterpret_cast<MINMAXINFO*>(l);
         limits->ptMaxSize = limits->ptMaxTrackSize = limits->ptMinTrackSize = POINT{width, height};
@@ -40,7 +83,8 @@ static LRESULT CALLBACK chartProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     return DefWindowProcW(hwnd, msg, w, l);
 }
 
-static void draw(HDC display, HDC canvas, int frame, int fps) {
+static void draw(Presentation& scene, int frame, int fps) {
+    auto canvas = scene.canvas;
     auto rect = [&](int x, int y, int w, int h, COLORREF color) {
         RECT r{x, y, x + w, y + h};
         SetDCBrushColor(canvas, color);
@@ -48,7 +92,7 @@ static void draw(HDC display, HDC canvas, int frame, int fps) {
     };
     rect(0, 0, width, height, RGB(21, 32, 52));
     // A scrolling list and a moving chart exercise content updates. A
-    // single BitBlt presents all changes, including the Gray code strip.
+    // single Present submits all changes, including the Gray code strip.
     for (int i = 0; i < 34; ++i) {
         int scroll = frame * 270 / fps;
         int y = i * 36 - scroll % 36;
@@ -69,8 +113,7 @@ static void draw(HDC display, HDC canvas, int frame, int fps) {
         bool white = bit == 15 || (bit != 0 && (code & (1 << (bit - 1))));
         rect(120 * bit, 480, 120, 120, white ? RGB(238, 238, 238) : RGB(16, 16, 16));
     }
-    if (!BitBlt(display, 0, 0, width, height, canvas, 0, 0, SRCCOPY)) throw std::runtime_error("Presentation failed");
-    GdiFlush();
+    scene.present();
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -96,25 +139,18 @@ int wmain(int argc, wchar_t** argv) {
         if (!window || !GetClientRect(window, &actual) || actual.right != width || actual.bottom != height)
             throw std::runtime_error("Test window did not fit");
         UpdateWindow(window);
-        HDC display = GetDC(window), canvas = CreateCompatibleDC(display);
-        auto bitmap = CreateCompatibleBitmap(display, width, height);
-        if (!bitmap || !canvas) throw std::runtime_error("No drawing surface");
-        auto old = SelectObject(canvas, bitmap);
-        backing = canvas;
-        SetBkMode(canvas, TRANSPARENT);
-        SetTextColor(canvas, RGB(245, 248, 250));
-        // Give the offscreen parts of this large window time to receive
-        // their initial WM_PAINT before the capture session is created.
+        Presentation scene(window);
+        // Warm up the compositor before starting the capture.
         const auto warmup = now();
         while (now() - warmup < ticks / 2) {
             MSG m{};
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
-            draw(display, canvas, 0, fps);
+            draw(scene, 0, fps);
             DwmFlush();
             Sleep(10);
         }
-        for (int x : {60, 960, 1860})
-            std::cout << "Preflight pixel " << x << " source " << GetPixel(canvas, x, 540) << " HWND " << GetPixel(display, x, 540) << "\n";
+        if (GetPixel(scene.canvas, 60, 540) != RGB(16,16,16) || GetPixel(scene.canvas, 1860, 540) != RGB(238,238,238))
+            throw std::runtime_error("Missing edge cells before recording");
         auto cmd = L"\"" + app.wstring() + L"\" \"" + folder.wstring() + L"\" window " +
             std::to_wstring(reinterpret_cast<uintptr_t>(window)) + L" 0 0 0 0 " + std::to_wstring(fps) +
             L" 0 " + std::to_wstring(GetCurrentProcessId());
@@ -143,7 +179,7 @@ int wmain(int argc, wchar_t** argv) {
             if (elapsed >= seconds * ticks) break;
             int frame = static_cast<int>(elapsed * fps / ticks);
             if (frame <= last) { Sleep(1); continue; }
-            draw(display, canvas, frame, fps);
+            draw(scene, frame, fps);
             events << frame << "," << double(now() - epoch) / ticks << "\n";
             ++drawn;
             last = frame;
@@ -155,8 +191,7 @@ int wmain(int argc, wchar_t** argv) {
         DWORD status = 1;
         GetExitCodeProcess(pi.hProcess, &status);
         CloseHandle(pi.hProcess); pi.hProcess = nullptr;
-        backing = nullptr;
-        SelectObject(canvas, old); DeleteObject(bitmap); DeleteDC(canvas); ReleaseDC(window, display); DestroyWindow(window);
+        DestroyWindow(window);
         if (status != 0) throw std::runtime_error("Recorder failed");
         std::cout << "Presented " << drawn << " chart frames in " << seconds << " s, " << double(drawn) / seconds << "/s\n";
         if (sampled) std::cout << "Peak recorder working set " << memory.PeakWorkingSetSize / 1048576 << " MiB\n";
