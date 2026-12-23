@@ -28,6 +28,32 @@ internal sealed partial class Editor
             TopMost = true;
             Text = "FoxRec Capture test";
         }
+        // Confirm the actual desktop sees the chart before starting either
+        // monitor backend. A busy or obscured desktop is not a video sample.
+        internal async Task VerifyVisible(Desktop.Rect area, Action<string> log)
+        {
+            int right = area.R - Width, bottom = area.B - Height;
+            using var pair = new Drawing.Bitmap(1, 2);
+            using var surface = Drawing.Graphics.FromImage(pair);
+            foreach (var origin in new[] {
+                new Drawing.Point(area.L, area.T), new Drawing.Point(right, area.T),
+                new Drawing.Point((area.L + right) / 2, (area.T + bottom) / 2),
+                new Drawing.Point(area.L, bottom), new Drawing.Point(right, bottom)
+            })
+            {
+                Location = origin;
+                Activate(); BringToFront(); Refresh();
+                await Task.Delay(350);
+                var center = PointToScreen(new Drawing.Point(ClientSize.Width / 2, ClientSize.Height / 2));
+                surface.CopyFromScreen(center.X, center.Y - 35, 0, 0, new Drawing.Size(1, 1));
+                surface.CopyFromScreen(center.X, center.Y + 35, 0, 1, new Drawing.Size(1, 1));
+                var a = pair.GetPixel(0, 0); var b = pair.GetPixel(0, 1);
+                bool visible = a.B > a.G + 45 && b.G > b.B + 45;
+                log($"Chart preflight {center.X},{center.Y} visible={visible} interactive={Environment.UserInteractive} session={Process.GetCurrentProcess().SessionId}");
+                if (visible) return;
+            }
+            throw new InvalidOperationException("The desktop is covered or unavailable. The synthetic chart must be visible before starting a display capture.");
+        }
         internal void SetPhase(int state) { phase = state; Refresh(); }
         protected override void OnPaintBackground(Forms.PaintEventArgs e) { }
         protected override void OnPaint(Forms.PaintEventArgs e)
@@ -63,7 +89,8 @@ internal sealed partial class Editor
                     s.Bounds.B - s.Bounds.T >= height) ?? throw new InvalidOperationException($"Test requires a {width} × {height} display");
                 view = new ColorChart(display.Bounds, Math.Max(440, width), Math.Max(260, height));
                 view.Show(); view.Refresh();
-                await Task.Delay(400);
+                if (mode != "window") await view.VerifyVisible(display.Bounds, Log);
+                else await Task.Delay(400);
                 var center = view.PointToScreen(new Drawing.Point(view.ClientSize.Width / 2, view.ClientSize.Height / 2));
                 int x = center.X - display.Bounds.L, y = center.Y - display.Bounds.T;
                 Desktop.Rect? crop = new Desktop.Rect { L = x - width / 2, R = x + width / 2, T = y - height / 2, B = y + height / 2 };
