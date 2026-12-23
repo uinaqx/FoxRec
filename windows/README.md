@@ -2,7 +2,7 @@
 
 **0.4.0 正式版** · Windows 11 · 简体中文 / English
 
-[GitHub 下载页](https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0) · [功能对照](PARITY.md) · [测试记录](验收记录.md)
+[English guide](README.en.md) · [GitHub 下载页](https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0) · [功能对照](PARITY.md) · [测试记录](验收记录.md)
 
 ## 选择版本
 

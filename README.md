@@ -28,7 +28,7 @@ FoxRec 从神烦老狗的开源项目 [DogSC 0.3.1](https://github.com/laogou717
 3. 选中一条字幕修改文字，或在「运镜」中拖动焦点、调整倍率和曲线。`F11` 可全屏预览，`F1` 可重看操作引导。
 4. 按 `Ctrl+E` 导出。第一次可以选 H.264、1080p 和 30 FPS。只需要一段时，先用 `I` 和 `O` 设置范围。
 
-[使用手册](windows/README.md) · [观看 1080p 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-demo.mp4) · [4K 60 FPS 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-demo-4K60.mp4) · [问题反馈](https://github.com/uinaqx/FoxRec/issues)
+[使用手册](windows/README.md) · [English guide](windows/README.en.md) · [观看 1080p 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-demo.mp4) · [4K 60 FPS 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-demo-4K60.mp4) · [问题反馈](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
 
 ## 从录制到交付
 
@@ -54,7 +54,7 @@ FoxRec 从神烦老狗的开源项目 [DogSC 0.3.1](https://github.com/laogou717
 
 ## 性能和验证
 
-在相同云主机上对比上一版主分支，交替运行三次取中位数。约 6.84 秒的示例工程导出为 1080p 视频，x64 耗时从 9.01 秒降至 4.69 秒，ARM64 从 13.65 秒降至 5.79 秒。两套对照均导出 205 帧，示例 SSIM 约为 0.9954。素材、显卡、磁盘和编码器会影响实际结果。[同机对照日志](https://github.com/uinaqx/FoxRec/actions/runs/51390976941)和[验收记录](windows/验收记录.md)列出了测试条件。
+在每台云主机上，将新旧 Windows 程序交替运行三次，取耗时中位数。同一段约 6.84 秒的示例导出为 1080p 视频时，x64 从 13.35 秒降至 7.37 秒，ARM64 从 13.53 秒降至 5.87 秒。两组前后均导出 205 帧，示例 SSIM 约为 0.9954。素材、显卡、磁盘和编码器会影响实际结果。[同机对照日志](https://github.com/uinaqx/FoxRec/actions/runs/51405855577)和[验收记录](windows/验收记录.md)列出了测试条件。
 
 安装程序与可执行文件尚未进行 Authenticode 签名。请从本仓库的 Releases 下载并核对 SHA-256。手机和平板通过 Windows 上已有的投屏窗口或 USB 采集设备接入。不同显卡、外设和多屏缩放组合的覆盖范围见 [DogSC 功能对照](windows/PARITY.md)。
 

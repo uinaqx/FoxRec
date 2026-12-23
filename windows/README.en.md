@@ -1,0 +1,63 @@
+# FoxRec for Windows
+
+Record a screen, window, region or camera. Edit the original take, captions, narration and camera movements together. This Windows edition is based on [DogSC 0.3.1](https://github.com/laogou717/dogsc/tree/532241918aa390b93f94ccc7608ec8f4ce234999).
+
+[Download 0.4.0](https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0) · [中文手册](README.md) · [Report a problem](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
+
+## Choose a download
+
+| Windows 11 PC | Recommended installer | Portable package |
+| --- | --- | --- |
+| Intel or AMD | [x64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-x64-compact-Setup.exe) | [x64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-x64-compact.zip) |
+| Windows on Arm | [ARM64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-arm64-compact-Setup.exe) | [ARM64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-arm64-compact.zip) |
+
+Setup installs for your Windows account. For a portable installation, extract the entire ZIP, keep the adjacent Demo folder and run `FoxRec.exe` inside `FoxRec-win-x64` or `FoxRec-win-arm64`. Extract an upgrade into a new folder. The ARM64 application, capture engine and media tools run natively. Its small setup launcher uses [Windows 11 x64 emulation](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation). Choose the ARM64 ZIP for a native launch path throughout.
+
+Compact packages include Whisper Base. The larger ZIPs without `-compact` include Whisper Small. Both variants bundle the .NET runtime, media tools, on-device speech recognition and narration. HTML motion rendering uses Edge or Chrome. Windows N editions need the system media components.
+
+These builds are unsigned. Download from this repository and compare the SHA-256 of your file with `SHA256SUMS.txt` from the same release. For example, in PowerShell run `Get-FileHash -Algorithm SHA256 .\FoxRec-Windows-x64-compact-Setup.exe`.
+
+## Try the editor
+
+1. Open **… → Try a sample project** on the recording bar. FoxRec creates a copy you can edit. Switch the interface language from **…** if needed.
+2. Press Space to play. Drag the playhead and use `S` to split, `F` to freeze and `Ctrl+Z` to undo.
+3. Select a clip and adjust its framing, zoom curve or color. Use **Show original** to compare colors without losing your settings. Select a video or image overlay to change its own appearance.
+4. Press `Ctrl+E` and export H.264 at 1080p and 30 FPS. To export just part of a take, press `I` and `O` at the range boundaries first.
+
+## Record a take
+
+Click or scroll over the source name to switch modes. Enable the microphone, system audio and camera separately. System audio captures the selected output device, which can include other applications even during a window recording. To record a phone or tablet, select a mirroring window already open on the PC or choose a USB video capture device.
+
+Use **…** to set the frame rate, countdown and automatic or manual zoom. Select the red button and choose the target. Camera-only mode opens Camera studio first. **Try sample video** uses a bundled file and leaves the camera off. **Preview camera** opens the selected device and shows its actual dimensions. Mirror, smoothing and brightness remain editable after recording.
+
+The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and software encoding for a display or region and includes anything covering that area. FoxRec never switches from window capture to the entire desktop on its own. Check the result with a short take before an important session.
+
+| While recording | Shortcut or control |
+| --- | --- |
+| Pause or resume | `Ctrl+Alt+P` |
+| Add a marker | `Ctrl+Alt+M` |
+| Stop | `Ctrl+Alt+S` |
+| Inspect recording rate, meters and disk space | Click the timer |
+| Stop after a chosen duration of active recording | Open **More recording actions → Stop after** |
+
+**Prepare script** lets you rehearse before a take. Open the prompter with the pencil icon during recording. **Read here** starts from the text caret. Use the arrow keys or wheel to move through the lines, Home to start over and the row control to choose one, three or five lines. **Follow voice** is optional and requires an enabled microphone. It uses only new audio from the current microphone recording and runs locally. You can switch to manual reading if the speaker departs from the script or the computer is busy.
+
+The completion card appears after the original recording and editable project are saved. Enter opens the editor. Esc keeps the take and returns to the recording bar. The trash button gives you five seconds to undo with `Ctrl+Z` or Esc. For immediate editing, enable **Go straight to editing** in recording settings.
+
+## Edit and deliver
+
+- Use `Ctrl+Shift+O` to search recent projects and pin favorites. `Ctrl+O` opens a project file. `Ctrl+S` saves it.
+- Use `B` for the blade, `V` for selection, `K` for a layer keyframe and `M` for a marker. Jump between markers with `[` and `]`. Use `F11` to review full screen and `Ctrl+Shift+E` to save the current frame.
+- For chapter delivery, name the markers and choose the chapter option in video or audio export. Each chapter gets its own file. A manifest and optional time-shifted SRT captions accompany them.
+- For offline speech editing, use the captions panel or open the assistant with `Ctrl+K`. External assistants and MCP are optional. Review the proposed edits before applying them. Saving conversations is opt-in.
+- Press `F1` for the guided tour and `Ctrl+/` for shortcuts.
+
+## Keep your work safe
+
+Recordings default to **Videos → FoxRec**. Copy the whole project directory when moving it. The manifest, audio tracks, camera file, pointer data, assets and Sources folder belong together. Saved versions reuse the same media. To import a macOS project, copy the complete `.dogscproject` directory and select its `project.json`. Review `import-notes.txt` for missing media or unsupported paths. Only authorize rendering of HTML you trust.
+
+After an interruption, keep the originals. Open **Recent projects → Recover** to look for recordings with a readable video and a missing project manifest. A damaged project with earlier versions can be recovered as a separate copy. A recording interrupted before a readable video was written may be unrecoverable.
+
+Local preferences, recent paths and the prompter draft are under `%LOCALAPPDATA%\FoxRec`. Clearing recent history keeps project files. Before sharing diagnostics, remove personal information. **Recording details → Copy diagnostics** copies technical counters without paths or device names.
+
+The release includes a [QA archive](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-QA.zip) with English test reports and interface screenshots. Hardware encoders, camera drivers, Bluetooth devices and mixed-DPI desktops vary. For dependency licenses, see [third-party notices](notices/THIRD-PARTY.md).

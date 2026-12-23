@@ -1,4 +1,4 @@
-name: 故障反馈
+name: DogSC · macOS 故障反馈
 description: 反馈 DogSC 使用过程中遇到的问题。
 body:
   - type: markdown

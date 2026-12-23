@@ -87,7 +87,7 @@ try {
     & $Dotnet @argsPublish
     if ($LASTEXITCODE) { throw 'Windows publish failed' }
     $null = New-Item -ItemType Directory -Force -Path $tools, $notices, $demo
-    Copy-Item -LiteralPath (Join-Path $win '../LICENSE'), (Join-Path $win 'README.md'), (Join-Path $win '交接.md'), (Join-Path $win '验收记录.md'), (Join-Path $win 'PARITY.md') -Destination $out
+    Copy-Item -LiteralPath (Join-Path $win '../LICENSE'), (Join-Path $win 'README.md'), (Join-Path $win 'README.en.md'), (Join-Path $win '交接.md'), (Join-Path $win '验收记录.md'), (Join-Path $win 'PARITY.md') -Destination $out
     Copy-Item -LiteralPath (Join-Path $win 'qa/VerifyWindows.ps1') -Destination $out
     Get-ChildItem -LiteralPath (Join-Path $win 'example') | Copy-Item -Destination $demo -Recurse
     Get-ChildItem -File -LiteralPath (Join-Path $win 'notices') | Copy-Item -Destination $notices

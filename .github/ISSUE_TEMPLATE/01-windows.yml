@@ -1,0 +1,62 @@
+name: FoxRec · Windows 问题反馈
+description: 报告录制、剪辑、安装或导出问题。Report a problem with FoxRec for Windows.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这是公开仓库。请先遮住真实姓名、窗口标题、路径和账号信息。不要上传私人录音、完整工程或未检查的日志。
+        This report is public. Remove personal information and check any attachments before posting.
+  - type: input
+    id: version
+    attributes:
+      label: FoxRec 版本 / Version
+      placeholder: 0.4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: 处理器架构 / Architecture
+      options:
+        - x64 (Intel / AMD)
+        - ARM64
+        - 不确定 / Unsure
+  - type: input
+    id: windows
+    attributes:
+      label: 系统版本、显卡和缩放比例 / Windows build, GPU and scaling
+      description: 多屏时可以分别写出每台显示器的分辨率和缩放比例。List each screen if the problem involves multiple displays.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 相关功能 / Area
+      multiple: true
+      options:
+        - 安装、升级或卸载 / Setup or upgrade
+        - 显示器或区域 / Screen or area
+        - 窗口或投屏 / Window or mirrored device
+        - GDI 兼容模式 / Compatibility mode
+        - 摄像头或提词器 / Camera or prompter
+        - 麦克风或系统声音 / Microphone or system audio
+        - 剪辑或预览 / Editing or playback
+        - 字幕、配音或助手 / Captions, narration or assistant
+        - HTML 动效 / HTML motion
+        - 导出 / Export
+        - 其他 / Other
+  - type: textarea
+    id: problem
+    attributes:
+      label: 实际结果和预期结果 / What happened and what did you expect?
+      description: 如果有错误提示，请保留原文。Include the error text if available.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤和发生频率 / Steps and frequency
+      description: 录制问题可以补充时长、帧率、是否暂停及启用的设备。For capture issues include duration, frame rate, pauses and active inputs.
+  - type: textarea
+    id: data
+    attributes:
+      label: 可选诊断信息 / Optional diagnostics
+      description: 可以在素材卡的「录制详情」中复制技术摘要。You can copy the technical summary from Recording details on the media card.
