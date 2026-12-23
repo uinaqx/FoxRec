@@ -97,6 +97,13 @@ internal sealed partial class Editor
                 layer = item;
                 if (item.Id != selectedLayer) SelectLayer(item);
                 if (e.ClickCount == 2 && item.Kind == "title") { EditLayerText(item); return; }
+                if (e.ClickCount == 2 && item.Kind == "html")
+                {
+                    e.Handled = true;
+                    OpenMotionDesigner(item, new Point(1280 * (position.X - box.Left) / Math.Max(box.Width, 1),
+                        720 * (position.Y - box.Top) / Math.Max(box.Height, 1)));
+                    return;
+                }
                 mode = "layer";
                 baseX = (box.Left + box.Right) / (2 * Math.Max(1, still.ActualWidth));
                 baseY = (box.Top + box.Bottom) / (2 * Math.Max(1, still.ActualHeight));

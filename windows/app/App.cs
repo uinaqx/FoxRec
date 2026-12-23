@@ -69,7 +69,7 @@ internal class App : Application
         };
         LoadResources(app);
         if (args.Length == 3 && args[0] == "--verify-capture") return Editor.VerifyCapture(app, args[1], Path.GetFullPath(args[2]));
-        if (args.Length == 3 && args[0] == "--verify-ui") return Editor.VerifyUi(app, Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+        if (args.Length == 3 && args[0] is "--verify-ui" or "--verify-motion-ui") return Editor.VerifyUi(app, Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), args[0] == "--verify-motion-ui");
         var main = new Editor(args.FirstOrDefault()); app.MainWindow = main;
         main.AttachTray();
         if (args.Length == 0) { main.Record(); return app.Run(); }

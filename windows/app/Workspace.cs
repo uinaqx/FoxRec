@@ -495,6 +495,7 @@ internal sealed partial class Editor
                 (Text("导入素材…", "Import media…"), () => PickAssets()),
                 (Text("添加字幕", "Add caption"), NewCaption),
                 (Text("添加文字", "Add text"), () => NewLayer("title")),
+                (Text("动效模板…", "Motion templates…"), MotionGallery),
                 (Text("制作音效…", "Create sound…"), () => SoundDialog()),
                 (Text("文字配音…", "Narration…"), () => SoundDialog(true)),
                 (Text("局部模糊", "Blur region"), () => NewLayer("blur")),

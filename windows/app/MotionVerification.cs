@@ -69,6 +69,29 @@ internal static partial class Verification
                 Check(decode.Frame.GetPixel(120, 140).Alpha is > 123 and < 132 && decode.Frame.GetPixel(0, 0).Alpha == 0, "movie alpha");
             }
             Pass("Unmodified source, transparent movie renders from time zero after scrubbing, decoded by editor");
+            foreach (bool english in new[] { false, true })
+            {
+                foreach (var template in MotionTemplate.All(english))
+                {
+                    var file = Path.Combine(folder, template.Key + (english ? "-en" : "-zh") + ".html");
+                    File.WriteAllText(file, template.Source);
+                    var description = HtmlMotion.Describe(file);
+                    Check(description.Duration == template.Duration && description.Fields.Count == 4, "template metadata");
+                    await session.Prepare(template.Source, description.Fields);
+                    byte[] pixels = await session.Frame(1.15);
+                    var labels = await session.Elements();
+                    Check(labels.Any(a => a.Key == "param:title" && a.Text == description.Fields["title"]),
+                        template.Key + " title");
+                    foreach (var el in labels.Where(e => e.Key.StartsWith("param:")))
+                        Check(el.Left >= 0 && el.Top >= 0 && el.Width > 0 && el.Height > 0 &&
+                            el.Left + el.Width <= 1281 && el.Top + el.Height <= 721, template.Key + " layout " + el);
+                    using var bitmap = SKBitmap.Decode(pixels);
+                    using var tile = bitmap.Resize(new SKSizeI(448, 252), SKFilterQuality.High);
+                    using var png = tile.Encode(SKEncodedImageFormat.Png, 90);
+                    File.WriteAllBytes(Path.ChangeExtension(file, ".png"), png.ToArray());
+                }
+            }
+            Pass("All eight templates in Chinese and English contain editable text and fit the canvas");
             return 0;
         }
         catch (Exception ex) { File.AppendAllText(report, "FAIL " + ex); return 1; }

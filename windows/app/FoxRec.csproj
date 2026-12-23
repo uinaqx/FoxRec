@@ -22,6 +22,7 @@
     <EmbeddedResource Include="../source-ui/Views.json" LogicalName="DogSC.Views.json" />
     <Content Include="../../Resources/Fonts/*.otf;../../Resources/Fonts/LICENSE.txt" Link="Fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <EmbeddedResource Include="MotionRuntime.js" LogicalName="FoxRec.MotionRuntime.js" />
+    <Resource Include="MotionPreview/*.png"/>
     <Resource Include="FoxRec.png" Link="Icon.png"/>
   </ItemGroup>
 </Project>

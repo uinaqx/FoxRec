@@ -1,0 +1,121 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
+
+namespace DogSC;
+
+// A placement copies a self-contained, ordinary DogSC HTML document.
+// Nothing on disk is executed when the gallery is opened.
+internal sealed record MotionTemplate(string Key, string Name, string Detail, double Duration, string Source)
+{
+    internal static MotionTemplate[] All(bool english)
+    {
+        string T(string zh, string en) => english ? en : zh;
+        MotionTemplate Card(string id, string name, string desc, double duration, string title, string sub, string tag, string accent, string css, string content)
+        {
+            string seconds = duration.ToString("0.##", CultureInfo.InvariantCulture);
+            var fields = new Dictionary<string, string> { ["title"] = title, ["subtitle"] = sub, ["tag"] = tag, ["accent"] = accent };
+            string source = $$$"""
+                <!doctype html><html lang="{{{T("zh-CN","en")}}}"><head><meta charset="utf-8">
+                <meta name="dogsc-duration" content="{{{seconds}}}">
+                <script id="dogsc-params" type="application/json">{{{JsonSerializer.Serialize(fields)}}}</script>
+                <style>
+                :root{--accent:{{{accent}}};--duration:{{{seconds}}}s;--ease:cubic-bezier(.16,.85,.22,1)}
+                *{box-sizing:border-box;margin:0}body{font:500 28px/1.28 "Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;
+                color:#191B1E;width:1280px;height:720px;overflow:hidden}main{position:absolute;animation:reveal var(--duration) both}
+                h1,h2,p{overflow-wrap:anywhere;text-wrap:balance;white-space:pre-line}h1,h2{line-height:1.16}em{font-style:normal}
+                [data-param=title]{animation:arrival .54s .08s var(--ease) both}
+                [data-param=subtitle]{animation:arrival .55s .19s var(--ease) both}
+                [data-param=tag]{font-weight:700;animation:pop .48s var(--ease) both}
+                .dogsc-unit{display:inline-block;animation:step .42s calc(.03s * var(--i) + .1s) var(--ease) both}
+                @keyframes reveal{0%,100%{opacity:0}7%,92%{opacity:1}}
+                @keyframes arrival{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+                @keyframes pop{from{opacity:0;transform:scale(.7) rotate(-6deg)}to{opacity:1;transform:none}}
+                @keyframes step{from{opacity:0;transform:translateY(.28em)}to{opacity:1;transform:none}}
+                @keyframes line{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+                {{{css}}}
+                </style></head><body><main>{{{content}}}</main></body></html>
+                """;
+            return new(id, name, desc, duration, source);
+        }
+        return [
+            Card("step", T("步骤角标", "Step card"), T("教程 · 左下角", "Tutorial · lower left"), 3.6,
+                T("先听一遍原声", "Listen to the original"), T("找到自然停顿的位置。", "Find the natural pauses."), "01", "#272824",
+                """
+                main{left:64px;bottom:62px;max-width:800px}header{display:table;padding:9px 22px;color:#fff;
+                font-size:17px;letter-spacing:2px;background:var(--accent);border-radius:14px 14px 0 0}
+                section{display:flex;gap:24px;align-items:center;background:#FCFAF2;padding:24px 36px 26px;
+                border-radius:0 22px 22px 22px;box-shadow:0 10px 30px #15161020}
+                strong{font:italic 72px/1 Georgia,serif;color:var(--accent)}
+                article{padding-left:24px;border-left:2px solid #25251F29}h1{font-size:41px;color:var(--accent)}p{font-size:24px;color:#706F65;margin-top:10px}
+                """,
+                "<header>" + T("操作步骤","STEP BY STEP") + """
+                </header><section><strong data-param="tag"></strong><article><h1 data-param="title"></h1><p data-param="subtitle"></p></article></section>
+                """),
+            Card("lower", T("人物名条", "Lower third"), T("访谈 · 透明背景", "Interview · transparent"), 4,
+                T("林小夏", "Alex Lin"), T("视频创作者", "Video creator"), T("主讲", "HOST"), "#ACF5D9",
+                """
+                main{left:70px;bottom:70px;display:flex;align-items:center;gap:24px;max-width:900px;padding:18px 35px 19px 22px;border-radius:20px;
+                background:#161A21F5;color:#FAFAF7;box-shadow:0 6px 24px #14151836}
+                h1{font-size:44px}p{font-size:23px;color:#B7C2CB;margin-top:5px}
+                aside{padding:15px 22px;background:var(--accent);color:#172A26;border-radius:11px;font-size:22px;letter-spacing:2px}
+                """,
+                """<aside data-param="tag"></aside><section><h1 data-param="title"></h1><p data-param="subtitle"></p></section>"""),
+            Card("keys", T("快捷键提示", "Keystroke"), T("演示 · 居中提示", "Demo · centered hint"), 2.4,
+                "S", T("在播放头处切开", "Split at the playhead"), T("快捷键", "SHORTCUT"), "#FFCF85",
+                """
+                main{left:50%;transform:translateX(-50%);bottom:60px;display:flex;align-items:center;gap:22px;color:#FFFEFA;
+                padding:19px 26px 20px;background:#14151AF2;border:1px solid #FFFFFF38;box-shadow:0 6px 18px #10101740;border-radius:28px;width:max-content;max-width:1100px}
+                h1{font:700 38px/1.2 Consolas,monospace;color:#26262A;background:#FFFFFB;border-radius:15px;box-shadow:0 6px #A9A9AE;
+                padding:9px 24px;margin-bottom:5px}em{display:block;font-size:17px;letter-spacing:.14em;color:var(--accent)}p{margin-top:4px;font-size:24px}
+                """,
+                """<h1 data-param="title"></h1><section><em data-param="tag"></em><p data-param="subtitle"></p></section>"""),
+            Card("chapter", T("章节片头", "Chapter opener"), T("分节 · 全屏", "Divider · full screen"), 3.2,
+                T("从这里开始", "Start here"), T("录制和剪辑的第一步", "Your first recording and edit"), T("第一章", "CHAPTER 01"), "#DEFC94",
+                """
+                main{inset:0;background:#193C37;color:#FEFCF4;display:grid;place-content:center;text-align:center;padding:48px}
+                h1{font-size:105px;letter-spacing:-.035em;margin:27px 0 24px}p{font-size:31px;color:#CEDBD2}em{font-size:23px;letter-spacing:.18em;color:var(--accent)}
+                i{position:absolute;background:var(--accent);height:7px;bottom:0;left:0;width:100%;transform-origin:left;animation:line var(--duration) linear both}
+                b{position:absolute;width:480px;height:480px;border:2px solid #EBFEE92B;border-radius:100%;right:-140px;top:-180px;box-shadow:0 0 0 60px #FFFFFF07,0 0 0 126px #FFFFFF04}
+                """,
+                """<b id="orbit"></b><em data-param="tag"></em><h1 data-param="title" data-split="words"></h1><p data-param="subtitle"></p><i id="progress"></i>"""),
+            Card("idea", T("重点提示", "Quick tip"), T("标注 · 右上角", "Callout · top right"), 3.8,
+                T("先录一段试试", "Try a short take"), T("听听麦克风里有没有杂音。", "Listen for any background noise."), T("小提示", "TIP"), "#F6CE70",
+                """
+                main{right:58px;top:65px;width:468px;color:#2A2119;background:#FFF8E9;border-radius:22px;padding:30px 30px 31px;
+                box-shadow:0 12px 30px #21232626}
+                aside{display:table;font-size:19px;letter-spacing:.08em;padding:7px 17px;background:var(--accent);border-radius:40px}
+                h1{font-size:40px;margin-top:18px}p{color:#706451;font-size:25px;margin-top:13px}
+                """,
+                """<aside data-param="tag"></aside><h1 data-param="title"></h1><p data-param="subtitle"></p>"""),
+            Card("stat", T("数字强调", "Key figure"), T("数据 · 角标", "Data · corner badge"), 3.6,
+                "60", T("每秒帧数", "Frames per second"), "FPS", "#7CE7FF",
+                """
+                main{right:76px;bottom:66px;text-align:right;min-width:345px;background:#09182CEB;padding:20px 36px 28px;
+                border-radius:30px;box-shadow:0 8px 26px #10162130}section{display:flex;align-items:baseline;gap:16px;justify-content:flex-end}
+                h1{font-size:118px;letter-spacing:-.07em;color:var(--accent);font-variant-numeric:tabular-nums}
+                em{color:#C1D7E2;font:700 36px Consolas,monospace}p{font-size:25px;color:#F1F8FA}
+                """,
+                """<section><h1 data-param="title" data-split="chars"></h1><em data-param="tag"></em></section><p data-param="subtitle"></p>"""),
+            Card("quote", T("引言卡片", "Pull quote"), T("金句 · 居中", "Quote · centered"), 4.8,
+                T("留一点时间，让画面自己说话。", "Give the picture time to speak."), T("剪辑笔记", "Editing notes"), "“", "#BA502F",
+                """
+                main{width:890px;left:195px;top:50%;transform:translateY(-50%);border-radius:15px;background:#FAF7F0;color:#2E2B27;
+                box-shadow:0 12px 60px #14131226;padding:26px 72px 62px}em{display:block;font:116px/1 Georgia,serif;height:88px;color:var(--accent)}
+                h1{font:600 52px/1.4 Georgia,"Microsoft YaHei UI",serif}p{font-size:26px;color:var(--accent);margin-top:28px}
+                """,
+                """<em data-param="tag"></em><h1 data-param="title"></h1><p data-param="subtitle"></p>"""),
+            Card("end", T("结束画面", "End card"), T("片尾 · 全屏", "Closing · full screen"), 4.2,
+                T("谢谢观看", "Thanks for watching"), T("我们下期再见", "See you next time"), "FIN", "#F18459",
+                """
+                main{inset:0;display:flex;flex-direction:column;justify-content:center;padding:90px 110px;align-items:start;background:#F6F2E9;color:#1C2323}
+                aside{font-size:24px;letter-spacing:.18em;font-weight:700;padding:10px 20px;border:2px solid #1C2323;border-radius:9px}
+                h1{font-size:86px;letter-spacing:-.035em;margin:34px 0 26px}p{color:#5A5B56;font-size:34px}
+                b{width:85px;height:85px;position:absolute;right:95px;top:96px;background:var(--accent);border-radius:50%;
+                animation:pop .65s var(--ease) both;box-shadow:0 0 0 18px #F6F2E9,0 0 0 20px var(--accent)}
+                """,
+                """<b id="stamp"></b><aside data-param="tag"></aside><h1 data-param="title" data-split="words"></h1><p data-param="subtitle"></p>""")
+        ];
+    }
+}

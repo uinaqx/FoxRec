@@ -18,7 +18,7 @@ namespace DogSC;
 internal sealed partial class Editor
 {
     // Drive controls on the real WPF dispatcher. Always edit a private copy.
-    internal static int VerifyUi(Application app, string projectPath, string outDir)
+    internal static int VerifyUi(Application app, string projectPath, string outDir, bool motion = false)
     {
         if (Directory.Exists(outDir) || !File.Exists(projectPath)) return 2;
         Directory.CreateDirectory(outDir);
@@ -38,7 +38,12 @@ internal sealed partial class Editor
                 app.MainWindow = editor;
                 editor.Show();
                 editor.Load(Project.Open(Path.Combine(media, "project.foxrec")));
-                await editor.ExerciseUi(Log, outDir);
+                if (motion)
+                {
+                    await editor.CheckMotionControls(outDir, true);
+                    Log("PASS embedded gallery, DOM text and style editing, undo, redo, project reopen, scoped copies and delivery");
+                }
+                else await editor.ExerciseUi(Log, outDir);
                 editor.Close();
                 Log("PASS WPF workflow");
                 exit = 0;
@@ -88,6 +93,8 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        await CheckMotionControls(output, false);
+        log("PASS template selection, isolated draft, motion selection and inline text");
         Assert(Timecode(90061.51) == "25:01:01.51" && RulerTime(3600, false) == "1:00:00" &&
             RulerTime(12.54, true) == "0:12.5", "hour-scale timeline");
         using (var icon = new WindowsTray(this))

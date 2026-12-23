@@ -36,7 +36,8 @@ internal sealed partial class Editor
         var item = new Layer
         {
             Kind = kind, AssetId = asset?.Id ?? Guid.Empty, Start = a, End = a + duration,
-            Size = kind is "video" or "image" ? .32 : .35, Shape = kind is "spotlight" or "pixelate" or "blur" ? "rect" : "original",
+            Size = kind is "video" or "image" ? .32 : kind == "html" ? 1 : .35, Radius = kind == "html" ? 0 : .1,
+            Shape = kind is "spotlight" or "pixelate" or "blur" ? "rect" : "original",
             X = kind is "video" or "image" ? .78 : .5, Y = kind is "video" or "image" ? .72 : .5,
             Animated = kind == "title", Text = kind == "title" ? Text("双击编辑文字", "Double-click to edit") : ""
         };
@@ -108,6 +109,8 @@ internal sealed partial class Editor
         FrameworkElement Slider(string title, double value, double min, double max, Action<double> change)
             => DS.BarSlider(title, value, min, max, .01, v => $"{v * 100:0}%", v => Edit(() => change(v)),
                 onPreview: v => PreviewScene(() => change(v)));
+        if (l.Kind == "html" && asset != null)
+            inspector.Children.Add(DS.PillButton(Text("编辑画面元素", "Edit elements"), () => OpenMotionDesigner(l), "pencil", "primary", "motion.edit"));
         if (l.Kind == "html" && asset != null && !File.Exists(d.Asset(asset.Rendered)))
         {
             inspector.Children.Add(DS.InfoNote("info", Text("这段 HTML 动效尚未渲染。", "This motion needs rendering.")));

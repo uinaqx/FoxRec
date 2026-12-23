@@ -17,6 +17,14 @@ internal sealed class Imports : IDisposable
     readonly Project p;
     internal Imports(Project destination, CancellationToken token) { p = destination; ct = token; }
     internal void Commit() { created.Clear(); directories.Clear(); }
+    internal void Discard(ProjectAsset imported)
+    {
+        string? file = p.Asset(imported.File);
+        if (file == null || !created.Contains(file)) return;
+        File.Delete(file);
+        created.Remove(file);
+        p.Assets.Remove(imported);
+    }
     public void Dispose()
     {
         foreach (var file in created) try { File.Delete(file); } catch (IOException) { }
@@ -92,6 +100,28 @@ internal sealed class Imports : IDisposable
             File.Move(temp, dest);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    internal ProjectAsset PrepareTemplate(MotionTemplate template)
+    {
+        string file = $"motion-{Guid.NewGuid():N}.html";
+        string dest = p.Asset(file)!;
+        using (var stream = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            created.Add(dest);
+            using var writer = new StreamWriter(stream);
+            writer.Write(template.Source);
+        }
+        var meta = HtmlMotion.Describe(dest);
+        return new(Guid.NewGuid(), template.Name + ".html", file, "html", meta.Duration, 1280, 720, false)
+        { Fields = meta.Fields };
+    }
+
+    internal string ReserveRender()
+    {
+        string file = $"motion-{Guid.NewGuid():N}.mov";
+        created.Add(p.Asset(file)!);
+        return file;
     }
 
     internal ProjectAsset CreateAudio(AudioCreation spec)

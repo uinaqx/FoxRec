@@ -159,6 +159,12 @@ internal sealed partial class Editor
             }, _ => { StopAudition(); chosenAssets.Clear(); assetType = key; RenderSidePanel(); }));
         }
         body.Children.Add(filters);
+        if (assetType == "html")
+        {
+            var templates = DS.PillButton(Text("浏览动效模板", "Motion templates"), MotionGallery, "sparkle", id: "motion.gallery");
+            templates.Margin = new Thickness(0, 0, 0, 8);
+            body.Children.Add(templates);
+        }
         var filter = Input(assetSearch, Text("搜索素材", "Search media"));
         var well = new Grid { Height = 30 };
         filter.Background = Brushes.Transparent; filter.BorderThickness = new Thickness(); filter.Padding = new Thickness(0);
