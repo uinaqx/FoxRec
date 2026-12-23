@@ -50,6 +50,7 @@ internal sealed partial class Editor
     }
     static string EditLabel(string kind) => kind switch
     {
+        "solid" => Text("插入色卡", "Colour card"),
         "graphic" => Text("生成动效", "Graphic"), "marker" => Text("标记", "Marker"), "3d" => Text("屏幕 3D", "Screen 3D"),
         "cut" => Text("删剪", "Cut"), "zoom" => Text("运镜", "Zoom"), "title" => Text("文字", "Text"),
         "duck" => Text("压低背景", "Duck"), "level" => Text("调节响度", "Level"), "translate" => Text("翻译", "Translate"),
@@ -114,6 +115,7 @@ internal sealed partial class Editor
                 int number = index;
                 var entry = plan.Operations[number];
                 string label = EditLabel(entry.Kind);
+                if (entry.Kind == "solid") label += $"  {Timecode(entry.Start)}  ·  {entry.Amount:0.##} s  {entry.Accent ?? "#000000"}";
                 string range = entry.Cue > 0 ? $"#{entry.Cue}" : entry.End > entry.Start ? $"{Timecode(entry.Start)} – {Timecode(entry.End)}" : entry.Kind == "marker" ? Timecode(entry.Start) : "";
                 var line = DS.Text($"{label}   {range}", 11, DS.SecondaryText); line.Margin = new Thickness(0, 3, 0, 2);
                 var check = new CheckBox
@@ -127,7 +129,7 @@ internal sealed partial class Editor
                     RefreshCount();
                 };
                 var row = new DockPanel();
-                if (entry.End > entry.Start || entry.Cue > 0 || entry.Kind is "narrate" or "marker")
+                if (entry.End > entry.Start || entry.Cue > 0 || entry.Kind is "narrate" or "marker" or "solid")
                 {
                     var locate = Tool("target", Text("在时间线上查看", "Locate on timeline"), _ =>
                     {
@@ -266,6 +268,7 @@ internal sealed partial class Editor
             (Text("人物名条", "Lower third"), () => SuggestLocal(Text("名条 林小夏 | 视频创作者 | 主讲", "lower Alex Lin | Creator | HOST"))),
             (Text("标题", "Title"), () => SuggestLocal(Text("标题 你好", "title Hello"))),
             (Text("添加章节标记", "Add chapter marker"), () => SuggestLocal(Text("标记 第一章", "marker Chapter 1"))),
+            (Text("插入两秒黑场", "Insert black for two seconds"), () => SuggestLocal(Text("黑场 2", "black 2"))),
             (Text("缓缓推进", "Slow push"), () => SuggestLocal("3d 1.4")),
             (Text("响度均衡并压低背景音", "Level voice and duck music"), () => SuggestLocal(Text("响度均衡\n压低背景音", "level\nduck"))),
             (Text("马赛克", "Pixelate"), () => SuggestLocal(Text("马赛克", "pixelate")))
@@ -328,11 +331,11 @@ internal sealed partial class Editor
         try
         {
             PausePlayer();
-            if (plan.Operations.Any(o => o.Kind is "sound" or "narrate" or "graphic"))
+            if (plan.Operations.Any(o => o.Kind is "sound" or "narrate" or "graphic" or "solid"))
             {
                 operation = src;
-                assistantMessage = plan.Operations.Any(o => o.Kind == "graphic") ?
-                    Text("正在本机渲染可编辑动效…", "Rendering editable graphics locally…") : Text("正在生成本地音频…", "Creating audio locally…");
+                assistantMessage = plan.Operations.Any(o => o.Kind is "graphic" or "solid") ?
+                    Text("正在本机生成画面素材…", "Creating visuals locally…") : Text("正在生成本地音频…", "Creating audio locally…");
                 RenderSidePanel();
                 await Task.Run(() => plan.Apply(next, batch), src.Token);
                 src.Token.ThrowIfCancellationRequested();

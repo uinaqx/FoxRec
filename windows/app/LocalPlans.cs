@@ -55,6 +55,19 @@ internal static class LocalPlans
         {
             var parsed = Regex.Match(line, @"^([^\s:：]+)[\s:：]*(.*)$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
             string keyword = parsed.Groups[1].Value.ToLowerInvariant(), argument = parsed.Groups[2].Value.Trim();
+            Proposal Card()
+            {
+                double seconds = 2;
+                string color = "#000000";
+                foreach (string part in argument.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (part.StartsWith('#')) color = part;
+                    else if (!double.TryParse(part.TrimEnd('秒', 's').Replace(',', '.'), System.Globalization.NumberStyles.AllowDecimalPoint,
+                        System.Globalization.CultureInfo.InvariantCulture, out seconds))
+                        throw new InvalidDataException(Text("可输入「色卡 2 #134A62」。", "Try “solid 2 #134A62”."));
+                }
+                return new("solid", range?.Start ?? Math.Clamp(playhead, 0, project.Length), Amount: seconds, Accent: color);
+            }
             Proposal Graphic(string style)
             {
                 var text = argument.Split('|', 4, StringSplitOptions.TrimEntries);
@@ -64,6 +77,7 @@ internal static class LocalPlans
             }
             var op = keyword switch
             {
+                "黑场" or "色卡" or "black" or "solid" => Card(),
                 "步骤" or "step" => Graphic("step"),
                 "名条" or "lower" => Graphic("lower"),
                 "快捷键" or "keys" => Graphic("keys"),

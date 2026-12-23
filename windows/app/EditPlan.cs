@@ -64,7 +64,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
         if (Operations == null || Operations.Count > 2000) throw new InvalidDataException("Invalid operation count");
         foreach (var op in Operations)
         {
-            if (op == null || op.Kind is not ("graphic" or "cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
+            if (op == null || op.Kind is not ("solid" or "graphic" or "cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
                 !double.IsFinite(op.Amount) || !double.IsFinite(op.X) || !double.IsFinite(op.Y) ||
                 !double.IsFinite(op.Start) || !double.IsFinite(op.End) || op.Text?.Length > 5000 || op.X is < 0 or > 1 || op.Y is < 0 or > 1)
                 throw new InvalidDataException("Invalid proposed edit");
@@ -76,6 +76,8 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                 (op.Start < 0 || op.End > p.Length + .001 || op.End - op.Start < .01))
                 throw new InvalidDataException(L.Text("剪辑方案中的时间超出当前工程。", "Proposed timing is outside the project."));
             if (op.Kind == "graphic") op.ValidateGraphic();
+            if (op.Kind == "solid" && (op.Start < 0 || op.Start > p.Length || !SolidCard.Valid(op.Amount, op.Accent ?? "#000000")))
+                throw new InvalidDataException(L.Text("请检查插入时间、颜色和时长。", "Check card time, colour and duration."));
             if (op.Kind == "marker" && (op.Start < 0 || op.Start >= p.Length || op.Text?.Length > 140 || p.Clips[p.Map(op.Start).Index].Frozen))
                 throw new InvalidDataException(L.Text("请在非定格片段添加标记。", "Place the marker on a moving clip."));
             if (op.Kind is "zoom" or "3d" && op.Amount is < 1 or > 6) throw new InvalidDataException("Invalid zoom");
@@ -192,6 +194,16 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
         foreach (var cut in Operations.Where(o => o.Kind == "cut").OrderByDescending(o => o.Start))
             if (!p.RemoveRange(cut.Start, cut.End)) throw new InvalidDataException("Invalid cut");
         p.ReconcileTiming(beforeCuts);
+        // Account for approved cuts first. Work backwards so cards at the
+        // same original time appear in their requested order.
+        foreach (var card in Operations.Where(o => o.Kind == "solid").Reverse().OrderByDescending(o => o.Start))
+        {
+            if (imports == null) throw new InvalidDataException("A media workspace is required.");
+            double removed = Operations.Where(o => o.Kind == "cut")
+                .Sum(o => Math.Clamp(card.Start - o.Start, 0, o.End - o.Start));
+            p.CompleteEdit();
+            imports.InsertSolid(Math.Clamp(card.Start - removed, 0, p.Length), card.Amount, card.Accent ?? "#000000");
+        }
     }
 
     internal static string Prompt(Project p, string request, double head, AssistantTurn[]? history = null,
@@ -212,6 +224,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
             Times are seconds on the supplied timeline, before any cuts. Never cut everything or overlap cuts.
             Allowed operations:
             {"kind":"cut","start":0.2,"end":0.9}
+            {"kind":"solid","start":1.0,"amount":2,"accent":"#000000"} inserts a solid colour card at start. Amount is duration in seconds.
             {"kind":"zoom","start":1,"end":3,"x":0.5,"y":0.5,"amount":1.6}
             {"kind":"3d","start":1,"end":3,"x":0.5,"y":0.5,"amount":1.4} to slowly push into a tilted screen.
             {"kind":"marker","start":0.5,"text":"Chapter name"} on a moving clip, never inside a hold.

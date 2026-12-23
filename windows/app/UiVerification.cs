@@ -525,6 +525,31 @@ internal sealed partial class Editor
         log("PASS Escape and lost mouse capture undo an in-flight trim without modifying history or the saved project");
         await CheckPastedPicture();
         log("PASS transparent clipboard PNG to editable overlay, timing, deduplication, redo and undo without system clipboard access");
+        SetTime(.7, true);
+        double originalLength = d.Length;
+        int originalSources = d.Sources.Count;
+        Exception? cardError = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(dialog != null && AutomationProperties.GetAutomationId(dialog) == "solid.dialog", "colour card dialog");
+                ClickUi(dialog!, "color." + Text("颜色", "Colour") + ".#FFAB98");
+                CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "solid-card.png"));
+                ClickUi(dialog, "solid.insert");
+            }
+            catch (Exception ex) { cardError = ex; dialog?.Close(); }
+        }));
+        SolidDialog();
+        if (cardError != null) throw cardError;
+        await Ready(true);
+        Assert(d.Sources.Count == originalSources + 1 && Math.Abs(d.Length - originalLength - 2) < .0001 &&
+            d.Clips[Index].Scene.Background == "#FFAB98" && d.Clips[Index].Frozen &&
+            Math.Abs(d.Begin(Index) - .7) < .0001, "insert colour card at playhead");
+        Undo();
+        Assert(d.Sources.Count == originalSources && d.Length == originalLength, "colour card undo");
+        log("PASS colour card palette, insertion, placement and undo");
         SetTime(.8, true);
         Click(Text("分割", "Split"));
         Assert(d.Clips.Count == before + 1, "split");

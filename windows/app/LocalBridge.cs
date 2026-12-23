@@ -97,8 +97,8 @@ internal sealed class LocalBridge : IDisposable
                "inputSchema":{"type":"object","required":["revision","summary","operations"],"properties":{
                  "revision":{"type":"string"},"summary":{"type":"string"},
                  "operations":{"type":"array","items":{"type":"object","required":["kind"],"properties":{
-                   "kind":{"type":"string","enum":["graphic","cut","zoom","3d","marker","title","spotlight","blur","pixelate","caption","translate","correct","duck","level","sound","narrate"]},
-                   "start":{"type":"number"},"end":{"type":"number"},"amount":{"type":"number"},"text":{"type":"string"},
+                   "kind":{"type":"string","enum":["solid","graphic","cut","zoom","3d","marker","title","spotlight","blur","pixelate","caption","translate","correct","duck","level","sound","narrate"]},
+                   "start":{"type":"number"},"end":{"type":"number"},"amount":{"type":"number","description":"For solid cards, duration in seconds, 0.05 to 3600. Use accent for #RRGGBB, default black."},"text":{"type":"string"},
                    "style":{"type":"string","enum":["step","lower","keys","chapter","idea","stat","quote","presenter","countdown","end"]},
                    "subtitle":{"type":"string"},"badge":{"type":"string"},"accent":{"type":"string"},
                    "cue":{"type":"integer","minimum":1},"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1}

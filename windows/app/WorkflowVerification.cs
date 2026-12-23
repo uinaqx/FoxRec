@@ -144,6 +144,8 @@ internal static partial class Verification
             VerifyCameraTransitions(folder, ct);
             Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
             Pass(CheckCameraSampling(folder, ct));
+            CheckSolidCards(folder, ct);
+            Pass("black and solid cards, original-clock cut proposals, ripple of voice, captions and markers, reopen and full export");
             VerifyCameraLetterbox(folder, ct);
             Pass("camera aperture, dark and damaged frames, grey padding, source scope, bypass, undo and 30 exported frames");
 

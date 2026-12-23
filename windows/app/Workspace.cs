@@ -536,6 +536,7 @@ internal sealed partial class Editor
                 (Text("添加画面效果片段", "Add canvas effect"), () => AddEffect(EffectKind.Canvas)),
                 (Text("导入素材…", "Import media…"), () => PickAssets()),
                 (Text("粘贴图片    Ctrl+V", "Paste image    Ctrl+V"), () => PasteCommand(true)),
+                (Text("插入色卡…", "Insert colour card…"), SolidDialog),
                 (Text("添加字幕", "Add caption"), NewCaption),
                 (Text("添加文字", "Add text"), () => NewLayer("title")),
                 (Text("动效模板…", "Motion templates…"), MotionGallery),

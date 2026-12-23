@@ -724,6 +724,8 @@ internal sealed partial class Editor : Window
                 void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
                 AddM(Text("在播放头处定格 (F)", "Freeze at playhead (F)"), FreezeSelection);
+                AddM(Text("在播放头插入黑场", "Insert black at playhead"), () => _ = InsertSolid());
+                AddM(Text("插入色卡…", "Insert colour card…"), SolidDialog);
                 foreach (int edge in new[] { clipIdx, clipIdx + 1 })
                     if (doc.AtJunction(edge) is { } repair)
                     {

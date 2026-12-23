@@ -96,6 +96,8 @@ internal sealed partial class Editor
         {
             (Text("在播放头处分割    S", "Split at playhead    S"), SplitSelection),
             (Text("定格帧    F", "Freeze frame    F"), FreezeSelection),
+            (Text("在播放头插入黑场", "Insert black at playhead"), () => _ = InsertSolid()),
+            (Text("插入色卡…", "Insert colour card…"), SolidDialog),
             (Text("设置入点    I", "Mark in    I"), () => MarkRange(true)),
             (Text("设置出点    O", "Mark out    O"), () => MarkRange(false)),
             (Text("修剪左侧", "Trim left"), () => Trim(true)),

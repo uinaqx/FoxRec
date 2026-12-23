@@ -350,6 +350,41 @@ internal sealed class Imports : IDisposable
         Tools.Run(args, token);
     }
 
+    internal int InsertSolid(double at, double seconds, string color)
+    {
+        if (!double.IsFinite(at) || at < 0 || at > p.Length + .000001 || !SolidCard.Valid(seconds, color))
+            throw new InvalidDataException(L.Text("请检查色卡时长与颜色。", "Check card duration and colour."));
+        ct.ThrowIfCancellationRequested();
+        var shade = color.ToUpperInvariant();
+        string name = (shade == "#000000" ? L.Text("黑场", "Black") : L.Text("色卡 ", "Card ") + shade) + ".png";
+        string file = $"card-{Guid.NewGuid():N}.png";
+        string path = p.Asset(file)!;
+        var (w, h) = p.Size(180);
+        using (var bitmap = new SkiaSharp.SKBitmap(w, h))
+        using (var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            created.Add(path);
+            bitmap.Erase(SkiaSharp.SKColor.Parse(shade));
+            using var encoded = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            encoded.SaveTo(target);
+        }
+        var asset = new ProjectAsset(Guid.NewGuid(), name, file, "image", 0, w, h, false);
+        p.Assets.Add(asset);
+        var layer = new Layer { Kind = "image", AssetId = asset.Id, End = seconds, Size = 1, X = .5, Y = .5, Radius = 0 };
+        p.Layers.Add(layer);
+        int index = p.PromoteVisual(layer.Id, at, this);
+        var card = p.Clips[index];
+        p.Sources[^1] = p.Sources[^1] with { Name = name };
+        // Fill any aspect ratio exactly. Keep the original PNG as the
+        // backdrop and overlay source to avoid a second colour conversion.
+        card.Scene.ScreenHidden = true;
+        card.Scene.BackgroundImage = file;
+        card.Scene.Background = shade;
+        card.Scene.CameraHidden = true;
+        card.Scene.Intro = false;
+        return index;
+    }
+
     internal Guid AddStill(string? path)
     {
         var id = Guid.NewGuid();
