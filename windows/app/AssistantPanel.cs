@@ -14,7 +14,7 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
-    string assistantRequest = "", assistantMessage = "", assistantLanguage = English ? "auto" : "zh", provider = "codex";
+    string assistantRequest = "", assistantMessage = "", assistantLanguage = English ? "auto" : "zh", provider = "local";
     string? proposalBase;
     EditPlan? proposal, review;
     readonly HashSet<int> skippedEdits = [];
@@ -45,9 +45,11 @@ internal sealed partial class Editor
         string details = string.Join("  ·  ", plan.Operations.GroupBy(o => o.Kind)
             .Select(group => $"{EditLabel(group.Key)} {group.Count()}"));
         assistantMessage = Text($"已应用 {plan.Operations.Count} 项修改", $"Applied {plan.Operations.Count} edits") + "\n" + details;
+        RecordTurn(plan.Operations);
     }
     static string EditLabel(string kind) => kind switch
     {
+        "marker" => Text("标记", "Marker"), "3d" => Text("屏幕 3D", "Screen 3D"),
         "cut" => Text("删剪", "Cut"), "zoom" => Text("运镜", "Zoom"), "title" => Text("文字", "Text"),
         "duck" => Text("压低背景", "Duck"), "level" => Text("调节响度", "Level"), "translate" => Text("翻译", "Translate"),
         "sound" => Text("音效", "Sound"), "narrate" => Text("配音", "Narration"),
@@ -61,6 +63,8 @@ internal sealed partial class Editor
     {
         bridge?.Dispose(); bridge = null;
         revision = Guid.NewGuid().ToString("N");
+        history = doc == null ? null : new AssistantHistory(doc.ProjectFile);
+        shownTurn = null; showAssistantTools = false;
         assistantRequest = assistantMessage = "";
         appliedUndo = appliedRevision = null; reviewPage = 0;
         proposalBase = null; proposal = null; review = null; skippedEdits.Clear(); lastRequest = null;
@@ -68,19 +72,15 @@ internal sealed partial class Editor
 
     void AssistantPanel(StackPanel body)
     {
-        body.Children.Add(Heading(Text("剪辑助手", "Editing assistant")));
+        AssistantHeader(body);
+        if (!string.IsNullOrWhiteSpace(lastRequest) && (shownTurn == null || lastRequest != shownTurn.Question ||
+            shownTurn.Reply == assistantMessage)) Question(body, lastRequest);
         if (operation != null)
         {
             var busy = DS.Text(assistantMessage, 12, DS.SecondaryText); busy.TextWrapping = TextWrapping.Wrap;
             body.Children.Add(DS.Section(null, [busy, new ProgressBar { IsIndeterminate = true, Height = 4 },
                 DS.PillButton(Text("取消", "Cancel"), () => operation?.Cancel(), "stop")]));
             return;
-        }
-        if (!string.IsNullOrWhiteSpace(lastRequest))
-        {
-            var question = DS.Text(lastRequest, 12, DS.PrimaryText); question.TextWrapping = TextWrapping.Wrap;
-            body.Children.Add(new Border { Background = DS.ControlWell, CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(9, 8, 9, 8), Child = question, Margin = new Thickness(20, 0, 0, 10), HorizontalAlignment = HorizontalAlignment.Right });
         }
         if (assistantMessage.Length > 0)
         {
@@ -89,6 +89,7 @@ internal sealed partial class Editor
                 body.Children.Add(DS.Section(null, [reply, DS.PillButton(Text("撤销本次修改", "Undo these changes"),
                     UndoProposal, "undo", id: "assistant.undo")]));
             else body.Children.Add(DS.Section(null, [reply]));
+            if (shownTurn != null && shownTurn.Reply == assistantMessage) ReplyTools(body, shownTurn);
         }
         if (proposal != null)
         {
@@ -112,7 +113,7 @@ internal sealed partial class Editor
                 int number = index;
                 var entry = plan.Operations[number];
                 string label = EditLabel(entry.Kind);
-                string range = entry.Cue > 0 ? $"#{entry.Cue}" : entry.End > entry.Start ? $"{Timecode(entry.Start)} – {Timecode(entry.End)}" : "";
+                string range = entry.Cue > 0 ? $"#{entry.Cue}" : entry.End > entry.Start ? $"{Timecode(entry.Start)} – {Timecode(entry.End)}" : entry.Kind == "marker" ? Timecode(entry.Start) : "";
                 var line = DS.Text($"{label}   {range}", 11, DS.SecondaryText); line.Margin = new Thickness(0, 3, 0, 2);
                 var check = new CheckBox
                 {
@@ -125,7 +126,7 @@ internal sealed partial class Editor
                     RefreshCount();
                 };
                 var row = new DockPanel();
-                if (entry.End > entry.Start || entry.Cue > 0 || entry.Kind == "narrate")
+                if (entry.End > entry.Start || entry.Cue > 0 || entry.Kind is "narrate" or "marker")
                 {
                     var locate = Tool("target", Text("在时间线上查看", "Locate on timeline"), _ =>
                     {
@@ -173,11 +174,19 @@ internal sealed partial class Editor
             options.Add(apply);
             options.Add(DS.PillButton(Text("放弃方案", "Dismiss"), () =>
             {
-                proposal = null; proposalBase = null; review = null; skippedEdits.Clear(); assistantMessage = ""; RenderSidePanel();
+                proposal = null; proposalBase = null; review = null; skippedEdits.Clear();
+                assistantMessage = Text("已放弃方案，时间线没有改变。", "Dismissed without changing the timeline."); RecordTurn(); RenderSidePanel();
             }));
             body.Children.Add(DS.Section(Text("复核方案", "Review changes"), options.ToArray()));
         }
         if (proposal != null) return;
+        bool compact = history?.Active.Turns.Count > 0 || assistantMessage.Length != 0;
+        if (!showAssistantTools && compact)
+        {
+            body.Children.Add(DS.PillButton(Text("口播、校对和连接设置", "Speech, review and connections"),
+                () => { showAssistantTools = true; RenderSidePanel(); sideScroll?.ScrollToEnd(); }, "sliders", id: "assistant.tools"));
+            return;
+        }
         body.Children.Add(DS.Section(Text("本机口播剪辑", "On-device speech editing"), [
             DS.Segmented([("auto", Text("自动", "Auto"), (string?)null), ("zh", Text("中文", "Chinese"), (string?)null), ("en", Text("英语", "English"), (string?)null)],
                 assistantLanguage, v => { assistantLanguage = v; RenderSidePanel(); }),
@@ -185,11 +194,26 @@ internal sealed partial class Editor
             DS.BarSlider(Text("长停顿阈值", "Minimum pause"), gapThreshold, .5, 3, .1, n => $"{n:0.0} s", n => gapThreshold = n),
             DS.PillButton(Text("精简停顿并生成字幕", "Trim pauses and caption"), () => RunSpeech(true, true), "scissors", "primary", "assistant.speechEdit"),
             DS.PillButton(Text("仅生成字幕", "Captions only"), Transcribe, "waveform"),
-            DS.PillButton(Text("仅检测长停顿", "Find pauses only"), () => RunSpeech(true), "scissors")
+            DS.PillButton(Text("仅检测长停顿", "Find pauses only"), () => RunSpeech(true), "scissors"),
+            DS.PillButton(Text("复核重复句和语气词", "Review repeats and fillers"), () =>
+            {
+                provider = "local"; assistantRequest = Text("精简口播", "remove fillers"); LocalPlan();
+            }, "list", id: "assistant.repeats")
         ]));
+        if (provider == "local")
+        {
+            body.Children.Add(DS.InfoNote("shield", Text("本机指令只使用当前项目。输入“放大 1.5”“标题 你好”或“标记 开场”，按 Ctrl + Enter 复核。每行一条。",
+                "Local commands use this project only. Try “zoom 1.5”, “title Hello” or “marker Intro”. Use one line per command. Ctrl + Enter to review.")));
+            if (!showAssistantTools)
+            {
+                body.Children.Add(DS.PillButton(Text("连接外部助手或 MCP", "Connect a CLI or MCP"), () =>
+                { showAssistantTools = true; RenderSidePanel(); sideScroll?.ScrollToEnd(); }, "link"));
+                return;
+            }
+        }
         var cli = CurrentCli();
         var configure = DS.PillButton(cli == null ? Text("选择本机程序…", "Choose CLI executable…") : Path.GetFileName(cli), PickCli, "folder");
-        configure.ToolTip = cli;
+        configure.ToolTip = cli; configure.IsEnabled = provider != "local";
         body.Children.Add(DS.Section(Text("外部 AI 助手", "External assistant"), [
             DS.Segmented([("codex", "Codex", (string?)null), ("claude", "Claude", (string?)null), ("agy", "Antigravity", (string?)null)],
                 provider, key => { provider = key; RenderSidePanel(); }),
@@ -225,19 +249,27 @@ internal sealed partial class Editor
         void Placeholder() => hint.Visibility = request.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
         request.TextChanged += (_, _) => Placeholder(); Placeholder();
         var row = new DockPanel { Height = 32 };
-        var settings = Tool("plus", Text("选择本机程序", "Choose CLI executable"), _ => PickCli());
+        var settings = Tool("plus", Text("添加本机指令", "Insert local command"), b => Menu(b, [
+            (Text("整理口播", "Edit speech"), () => SuggestLocal(Text("精简停顿并生成字幕", "speech edit"))),
+            (Text("复核重复句和语气词", "Review repeats and fillers"), () => SuggestLocal(Text("精简口播", "remove fillers"))),
+            (Text("标题", "Title"), () => SuggestLocal(Text("标题 你好", "title Hello"))),
+            (Text("添加章节标记", "Add chapter marker"), () => SuggestLocal(Text("标记 第一章", "marker Chapter 1"))),
+            (Text("缓缓推进", "Slow push"), () => SuggestLocal("3d 1.4")),
+            (Text("响度均衡并压低背景音", "Level voice and duck music"), () => SuggestLocal(Text("响度均衡\n压低背景音", "level\nduck"))),
+            (Text("马赛克", "Pixelate"), () => SuggestLocal(Text("马赛克", "pixelate")))
+        ]));
         row.Children.Add(settings);
         var send = DS.PillButton(Text("发送", "Send"), AskAssistant, variant: "primary", id: "assistant.send");
         send.ToolTip = Text("生成剪辑方案", "Suggest edits") + "  ·  Ctrl + Enter";
         DockPanel.SetDock(send, Dock.Right); row.Children.Add(send);
-        string name = provider == "agy" ? "Antigravity" : provider == "claude" ? "Claude" : "Codex";
+        string name = EngineName;
         var providerLabel = new StackPanel { Orientation = Orientation.Horizontal };
         providerLabel.Children.Add(DS.Text(name, 11.5, DS.SecondaryText));
         var dropdown = SwiftViews.Shared.Icon("chevronDown", 9, DS.TertiaryText);
         dropdown.Margin = new Thickness(5, 0, 0, 0);
         providerLabel.Children.Add(dropdown);
         var engine = SwiftViews.Hit(name, "assistant.provider", providerLabel, b =>
-            Menu(b, new[] { ("Codex", "codex"), ("Claude", "claude"), ("Antigravity", "agy") }.Select(p =>
+            Menu(b, new[] { (Text("本机指令", "Local commands"), "local"), ("Codex", "codex"), ("Claude", "claude"), ("Antigravity", "agy") }.Select(p =>
                 (p.Item1, (Action)(() => { provider = p.Item2; RenderSidePanel(); })))));
         row.Children.Add(engine);
         var body = new StackPanel(); body.Children.Add(field); body.Children.Add(row);
@@ -248,6 +280,7 @@ internal sealed partial class Editor
 
     string? CurrentCli()
     {
+        if (provider == "local") return null;
         if (cliPaths.TryGetValue(provider, out var path) && File.Exists(path)) return path;
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
@@ -303,33 +336,38 @@ internal sealed partial class Editor
         }
         catch (OperationCanceledException) { assistantMessage = Text("已取消", "Cancelled"); }
         catch (Exception ex) { assistantMessage = ex.Message; }
-        finally { if (operation == src) operation = null; RenderSidePanel(); }
+        finally { if (operation == src) operation = null; RenderSidePanel(); if (sideMode == "ai") sideScroll?.ScrollToEnd(); }
     }
     async void AskAssistant()
     {
         if (doc == null || operation != null) return;
+        if (proposal != null) return;
+        if (provider == "local") { LocalPlan(); return; }
         var cli = CurrentCli();
         if (cli == null) { PickCli(); return; }
         if (string.IsNullOrWhiteSpace(assistantRequest)) { ShowToast(Text("请填写剪辑指令。", "Enter editing instructions.")); return; }
-        if (MessageBox.Show(this, Text($"将剪辑指令、时间线信息和字幕交给 {Path.GetFileName(cli)} 处理？该程序可能使用在线服务。FoxRec 不会附加音视频。",
-            $"Share instructions, timeline timing and captions with {Path.GetFileName(cli)}? The CLI may use an online service. No audio or video is attached."),
-            "FoxRec", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        var context = history?.Active.Turns.TakeLast(4).ToArray() ?? [];
+        if (MessageBox.Show(this, Text($"将剪辑指令、最近 {context.Length} 轮对话、时间线和字幕交给以下程序？程序可能使用在线服务。FoxRec 不会附加音视频。",
+            $"Share instructions, the last {context.Length} turns, timeline and captions with the program below? It may use an online service. No audio or video is attached.") +
+            "\n\n" + cli, "FoxRec", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         PausePlayer();
         var p = doc.Snapshot(); double time = seek.Value;
         using var src = operation = new CancellationTokenSource();
         appliedRevision = appliedUndo = null;
         proposal = null; proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
-        lastRequest = assistantRequest;
+        var range = Range;
+        lastEngine = EngineName; shownTurn = null; lastRequest = assistantRequest;
         assistantMessage = Text("正在生成剪辑方案…", "Generating a proposal…"); RenderSidePanel();
         try
         {
-            var result = await Task.Run(() => EditPlan.Ask(cli, provider, p, assistantRequest, time, src.Token), src.Token);
+            var result = await Task.Run(() => EditPlan.Ask(cli, provider, p, assistantRequest, time, src.Token, context, range), src.Token);
             proposal = result.Operations.Count == 0 ? null : result;
             assistantMessage = result.Summary ?? ""; assistantRequest = "";
+            if (proposal == null) RecordTurn();
         }
         catch (OperationCanceledException) { assistantMessage = Text("已取消", "Cancelled"); }
         catch (Exception e) { assistantMessage = e.Message; }
-        finally { if (operation == src) operation = null; RenderSidePanel(); }
+        finally { if (operation == src) operation = null; RenderSidePanel(); if (sideMode == "ai") sideScroll?.ScrollToEnd(); }
     }
     void Transcribe() => RunSpeech(false);
     async void RunSpeech(bool findPauses, bool withCaptions = false)
@@ -341,6 +379,7 @@ internal sealed partial class Editor
         using var src = operation = new CancellationTokenSource();
         appliedRevision = appliedUndo = null;
         proposal = null; proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        lastEngine = Text("本机语音", "Local speech"); shownTurn = null;
         lastRequest = withCaptions ? Text("精简停顿并生成字幕", "Trim pauses and add captions") :
             findPauses ? Text("检测长停顿", "Find pauses") : Text("生成字幕", "Generate captions");
         assistantMessage = findPauses && !withCaptions ? Text("正在检测长停顿…", "Finding pauses…") : Text("正在本机识别语音…", "Transcribing locally…");
@@ -365,6 +404,7 @@ internal sealed partial class Editor
                 operation = null; ClearSecondarySelection();
                 assistantMessage = Text($"已识别 {cues.Count} 条字幕，保留手动修订。", $"Recognized {cues.Count} cues. Manual changes preserved.");
                 Change(() => { doc.Captions = Subtitles.Merge(doc.Captions, cues); doc.CaptionStyle.Visible = true; });
+                RecordTurn();
                 captionQuery = ""; longCaptionsOnly = false;
                 OpenSide("captions");
                 if (doc.Captions.Count > 0) SelectCue(doc.Captions[0]);
@@ -373,6 +413,6 @@ internal sealed partial class Editor
         }
         catch (OperationCanceledException) { assistantMessage = Text("已取消", "Cancelled"); }
         catch (Exception e) { assistantMessage = e.Message; }
-        finally { if (operation == src) operation = null; RenderSidePanel(); }
+        finally { if (operation == src) operation = null; RenderSidePanel(); if (sideMode == "ai") sideScroll?.ScrollToEnd(); }
     }
 }

@@ -97,7 +97,7 @@ internal sealed class LocalBridge : IDisposable
                "inputSchema":{"type":"object","required":["revision","summary","operations"],"properties":{
                  "revision":{"type":"string"},"summary":{"type":"string"},
                  "operations":{"type":"array","items":{"type":"object","required":["kind"],"properties":{
-                   "kind":{"type":"string","enum":["cut","zoom","title","spotlight","blur","caption","translate","correct","duck","level","sound","narrate"]},
+                   "kind":{"type":"string","enum":["cut","zoom","3d","marker","title","spotlight","blur","pixelate","caption","translate","correct","duck","level","sound","narrate"]},
                    "start":{"type":"number"},"end":{"type":"number"},"amount":{"type":"number"},"text":{"type":"string"},
                    "cue":{"type":"integer","minimum":1},"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1}
                  }}}}}}
@@ -184,7 +184,8 @@ internal sealed partial class Editor
         var result = EditPlan.Parse(args.GetRawText(), doc);
         if (result.Operations.Count == 0) throw new InvalidDataException("Empty proposal.");
         proposal = result;
-        lastRequest = appliedRevision = appliedUndo = null;
+        appliedRevision = appliedUndo = null;
+        lastEngine = "MCP"; lastRequest = Text("复核本机 MCP 方案", "Review local MCP proposal"); shownTurn = null;
         assistantMessage = Text("来自本机 MCP 客户端 · ", "Local MCP proposal · ") + result.Summary;
         proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
         OpenSide("ai");

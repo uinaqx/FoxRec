@@ -40,6 +40,8 @@ internal sealed partial class Editor
                 editor.Load(Project.Open(Path.Combine(media, "project.foxrec")));
                 if (motion)
                 {
+                    editor.CheckAssistantPersistence(outDir);
+                    Log("PASS per-project chat history, Windows current-user protection and clearing");
                     await editor.CheckMotionControls(outDir, true);
                     Log("PASS embedded gallery, DOM text and style editing, undo, redo, project reopen, scoped copies and delivery");
                 }
@@ -52,6 +54,28 @@ internal sealed partial class Editor
             finally { app.Shutdown(exit); }
         };
         return app.Run();
+    }
+
+    void CheckAssistantPersistence(string folder)
+    {
+        var path = doc!.ProjectFile;
+        string store = Path.Combine(folder, "chats");
+        var chats = new AssistantHistory(path, store);
+        chats.Add("temporary", "local reply", "Local");
+        if (Directory.Exists(store)) throw new Exception("Temporary chat saved without opt-in");
+        chats.SetPersistence(true);
+        if (chats.Error != null) throw new Exception(chats.Error);
+        var first = chats.Active.Id;
+        chats.New();
+        chats.Add("second", "second reply", "Local");
+        var copy = new AssistantHistory(path, store);
+        if (!copy.Remember || copy.Active.Turns.Single().Question != "second" ||
+            new AssistantHistory(path + ".other", store).Remember) throw new Exception("History scoping");
+        copy.Select(first);
+        if (copy.Active.Turns.Single().Reply != "local reply") throw new Exception("Missing previous chat");
+        copy.DeleteCurrent();
+        copy.SetPersistence(false);
+        if (Directory.GetFiles(store).Length != 0) throw new Exception("History not removed");
     }
 
     static IEnumerable<Button> Buttons(DependencyObject root)
@@ -421,6 +445,21 @@ internal sealed partial class Editor
         }
         finally { bridge.Dispose(); bridge = null; }
         log("PASS same-user MCP read, review, apply, undo and stale revision rejection");
+        Width = 1440; Height = 900; ArrangeWorkspace();
+        OpenSide("ai");
+        Click("assistant.new");
+        int layerCount = d.Layers.Count;
+        provider = "local"; assistantRequest = "title A local title";
+        SetTime(.2, true); AskAssistant();
+        Assert(proposal?.Operations.Single().Kind == "title" && d.Layers.Count == layerCount, "local review");
+        Click("assistant.apply");
+        Assert(CanUndoProposal && d.Layers.Count == layerCount + 1 && history?.Active.Turns.Count == 1, "local proposal");
+        Capture("local-assistant");
+        Click("assistant.undo");
+        Click("assistant.new");
+        Assert(history!.Active.Turns.Count == 0 && history.Threads.Count > 1 && proposal == null &&
+            d.Layers.Count == layerCount && !history.Remember, "new chat or local undo");
+        log("PASS local command review, temporary conversations and one-step rollback");
     }
 }
 

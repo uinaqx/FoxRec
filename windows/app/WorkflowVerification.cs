@@ -148,6 +148,22 @@ internal static partial class Verification
                 Math.Abs(changed.Length - 3.7) < .0001 && changed.Layers.Count == 1 && changed.Effects.Count == 1, "edit plan");
             changed.Restore(p.Snapshot());
             Check(changed.Length == 4 && changed.Layers.Count == 0 && changed.Captions.Count == 2, "restore project state");
+            var helper = p.Snapshot();
+            helper.Markers = []; helper.MarkerLabels = [];
+            var local = LocalPlans.Build(helper, "标题 入门\nmarker Chapter 1\n3d 1.6\n马赛克", .1, (.2, 1.6));
+            local.Apply(helper);
+            Check(helper.Layers.Any(l => l.Kind == "title" && l.Text == "入门" && l.Start == .2 && l.End == 1.6) &&
+                helper.Layers.Any(l => l.Kind == "pixelate" && !l.Animated) && helper.Effects.Any(e => e.Scene.MotionMode == "screen3D" && e.Scene.PushIn) &&
+                helper.VisibleMarkers().Single() is { Name: "Chapter 1", Time: .2 }, "local commands with selected range");
+            helper.Captions = [new(.08, .35, "嗯"), new(.55, .81, "uh") { Edited = true }, new(1, 1.45, "开始了！"),
+                new(1.65, 2.2, "开始了。"), new(2.4, 3, "嗯嗯"), new(3.3, 3.6, "准备")];
+            var repeated = LocalPlans.Repetitions(helper, true);
+            Check(repeated.Operations.Count == 2 && repeated.Operations[0].Start == 1 && repeated.Operations[1].Start == 2.4, "duplicate review protected edits");
+            repeated.Apply(helper);
+            Check(helper.Captions.Any(c => c.Edited && c.Text == "uh") && helper.Captions.Any(c => c.Text == "开始了。") &&
+                helper.MarkerTimes().Any() && Math.Abs(helper.Length - 2.95) < .0001, "local repeat ripple");
+            try { LocalPlans.Build(p, "zoom NaN", 0, null); throw new Exception("invalid local zoom"); } catch (InvalidDataException) { }
+            Pass("range-aware offline editing, 3D push, named chapters, full-strength mosaic, duplicate and filler review");
             try { EditPlan.Parse("""{"operations":[{"kind":"run"}]}""", p); throw new Exception("unknown operation"); } catch (InvalidDataException) { }
             try { EditPlan.Parse("""{"operations":[{"kind":"cut","start":0,"end":4}]}""", p); throw new Exception("cut everything"); } catch (InvalidDataException) { }
             var cuts = Speech.Pauses([new(.1, .7, "hello", ""), new(2.1, 3.75, "world", "")], 4, .9);
