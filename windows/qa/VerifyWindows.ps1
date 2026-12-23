@@ -2,7 +2,7 @@
 param(
     [string] $AppFolder = $PSScriptRoot,
     [string] $Output,
-    [ValidateSet('wgc','window','gdi','gdi-hevc','gdi-1080','gdi-1080-hevc')]
+    [ValidateSet('wgc','window','window-1080-60','gdi','gdi-hevc','gdi-1080','gdi-1080-hevc')]
     [string[]] $Capture = @(),
     [switch] $CaptureOnly,
     [switch] $IntegrityOnly

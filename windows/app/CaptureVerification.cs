@@ -19,9 +19,13 @@ internal sealed partial class Editor
         int phase;
         internal ColorChart(Desktop.Rect bounds, int width, int height)
         {
+            AutoScaleMode = Forms.AutoScaleMode.None;
             FormBorderStyle = Forms.FormBorderStyle.None;
             StartPosition = Forms.FormStartPosition.Manual;
             Location = new Drawing.Point(bounds.L + (bounds.R - bounds.L - width) / 2, bounds.T + (bounds.B - bounds.T - height) / 2);
+            // WGC can capture the whole window even on a small hosted desktop.
+            // Prevent WinForms from fitting the synthetic HD window to the monitor.
+            if (width == 1920) MinimumSize = new Drawing.Size(width, height);
             ClientSize = new Drawing.Size(width, height);
             DoubleBuffered = true;
             ResizeRedraw = true;
@@ -70,7 +74,7 @@ internal sealed partial class Editor
     // complete test region. No microphone, loopback or camera is requested.
     internal static int VerifyCapture(Application app, string mode, string output)
     {
-        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window") || Directory.Exists(output)) return 2;
+        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60") || Directory.Exists(output)) return 2;
         Directory.CreateDirectory(output);
         void Log(string line) => File.AppendAllText(Path.Combine(output, "test.txt"), line + Environment.NewLine);
         void Require(bool condition, string why) { if (!condition) throw new InvalidOperationException(why); }
@@ -83,25 +87,32 @@ internal sealed partial class Editor
             var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
-                bool fullHd = mode.StartsWith("gdi-1080", StringComparison.Ordinal);
+                bool window = mode.StartsWith("window", StringComparison.Ordinal);
+                bool fullHd = mode.Contains("1080", StringComparison.Ordinal);
+                bool hevc = mode.EndsWith("hevc", StringComparison.Ordinal);
+                int fps = hevc || mode.EndsWith("-60", StringComparison.Ordinal) ? 60 : 30;
                 int width = fullHd ? 1920 : 320, height = fullHd ? 1080 : 180;
-                var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && s.Bounds.R - s.Bounds.L >= width &&
-                    s.Bounds.B - s.Bounds.T >= height) ?? throw new InvalidOperationException($"Test requires a {width} × {height} display");
+                var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && (window ||
+                    s.Bounds.R - s.Bounds.L >= width && s.Bounds.B - s.Bounds.T >= height)) ?? throw new InvalidOperationException($"Test requires a {width} × {height} display");
                 view = new ColorChart(display.Bounds, Math.Max(440, width), Math.Max(260, height));
                 view.Show(); view.Refresh();
-                if (mode != "window") await view.VerifyVisible(display.Bounds, Log);
-                else await Task.Delay(400);
+                if (!window) await view.VerifyVisible(display.Bounds, Log);
+                else
+                {
+                    await Task.Delay(400);
+                    if (fullHd) Require(view.ClientSize == new Drawing.Size(width, height), $"Window size {view.ClientSize}");
+                }
                 var center = view.PointToScreen(new Drawing.Point(view.ClientSize.Width / 2, view.ClientSize.Height / 2));
                 int x = center.X - display.Bounds.L, y = center.Y - display.Bounds.T;
                 Desktop.Rect? crop = new Desktop.Rect { L = x - width / 2, R = x + width / 2, T = y - height / 2, B = y + height / 2 };
-                if (mode == "window")
+                if (window)
                 {
                     display = new Desktop.Source(view.Text, "window", view.Handle, display.Bounds);
                     crop = null;
                 }
                 Log($"Starting {mode} {display.Name} ({x},{y})");
-                bar = new RecordingBar(output, display, crop, mode.EndsWith("hevc", StringComparison.Ordinal) ? 60 : 30, 0,
-                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: mode.EndsWith("hevc", StringComparison.Ordinal), manual: true);
+                bar = new RecordingBar(output, display, crop, fps, 0,
+                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: hevc, manual: true);
                 bar.Completed += _ => completed.TrySetResult();
                 bar.Show();
                 async Task Until(Func<bool> condition, string what)
