@@ -121,7 +121,8 @@ try {
     $assets = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $win 'app/obj/project.assets.json') | ConvertFrom-Json
     $packages = @($assets.packageFolders.PSObject.Properties.Name)[0]
     foreach ($key in $assets.libraries.PSObject.Properties.Name) {
-        if ($key -match 'macOS|android|linux|osx|win-arm64|win-x86') { continue }
+        if ($key -match 'macOS|android|linux|osx|win-x86') { continue }
+        if ($key -match 'win-(x64|arm64)/' -and $Matches[1] -ne $Arch) { continue }
         Copy-PackageNotices ($key -replace '/', '-') (Join-Path $packages $key.ToLowerInvariant())
     }
     $settings = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $out 'FoxRec.runtimeconfig.json') | ConvertFrom-Json

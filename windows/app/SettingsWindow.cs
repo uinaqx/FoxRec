@@ -166,7 +166,7 @@ internal static class SettingsStore
     };
 }
 
-internal sealed class SettingsWindow : Window
+internal sealed partial class SettingsWindow : Window
 {
     readonly Action onChanged;
     readonly Action onNewRecording;
@@ -335,6 +335,7 @@ internal sealed class SettingsWindow : Window
             var ver = DS.Text($"{typeof(App).Assembly.GetName().Version?.ToString(3)}  ·  Windows 11 {arch}", 11.5, DS.SecondaryText); ver.HorizontalAlignment = HorizontalAlignment.Center; ver.Margin = new Thickness(0, 3, 0, 0);
             hero.Children.Add(name); hero.Children.Add(ver);
             page.Children.Add(hero);
+            ReleaseControls(page);
             page.Children.Add(DS.InfoNote("info", Text("桌面采集采用 Windows Graphics Capture / D3D11 与 WASAPI，合成渲染与导出由 SkiaSharp 与 FFmpeg 驱动。", "Captured via Windows Graphics Capture / D3D11 & WASAPI; compositing and export powered by SkiaSharp & FFmpeg.")));
             page.Children.Add(DS.InfoNote("sparkle", Text("基于 神烦老狗 原作 DogSC (laogou717/dogsc, MIT) 进行 Windows 11 深度适配与增强 · 仓库：github.com/uinaqx/FoxRec", "Adapted and enhanced for Windows 11 from DogSC by laogou717 (MIT License) · Repository: github.com/uinaqx/FoxRec")));
         }

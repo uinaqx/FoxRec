@@ -117,6 +117,23 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        const string releases = """
+            [{"tag_name":"windows-0.4.1","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-0.9.9","draft":true,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-0.5.0","draft":false,"prerelease":true,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-1.0.0","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-arm64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-9.0.0/other","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]}]
+            """;
+        Assert(ReleaseCheck.Latest(releases, "x64") == new Version(0,4,1) && ReleaseCheck.Latest(releases,"arm64") == new Version(1,0,0) &&
+            ReleaseCheck.Latest("[]", "x64") == null && ReleaseCheck.Page(new Version(0,4,0)) ==
+                "https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0", "stable release filtering");
+        var settings = new SettingsWindow(this, () => { }, () => { });
+        settings.Show();
+        ClickUi(settings, "settings.section.about");
+        Assert(RecorderIsland.FindButton(settings, "updates.check") != null && RecorderIsland.FindButton(settings, "updates.open") != null, "update controls");
+        CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "windows-about.png"));
+        settings.Close();
+        log("PASS manual release controls and architecture, draft, preview and malformed tag filtering offline");
         var tutorial = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => { });
         tutorial.Show();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
