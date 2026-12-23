@@ -1,0 +1,62 @@
+name: Windows desktop checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/foxrec-windows-0.4.0]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.405
+      - name: Verify native machine and SDK
+        run: |
+          Get-ComputerInfo -Property WindowsProductName,OsVersion,OsBuildNumber,CsProcessors
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | Format-Table DeviceName,Bounds,Primary
+          dotnet --info
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne '${{ matrix.arch }}') { throw 'Architecture mismatch' }
+      - name: Compile recorder and package editor
+        run: |
+          ./windows/build.ps1 -Arch ${{ matrix.arch }} -Compact
+          $arch = '${{ matrix.arch }}'
+          $dist = if ($arch -eq 'arm64') { 'windows/dist/arm64/compact' } else { 'windows/dist/compact' }
+          $dir = (Resolve-Path "$dist/FoxRec-win-$arch").Path
+          "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
+      - name: Test editor, audio, preview and export
+        timeout-minutes: 15
+        run: |
+          & "$env:FOXREC_APP/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional"
+      - name: Test capture on synthetic chart
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
+        timeout-minutes: 8
+        run: |
+          & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,wgc,window -Output "$env:RUNNER_TEMP/chart"
+      - name: Diagnostic reports
+        if: failure()
+        run: |
+          foreach ($f in 'chart/*/capture.log','functional/*/*.log') {
+            Get-ChildItem -Path "$env:RUNNER_TEMP/$f" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name; Get-Content -Tail 15 $_ }
+          }
+          if (Test-Path "$env:LOCALAPPDATA/FoxRec/crash.log") { Get-Content -Tail 60 "$env:LOCALAPPDATA/FoxRec/crash.log" }
