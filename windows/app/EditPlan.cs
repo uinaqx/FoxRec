@@ -13,7 +13,18 @@ namespace DogSC;
 // External assistants return data. They receive no editor handles or paths,
 // and the proposal is checked and previewed before it reaches the document.
 internal sealed record Proposal(string Kind, double Start = 0, double End = 0, string? Text = null,
-    double X = .5, double Y = .5, double Amount = 1.4, int Cue = 0);
+    double X = .5, double Y = .5, double Amount = 1.4, int Cue = 0,
+    string? Style = null, string? Subtitle = null, string? Badge = null, string? Accent = null)
+{
+    internal void ValidateGraphic()
+    {
+        if (Style is not ("step" or "lower" or "keys" or "chapter" or "stat" or "idea" or "quote" or "end") ||
+            string.IsNullOrWhiteSpace(Text) || Text.Length > 120 || Subtitle?.Length > 160 || Badge?.Length > 40 ||
+            Accent != null && (Accent.Length != 7 || Accent[0] != '#' || !Accent.Skip(1).All(Uri.IsHexDigit)) ||
+            !double.IsFinite(Start) || !double.IsFinite(End) || End - Start is < .4 or > 20)
+            throw new InvalidDataException(L.Text("请检查动效样式、文字长度和时长（0.4–20 秒）。", "Check the graphic layout, text and duration (0.4–20 seconds)."));
+    }
+}
 internal sealed record EditPlan(string Summary, List<Proposal> Operations)
 {
     // Only a local transcription may replace previous automatic cues.
@@ -53,7 +64,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
         if (Operations == null || Operations.Count > 2000) throw new InvalidDataException("Invalid operation count");
         foreach (var op in Operations)
         {
-            if (op == null || op.Kind is not ("cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
+            if (op == null || op.Kind is not ("graphic" or "cut" or "title" or "zoom" or "3d" or "marker" or "pixelate" or "spotlight" or "blur" or "caption" or "translate" or "correct" or "duck" or "level" or "sound" or "narrate") ||
                 !double.IsFinite(op.Amount) || !double.IsFinite(op.X) || !double.IsFinite(op.Y) ||
                 !double.IsFinite(op.Start) || !double.IsFinite(op.End) || op.Text?.Length > 5000 || op.X is < 0 or > 1 || op.Y is < 0 or > 1)
                 throw new InvalidDataException("Invalid proposed edit");
@@ -61,9 +72,10 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                 throw new InvalidDataException("Invalid subtitle index");
             if (op.Kind is "caption" or "title" or "translate" or "correct" && string.IsNullOrWhiteSpace(op.Text))
                 throw new InvalidDataException("Missing text");
-            if (op.Kind is "cut" or "title" or "zoom" or "3d" or "pixelate" or "caption" or "spotlight" or "blur" &&
+            if (op.Kind is "graphic" or "cut" or "title" or "zoom" or "3d" or "pixelate" or "caption" or "spotlight" or "blur" &&
                 (op.Start < 0 || op.End > p.Length + .001 || op.End - op.Start < .01))
                 throw new InvalidDataException(L.Text("剪辑方案中的时间超出当前工程。", "Proposed timing is outside the project."));
+            if (op.Kind == "graphic") op.ValidateGraphic();
             if (op.Kind == "marker" && (op.Start < 0 || op.Start >= p.Length || op.Text?.Length > 140 || p.Clips[p.Map(op.Start).Index].Frozen))
                 throw new InvalidDataException(L.Text("请在非定格片段添加标记。", "Place the marker on a moving clip."));
             if (op.Kind is "zoom" or "3d" && op.Amount is < 1 or > 6) throw new InvalidDataException("Invalid zoom");
@@ -74,6 +86,8 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                 AudioFor(op).Validate();
             }
         }
+        if (Operations.Count(o => o.Kind == "graphic") > 8 || Operations.Where(o => o.Kind == "graphic").Sum(o => o.End - o.Start) > 60)
+            throw new InvalidDataException(L.Text("请将单次生成限制在 8 个动效、合计 60 秒以内。", "Generate at most 8 graphics totaling up to 60 seconds per request."));
         if (Operations.Count(o => o.Kind is "narrate" or "sound") > 24 ||
             Operations.Where(o => o.Kind == "narrate").Sum(o => o.Text?.Length ?? 0) > 6000)
             throw new InvalidDataException("Too many generated audio clips");
@@ -96,6 +110,11 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
             double end = Math.Min(p.Length, op.End);
             switch (op.Kind)
             {
+                case "graphic":
+                    if (imports == null) throw new InvalidDataException("A graphic workspace is required.");
+                    var card = imports.CreateGraphic(MotionTemplate.Design(op, L.English));
+                    p.Layers.Add(new Layer { Kind = "html", AssetId = card.Id, Start = op.Start, End = end, Size = 1, Radius = 0 });
+                    break;
                 case "sound":
                 case "narrate":
                     if (imports == null) throw new InvalidDataException("An audio workspace is required.");
@@ -195,6 +214,9 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
             {"kind":"zoom","start":1,"end":3,"x":0.5,"y":0.5,"amount":1.6}
             {"kind":"3d","start":1,"end":3,"x":0.5,"y":0.5,"amount":1.4} to slowly push into a tilted screen.
             {"kind":"marker","start":0.5,"text":"Chapter name"} on a moving clip, never inside a hold.
+            {"kind":"graphic","style":"step","start":0,"end":3,"text":"Listen first","subtitle":"Find the pauses","badge":"01","accent":"#29322C"}
+            For editable motion graphics use step, lower (speaker), keys (shortcut), chapter, idea, stat, quote or end.
+            Keep text concise. Use plain text only, never HTML or scripts. Each graphic lasts 0.4 to 20 s, max 8 per proposal and 60 s total.
             {"kind":"title","start":0,"end":2,"text":"Example","x":0.5,"y":0.5}
             {"kind":"spotlight" or "blur" or "pixelate","start":1,"end":3,"x":0.5,"y":0.5}
             {"kind":"translate" or "correct","cue":1,"text":"translated or corrected line"}

@@ -129,5 +129,21 @@ internal sealed partial class Editor
         var separate = MotionDraft.Place(reopened, updated, another, updated.Rendered!, [], false);
         if (separate.Id == updated.Id || reopened.Layers.Single(l => l.Id == item.Id).AssetId != updated.Id)
             throw new Exception("Editing one use affected another");
+        OpenSide("ai"); provider = "local";
+        SetTime(.5, true);
+        rangeStart = .5; rangeEnd = 1.25;
+        assistantRequest = "步骤 合成测试 | 校对文字 | 02 | #214323";
+        int before = doc.Layers.Count;
+        AskAssistant();
+        if (proposal?.Operations.Single().Style != "step" || doc.Layers.Count != before)
+            throw new Exception("AI graphic must wait for review");
+        ClickUi(this, "assistant.apply");
+        for (int n = 0; n < 1200 && operation != null; ++n) await Task.Delay(50);
+        if (doc.Layers.Count != before + 1 || !CanUndoProposal ||
+            doc.Layers[^1] is not { Kind: "html", Start: .5, End: 1.25 } graphic ||
+            doc.AssetById(graphic.AssetId)?.Fields?["title"] != "合成测试" || !File.Exists(doc.LayerFile(graphic)))
+            throw new Exception("AI graphic failed " + assistantMessage);
+        UndoProposal();
+        if (doc.Layers.Count != before) throw new Exception("AI graphic did not undo");
     }
 }

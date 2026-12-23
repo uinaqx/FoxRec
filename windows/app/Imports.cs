@@ -117,6 +117,17 @@ internal sealed class Imports : IDisposable
         { Fields = meta.Fields };
     }
 
+    internal ProjectAsset CreateGraphic(MotionTemplate template)
+    {
+        ct.ThrowIfCancellationRequested();
+        var source = PrepareTemplate(template);
+        string file = ReserveRender();
+        HtmlMotion.Render(p.Asset(source.File)!, p.Asset(file)!, source.Fields!, source.Duration, ct).GetAwaiter().GetResult();
+        var asset = source with { Rendered = file };
+        p.Assets.Add(asset);
+        return asset;
+    }
+
     internal string ReserveRender()
     {
         string file = $"motion-{Guid.NewGuid():N}.mov";

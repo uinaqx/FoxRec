@@ -55,8 +55,22 @@ internal static class LocalPlans
         {
             var parsed = Regex.Match(line, @"^([^\s:：]+)[\s:：]*(.*)$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
             string keyword = parsed.Groups[1].Value.ToLowerInvariant(), argument = parsed.Groups[2].Value.Trim();
+            Proposal Graphic(string style)
+            {
+                var text = argument.Split('|', 4, StringSplitOptions.TrimEntries);
+                return new("graphic", start, end, text[0], Style: style, Subtitle: text.ElementAtOrDefault(1), Badge: text.ElementAtOrDefault(2),
+                    Accent: text.ElementAtOrDefault(3));
+            }
             var op = keyword switch
             {
+                "步骤" or "step" => Graphic("step"),
+                "名条" or "lower" => Graphic("lower"),
+                "快捷键" or "keys" => Graphic("keys"),
+                "片头" or "chapter" => Graphic("chapter"),
+                "提示" or "idea" => Graphic("idea"),
+                "数字" or "stat" => Graphic("stat"),
+                "引言" or "quote" => Graphic("quote"),
+                "片尾" or "end" => Graphic("end"),
                 "文字" or "标题" or "加标题" or "title" => new Proposal("title", start, end, argument),
                 "字幕" or "caption" => new Proposal("caption", start, end, argument),
                 "标记" or "章节" or "marker" => new Proposal("marker", start, Text: argument),

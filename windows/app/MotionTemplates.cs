@@ -9,6 +9,29 @@ namespace DogSC;
 // Nothing on disk is executed when the gallery is opened.
 internal sealed record MotionTemplate(string Key, string Name, string Detail, double Duration, string Source)
 {
+    // Assistant proposals can populate a packaged layout. Content always
+    // enters through HTML-safe JSON. No assistant-supplied code is evaluated.
+    internal static MotionTemplate Design(Proposal plan, bool english)
+    {
+        plan.ValidateGraphic();
+        var original = Array.Find(All(english), card => card.Key == plan.Style)
+            ?? throw new System.IO.InvalidDataException("Unknown motion template");
+        double duration = plan.End - plan.Start;
+        string seconds = duration.ToString("0.########", CultureInfo.InvariantCulture);
+        string oldDuration = original.Duration.ToString("0.##", CultureInfo.InvariantCulture);
+        const string marker = """<script id="dogsc-params" type="application/json">""";
+        int start = original.Source.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        int end = original.Source.IndexOf("</script>", start, StringComparison.Ordinal);
+        var fields = JsonSerializer.Deserialize<Dictionary<string, string>>(original.Source[start..end])!;
+        fields["title"] = plan.Text!;
+        fields["subtitle"] = plan.Subtitle ?? "";
+        fields["tag"] = plan.Badge ?? fields["tag"];
+        fields["accent"] = plan.Accent ?? fields["accent"];
+        string source = original.Source[..start].Replace($"content=\"{oldDuration}\"", $"content=\"{seconds}\"") +
+            JsonSerializer.Serialize(fields) + original.Source[end..].Replace($"--duration:{oldDuration}s", $"--duration:{seconds}s");
+        return original with { Duration = duration, Source = source };
+    }
+
     internal static MotionTemplate[] All(bool english)
     {
         string T(string zh, string en) => english ? en : zh;

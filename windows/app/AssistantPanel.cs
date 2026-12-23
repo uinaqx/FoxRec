@@ -50,7 +50,7 @@ internal sealed partial class Editor
     }
     static string EditLabel(string kind) => kind switch
     {
-        "marker" => Text("标记", "Marker"), "3d" => Text("屏幕 3D", "Screen 3D"),
+        "graphic" => Text("生成动效", "Graphic"), "marker" => Text("标记", "Marker"), "3d" => Text("屏幕 3D", "Screen 3D"),
         "cut" => Text("删剪", "Cut"), "zoom" => Text("运镜", "Zoom"), "title" => Text("文字", "Text"),
         "duck" => Text("压低背景", "Duck"), "level" => Text("调节响度", "Level"), "translate" => Text("翻译", "Translate"),
         "sound" => Text("音效", "Sound"), "narrate" => Text("配音", "Narration"),
@@ -141,6 +141,14 @@ internal sealed partial class Editor
                 row.Children.Add(check); summary.Children.Add(row);
                 if (entry.Text is { Length: > 0 } text)
                 {
+                    if (entry.Kind == "graphic")
+                    {
+                        var style = MotionTemplate.All(English).First(a => a.Key == entry.Style);
+                        string badge = string.Join("  ·  ", new[] { style.Name, entry.Badge, entry.Accent }.Where(v => !string.IsNullOrEmpty(v)));
+                        var type = DS.Text(badge, 11, DS.Highlight); type.TextWrapping = TextWrapping.Wrap;
+                        type.Margin = new Thickness(18, 0, 0, 2); summary.Children.Add(type);
+                        if (entry.Subtitle?.Length > 0) text += "\n" + entry.Subtitle;
+                    }
                     var content = DS.Text(text, 12, DS.PrimaryText);
                     content.TextWrapping = TextWrapping.Wrap;
                     content.Margin = new Thickness(18, 0, 0, 3);
@@ -253,6 +261,9 @@ internal sealed partial class Editor
         var settings = Tool("plus", Text("添加本机指令", "Insert local command"), b => Menu(b, [
             (Text("整理口播", "Edit speech"), () => SuggestLocal(Text("精简停顿并生成字幕", "speech edit"))),
             (Text("复核重复句和语气词", "Review repeats and fillers"), () => SuggestLocal(Text("精简口播", "remove fillers"))),
+            (Text("步骤角标", "Step graphic"), () => SuggestLocal(Text("步骤 先听一遍原声 | 标记停顿 | 01", "step Listen first | Mark the pauses | 01"))),
+            (Text("章节片头", "Chapter graphic"), () => SuggestLocal(Text("片头 从这里开始 | 录制和剪辑 | 第一章", "chapter Start here | Record and edit | CHAPTER 01"))),
+            (Text("人物名条", "Lower third"), () => SuggestLocal(Text("名条 林小夏 | 视频创作者 | 主讲", "lower Alex Lin | Creator | HOST"))),
             (Text("标题", "Title"), () => SuggestLocal(Text("标题 你好", "title Hello"))),
             (Text("添加章节标记", "Add chapter marker"), () => SuggestLocal(Text("标记 第一章", "marker Chapter 1"))),
             (Text("缓缓推进", "Slow push"), () => SuggestLocal("3d 1.4")),
@@ -317,10 +328,11 @@ internal sealed partial class Editor
         try
         {
             PausePlayer();
-            if (plan.Operations.Any(o => o.Kind is "sound" or "narrate"))
+            if (plan.Operations.Any(o => o.Kind is "sound" or "narrate" or "graphic"))
             {
                 operation = src;
-                assistantMessage = Text("正在生成本地音频…", "Creating audio locally…");
+                assistantMessage = plan.Operations.Any(o => o.Kind == "graphic") ?
+                    Text("正在本机渲染可编辑动效…", "Rendering editable graphics locally…") : Text("正在生成本地音频…", "Creating audio locally…");
                 RenderSidePanel();
                 await Task.Run(() => plan.Apply(next, batch), src.Token);
                 src.Token.ThrowIfCancellationRequested();

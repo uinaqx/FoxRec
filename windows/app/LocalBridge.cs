@@ -93,12 +93,14 @@ internal sealed class LocalBridge : IDisposable
             [
               {"name":"read_timeline","description":"Read the active FoxRec timeline, segment and caption times, playhead and revision. No file paths or media.",
                "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-              {"name":"propose_edits","description":"Send an edit proposal for human review. The editor applies nothing until confirmed. Use the revision from read_timeline. All times are seconds on the unedited timeline. For sound, use text click/pop/chime/typing/whoosh/rise/bell/shutter, start, end and amount for pitch. Narrate speaks plain text at start.",
+              {"name":"propose_edits","description":"Send an edit proposal for human review. The editor applies nothing until confirmed. Use the revision from read_timeline. All times are seconds on the unedited timeline. For sound, use text click/pop/chime/typing/whoosh/rise/bell/shutter, start, end and amount for pitch. Narrate speaks plain text at start. For editable graphics use kind graphic with start, end (0.4 to 20 s), style and title in text. Optional subtitle, badge, #RRGGBB accent. No scripts.",
                "inputSchema":{"type":"object","required":["revision","summary","operations"],"properties":{
                  "revision":{"type":"string"},"summary":{"type":"string"},
                  "operations":{"type":"array","items":{"type":"object","required":["kind"],"properties":{
-                   "kind":{"type":"string","enum":["cut","zoom","3d","marker","title","spotlight","blur","pixelate","caption","translate","correct","duck","level","sound","narrate"]},
+                   "kind":{"type":"string","enum":["graphic","cut","zoom","3d","marker","title","spotlight","blur","pixelate","caption","translate","correct","duck","level","sound","narrate"]},
                    "start":{"type":"number"},"end":{"type":"number"},"amount":{"type":"number"},"text":{"type":"string"},
+                   "style":{"type":"string","enum":["step","lower","keys","chapter","idea","stat","quote","end"]},
+                   "subtitle":{"type":"string"},"badge":{"type":"string"},"accent":{"type":"string"},
                    "cue":{"type":"integer","minimum":1},"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1}
                  }}}}}}
             ]

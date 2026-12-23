@@ -92,6 +92,22 @@ internal static partial class Verification
                 }
             }
             Pass("All eight templates in Chinese and English contain editable text and fit the canvas");
+            const string literal = "</script><b>Hello 中文</b>";
+            var op = new Proposal("graphic", 1, 2.25, literal, Style: "step", Subtitle: "A & B", Badge: "23", Accent: "#232323");
+            var designed = MotionTemplate.Design(op, true);
+            string fileName = Path.Combine(folder, "assistant.html");
+            File.WriteAllText(fileName, designed.Source);
+            var description2 = HtmlMotion.Describe(fileName);
+            Check(!designed.Source.Contains(literal) && description2.Fields["title"] == literal && description2.Duration == 1.25 &&
+                description2.Fields["accent"] == "#232323", "assistant fields");
+            await session.Prepare(designed.Source, description2.Fields);
+            await session.Frame(.6);
+            Check((await session.Elements()).Any(e => e.Key == "param:title" && e.Text == literal), "assistant text interpreted as HTML");
+            foreach (var rejected in new[] { op with { Style = "unknown" }, op with { Accent = "blue" }, op with { End = 42 } })
+            {
+                try { MotionTemplate.Design(rejected, true); throw new Exception("invalid graphic"); } catch (InvalidDataException) { }
+            }
+            Pass("Assistant-authored titles are literal text. Unsupported styles, durations and colors rejected.");
             return 0;
         }
         catch (Exception ex) { File.AppendAllText(report, "FAIL " + ex); return 1; }
