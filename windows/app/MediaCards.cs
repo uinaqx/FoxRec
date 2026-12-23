@@ -32,7 +32,7 @@ internal sealed partial class Editor
         mediaPictures.Clear(); waveformJobs.Clear();
     }
 
-    static BitmapSource ToPreviewImage(SKBitmap frame)
+    internal static BitmapSource ToPreviewImage(SKBitmap frame)
     {
         var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null,
             frame.GetPixels(), frame.ByteCount, frame.RowBytes);

@@ -27,6 +27,7 @@ internal sealed partial class Composer : IDisposable
 
     public Composer(Project p) { project = p; }
 
+    internal static void ReleasePointer(string folder) => pointerCache.TryRemove(folder, out _);
     internal static PointerTrack CachedPointer(string folder)
     {
         var csv = Path.Combine(folder, "pointer.csv");

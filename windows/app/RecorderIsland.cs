@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -227,6 +228,7 @@ internal sealed partial class Editor
     internal void Record()
     {
         if (recording || operation != null) return;
+        if (completion != null) { RevealWindow(); return; }
         if (island != null) { island.Activate(); return; }
         FloatingMemo.Current?.Close();
         PausePlayer(); if (IsVisible) Hide();
@@ -266,14 +268,14 @@ internal sealed partial class Editor
                 throw new IOException(Text("目标窗口或显示器已更改，请重新选择录制来源。", "The source changed or closed. Choose it again."));
             bool compatibility = target.Kind == "monitor" && (useDesktop ?? SettingsStore.CompatibilityCapture);
             var bar = new RecordingBar(folder, target, crop, fps, mask, compatibility);
-            bar.Completed += dir =>
+            bar.Completed += async dir =>
             {
-                recording = false;
-                Show(); Activate();
                 var log = CaptureMessages.Report(dir);
                 var message = string.Join(Environment.NewLine, log.Split('\n').Select(CaptureMessages.Explain));
                 if (CaptureMessages.MayOfferDesktopRetry(target.Kind, compatibility, File.Exists(Path.Combine(dir, ".ready")), log))
                 {
+                    recording = false;
+                    Show(); Activate();
                     var prompt = Text("本次用兼容模式重试吗？会录下所选显示器或区域中可见的所有窗口。默认设置保持不变。",
                         "Retry in compatibility mode for this take? All windows visible in the selected display or area will be recorded. Default settings will stay unchanged.");
                     if (MessageBox.Show(this, message + "\n\n" + prompt, "FoxRec", MessageBoxButton.YesNo,
@@ -290,15 +292,19 @@ internal sealed partial class Editor
                     if (!File.Exists(Path.Combine(dir, "screen.mp4")))
                         throw new IOException(Text("没有生成主视频。请确认程序文件完整，Windows N 版本需安装媒体功能包。",
                             "No main video was saved. Check the app files and the Media Feature Pack on Windows N."));
-                    Load(Project.Create(dir, recorded: true, stopClick: bar.LastStopClick));
-                    if (SettingsStore.RecordingPreset is { Length: > 0 } preset)
-                    {
-                        try { ApplyPreset(ScenePreset.Named(preset), [0], true, auto: true); }
-                        catch (Exception) { ShowToast(Text("默认预设不可用，已保留新录制。", "Default preset unavailable. Your recording was saved.")); }
-                    }
-                    if (message.Length > 0) ShowToast(message);
+                    var lastClick = bar.LastStopClick;
+                    string? preset = SettingsStore.RecordingPreset;
+                    var result = await Task.Run(() => PrepareTake(dir, lastClick, message, preset));
+                    recording = false;
+                    PresentTake(result, target);
                 }
-                catch (Exception ex) { Error(new IOException((message.Length > 0 ? message : ex.Message) + Environment.NewLine + dir)); }
+                catch (Exception ex)
+                {
+                    recording = false; completion = null;
+                    Show(); Activate();
+                    if (doc == null) Empty();
+                    Error(new IOException((message.Length > 0 ? message : ex.Message) + Environment.NewLine + dir));
+                }
             };
             bar.Discarded += () =>
             {

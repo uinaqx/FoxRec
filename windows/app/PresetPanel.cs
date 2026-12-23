@@ -274,7 +274,7 @@ internal sealed partial class Editor
         window.ShowDialog();
     }
 
-    async void ApplyPreset(string file, int[] selected, bool ratio, bool auto = false)
+    async void ApplyPreset(string file, int[] selected, bool ratio)
     {
         if (doc is not { } current || operation != null) return;
         PausePlayer();
@@ -297,11 +297,7 @@ internal sealed partial class Editor
             ShowToast(Text($"已应用到 {targets.Count} 段 · Ctrl+Z 撤销", $"Applied to {targets.Count} clips · Ctrl+Z to undo"));
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            if (auto) ShowToast(Text("默认预设不可用，已保留新录制。", "Default preset unavailable. Your recording was saved."));
-            else Error(ex);
-        }
+        catch (Exception ex) { Error(ex); }
         finally { if (operation == stop) operation = null; }
     }
 }

@@ -102,6 +102,9 @@ try {
     Press-Control $bar 'recorder.recording.pause-resume'
     Start-Sleep -Seconds 4
     Press-Control $bar 'recorder.stop'
+    $completion = Find-Window '录制完成'
+    $null = Find-Control $completion 'recording.completion.save'
+    Press-Control $completion 'recording.completion.edit'
     $editor = Find-Window '* · FoxRec'
     $doc = (Wait-For 'new project' { Get-ChildItem -Path "$projects/*/project.foxrec" -File }).FullName
     $take = Split-Path -Parent $doc
@@ -150,7 +153,7 @@ try {
     if ($export.ExitCode) { throw 'Reopening and exporting the user-edited project failed' }
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
-    Write-Host 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, split, zoom, autosave, playback, close, reopen and export'
+    Write-Host 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, zoom, autosave, playback, close, reopen and export'
 } catch {
     $failure = $_
     try {

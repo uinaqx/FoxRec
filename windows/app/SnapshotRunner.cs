@@ -149,6 +149,14 @@ internal static class SnapshotRunner
                 RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 144, "snap-recorder-mirror.png");
                 island.Close();
 
+                var receipt = new RecordingCompletion(current, "", () => { }) { Left = -4000, Top = -4000 };
+                receipt.Show();
+                for (int i = 0; i < 140 && !receipt.HasPreview; ++i) await Task.Delay(80);
+                if (!receipt.HasPreview) throw new InvalidOperationException("Missing completion preview.");
+                await Task.Delay(200);
+                RenderVisual((FrameworkElement)receipt.Content, (int)Math.Ceiling(receipt.ActualWidth), (int)Math.Ceiling(receipt.ActualHeight), 144, "snap-completion.png");
+                receipt.Close();
+
                 var sw = new SettingsWindow(null, () => { }, () => { }) { Left = -4000, Top = -4000 };
                 sw.Show();
                 await Task.Delay(200);

@@ -165,6 +165,34 @@ internal sealed partial class Editor
             Assert(actions.SequenceEqual(["show", "record", "settings", "projects", "exports", "exit"]), "tray actions");
         }
         log("PASS Windows notification icon lifecycle and idle menu");
+        // Use a callback with no filesystem access. The sample project can
+        // never be trashed by an interrupted or timed-out UI check.
+        int recycled = 0;
+        var receipt = new RecordingCompletion(d, "", () => ++recycled);
+        receipt.Show();
+        for (int attempt = 0; !receipt.HasPreview && attempt < 180; ++attempt) await Task.Delay(60);
+        Assert(receipt.HasPreview, "completion thumbnail");
+        CaptureUi((FrameworkElement)receipt.Content, Path.Combine(output, "receipt.png"));
+        ClickUi(receipt, "recording.completion.trash");
+        Assert(receipt.PendingTrash && recycled == 0, "no recycle before grace period ends");
+        ClickUi(receipt, "recording.completion.undo");
+        Assert(!receipt.PendingTrash && !receipt.EditRequested && recycled == 0, "trash undo");
+        ClickUi(receipt, "recording.completion.save");
+        ClickUi(receipt, "recording.completion.open");
+        Assert(receipt.EditRequested && !receipt.IsVisible && recycled == 0, "open from saved strip");
+        var cancelTake = new RecordingCompletion(d, "", () => ++recycled);
+        cancelTake.Show();
+        ClickUi(cancelTake, "recording.completion.trash");
+        cancelTake.Close();
+        Assert(!cancelTake.EditRequested && recycled == 0, "close in grace period");
+        var expired = new RecordingCompletion(d, "", () => ++recycled);
+        expired.Show();
+        ClickUi(expired, "recording.completion.trash");
+        await Task.Delay(1000);
+        Assert(recycled == 0, "early recycle callback");
+        for (int j = 0; j < 150 && expired.IsVisible; ++j) await Task.Delay(50);
+        Assert(recycled == 1 && !expired.IsVisible, "only the elapsed countdown calls recycle");
+        log("PASS completion thumbnail, save and open, five second recycle grace period, cancel and undo with simulated bin");
         var draftPath = Path.Combine(output, "test-script.txt");
         var prompter = new Teleprompter(capture: false, scriptPath: draftPath);
         prompter.Show();

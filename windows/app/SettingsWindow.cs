@@ -28,6 +28,7 @@ internal sealed class AppSettingsData
     public bool TimelineSnap { get; set; } = true;
     public bool ShowCameraPreview { get; set; } = true;
     public bool Countdown { get; set; }
+    public bool EditImmediately { get; set; }
     public bool CaptureHevc { get; set; }
     public bool CompactWindow { get; set; }
     public bool CompatibilityCapture { get; set; }
@@ -123,6 +124,7 @@ internal static class SettingsStore
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
     public static bool ShowCameraPreview { get => data.ShowCameraPreview; set { data.ShowCameraPreview = value; Save(); } }
+    public static bool EditImmediately { get => data.EditImmediately; set { data.EditImmediately = value; Save(); } }
     public static bool Countdown { get => data.Countdown; set { data.Countdown = value; Save(); } }
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
     public static bool CompatibilityCapture { get => data.CompatibilityCapture; set { data.CompatibilityCapture = value; Save(); } }
@@ -285,6 +287,7 @@ internal sealed partial class SettingsWindow : Window
             ]));
             page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
                 DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),
+                DS.ToggleRow(Text("录完直接进入编辑器", "Go straight to editing"), SettingsStore.EditImmediately, v => SettingsStore.EditImmediately = v),
                 DS.ToggleRow(Text("开始前倒计时 3 秒", "3-second countdown"), SettingsStore.Countdown, v => SettingsStore.Countdown = v),
                 DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", (string?)null)],
                     SettingsStore.CaptureHevc, v => { SettingsStore.CaptureHevc = v; Render(); }, insideTile: true),
