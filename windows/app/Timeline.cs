@@ -159,7 +159,7 @@ public sealed partial class Project
                 stream.Write(Encoding.UTF8.GetBytes(json));
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temp, file, true);
+            PublishFile(temp, file, true, default);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

@@ -591,7 +591,7 @@ internal sealed partial class Editor
         var chk = views.Icon("check", 12, DS.SecondaryText); chk.Margin = new Thickness(0, 0, 5, 0);
         savedInner.Children.Add(chk);
         saveState = DS.Text("", 11.5, DS.SecondaryText, FontWeights.Medium);
-        savedInner.Children.Add(saveState); SaveStatus();
+        savedInner.Children.Add(saveState);
         var savedPill = new Border
         {
             Background = DS.ControlWell, CornerRadius = new CornerRadius(12), Height = 24,
@@ -602,6 +602,7 @@ internal sealed partial class Editor
             if (doc != null && FlushSave(true)) { ShowToast(Text("项目已保存", "Project saved")); }
         });
 
+        SaveStatus();
         var presetInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         presetInner.Children.Add(views.Icon("presets", 14, DS.SecondaryText));
         var pLbl = DS.Text(Text("场景预设", "Presets"), 12, DS.SecondaryText, FontWeights.Medium);

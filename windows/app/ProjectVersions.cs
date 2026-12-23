@@ -82,6 +82,26 @@ public sealed partial class Project
         finally { ArrayPool<byte>.Shared.Return(data); }
     }
 
+    // A reader (search indexer, file watcher or cloud sync client) can
+    // temporarily omit FILE_SHARE_DELETE. Retry the atomic rename only.
+    // Never truncate the destination or journal a fresh copy for a retry.
+    static void PublishFile(string staged, string target, bool replace, CancellationToken token)
+    {
+        for (int attempt = 0; ; ++attempt)
+        {
+            token.ThrowIfCancellationRequested();
+            try { File.Move(staged, target, replace); return; }
+            catch (Exception e) when (replace && attempt < (token.CanBeCanceled ? 10 : 6) &&
+                (e is IOException or UnauthorizedAccessException) &&
+                ((e.HResult & 0xffff) is 5 or 32 or 33) && File.Exists(target))
+            {
+                int delay = Math.Min(120, 6 << attempt);
+                if (token.CanBeCanceled) token.WaitHandle.WaitOne(delay);
+                else Thread.Sleep(delay);
+            }
+        }
+    }
+
     // Stage beside the destination and flush before switching names.
     // Unsupported filesystems can still save atomically without a journal.
     internal bool SaveDocument(CancellationToken token, bool keepVersion, bool createOnly = false)
@@ -100,7 +120,7 @@ public sealed partial class Project
             token.ThrowIfCancellationRequested();
             if (!createOnly && keepVersion && File.Exists(file))
             {
-                bool backedUp = false;
+                string? committedBackup = null;
                 try
                 {
                     var folder = VersionsPath(file);
@@ -111,17 +131,24 @@ public sealed partial class Project
                         string backup = Path.Combine(folder, $"{DateTime.UtcNow.Ticks:D19}-{Guid.NewGuid():N}.rev");
                         token.ThrowIfCancellationRequested();
                         File.Copy(file, backup, false);
-                        backedUp = true;
+                        committedBackup = backup;
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                File.Move(temp, file, true);
-                if (backedUp)
+                try { PublishFile(temp, file, true, token); }
+                catch
+                {
+                    if (committedBackup != null)
+                        try { File.Delete(committedBackup); }
+                        catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+                    throw;
+                }
+                if (committedBackup != null)
                     try { TrimVersions(file); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                return backedUp;
+                return committedBackup != null;
             }
-            File.Move(temp, file, overwrite: !createOnly);
+            PublishFile(temp, file, !createOnly, token);
             return true;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

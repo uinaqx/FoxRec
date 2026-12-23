@@ -35,6 +35,30 @@ internal static partial class Verification
         var rescued = Project.RecoverVersion(p.ProjectFile, versions[0]);
         Check(rescued.ProjectFile != p.ProjectFile && File.ReadAllText(p.ProjectFile) == "{truncated" &&
             Project.Open(rescued.ProjectFile).Title == "Version 22" && !Directory.EnumerateFiles(root, "*.tmp").Any(), "recovery wrote to original");
+        if (OperatingSystem.IsWindows())
+        {
+            // FileShare.Read deliberately denies rename. Cancellation during
+            // a failed publication must leave the original and history alone.
+            string held = rescued.ProjectFile;
+            var initial = File.ReadAllBytes(held);
+            rescued.Title = "Reader contention";
+            var oldVersions = Project.Versions(held).Count;
+            using (var hold = new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var deadline = new CancellationTokenSource(75))
+            {
+                try { rescued.SaveDocument(deadline.Token, true); throw new Exception("Locked save should have been cancelled"); }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+            }
+            Check(File.ReadAllBytes(held).SequenceEqual(initial) && Project.Versions(held).Count == oldVersions &&
+                !Directory.EnumerateFiles(root, "*.tmp").Any(), "cancelled save left stale data");
+            using var blocker = new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var release = new Thread(() => { Thread.Sleep(85); blocker.Dispose(); });
+            release.Start();
+            try { Check(rescued.SaveDocument(ct, true), "locked version unavailable"); }
+            finally { release.Join(); }
+            Check(Project.Open(held).Title == "Reader contention" && Project.Versions(held).Count == oldVersions + 1,
+                "retry must persist the new state and journal exactly once");
+        }
         var history = new EditHistory();
         var longEdit = sample.Snapshot();
         longEdit.Captions = Enumerable.Range(0, 3000).Select(i => new Caption(i * .01, (i + 1) * .01, $"字幕 {i} · Caption number {i}")).ToList();
@@ -58,6 +82,6 @@ internal static partial class Verification
         Check(history.Bytes == 0 && history.Count == 0, "history did not release frames");
         for (int i = 0; i < 400; i++) history.Push(BitConverter.GetBytes(i));
         Check(history.Count == 256 && BitConverter.ToInt32(history.Peek()) == 399, "history retention");
-        return $"version rotation, unchanged and cancelled saves, non-destructive recovery. 40x3000 cues {uncompressed} to {bytes} bytes ({bytes * 100d / uncompressed:0.0}% retained)";
+        return $"version rotation, reader contention, unchanged and cancelled saves, non-destructive recovery. 40x3000 cues {uncompressed} to {bytes} bytes ({bytes * 100d / uncompressed:0.0}% retained)";
     }
 }

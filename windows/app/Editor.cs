@@ -44,6 +44,8 @@ internal sealed partial class Editor : Window
     {
         if (saveState == null) return;
         saveState.Text = saveError != null ? Text("保存失败", "Save failed") : dirty ? Text("保存中…", "Saving…") : Text("已保存", "Saved");
+        if (savedBadgeHost.Content is Button saveButton)
+            System.Windows.Automation.AutomationProperties.SetItemStatus(saveButton, saveState.Text);
         saveState.ToolTip = saveError;
         saveState.Foreground = saveError != null ? DS.DestructiveInk : DS.SecondaryText;
     }

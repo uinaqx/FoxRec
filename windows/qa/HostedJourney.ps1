@@ -10,6 +10,13 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class AffinityQA {
+    public static void HoldRead(string path) {
+        var reader = System.IO.File.OpenRead(path);
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused) {
+            System.Threading.Thread.Sleep(100);
+            reader.Dispose();
+        });
+    }
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr window, out uint flags);
 }
 "@
@@ -109,7 +116,17 @@ try {
     $doc = (Wait-For 'new project' { Get-ChildItem -Path "$projects/*/project.foxrec" -File }).FullName
     $take = Split-Path -Parent $doc
     if ((Test-Path "$take/system.wav") -or (Test-Path "$take/mic.wav") -or (Test-Path "$take/camera.mp4")) { throw 'Unexpected device tracks' }
-    function Read-Project { Get-Content -Raw -LiteralPath $doc -Encoding utf8 | ConvertFrom-Json }
+    function Read-Project {
+        # Observe the manifest as a single snapshot. The Windows PowerShell
+        # file provider can otherwise block an atomic rename during polling.
+        $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $stream = [IO.File]::Open($doc, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+        try {
+            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+            try { $json = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        $json | ConvertFrom-Json
+    }
     if ((Read-Project).Markers.Count -ne 1) { throw 'Marker was lost' }
     $seek = Find-Control $editor 'editor.playhead'
     $range = $seek.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
@@ -125,7 +142,10 @@ try {
     Write-Host "Editing at $($range.Current.Value) / $duration seconds"
     Press-Control $editor '分割'
     $null = Wait-For 'split displayed' { $seek.Current.ItemStatus -eq '主轨 2 段' }
-    Press-Control $editor 'editor.save'
+    $saveControl = Find-Control $editor 'editor.save'
+    [AffinityQA]::HoldRead($doc)
+    $saveControl.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null = Wait-For 'save completed' { $saveControl.Current.ItemStatus -eq '已保存' }
     $null = Wait-For 'saved split' {
         $cuts = (Read-Project).Clips
         $cuts.Count -eq 2 -and [Math]::Abs($cuts[0].End - 1) -lt 0.001 -and
@@ -153,12 +173,16 @@ try {
     if ($export.ExitCode) { throw 'Reopening and exporting the user-edited project failed' }
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
-    $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, zoom, autosave, playback, close, reopen and export'
+    $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
     $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
     Write-Host $summary
 } catch {
     $failure = $_
     try {
+        if ($editor) {
+            $saveButton = $editor.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'editor.save'))
+            if ($saveButton) { Write-Host "Save state $($saveButton.Current.ItemStatus)" }
+        }
         if ($range) { Write-Host "Timeline $($seek.Current.ItemStatus), cursor $($range.Current.Value) of $($range.Current.Maximum)" }
         if ($doc -and (Test-Path -LiteralPath $doc)) {
             $snapshot = Read-Project
