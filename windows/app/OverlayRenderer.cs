@@ -190,7 +190,7 @@ internal sealed partial class Composer
             if (ReadLayerFrame(key, fast) is { } frame) return frame;
             if (CachedLayersOnly || fast) { LayersReady = false; return null; }
         }
-        var decoder = new Decoder(path, source, sw, sh, step > 0 ? 1 / step : 30, ct, alpha: item.Kind == "html");
+        var decoder = new Decoder(path, source, sw, sh, step > 0 ? 1 / step : 30, ct, alpha: item.Kind == "html", single: step == 0);
         streams.Add(item.Id, new(decoder, step) { Time = source });
         if (!decoder.Next()) throw new IOException(L.Text($"无法解码 {asset.Name}", $"Cannot decode {asset.Name}"));
         if (fps == 0) RememberLayerFrame(key, decoder.Frame);

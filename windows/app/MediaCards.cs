@@ -82,7 +82,7 @@ internal sealed partial class Editor
                 double scale = Math.Min(width / (double)Math.Max(1, a.Width), height / (double)Math.Max(1, a.Height));
                 width = Math.Max(2, (int)(scale * a.Width) / 2 * 2);
                 height = Math.Max(2, (int)(scale * a.Height) / 2 * 2);
-                using var preview = new Decoder(path, Math.Min(.8, a.Duration * .3), width, height, 15, ct, alpha: a.Kind == "html");
+                using var preview = new Decoder(path, Math.Min(.8, a.Duration * .3), width, height, 15, ct, alpha: a.Kind == "html", single: true);
                 preview.Next();
                 return ToPreviewImage(preview.Frame);
             }, ct);

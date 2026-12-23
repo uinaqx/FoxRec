@@ -145,7 +145,7 @@ internal static partial class Media
         }
         finally
         {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+            try { RemoveStagedFile(temp); } catch (IOException) { }
             try { work.Delete(true); } catch (IOException) { }
         }
     }

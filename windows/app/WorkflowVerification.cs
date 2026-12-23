@@ -98,7 +98,7 @@ internal static partial class Verification
             CheckLayerMotion(p);
             Pass("source-locked privacy mask through crop, tilt and zoom, keyframes, transitions and continuous suppression");
             VerifyDelivery(p, folder, ct);
-            Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and cancellation");
+            Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and six mid/last-frame cancellations");
             VerifyMicSync(p, folder, ct);
             Pass("microphone sync anchors, offset interpolation, range mix and exact sample count");
             var samples = Subtitles.Parse("\uFEFF1\r\n00:00:00,100 --> 00:00:01,050\r\n开始录制\r\nStart recording\r\n\r\n2\n00:00:02.000 --> 00:00:04.5\n继续编辑\n", 4);

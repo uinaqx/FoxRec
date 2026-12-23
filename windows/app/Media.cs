@@ -41,6 +41,15 @@ internal static class Tools
         return res;
     }
     public static void Kill(Process p) { try { if (!p.HasExited) p.Kill(true); } catch { } }
+    // Process.Kill initiates termination. On Windows the output handle
+    // can still be live until WaitForExit signals. Only join on a worker,
+    // never inside a cancellation callback on the UI dispatcher.
+    internal static void FinishWriter(Process process)
+    {
+        Kill(process);
+        if (!process.WaitForExit(5000)) throw new IOException("Timed out closing the media writer");
+    }
+
     public static void Run(IEnumerable<string> args, CancellationToken ct)
     {
         using var p = Start("ffmpeg", args); using var reg = ct.Register(() => Kill(p));
@@ -53,10 +62,12 @@ internal sealed class Decoder : IDisposable
     readonly Task<string> errors;
     readonly CancellationTokenRegistration reg;
     readonly SKPixmap pixels;
+    readonly Timer timeout;
+    volatile bool timedOut;
     public SKBitmap Frame { get; }
     bool seen, ended;
     readonly CancellationToken token;
-    public Decoder(string file, double start, int w, int h, double fps, CancellationToken ct, bool alpha = false)
+    public Decoder(string file, double start, int w, int h, double fps, CancellationToken ct, bool alpha = false, bool single = false)
     {
         token = ct;
         ct.ThrowIfCancellationRequested();
@@ -66,10 +77,16 @@ internal sealed class Decoder : IDisposable
         // timestamp at or before each sample. Rounding an average frame rate
         // can show a future frame after a backward seek, especially with VFR.
         // One cloned tail frame covers seeks rounded to the stream endpoint.
-        process = Tools.Start("ffmpeg", ["-nostdin", "-v", "error", "-ss", Tools.N(Math.Max(0, start)), "-noaccurate_seek", "-i", file, "-an", "-vf",
-            $"tpad=stop_mode=clone:stop=1,fps={Tools.N(fps)}:start_time=0:round=up:eof_action=pass,scale={w}:{h}:flags=bilinear",
-            "-pix_fmt", "bgra", "-threads", "2", "-f", "rawvideo", "pipe:1"], output: true);
+        var args = new List<string> { "-nostdin", "-v", "error", "-ss", Tools.N(Math.Max(0, start)), "-noaccurate_seek" };
+        if (single) args.AddRange(["-threads", "2"]);
+        args.AddRange(["-i", file, "-an", "-vf",
+            $"tpad=stop_mode=clone:stop=1,fps={Tools.N(fps)}:start_time=0:round=up:eof_action=pass,scale={w}:{h}:flags=bilinear"]);
+        if (single) args.AddRange(["-frames:v", "1"]);
+        args.AddRange(["-pix_fmt", "bgra", "-threads", "2", "-f", "rawvideo", "pipe:1"]);
+        try { process = Tools.Start("ffmpeg", args, output: true); }
+        catch { pixels.Dispose(); Frame.Dispose(); throw; }
         errors = process.StandardError.ReadToEndAsync(); reg = ct.Register(() => Tools.Kill(process));
+        timeout = new Timer(_ => { timedOut = true; Tools.Kill(process); });
     }
     public bool Next()
     {
@@ -78,7 +95,18 @@ internal sealed class Decoder : IDisposable
         // The decoder owns both the bitmap and its writable view until Dispose.
         // Read directly into it. An incomplete frame must never reach the renderer.
         var bytes = pixels.GetPixelSpan<byte>();
-        int used = process.StandardOutput.BaseStream.ReadAtLeast(bytes, Frame.ByteCount, throwOnEndOfStream: false);
+        int used;
+        // Only time a pending frame read. The UI can pause indefinitely
+        // between requests without the guard firing on an idle decoder.
+        timeout.Change(30000, Timeout.Infinite);
+        try
+        {
+            used = process.StandardOutput.BaseStream.ReadAtLeast(bytes, Frame.ByteCount, throwOnEndOfStream: false);
+            if (used != Frame.ByteCount) process.WaitForExit();
+        }
+        finally { timeout.Change(Timeout.Infinite, Timeout.Infinite); }
+        token.ThrowIfCancellationRequested();
+        if (timedOut) throw new TimeoutException(L.Text("视频解码超时，请检查源文件。", "Video decoding timed out. Check the source file."));
         if (used == Frame.ByteCount)
         {
             Frame.NotifyPixelsChanged();
@@ -86,8 +114,6 @@ internal sealed class Decoder : IDisposable
             return true;
         }
         ended = true;
-        process.WaitForExit();
-        token.ThrowIfCancellationRequested();
         if (process.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
         if (used != 0) throw new InvalidDataException(L.Text("视频帧不完整。", "Incomplete video frame."));
         if (!seen) throw new IOException(L.Text("无法读取视频帧。", "No decodable video frame."));
@@ -95,6 +121,7 @@ internal sealed class Decoder : IDisposable
     }
     public void Dispose()
     {
+        timeout.Dispose();
         try { reg.Dispose(); } catch { }
         Tools.Kill(process);
         try { process.WaitForExit(1500); } catch { }
@@ -167,7 +194,7 @@ internal static partial class Media
                 }
             }
         }
-        using var screen = new Decoder(p.Media, sourceTime, sw, sh, 30, ct); screen.Next();
+        using var screen = new Decoder(p.Media, sourceTime, sw, sh, 30, ct, single: true); screen.Next();
         var camera = Path.Combine(p.Folder, "camera.mp4");
         Decoder? cam = null;
         try
@@ -175,7 +202,7 @@ internal static partial class Media
             if (File.Exists(camera) && sourceTime + cameraLead >= Offset(p))
             {
                 double position = sourceTime + cameraLead - Offset(p);
-                if (position < Tools.Probe(camera).Seconds) cam = Camera(camera, position, w, 30, ct);
+                if (position < Tools.Probe(camera).Seconds) cam = Camera(camera, position, w, 30, ct, true);
                 cam?.Next();
             }
         }
@@ -345,10 +372,10 @@ internal static partial class Media
         using var image = SKImage.FromBitmap(bmp); using var png = image.Encode(SKEncodedImageFormat.Png, 85);
         return png.ToArray();
     }
-    static Decoder Camera(string path, double t, int w, double fps, CancellationToken ct)
+    static Decoder Camera(string path, double t, int w, double fps, CancellationToken ct, bool single = false)
     {
         var meta = Tools.Probe(path); var cw = Math.Max(2, Math.Min(meta.W, w / 2) / 2 * 2);
-        return new(path, t, cw, Math.Max(2, (int)(cw * (double)meta.H / meta.W) / 2 * 2), fps, ct);
+        return new(path, t, cw, Math.Max(2, (int)(cw * (double)meta.H / meta.W) / 2 * 2), fps, ct, single: single);
     }
     // A freeze locks source time, but timed overlays, captions, intros or
     // effect spans can still change the visible result on the edit clock.

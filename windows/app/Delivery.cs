@@ -91,6 +91,20 @@ internal static partial class Media
     static string TempFor(string destination, string extension) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, ".foxrec-" + Guid.NewGuid().ToString("N") + extension);
 
+    static void RemoveStagedFile(string temp)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { File.Delete(temp); return; }
+            catch (IOException ex) when (attempt < 6 && (ex.HResult & 0xffff) is 32 or 33)
+            {
+                // Short-lived Windows sharing violations can also come from
+                // shell thumbnail or on-access readers of a just-closed file.
+                Thread.Sleep(15 << attempt);
+            }
+        }
+    }
+
     internal static void SaveFrame(Project p, string destination, double at, int height, CancellationToken ct)
     {
         if (ProtectedFile(p, destination)) throw new IOException(Text("无法覆盖工程原始素材。", "Cannot overwrite source media."));
@@ -108,7 +122,7 @@ internal static partial class Media
             ct.ThrowIfCancellationRequested();
             File.Move(temp, destination, true);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally { RemoveStagedFile(temp); }
     }
 
     internal static void ExportGif(Project p, string destination, ExportInterval interval, int height, int fps,
@@ -133,7 +147,7 @@ internal static partial class Media
             File.Move(temp, destination, true);
             progress(1);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally { RemoveStagedFile(temp); }
     }
 
     static List<string> RawInput(int w, int h, int fps) =>
@@ -162,6 +176,6 @@ internal static partial class Media
             if (string.IsNullOrWhiteSpace(detail)) throw;
             throw new IOException(detail.Trim(), e);
         }
-        finally { Tools.Kill(encoder); }
+        finally { Tools.FinishWriter(encoder); }
     }
 }

@@ -174,7 +174,7 @@ internal sealed partial class Editor
                 {
                     double scale = Math.Min(1, 1920d / Math.Max(source.Width, source.Height));
                     using var decoder = new Decoder(source.Media, at,
-                        Math.Max(2, (int)(source.Width * scale)), Math.Max(2, (int)(source.Height * scale)), 30, token);
+                        Math.Max(2, (int)(source.Width * scale)), Math.Max(2, (int)(source.Height * scale)), 30, token, single: true);
                     decoder.Next();
                     return ToPreviewImage(decoder.Frame);
                 }, token);

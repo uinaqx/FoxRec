@@ -49,14 +49,21 @@ internal static partial class Verification
         }
         try { Media.SaveFrame(p, p.Media, 0, 360, ct); throw new Exception("input overwrite"); } catch (IOException) { }
         var before = File.ReadAllBytes(gif);
-        using var cancel = new CancellationTokenSource();
-        try
+        // Interrupt both mid-write and at the final frame, then immediately
+        // reopen the destination and scan for Windows sharing violations.
+        for (int pass = 0; pass < 6; pass++)
         {
-            Media.ExportGif(p, gif, interval, 360, 15, cancel.Token, _ => cancel.Cancel());
-            throw new Exception("GIF cancellation ignored");
+            using var cancel = new CancellationTokenSource();
+            double threshold = pass % 2 == 0 ? .2 : .9;
+            try
+            {
+                Media.ExportGif(p, gif, interval, 360, 15, cancel.Token, n => { if (n >= threshold) cancel.Cancel(); });
+                throw new Exception("GIF cancellation ignored");
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+            Check(before.SequenceEqual(File.ReadAllBytes(gif)) && !Directory.EnumerateFiles(dir, ".foxrec-*.gif").Any(),
+                $"GIF staging cleanup on pass {pass + 1}");
         }
-        catch (OperationCanceledException) { }
-        Check(before.SequenceEqual(File.ReadAllBytes(gif)) && !Directory.EnumerateFiles(dir, ".foxrec-*.gif").Any(), "GIF staging cleanup");
     }
 
     static void VerifyMicSync(Project original, string folder, CancellationToken ct)

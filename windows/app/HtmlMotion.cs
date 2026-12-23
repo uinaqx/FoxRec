@@ -121,6 +121,6 @@ internal static partial class HtmlMotion
             await encoder.WaitForExitAsync(ct);
             if (encoder.ExitCode != 0) throw new IOException(await diagnostics);
         }
-        finally { Tools.Kill(encoder); }
+        finally { Tools.FinishWriter(encoder); }
     }
 }
