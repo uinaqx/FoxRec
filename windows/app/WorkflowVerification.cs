@@ -107,7 +107,7 @@ internal static partial class Verification
 
     // This suite is also runnable against the Windows assembly using a Linux
     // .NET host with native Skia and FFmpeg. It does not initialize WPF or WGC.
-    internal static int Workflow(string example, string folder)
+    internal static int Workflow(string example, string folder, string? cameraReference = null)
     {
         if (!Directory.Exists(example) || Directory.Exists(folder)) return 2;
         Directory.CreateDirectory(folder);
@@ -134,6 +134,7 @@ internal static partial class Verification
             Pass("shared immutable frame survives cache eviction without copying pixels");
 
             Pass(CheckPeaks(folder, ct));
+            Pass(VerifyRetouch(cameraReference));
             VerifyPrimaryCamera(folder, ct);
             Pass("camera-only mirror, smoothing and brightness, save and reopen, export, reset and untouched source");
             VerifyColor(folder, ct);

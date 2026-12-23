@@ -14,4 +14,4 @@ $extract = Join-Path $env:RUNNER_TEMP '便携包 test'
 $dir = Join-Path $extract "FoxRec-win-$Arch"
 if (!(Test-Path -LiteralPath "$dir/tools/$Model-encoder.int8.onnx")) { throw 'Incorrect speech model' }
 "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
-& "$dir/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional"
+& "$dir/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional" -CameraReference "$PSScriptRoot/fixtures/astronaut.png"

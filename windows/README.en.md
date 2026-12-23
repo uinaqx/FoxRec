@@ -30,6 +30,8 @@ Click or scroll over the source name to switch modes. Enable the microphone, sys
 
 Use **…** to set the frame rate, countdown and automatic or manual zoom. Select the red button and choose the target. Camera-only mode opens Camera studio first. **Try sample video** uses a bundled file and leaves the camera off. **Preview camera** opens the selected device and shows its actual dimensions. Mirror, smoothing and brightness remain editable after recording.
 
+With **Smooth** above zero, the embedded YuNet model checks a reduced camera image locally. Smoothing protects facial features and skips frames with no detected face. The app keeps temporary positions in memory without writing them to the project or sending them to a service. Fast movement, profile views and obstructions may reduce accuracy. **Brighten** adjusts the entire camera frame.
+
 New picture-in-picture recordings check several camera frames for consistent padding. Select a main clip and use **Camera → Camera source for this take** to turn trimming off or detect bars in an older project. This affects the clips from that take and preserves the original camera file. Use the regular crop tool for camera-only recordings.
 
 If the source picker warns about off-screen areas, move the window onto the visible desktop and refresh the list. Some apps leave those areas black. The storage estimate includes enabled audio tracks and the preferred camera size (1080p for Auto).

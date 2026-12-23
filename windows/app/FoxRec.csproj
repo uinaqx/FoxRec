@@ -15,6 +15,9 @@
     <PackageReference Include="SkiaSharp" Version="2.88.9"/>
     <PackageReference Include="System.Speech" Version="10.0.16"/>
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.8"/>
+    <!-- Use the native CPU runtime supplied by sherpa on both architectures. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.28.0"/>
+    <EmbeddedResource Include="../models/yunet-320.onnx" LogicalName="FoxRec.YuNet" />
     <PackageReference Include="PuppeteerSharp" Version="25.19.0"/>
     <Content Include="../native/out/$(NativeSubfolder)FoxRec.Capture.exe" Link="FoxRec.Capture.exe" CopyToOutputDirectory="PreserveNewest"/>
     <Content Condition="'$(IncludeVendor)' != 'false'" Include="../vendor/$(NativeSubfolder)*.exe;../vendor/$(NativeSubfolder)*.dll;../vendor/$(NativeSubfolder)*.onnx;../vendor/$(NativeSubfolder)*-tokens.txt;../vendor/$(NativeSubfolder)*.fst;../vendor/$(NativeSubfolder)melo-lexicon.txt" Link="tools/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>

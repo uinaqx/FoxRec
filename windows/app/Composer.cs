@@ -16,6 +16,7 @@ internal sealed partial class Composer : IDisposable
     static readonly LinkedList<(string Path, long Len, long Ticks, int W, int H)> scaledBgOrder = new();
 
     readonly Project project;
+    readonly CameraRetouch screenRetouch = new(), pipRetouch = new();
     readonly Dictionary<Guid, PointerTrack> tracks = new();
     PointerTrack Pointer(Clip clip)
     {
@@ -440,7 +441,7 @@ internal sealed partial class Composer : IDisposable
             else canvas.DrawBitmap(screen, src, box, paint);
             if (clip.PrimaryCamera)
             {
-                if (!fastQuality) CameraProfile.Soften(canvas, screen, src, box, paint, unit, s.CameraBeauty);
+                if (!fastQuality) screenRetouch.Apply(canvas, screen, src, box, paint, s.CameraBeauty, sample, clip.SourceId);
                 canvas.Restore();
             }
             if (primaryFilter != null) paint.ColorFilter = null;
@@ -497,7 +498,7 @@ internal sealed partial class Composer : IDisposable
             using var brighten = CameraProfile.Brighten(s.CameraLight);
             camPaint.ColorFilter = brighten;
             canvas.DrawBitmap(camera, camSrc, camDst, camPaint);
-            if (!fastQuality) CameraProfile.Soften(canvas, camera, camSrc, camDst, camPaint, unit, s.CameraBeauty);
+            if (!fastQuality) pipRetouch.Apply(canvas, camera, camSrc, camDst, camPaint, s.CameraBeauty, sample, clip.SourceId);
             canvas.Restore();
             if (!s.CameraFullscreen && s.CameraBorder > 0 && frame.Decoration > 0)
             {

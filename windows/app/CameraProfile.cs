@@ -46,15 +46,4 @@ internal sealed record CameraProfile(int Height = 0, bool Mirror = false, double
         return lift > 0 ? SKColorFilter.CreateColorMatrix([
             gain,0,0,0,lift, 0,gain,0,0,lift, 0,0,gain,0,lift, 0,0,0,1,0]) : null;
     }
-    internal static void Soften(SKCanvas canvas, SKBitmap input, SKRect source, SKRect target,
-        SKPaint basePaint, float unit, double amount)
-    {
-        if (amount <= 0) return;
-        float radius = Math.Max(1, unit * .0028f);
-        using var blur = SKImageFilter.CreateBlur(radius, radius, SKShaderTileMode.Clamp);
-        using var soft = basePaint.Clone();
-        soft.ImageFilter = blur;
-        soft.Color = SKColors.White.WithAlpha((byte)(Math.Clamp(amount, 0, 1) * basePaint.Color.Alpha * (155.0 / 255)));
-        canvas.DrawBitmap(input, source, target, soft);
-    }
 }

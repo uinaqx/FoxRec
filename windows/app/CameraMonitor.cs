@@ -27,6 +27,7 @@ internal sealed partial class CameraMonitor : IDisposable
     WriteableBitmap? bitmap;
     int serial;
     CameraProfile profile = new();
+    readonly CameraRetouch retouch = new();
     SKBitmap? raw, styled;
     public CameraProfile Profile
     {
@@ -91,7 +92,7 @@ internal sealed partial class CameraMonitor : IDisposable
         if (profile.Mirror) { canvas.Translate(w, 0); canvas.Scale(-1, 1); }
         var rect = SKRect.Create(w, h);
         canvas.DrawBitmap(raw, rect, paint);
-        CameraProfile.Soften(canvas, raw, rect, rect, paint, Math.Min(w, h), profile.Smooth);
+        retouch.Apply(canvas, raw, rect, rect, paint, profile.Smooth, Environment.TickCount64 / 1000d, Guid.Empty, live: true);
         canvas.Flush();
         bitmap.WritePixels(new Int32Rect(0, 0, w, h), styled.GetPixels(), styled.ByteCount, styled.RowBytes);
     }

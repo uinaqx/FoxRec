@@ -49,7 +49,7 @@ jobs:
       - name: Test editor, audio, preview and export
         timeout-minutes: 15
         run: |
-          & "$env:FOXREC_APP/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional"
+          & "$env:FOXREC_APP/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional" -CameraReference "$PWD/windows/qa/fixtures/astronaut.png"
       - name: Verify offline HTML rendering and transparent video
         if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 5

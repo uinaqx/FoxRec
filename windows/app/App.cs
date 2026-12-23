@@ -52,7 +52,8 @@ internal class App : Application
         if (args is ["--follow", "zh" or "en"]) return Speech.PromptWorker(args[1]);
         if (args.Length > 0 && args[0] == "--speech") return Speech.Worker(args);
         if (args is ["--verify-html", var motionOutput]) return Verification.Motion(Path.GetFullPath(motionOutput)).GetAwaiter().GetResult();
-        if (args.Length == 3 && args[0] == "--verify-workflow") return Verification.Workflow(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+        if (args.Length is 3 or 4 && args[0] == "--verify-workflow") return Verification.Workflow(
+            Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), args.Length == 4 ? Path.GetFullPath(args[3]) : null);
         if (args.Length > 0 && args[0] == "--verify") return Verification.Run(args);
         if (args.Length >= 3 && args[0] == "--snapshot")
         {

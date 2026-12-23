@@ -219,6 +219,7 @@ internal sealed partial class Composer
         project.Opening is { Enabled: true } opening && opening.Included.Contains("stickers")
         ? Entrance("stickers", time) : null;
 
+    readonly Dictionary<Guid, CameraRetouch> overlayRetouch = new();
     void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct)
     {
         if (project.Layers.Count == 0) return;
@@ -296,8 +297,19 @@ internal sealed partial class Composer
                 if (appearance.CameraMirror) { canvas.Translate(2 * rect.MidX, 0); canvas.Scale(-1, 1); }
                 using var filter = ColorGrade.Filter(layer.Grade, appearance.CameraLight);
                 imagePaint.ColorFilter = filter;
-                canvas.DrawBitmap(image, framed, imagePaint);
-                if (!fast) CameraProfile.Soften(canvas, image, SKRect.Create(image.Width, image.Height), framed, imagePaint, Math.Min(rect.Width, rect.Height), appearance.CameraBeauty);
+                if (!fast && appearance.CameraBeauty > 0)
+                {
+                    using var amount = new SKPaint { Color = imagePaint.Color };
+                    canvas.SaveLayer(rect, amount);
+                    imagePaint.Color = SKColors.White;
+                    canvas.DrawBitmap(image, framed, imagePaint);
+                    if (!overlayRetouch.TryGetValue(layer.Id, out var tracking))
+                        overlayRetouch[layer.Id] = tracking = new();
+                    tracking.Apply(canvas, image, SKRect.Create(image.Width, image.Height), framed, imagePaint,
+                        appearance.CameraBeauty, layer.Sample(time), link.SourceId);
+                    canvas.Restore();
+                }
+                else canvas.DrawBitmap(image, framed, imagePaint);
             }
             else
             {
