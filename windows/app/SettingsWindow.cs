@@ -24,6 +24,7 @@ internal sealed class AppSettingsData
     public bool EditorTourSeen { get; set; }
     public int MediaSize { get; set; } = 108;
     public bool DarkStage { get; set; }
+    public bool FloatingTransport { get; set; } = true;
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
     public bool TimelineSnap { get; set; } = true;
     public CameraProfile? Studio { get; set; }
@@ -122,6 +123,7 @@ internal static class SettingsStore
     public static bool MediaList { get => data.MediaList; set { if (data.MediaList != value) { data.MediaList = value; Save(); } } }
     public static int MediaSize { get => Math.Clamp(data.MediaSize, 70, 160); set { if (data.MediaSize != value) { data.MediaSize = Math.Clamp(value, 70, 160); Save(); } } }
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
+    public static bool FloatingTransport { get => data.FloatingTransport; set { data.FloatingTransport = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
     public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
@@ -264,7 +266,9 @@ internal sealed partial class SettingsWindow : Window
         {
             page.Children.Add(DS.Section(Text("工作区外观", "Stage appearance"), [
                 DS.Segmented([(false, Text("浅色画布", "Light stage"), "sun"), (true, Text("深色画布", "Dark stage"), "moon")],
-                    SettingsStore.DarkStage, v => { SettingsStore.DarkStage = v; onChanged(); Render(); }, insideTile: true)
+                    SettingsStore.DarkStage, v => { SettingsStore.DarkStage = v; onChanged(); Render(); }, insideTile: true),
+                DS.Segmented([(true, Text("悬浮播放栏", "Floating bar"), "box"), (false, Text("宽播放栏", "Wide bar"), "layout")],
+                    SettingsStore.FloatingTransport, v => { SettingsStore.FloatingTransport = v; onChanged(); Render(); }, insideTile: true)
             ]));
             page.Children.Add(DS.Section(Text("预览画质", "Preview quality"), [
                 DS.Segmented([(360, Text("流畅 (360p)", "Fast (360p)"), (string?)null), (720, Text("高清 (720p)", "Sharp (720p)"), (string?)null)],

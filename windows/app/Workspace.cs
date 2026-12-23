@@ -20,8 +20,9 @@ internal sealed partial class Editor
     readonly ContentControl tabStrip = new(), transport = new(), titleHost = new(), savedBadgeHost = new(), presetHost = new();
     readonly StackPanel stageHudRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel stageReadout = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-    readonly Grid hudControls = new() { Height = 46, Margin = new Thickness(12, 0, 12, 6) };
-    readonly Grid positionBar = new() { Background = Brushes.Transparent, Height = 12, Margin = new Thickness(24, 0, 24, 0), Cursor = Cursors.Hand };
+    readonly Grid hudControls = new() { Height = 42 };
+    readonly Border hudSurface = new() { Margin = new Thickness(12, 0, 12, 8), Padding = new Thickness(9, 0, 9, 0) };
+    readonly Grid positionBar = new() { Background = Brushes.Transparent, Height = 15, Margin = new Thickness(24, 0, 24, 0), Cursor = Cursors.Hand };
     readonly Border elapsedBar = new() { HorizontalAlignment = HorizontalAlignment.Left, Background = DS.Highlight, Height = 3, CornerRadius = new CornerRadius(2) };
     readonly EditHistory redo = new();
     readonly List<Border> slotHosts = [];
@@ -158,6 +159,7 @@ internal sealed partial class Editor
         positionBar.Children.Add(new Border { Height = 3, CornerRadius = new CornerRadius(2), Background = DS.Hairline });
         positionBar.Children.Add(elapsedBar);
         positionBar.SizeChanged += (_, _) => PositionHead();
+        still.SizeChanged += (_, _) => positionBar.MaxWidth = Math.Max(160, still.ActualWidth);
         void SeekPreview(MouseEventArgs e, bool force)
         {
             if (doc == null || positionBar.ActualWidth <= 0) return;
@@ -187,7 +189,8 @@ internal sealed partial class Editor
         Grid.SetColumn(playbackButtons, 1); hudControls.Children.Add(playbackButtons);
         var status = Fit(stageReadout, HorizontalAlignment.Right);
         Grid.SetColumn(status, 2); hudControls.Children.Add(status);
-        hud.Children.Add(hudControls);
+        hudSurface.Child = hudControls;
+        hud.Children.Add(hudSurface);
         Grid.SetRow(hud, 1); stageHost.Children.Add(hud);
         StageBrush();
 
@@ -404,10 +407,31 @@ internal sealed partial class Editor
         if (Math.Abs(near - t) < doc.Length * 7 / Math.Max(100, TrackWidth())) seek.Value = near;
     }
 
-    void StageBrush()
+    void StageBrush() => LayoutMonitor(SettingsStore.FloatingTransport);
+
+    void LayoutMonitor(bool floating)
     {
-        stageHost.Background = darkStage ? SwiftViews.ColorBrush("#20201F") : Appearance.Ground;
-        hudControls.Background = darkStage ? DS.PanelSurface : Brushes.Transparent;
+        Brush ground = darkStage ? SwiftViews.ColorBrush("#20201F") : Appearance.Ground;
+        if (floating)
+        {
+            // One tiled drawing, so the number of controls stays constant at
+            // high DPI. This brush is outside the composited output bitmap.
+            var tile = new DrawingGroup();
+            tile.Children.Add(new GeometryDrawing(ground, null, new RectangleGeometry(new Rect(0, 0, 16, 16))));
+            tile.Children.Add(new GeometryDrawing(darkStage ? SwiftViews.ColorBrush("#26FFFFFF") : DS.Hairline,
+                null, new EllipseGeometry(new Point(8.5, 8.5), .72, .72)));
+            stageHost.Background = new DrawingBrush(tile)
+            {
+                Viewport = new Rect(0, 0, 16, 16), ViewportUnits = BrushMappingMode.Absolute, TileMode = TileMode.Tile
+            };
+        }
+        else stageHost.Background = ground;
+        hudSurface.MaxWidth = floating ? 566 : double.PositiveInfinity;
+        hudSurface.CornerRadius = new CornerRadius(floating ? 21 : 0);
+        hudSurface.Background = floating || darkStage ? DS.PanelSurface : Brushes.Transparent;
+        hudSurface.BorderThickness = new Thickness(floating ? 1 : 0);
+        hudSurface.BorderBrush = DS.Hairline;
+        hudSurface.Effect = floating ? DS.SoftShadow(8, 2, .11) : null;
     }
 
     void ResizeFilm()

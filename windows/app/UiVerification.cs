@@ -359,6 +359,14 @@ internal sealed partial class Editor
         log("PASS source crop, locked 9:16 and 1:1, boundary, cancellation, apply and undo");
         mediaWidth = 248; inspectorWidth = 285; ArrangeWorkspace(); UpdateLayout();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var unchanged = still.Source;
+        LayoutMonitor(true); UpdateLayout();
+        Assert(hudSurface.ActualWidth <= 567 && stageHost.Background is DrawingBrush &&
+            Math.Abs(positionBar.ActualWidth - still.ActualWidth) < 2, "floating bar and picture-width scrubber");
+        LayoutMonitor(false); UpdateLayout();
+        Assert(stageHost.Background is not DrawingBrush && ReferenceEquals(still.Source, unchanged) &&
+            Math.Abs(hudSurface.ActualWidth + 24 - stageHost.ActualWidth) < 2, "wide transport and unmodified output");
+        StageBrush(); UpdateLayout();
         string Sizes() => $"client {workspaceRoot.ActualWidth} media {leftColumn.ActualWidth} inspector {rightColumn.ActualWidth} stage {stage.ActualWidth}";
         Assert(Math.Abs(leftColumn.ActualWidth - 248) < 1.5 && Math.Abs(rightColumn.ActualWidth - 285) < 1.5, "side resize " + Sizes());
         mediaWidth = 520; inspectorWidth = 470; ArrangeWorkspace(); UpdateLayout();
