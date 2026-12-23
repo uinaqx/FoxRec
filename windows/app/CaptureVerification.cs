@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -17,6 +18,31 @@ internal sealed partial class Editor
     sealed class ColorChart : Forms.Form
     {
         int phase;
+        readonly bool fullHd;
+        [StructLayout(LayoutKind.Sequential)]
+        struct MinMaxInfo
+        {
+            internal Drawing.Point Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack;
+        }
+        [DllImport("user32")]
+        static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        protected override void WndProc(ref Forms.Message message)
+        {
+            base.WndProc(ref message);
+            if (!fullHd || message.Msg != 0x24) return; // WM_GETMINMAXINFO, only for this test HWND.
+            var limits = Marshal.PtrToStructure<MinMaxInfo>(message.LParam);
+            limits.MinTrack = limits.MaxTrack = limits.MaxSize = new Drawing.Point(1920, 1080);
+            Marshal.StructureToPtr(limits, message.LParam, false);
+            message.Result = IntPtr.Zero;
+        }
+        internal void FitWindow(Desktop.Rect screen)
+        {
+            // Size via the HWND after Show. Form.Size is clamped to the
+            // desktop tracking size (1044 x 788 on 1024 x 768 runners).
+            if (!SetWindowPos(Handle, IntPtr.Zero, (screen.L + screen.R - 1920) / 2,
+                (screen.T + screen.B - 1080) / 2, 1920, 1080, 0x14)) throw new InvalidOperationException("Cannot size the HD test window");
+            Refresh();
+        }
         internal ColorChart(Desktop.Rect bounds, int width, int height)
         {
             AutoScaleMode = Forms.AutoScaleMode.None;
@@ -25,7 +51,7 @@ internal sealed partial class Editor
             Location = new Drawing.Point(bounds.L + (bounds.R - bounds.L - width) / 2, bounds.T + (bounds.B - bounds.T - height) / 2);
             // WGC can capture the whole window even on a small hosted desktop.
             // Prevent WinForms from fitting the synthetic HD window to the monitor.
-            if (width == 1920) MinimumSize = new Drawing.Size(width, height);
+            fullHd = width == 1920;
             ClientSize = new Drawing.Size(width, height);
             DoubleBuffered = true;
             ResizeRedraw = true;
@@ -99,6 +125,7 @@ internal sealed partial class Editor
                 if (!window) await view.VerifyVisible(display.Bounds, Log);
                 else
                 {
+                    if (fullHd) view.FitWindow(display.Bounds);
                     await Task.Delay(400);
                     if (fullHd) Require(view.ClientSize == new Drawing.Size(width, height), $"Window size {view.ClientSize}");
                 }
