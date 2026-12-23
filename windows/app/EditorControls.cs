@@ -178,7 +178,9 @@ internal static class DS
         {
             Background = bg, CornerRadius = new CornerRadius(16), Height = 32,
             Padding = new Thickness(12, 0, 12, 0), BorderBrush = variant == "quiet" ? Hairline : Brushes.Transparent,
-            BorderThickness = new Thickness(variant == "quiet" ? 0.75 : 0), Child = row
+            BorderThickness = new Thickness(variant == "quiet" ? 0.75 : 0),
+            // Keep the full translated label and icon inside a narrow inspector.
+            Child = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = row }
         };
         var btn = SwiftViews.Hit(label, id ?? label, shell, _ => onClick());
         btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -856,7 +858,8 @@ internal static class DS
         glyph.Margin = new Thickness(0, 0, 6, 0);
         header.Children.Add(glyph);
         header.Children.Add(Text(title, 12.5, available ? PrimaryText : SecondaryText, FontWeights.Medium));
-        col.Children.Add(header);
+        col.Children.Add(new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = header,
+            HorizontalAlignment = HorizontalAlignment.Left, ToolTip = title });
 
         if (!available)
         {

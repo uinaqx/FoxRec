@@ -55,7 +55,7 @@ internal sealed class SoundPalette : StackPanel
         remove.IsEnabled = parts.Count > 1;
         remove.Margin = new Thickness(8, 0, 0, 0);
         Right(remove);
-        var add = DS.PillButton(Text("叠加", "Layer"), AddPart, "plus", id: "sound.layer.add");
+        var add = DS.PillButton(Text("添加一层", "Add layer"), AddPart, "plus", id: "sound.layer.add");
         add.IsEnabled = parts.Count < 256;
         Right(add);
         layers.Children.Add(selector);

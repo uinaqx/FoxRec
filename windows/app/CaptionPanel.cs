@@ -18,7 +18,7 @@ internal sealed partial class Editor
     void CaptionPanel(StackPanel body)
     {
         if (doc == null) return;
-        body.Children.Add(Heading(Text($"字幕   {doc.Captions.Count}", $"Captions   {doc.Captions.Count}"),
+        body.Children.Add(Heading(Text($"字幕   {doc.Captions.Count}", $"{doc.Captions.Count} {(doc.Captions.Count == 1 ? "cue" : "cues")}"),
             Tool("plus", Text("添加字幕", "Add caption"), _ => NewCaption()),
             Tool("folder", Text("导入 SRT / VTT", "Import SRT / VTT"), _ => ImportSrt()),
             Tool("download", Text("导出字幕", "Export captions"), b => Menu(b, [

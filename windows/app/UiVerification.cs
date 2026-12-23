@@ -118,6 +118,19 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        foreach (string label in new[] { "Trim pauses and add captions", "自动精简停顿并添加双语字幕" })
+        {
+            var action = DS.PillButton(label, () => { }, "scissors");
+            var shell = (Border)action.Content;
+            shell.Measure(new Size(150, 32));
+            shell.Arrange(new Rect(0, 0, 150, 32));
+            shell.UpdateLayout();
+            var row = (FrameworkElement)((Viewbox)shell.Child).Child;
+            var box = row.TransformToAncestor(shell).TransformBounds(new Rect(row.RenderSize));
+            Assert(box.Width > 80 && box.Left >= 11.9 && box.Right <= 138.1 &&
+                AutomationProperties.GetName(action) == label && (string)action.ToolTip == label, "clipped localized command");
+        }
+        log("PASS bilingual narrow action labels, full icon and accessible descriptions");
         Verification.VerifyWorkerExit();
         log("PASS blocked FFmpeg worker exits on closing the last editor job handle");
         await VerifyRecentWindow(d, output);

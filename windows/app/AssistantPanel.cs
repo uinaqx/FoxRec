@@ -211,7 +211,7 @@ internal sealed partial class Editor
         bool compact = history?.Active.Turns.Count > 0 || assistantMessage.Length != 0;
         if (!showAssistantTools && compact)
         {
-            body.Children.Add(DS.PillButton(Text("口播、校对和连接设置", "Speech, review and connections"),
+            body.Children.Add(DS.PillButton(Text("口播、校对和连接设置", "Speech & tools"),
                 () => { showAssistantTools = true; RenderSidePanel(); sideScroll?.ScrollToEnd(); }, "sliders", id: "assistant.tools"));
             return;
         }
@@ -220,10 +220,10 @@ internal sealed partial class Editor
                 assistantLanguage, v => { assistantLanguage = v; RenderSidePanel(); }),
             DS.ToggleRow(Text("附加英语译文", "Include English translation"), translation, v => translation = v),
             DS.BarSlider(Text("长停顿阈值", "Minimum pause"), gapThreshold, .5, 3, .1, n => $"{n:0.0} s", n => gapThreshold = n),
-            DS.PillButton(Text("精简停顿并生成字幕", "Trim pauses and caption"), () => RunSpeech(true, true), "scissors", "primary", "assistant.speechEdit"),
+            DS.PillButton(Text("精简停顿并生成字幕", "Trim & caption"), () => RunSpeech(true, true), "scissors", "primary", "assistant.speechEdit"),
             DS.PillButton(Text("仅生成字幕", "Captions only"), Transcribe, "waveform"),
             DS.PillButton(Text("仅检测长停顿", "Find pauses only"), () => RunSpeech(true), "scissors"),
-            DS.PillButton(Text("复核重复句和语气词", "Review repeats and fillers"), () =>
+            DS.PillButton(Text("复核重复句和语气词", "Repeats & fillers"), () =>
             {
                 provider = "local"; assistantRequest = Text("精简口播", "remove fillers"); LocalPlan();
             }, "list", id: "assistant.repeats")

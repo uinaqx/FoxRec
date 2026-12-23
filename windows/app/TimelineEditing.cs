@@ -214,7 +214,7 @@ internal sealed partial class Editor
             }
             for (int i = 0; i < rows.Count; i++)
             {
-                string name = !audio ? Text("叠加", "Layer") :
+                string name = !audio ? (English ? "Layer" : "叠加") :
                     rows[i].All(e => e.Item?.AudioRole == "voice") ? Text("人声", "Voice") :
                     rows[i].All(e => e.Item?.AudioRole == "effect") ? Text("音效", "SFX") : Text("音频", "Audio");
                 lanes.Add((rows.Count > 1 ? $"{name} {i + 1}" : name, audio ? "waveform" : "layers",

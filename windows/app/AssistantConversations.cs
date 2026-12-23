@@ -87,7 +87,7 @@ internal sealed partial class Editor
             Menu(b, items);
         });
         chats.IsEnabled = start.IsEnabled = more.IsEnabled = proposal == null && operation == null;
-        string heading = history.Active.Title.Length > 0 ? history.Active.Title : Text("剪辑助手", "Editing assistant");
+        string heading = history.Active.Title.Length > 0 ? history.Active.Title : Text("剪辑助手", "Assistant");
         var title = Heading(heading, chats, start, more);
         DockPanel.SetDock(title, Dock.Top); body.Children.Add(title);
         if (history.Error != null) body.Children.Add(DS.InfoNote("warning", history.Error));

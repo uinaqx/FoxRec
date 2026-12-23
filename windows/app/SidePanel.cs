@@ -80,6 +80,7 @@ internal sealed partial class Editor
         foreach (var action in actions.Reverse()) { DockPanel.SetDock(action, Dock.Right); header.Children.Add(action); }
         var label = DS.Text(title, 13, DS.PrimaryText, FontWeights.SemiBold);
         label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.ToolTip = title;
         header.Children.Add(label); return header;
     }
     void RenderSidePanel()
