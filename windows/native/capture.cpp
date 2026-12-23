@@ -165,6 +165,16 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     auto closed = std::make_shared<std::atomic_bool>(false);
     GraphicsCaptureItem::Closed_revoker handler;
     RECT originalBounds = t.bounds();
+    auto configureSession = [fps](const auto& stream) {
+        stream.IsCursorCaptureEnabled(false);
+        // Recent WGC implementations can filter a compositor update that
+        // lands just before the application sampling deadline. Allow nearby
+        // updates, then pick the newest surface at the requested output rate.
+        if constexpr (requires { stream.MinUpdateInterval(8ms); }) {
+            try { stream.MinUpdateInterval(fps == 60 ? 8ms : 14ms); }
+            catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
+        }
+    };
     if (compatibility) {
         if (t.window || !t.monitor) throw std::runtime_error("Compatibility mode requires a monitor.");
         size.Width = originalBounds.right - originalBounds.left;
@@ -186,7 +196,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         size = item.Size();
         pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
         session = pool.CreateCaptureSession(item);
-        session.IsCursorCaptureEnabled(false);
+        configureSession(session);
         handler = item.Closed(winrt::auto_revoke, [closed](auto&&, auto&&) { *closed = true; });
     }
     int w = (t.width > 0 ? t.width : size.Width) & ~1;
@@ -255,7 +265,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             if (current.Width > 1 && current.Height > 1) { size = current; prepare(); }
             pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
             session = pool.CreateCaptureSession(item);
-            session.IsCursorCaptureEnabled(false);
+            configureSession(session);
             session.StartCapture();
             resumeCapture = false;
         }
