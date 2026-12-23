@@ -1,6 +1,7 @@
 #include "media.h"
 #include "status.h"
 #include "audio_clock.h"
+#include <avrt.h>
 #include <cstring>
 #include <cwctype>
 #include <propsys.h>
@@ -87,6 +88,35 @@ void listDevices() {
     } catch (...) {}
 }
 
+// Leave the priority policy to Windows. On machines where MMCSS is
+// unavailable audio still works at the normal thread priority.
+struct AudioScheduling {
+    DWORD task{};
+    HANDLE handle = AvSetMmThreadCharacteristicsW(L"Audio", &task);
+    ~AudioScheduling() { if (handle) AvRevertMmThreadCharacteristics(handle); }
+};
+
+struct AudioHealth {
+    uint64_t packets{}, supplied{}, silent{}, zero{}, padded{}, trimmed{}, resets{}, timestampErrors{};
+    uint32_t capacity{};
+    long long last{}, maxGap{};
+    bool events{}, mmcss{};
+    void write(const std::string& label, uint64_t output) const noexcept {
+        // Counters only. A silent device and a capture interruption are
+        // different, especially for idle system loopback.
+        try {
+            std::ofstream file(folder / (label + "-stats.json"));
+            file << "{\"rate\":48000,\"packets\":" << packets << ",\"inputFrames\":" << supplied
+                 << ",\"silentFrames\":" << silent << ",\"deviceZeroFrames\":" << zero
+                 << ",\"insertedFrames\":" << padded << ",\"discardedFrames\":" << trimmed
+                 << ",\"discontinuities\":" << resets << ",\"timestampErrors\":" << timestampErrors
+                 << ",\"maxPacketGapMs\":" << maxGap / 10000. << ",\"outputFrames\":" << output
+                 << ",\"bufferFrames\":" << capacity << ",\"events\":" << (events ? "true" : "false")
+                 << ",\"mmcss\":" << (mmcss ? "true" : "false") << "}\n";
+        } catch (...) {}
+    }
+};
+
 struct Wave {
     fs::path name;
     std::fstream file;
@@ -145,6 +175,9 @@ void audioTrack(bool loopback) {
     std::string label = loopback ? "system" : "mic";
     try {
         winrt::init_apartment();
+        AudioScheduling scheduling;
+        AudioHealth health;
+        health.mmcss = scheduling.handle != nullptr;
         std::unique_ptr<Wave> wave;
         auto devices = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
         std::wstring id = loopback ? renderId : micId;
@@ -161,12 +194,24 @@ void audioTrack(bool loopback) {
                     id = current;
                     CoTaskMemFree(current);
                 } else check_hresult(devices->GetDevice(id.c_str(), dev.put()));
+                winrt::handle available{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
                 com_ptr<IAudioClient> client;
-                check_hresult(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void()));
                 WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
                 DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
                 if (loopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
-                check_hresult(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1000000, 0, &format, nullptr));
+                auto open = [&](DWORD mode, REFERENCE_TIME buffer) {
+                    client = nullptr;
+                    auto hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void());
+                    if (FAILED(hr)) return hr;
+                    return client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | mode, buffer, 0, &format, nullptr);
+                };
+                // Keep 500 ms of endpoint headroom for CPU and disk stalls.
+                // Notifications still deliver each packet as soon as it arrives.
+                health.events = available && SUCCEEDED(open(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 5000000)) &&
+                    SUCCEEDED(client->SetEventHandle(available.get()));
+                if (!health.events && FAILED(open(0, 5000000))) check_hresult(open(0, 1000000));
+                UINT32 capacity{};
+                if (SUCCEEDED(client->GetBufferSize(&capacity))) health.capacity = capacity;
                 com_ptr<IAudioCaptureClient> input;
                 check_hresult(client->GetService(__uuidof(IAudioCaptureClient), input.put_void()));
                 check_hresult(client->Start());
@@ -176,23 +221,37 @@ void audioTrack(bool loopback) {
                 PeakMeter meter;
                 std::vector<std::int16_t> adjusted;
                 std::vector<char> packet;
-                ready();
+                // A successful Start does not mean the first audio packet has
+                // arrived. Let the microphone warm up before the screen clock
+                // starts. A quiet loopback device may send no packets at all.
+                const auto warmup = clock100() + (loopback ? 1200000LL : 12000000LL);
                 while (!stopping) {
                     UINT32 size = 0;
                     check_hresult(input->GetNextPacketSize(&size));
-                    if (!size) { Sleep(5); continue; }
+                    if (!signalled && (size > 0 || clock100() >= warmup)) ready();
+                    if (!size) {
+                        if (health.events) WaitForSingleObject(available.get(), 15);
+                        else Sleep(5);
+                        continue;
+                    }
                     BYTE* data;
                     UINT32 count; DWORD status; UINT64 device, qpc;
                     auto result = input->GetBuffer(&data, &count, &status, &device, &qpc);
                     if (result == AUDCLNT_S_BUFFER_EMPTY) continue;
                     check_hresult(result);
                     const auto epoch = audioEpoch.load();
-                    if (!epoch || paused.load() || !count) { check_hresult(input->ReleaseBuffer(count)); continue; }
+                    if (!epoch || paused.load() || !count) {
+                        health.last = 0;
+                        check_hresult(input->ReleaseBuffer(count));
+                        continue;
+                    }
                     failures = 0;
                     auto now = clock100();
                     auto start = static_cast<long long>(qpc);
-                    if ((status & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || start <= 0 || start > now + 10000000)
+                    if ((status & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || start <= 0 || start > now + 10000000) {
+                        ++health.timestampErrors;
                         start = now - count * 10000000LL / 48000;
+                    }
                     const auto pause = pausedTotal100.load();
                     const auto target = (start - epoch - pause) * 48000 / 10000000;
                     const auto alignment = clock.align(target, static_cast<long long>(wave->bytes / 4), count, device,
@@ -205,6 +264,19 @@ void audioTrack(bool loopback) {
                         std::memcpy(packet.data(), data + alignment.skip * 4, packet.size());
                     }
                     check_hresult(input->ReleaseBuffer(count));
+                    ++health.packets;
+                    if (health.last) health.maxGap = std::max(health.maxGap, now - health.last);
+                    health.last = now;
+                    health.resets += (status & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+                    health.supplied += alignment.input;
+                    health.padded += alignment.silence;
+                    health.trimmed += alignment.skip;
+                    if (silent) health.silent += alignment.input;
+                    else for (size_t i = 0; i < alignment.input; ++i) {
+                        std::uint32_t pair;
+                        std::memcpy(&pair, packet.data() + i * 4, 4);
+                        health.zero += pair == 0;
+                    }
                     meter.submit(loopback, silent ? nullptr : packet.data(), alignment.input, now);
                     if (alignment.silence) wave->append(nullptr, alignment.silence);
                     if (alignment.output) wave->append(silent ? nullptr : stretchStereo(packet.data(),
@@ -220,7 +292,12 @@ void audioTrack(bool loopback) {
             }
         }
         if (auto epoch = audioEpoch.load(); wave && epoch) {
-            wave->finish((endTime100.load() - epoch - pausedTotal100.load()) * 48000 / 10000000);
+            auto target = (endTime100.load() - epoch - pausedTotal100.load()) * 48000 / 10000000;
+            auto tail = target - static_cast<long long>(wave->bytes / 4);
+            if (tail > 0) health.padded += tail;
+            else health.trimmed += -tail;
+            wave->finish(target);
+            health.write(label, wave->bytes / 4);
         }
     } catch (winrt::hresult_error const& e) { report(label + ": " + winrt::to_string(e.message())); }
     catch (std::exception const& e) { report(label + ": " + e.what()); }

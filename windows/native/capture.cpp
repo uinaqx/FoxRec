@@ -324,7 +324,8 @@ int wmain(int argc, wchar_t** argv) {
         check_hresult(MFStartup(MF_VERSION));
         if (devices) { listDevices(); MFShutdown(); return 0; }
         // Every take must start in a new folder. Never truncate existing footage.
-        for (const auto name : {L"screen.mp4", L"pointer.csv", L"system.wav", L"mic.wav", L"camera.mp4", L"camera-recording.mp4"})
+        for (const auto name : {L"screen.mp4", L"pointer.csv", L"system.wav", L"mic.wav", L"camera.mp4", L"camera-recording.mp4",
+                                L"mic-stats.json", L"system-stats.json", L"capture-stats.json"})
             if (fs::exists(folder / name)) throw std::runtime_error("This recording folder already contains media.");
         Target t;
         auto handle = std::stoull(argv[3]);

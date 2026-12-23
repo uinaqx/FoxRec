@@ -169,6 +169,8 @@ int wmain(int argc, wchar_t** argv) {
             ", packets " << m[4] << "/" << m[5] << "\n";
         if (!useAudio && (systemPeak || micPeak || m[4] || m[5]))
             throw std::runtime_error("Disabled audio emitted a meter sample");
+        if (useAudio && (!systemPeak || !micPeak || !m[4] || !m[5]))
+            throw std::runtime_error("Expected both test tones on the live meters");
         DestroyWindow(window);
         CloseHandle(process.hProcess);
         std::cout << "Finalized " << seconds << " active seconds, " << pauses << " pauses. Check with CheckLongCapture.py.\n";

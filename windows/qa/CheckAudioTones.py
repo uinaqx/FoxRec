@@ -7,6 +7,7 @@ Record with LongCapture.exe --audio on a test machine, then run this script.
 
 import argparse
 import csv
+import json
 from pathlib import Path
 import wave
 
@@ -25,6 +26,15 @@ def measures(file, expected, duration):
         validate(fmt == (2, 2, 48000), f"unexpected output format {fmt}")
         length = f.getnframes() / 48000
         validate(abs(length - duration) < 0.10, f"{file.name}: clock mismatch {length}s vs {duration}s")
+        report = file.with_name(file.stem + "-stats.json")
+        if report.exists():
+            data = json.loads(report.read_text())
+            validate(data["rate"] == f.getframerate() and data["outputFrames"] == f.getnframes(), "capture counter mismatch")
+            validate(data["packets"] > 0 and data["inputFrames"] > 0 and
+                     data["deviceZeroFrames"] + data["silentFrames"] <= data["inputFrames"], "invalid device statistics")
+            print(f"{file.stem} source zero frames {data['deviceZeroFrames']}, silent flag {data['silentFrames']}, "
+                  f"inserted {data['insertedFrames']}, interruptions {data['discontinuities']}, max packet interval "
+                  f"{data['maxPacketGapMs']} ms, endpoint buffer {data['bufferFrames']} frames")
         k = np.arange(48000 // 2 + 1)
         own = (k >= expected - 5) & (k <= expected + 5)
         other = abs(k - (1320 - expected)) <= 5

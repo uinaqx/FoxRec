@@ -12,9 +12,15 @@ jobs:
       fail-fast: false
       matrix:
         mode: [wgc, gdi]
-    name: 30 minute ${{ matrix.mode }} recording
-    runs-on: windows-2025
-    timeout-minutes: 52
+        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    name: 60 minute ${{ matrix.arch }} ${{ matrix.mode }} recording
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v5
         with:
@@ -22,13 +28,19 @@ jobs:
       - name: Compile the recording engine and test chart
         shell: pwsh
         run: |
-          ./windows/native/build.cmd x64
+          $arch = '${{ matrix.arch }}'
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $arch) { throw 'Native host required' }
+          $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
+          $bin = "$PWD/windows/native/out$part"
+          ./windows/native/build.cmd $arch
           if ($LASTEXITCODE) { throw 'Native compilation failed' }
-          ./windows/qa/BuildChecks.cmd
+          ./windows/qa/BuildChecks.cmd $arch
           if ($LASTEXITCODE) { throw 'Test compilation failed' }
-          ./windows/prepare-tools.ps1 -Compact
-          New-Item -Type Directory -Force windows/native/out/tools | Out-Null
-          Copy-Item windows/vendor/*.exe,windows/vendor/*.dll windows/native/out/tools
+          ./windows/prepare-tools.ps1 -Arch $arch -Compact
+          New-Item -Type Directory -Force "$bin/tools" | Out-Null
+          Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$bin/tools"
+          "CAPTURE_BIN=$bin" | Out-File $env:GITHUB_ENV -Append
+          python windows/qa/CheckLongCapture.py --help
       - name: Exercise the capture and audio clocks
         shell: pwsh
         run: |
@@ -41,20 +53,26 @@ jobs:
       - name: Check every frame including pause boundaries
         shell: pwsh
         run: |
-          $opts = @()
-          if ('${{ matrix.mode }}' -eq 'wgc') { $opts += '--wgc' }
           $dir = "$env:RUNNER_TEMP/soak"
-          ./LongCapture.exe ./windows/native/out/FoxRec.Capture.exe $dir 1800 @opts
+          $app = "$env:CAPTURE_BIN/FoxRec.Capture.exe"
+          $mode = '${{ matrix.mode }}'
+          if ('${{ matrix.arch }}' -eq 'arm64') {
+            ./ChartDesktop.exe $app $dir ./LongCapture.exe $mode
+          } else {
+            $opts = @()
+            if ($mode -eq 'wgc') { $opts += '--wgc' }
+            ./LongCapture.exe $app $dir 3600 @opts
+          }
           if ($LASTEXITCODE) { throw "Recording interrupted (exit $LASTEXITCODE)" }
           Get-Content "$dir/capture-stats.json"
           if ((Get-Content "$dir/capture-stats.json" | ConvertFrom-Json).source -ne '${{ matrix.mode }}') { throw 'Unexpected recording backend' }
-          python windows/qa/CheckLongCapture.py $dir --tools windows/native/out/tools
+          python windows/qa/CheckLongCapture.py $dir --seconds 3600 --tools "$env:CAPTURE_BIN/tools"
       - name: Verify window closure and capture-process interruption
         if: ${{ !cancelled() && matrix.mode == 'wgc' }}
         shell: pwsh
         run: |
-          $env:Path = "$PWD/windows/native/out/tools;$env:Path"
-          ./windows/qa/CheckRecovery.ps1 -Output "$env:RUNNER_TEMP/recovery"
+          $env:Path = "$env:CAPTURE_BIN/tools;$env:Path"
+          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery"
       - name: Diagnostics
         if: failure()
         shell: pwsh

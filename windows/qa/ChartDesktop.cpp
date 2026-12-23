@@ -28,11 +28,12 @@ static bool matches(const wchar_t* key, const wchar_t* value) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 3 || !matches(L"GITHUB_ACTIONS", L"true") ||
+    bool extended = argc == 5;
+    if ((!extended && argc != 3) || !matches(L"GITHUB_ACTIONS", L"true") ||
         !matches(L"RUNNER_ENVIRONMENT", L"github-hosted")) return 2;
-    const fs::path app = fs::absolute(argv[1]) / L"FoxRec.exe";
+    const fs::path app = extended ? fs::absolute(argv[1]) : fs::absolute(argv[1]) / L"FoxRec.exe";
     const fs::path root = fs::absolute(argv[2]);
-    if (!fs::is_regular_file(app) || !fs::create_directory(root)) return 2;
+    if (!fs::is_regular_file(app) || (extended ? fs::exists(root) : !fs::create_directory(root))) return 2;
     constexpr DWORD access = DESKTOP_READOBJECTS | DESKTOP_SWITCHDESKTOP;
     Desktop original{OpenInputDesktop(0, FALSE, access)};
     wchar_t name[256]{};
@@ -50,6 +51,26 @@ int wmain(int argc, wchar_t** argv) {
         return 4;
     }
     ReturnTo cleanup{original.handle};
+    if (extended) {
+        // The extended checker creates its own directory. Keep the test
+        // desktop active until the recorder has flushed the final frame.
+        const fs::path tool = fs::absolute(argv[3]);
+        const std::wstring mode(argv[4]);
+        if (!fs::is_regular_file(tool) || (mode != L"wgc" && mode != L"gdi")) return 2;
+        auto args = L"\"" + tool.wstring() + L"\" \"" + app.wstring() + L"\" \"" + root.wstring() +
+            L"\" 3600" + (mode == L"wgc" ? L" --wgc" : L"");
+        STARTUPINFOW startup{sizeof(startup)};
+        startup.lpDesktop = surface.data();
+        PROCESS_INFORMATION child{};
+        if (!CreateProcessW(tool.c_str(), args.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                            tool.parent_path().c_str(), &startup, &child)) return 5;
+        CloseHandle(child.hThread);
+        if (WaitForSingleObject(child.hProcess, 4200000) != WAIT_OBJECT_0) TerminateProcess(child.hProcess, 1);
+        DWORD status = 1;
+        if (!GetExitCodeProcess(child.hProcess, &status)) status = 1;
+        CloseHandle(child.hProcess);
+        return status == 0 ? 0 : 1;
+    }
     bool ok = true;
     // Only display capture needs an unobscured desktop. The independent
     // HWND capture test uses the shell desktop (run by VerifyWindows.ps1).

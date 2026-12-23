@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Output)
+param([Parameter(Mandatory)][string]$Output,[string]$Recorder="$PSScriptRoot\..\native\out\FoxRec.Capture.exe")
 $ErrorActionPreference='Stop'
 $Output=[IO.Path]::GetFullPath($Output)
 if(Test-Path $Output){throw "Use a new output directory"}
@@ -7,12 +7,12 @@ $results=@()
 foreach($kind in 'closed','interrupted'){
  $folder=Join-Path $Output $kind
  $null=New-Item -ItemType Directory $folder
- $fixture=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-Sta','-File',('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $folder),'-Seconds',50)
+ $fixture=Start-Process pwsh.exe -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-ExecutionPolicy','RemoteSigned','-Sta','-File',('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $folder),'-Seconds',50)
  $capture=$null
  try{
   for($i=0;$i -lt 120 -and !(Test-Path "$folder\handle");$i++){Start-Sleep -Milliseconds 100}
   $hwnd=Get-Content -Raw "$folder\handle"
-  $capture=Start-Process "$PSScriptRoot\..\native\out\FoxRec.Capture.exe" -WindowStyle Hidden -PassThru -ArgumentList @(('"{0}"' -f $folder),'window',$hwnd,0,0,0,0,30,0)
+  $capture=Start-Process $Recorder -WindowStyle Hidden -PassThru -ArgumentList @(('"{0}"' -f $folder),'window',$hwnd,0,0,0,0,30,0)
   for($i=0;$i -lt 200 -and !(Test-Path "$folder\.ready") -and !$capture.HasExited;$i++){Start-Sleep -Milliseconds 100}
   if(!(Test-Path "$folder\.ready")){throw 'No captured frames'}
   Start-Sleep -Seconds 9
