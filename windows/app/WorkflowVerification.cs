@@ -85,6 +85,7 @@ internal static partial class Verification
             using (view) Check(view.GetPixel(111, 33) == SKColors.Lime, "frame was released before the draw");
             Pass("shared immutable frame survives cache eviction without copying pixels");
 
+            Pass(CheckPeaks(folder, ct));
             VerifyCameraTransitions(folder, ct);
             Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
 

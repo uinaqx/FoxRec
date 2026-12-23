@@ -39,6 +39,7 @@ jobs:
           $arch = '${{ matrix.arch }}'
           if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $arch) { throw 'Architecture mismatch' }
           Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,BuildNumber,TotalVisibleMemorySize
           ./current/windows/build.ps1 -Arch $arch -Compact
           $dist = if ($arch -eq 'arm64') { 'arm64/compact' } else { 'compact' }
           $dir = (Resolve-Path "current/windows/dist/$dist/FoxRec-win-$arch").Path

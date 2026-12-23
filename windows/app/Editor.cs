@@ -323,6 +323,16 @@ internal sealed partial class Editor : Window
 
             var grid = new Grid { ClipToBounds = true };
             grid.Children.Add(img);
+            if (wave)
+            {
+                var silent = DS.Text(Text("没有声音", "No audio"), 11, SwiftViews.ColorBrush("#65645F"));
+                silent.HorizontalAlignment = HorizontalAlignment.Center;
+                silent.VerticalAlignment = VerticalAlignment.Bottom;
+                silent.Margin = new Thickness(0, 0, 0, 3);
+                silent.Visibility = Visibility.Collapsed;
+                silent.IsHitTestVisible = false;
+                grid.Children.Add(silent);
+            }
             var segmentBadge = new Border
             {
                 Background = SwiftViews.ColorBrush("#AD17181A"), CornerRadius = new CornerRadius(5),
@@ -759,6 +769,11 @@ internal sealed partial class Editor : Window
             undo.Push(before); redo.Clear();
             UpdateChromeState(rebuildHud: false);
             if (ActiveEffect != null || tabKey == "运镜") DrawLanes();
+            if (tabKey == "声音")
+            {
+                foreach (var view in clipViews) view.Thumb.Tag = null;
+                RefreshVisibleStrips();
+            }
             if (doRebuild) Inspect(preserveScroll: true);
             QueueStill(immediate: true);
         }

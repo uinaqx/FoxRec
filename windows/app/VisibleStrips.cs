@@ -6,7 +6,7 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
-    readonly record struct StripPart(int Full, int Offset, int Width, bool Audio, double Start, double End);
+    readonly record struct StripPart(int Full, int Offset, int Width, bool Audio, double Start, double End, int Revision);
 
     // Rasterize a window around the visible interval, with stable source
     // tile boundaries. A 64x zoom no longer magnifies the original strip or
@@ -31,19 +31,23 @@ internal sealed partial class Editor
             var clip = doc.Clips[i];
             int a = Math.Clamp((int)Math.Floor(left - x), 0, full);
             int b = Math.Clamp((int)Math.Ceiling(right - x), 0, full);
-            if (image.Tag is StripPart part && part.Full == full && part.Audio == wave &&
-                part.Start == clip.Start && part.End == clip.End && a >= part.Offset && b <= part.Offset + part.Width) continue;
             var cache = Analysis.CacheFor(doc.ForSource(clip));
-            if (!cache.HasFrames) continue;
+            int version = cache.Revision;
+            if (image.Tag is StripPart part && part.Revision == version && part.Full == full && part.Audio == wave &&
+                part.Start == clip.Start && part.End == clip.End && a >= part.Offset && b <= part.Offset + part.Width) continue;
+            if (!cache.PreviewReady && !wave) continue;
             int first = Math.Max(0, a - 320), last = Math.Min(full, b + 320);
             int length = last - first;
             if (length < 1) continue;
             int pixels = Math.Min(8192, length);
-            var result = cache.RenderClipStripBitmap(clip, wave, pixels, first, full);
+            var result = cache.RenderClipStripBitmap(clip, wave, pixels, first, full, doc);
+            if (wave && image.Parent is Grid grid && grid.Children.Count > 1 && grid.Children[1] is TextBlock silence)
+                silence.Visibility = cache.Ready && !cache.HasSound(clip) && full >= 110
+                    ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             image.Width = length;
             image.RenderTransform = first == 0 ? Transform.Identity : new TranslateTransform(first, 0);
             image.Source = result;
-            image.Tag = new StripPart(full, first, length, wave, clip.Start, clip.End);
+            image.Tag = new StripPart(full, first, length, wave, clip.Start, clip.End, version);
         }
     }
 }

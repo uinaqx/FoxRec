@@ -927,18 +927,36 @@ internal sealed partial class Editor
         var d = doc;
         var sources = d.Clips.DistinctBy(c => c.SourceId).Select(c => (c.SourceId, Input: d.ForSource(c))).ToArray();
         int budget = Analysis.LimitTo(sources.Select(s => s.Input));
-        if (sources.All(s => Analysis.CacheFor(s.Input).HasFrames)) return;
+        if (sources.All(s => Analysis.CacheFor(s.Input).Ready)) return;
         var src = new CancellationTokenSource();
         var ct = src.Token;
         thumbs = src;
         try
         {
-            foreach (var (sourceId, source) in sources)
+            Guid focus = d.Clips[Math.Clamp(Index, 0, d.Clips.Count - 1)].SourceId;
+            foreach (var (sourceId, source) in sources.OrderByDescending(s => s.SourceId == focus))
             {
                 ct.ThrowIfCancellationRequested();
                 var cache = Analysis.CacheFor(source);
-                if (cache.HasFrames) continue;
-                await Task.Run(() => { cache.EnsureAudio(source, ct); cache.EnsureFrames(source, ct, budget); }, ct);
+                if (cache.Ready) continue;
+                bool preferAudio = wave;
+                void Preview()
+                {
+                    if (ct.IsCancellationRequested) return;
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (ct.IsCancellationRequested || doc != d) return;
+                        RefreshRecordingPicture(source, sourceId);
+                        RefreshVisibleStrips();
+                    }, System.Windows.Threading.DispatcherPriority.Background);
+                }
+                await Task.Run(() =>
+                {
+                    void Sound() => cache.EnsureAudio(source, ct, Math.Clamp(budget / 8, 2048, 1_200_000));
+                    if (preferAudio) { Sound(); Preview(); }
+                    cache.EnsureFrames(source, ct, budget, Preview);
+                    if (!preferAudio) { Preview(); Sound(); }
+                }, ct);
                 ct.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(doc, d)) return;
                 RefreshRecordingPicture(source, sourceId);
