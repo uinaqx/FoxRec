@@ -28,7 +28,7 @@ public sealed record EffectSpan
                 CropLeft = s.CropLeft, CropRight = s.CropRight, CropTop = s.CropTop, CropBottom = s.CropBottom,
                 ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
                 FrameScale = s.FrameScale, FrameTitle = s.FrameTitle, BackgroundBlur = s.BackgroundBlur, BorderWidth = s.BorderWidth, BorderColor = s.BorderColor, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength, Frame = s.Frame, MockupStyle = s.MockupStyle, Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
-            EffectKind.Motion => basis with { Zoom = s.Zoom, EnterDuration = s.EnterDuration, ExitDuration = s.ExitDuration, FocusX = s.FocusX, FocusY = s.FocusY, AutoZoom = s.AutoZoom, FollowCursor = s.FollowCursor, MotionMode = s.MotionMode, Tilt = s.Tilt, TiltY = s.TiltY, PushIn = s.PushIn, FocusRadius = s.FocusRadius, FocusStrength = s.FocusStrength, FocusBlur = s.FocusBlur, Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
+            EffectKind.Motion => basis with { Zoom = s.Zoom, EnterDuration = s.EnterDuration, ExitDuration = s.ExitDuration, FocusX = s.FocusX, FocusY = s.FocusY, AutoZoom = s.AutoZoom, FollowCursor = s.FollowCursor, ClickFocus = s.ClickFocus, MotionMode = s.MotionMode, ZoomEasing = s.ZoomEasing, Tilt = s.Tilt, TiltY = s.TiltY, PushIn = s.PushIn, FocusRadius = s.FocusRadius, FocusStrength = s.FocusStrength, FocusBlur = s.FocusBlur, Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
             EffectKind.Pointer => basis with { Cursor = s.Cursor, CursorScale = s.CursorScale, CursorOffset = s.CursorOffset,
                 CursorMotion = s.CursorMotion, CursorTilt = s.CursorTilt, CursorMass = s.CursorMass, CursorStiffness = s.CursorStiffness, CursorDamping = s.CursorDamping, HideIdle = s.HideIdle, Clicks = s.Clicks, ClickColor = s.ClickColor,
                 ClickStyle = s.ClickStyle, ClickOpacity = s.ClickOpacity, ClickScale = s.ClickScale, IdleDelay = s.IdleDelay, PressOnClick = s.PressOnClick },
@@ -76,6 +76,7 @@ internal sealed partial class Editor
             if (s.MotionMode == "screen3D") return Text($"屏幕 3D · {s.Tilt:0}°", $"3D · {s.Tilt:0}°");
             double z = s.Zoom > 1.01 ? s.Zoom : 1.4;
             if (s.PushIn) return Text($"缓缓推进 {z:0.##}×", $"Slow push {z:0.##}×");
+            if (s.FollowCursor && s.ClickFocus) return Text($"自动缩放 {z:0.##}×", $"Auto zoom {z:0.##}×");
             if (s.FollowCursor) return Text($"聚焦跟随 {z:0.##}×", $"Follow {z:0.##}×");
             string mode = s.AutoZoom ? Text("自动", "Auto") : Text("手动", "Manual");
             return Text($"缩放 {z:0.##}× · {mode}", $"Zoom {z:0.##}× · {mode}");

@@ -95,6 +95,8 @@ internal static partial class Verification
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             Pass(CheckVersions(p, folder));
+            CheckZoom(p, folder);
+            Pass("six zoom curves, custom tangent fallback, asymmetric exit, editable click groups, stop button, speed and cut continuity");
             CheckPointerMotion(folder);
             Pass("cursor click anchoring, 240 Hz spring, direction, idle jump, four motion styles and 17 cursor glyphs");
             CheckMotionData(p, folder, ct);
@@ -327,6 +329,7 @@ internal static partial class Verification
                 "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54},
                 "openingSequence":{"isEnabled":true,"preset":"侧滑","duration":2.4,"stagger":0.34,"motionCurve":"gentle",
                     "includedElements":["摄像头","屏幕"],"elementOrder":["摄像头","屏幕","贴图"]},
+                "motion":{"defaultZoomEasing":"五次平滑","screenSpringMass":4.2,"screenSpringDamping":51},
                 "cursorStyle":{"size":1.1,"clickEffectStyle":"glow"},"recordingMarkers":[{"sourceTime":0.25}],
                 "timeline":{"sourceSequence":{"kind":"edited","segments":[{"sourceStart":0,"sourceDuration":0.6,"playbackRate":1},
                 {"sourceStart":0.8,"sourceDuration":0.6,"playbackRate":2}]},"subtitleCues":[{"timing":{"startTime":0.1,"duration":0.4},"text":"演示","secondaryText":"Demo"}],
@@ -334,7 +337,8 @@ internal static partial class Verification
                   "textColor":"#FFCC11","font":"mono","fontFamily":"Consolas","bold":true,"entrance":"rise"},
                 "cameraMotionClips":[{"timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
                   "target":{"layout":{"kind":"fullscreen"},"size":0.7,"position":{"x":0.3,"y":0.4},"opacity":0.8}}],
-                "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进"}]}}
+                "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进","easing":"自定义曲线",
+                  "customCurve":{"x1":0.1,"x2":0.4,"y1":0.6,"y2":0.7}}]}}
                 """;
             var manifestPath = Path.Combine(dog.FullName, "project.json");
             File.WriteAllText(manifestPath, manifest);
@@ -345,6 +349,8 @@ internal static partial class Verification
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&
                 File.Exists(Path.Combine(converted.Folder, "mic.wav")) && File.Exists(Path.Combine(converted.Folder, "camera.mp4")) &&
                 File.ReadAllText(manifestPath) == manifest, "DogSC conversion");
+            Check(converted.Clips[0].Scene.ZoomEasing is { Preset: "quintic", Mass: 4.2, Damping: 51 } &&
+                converted.Effects[0].Scene.ZoomEasing is { Preset: "custom", X1: .1, X2: .4, Y1: .6, Y2: .7 }, "imported zoom curve");
             Check(converted.Opening is { Enabled: true, Curve: "gentle", Duration: 2.4, Stagger: .34, Preset: "sideSlide" } &&
                 converted.Opening.Order[0] == "camera" && converted.Opening.Included.Length == 2, "imported opening timing");
             Check(converted.CaptionStyle is { ShowTranslation: false, BottomAligned: true, Bold: true, Entrance: "rise",

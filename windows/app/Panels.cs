@@ -266,6 +266,12 @@ internal sealed partial class Editor
                     inspector.Children.Add(followSeg);
                 }
 
+                if (ActiveEffect == null && !c.Frozen && File.Exists(doc.Track(c, "pointer.csv")))
+                    inspector.Children.Add(DS.PillButton(Text("按点击生成运镜", "Add zooms at clicks"), () => PlanClickZoom(c),
+                        icon: "target", id: "zoom.generate"));
+                if (ActiveEffect != null && s.FollowCursor)
+                    inspector.Children.Add(DS.ToggleRow(Text("稳定点击区域", "Steady click area"), s.ClickFocus,
+                        value => EditMotion(ms => ms.ClickFocus = value)));
                 inspector.Children.Add(DS.ZoomFocusMap(still.Source, s.FocusX, s.FocusY,
                     (fx, fy) => EditMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.AutoZoom = false; ms.FollowCursor = false; if (ms.Zoom < 1.05) ms.Zoom = 1.4; }), out inspectorPreview,
                     (fx, fy) => LiveMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.AutoZoom = false; ms.FollowCursor = false; if (ms.Zoom < 1.05) ms.Zoom = 1.4; })));
@@ -292,6 +298,7 @@ internal sealed partial class Editor
                 DS.Segmented([(false, Text("推进后保持", "Hold"), (string?)null), (true, Text("缓缓推进", "Slow push"), (string?)null)],
                     s.PushIn, v => EditMotion(ms => { ms.PushIn = v; if (v && ms.Zoom <= 1) ms.Zoom = 1.4; }), insideTile: true)
             ]));
+            if (!s.PushIn) CurveControls(s);
             if (!is3D)
             {
                 double spanDur = ActiveEffect != null ? Math.Max(.2, (ActiveEffect.End - ActiveEffect.Start) / c.Speed) : Math.Max(.2, c.Length);

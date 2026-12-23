@@ -282,6 +282,15 @@ internal sealed partial class Editor
         var count = d.Effects.Count;
         Click("effect.add.Motion");
         Assert(d.Effects.Count == count + 1 && ActiveEffect?.Kind == EffectKind.Motion, "new motion");
+        Click(Text("弹簧", "Spring"));
+        Assert(ActiveEffect?.Scene.ZoomEasing?.Preset == "spring", "spring easing");
+        Click(Text("自定义曲线", "Custom"));
+        Assert(ActiveEffect?.Scene.ZoomEasing?.Preset == "custom", "custom easing");
+        UpdateLayout();
+        var curve = RecorderIsland.FindButton(this, "zoom.reset") ?? throw new Exception("missing curve reset");
+        curve.BringIntoView(); UpdateLayout(); Capture("zoom-curve");
+        Undo(); Undo();
+        log("PASS spring and custom curve controls on an editable zoom clip");
         Undo(); Assert(d.Effects.Count == count, "undo motion");
         Redo(); Assert(d.Effects.Count == count + 1, "redo motion");
         double authoredTilt = d.Clips[1].Scene.Tilt;

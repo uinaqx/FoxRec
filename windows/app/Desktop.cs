@@ -216,7 +216,11 @@ internal sealed class RecordingBar : Window
         var moreBtn = SwiftViews.Hit(L.Text("更多录制操作", "More recording actions"), "recorder.recording.more", MoreDots(), ShowMoreMenu);
         moreBtn.Width = 32; moreBtn.Height = 36; panel.Children.Add(moreBtn);
 
-        var stopEl = SwiftViews.Shared.Draw(SwiftViews.Shared.Stop, new() { Invoke = (_, _, _) => Stop("complete") });
+        var stopEl = SwiftViews.Shared.Draw(SwiftViews.Shared.Stop, new() { Invoke = (_, _, _) =>
+        {
+            if (!stopPending && epoch != 0 && !isPaused) LastStopClick = Elapsed();
+            Stop("complete");
+        } });
         stopEl.Margin = new Thickness(4, 0, 0, 0);
         panel.Children.Add(stopEl);
 
@@ -353,6 +357,7 @@ internal sealed class RecordingBar : Window
     internal bool ReadyForCommands => !Saving && epoch != 0;
     internal void TrayPause() { if (ReadyForCommands) TogglePause(); }
     internal void TrayMark() { if (ReadyForCommands) Mark(); }
+    internal double? LastStopClick { get; private set; }
     internal void TrayStop() { if (!Saving) Stop("complete"); }
 
     void TogglePause()

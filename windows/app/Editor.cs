@@ -169,7 +169,7 @@ internal sealed partial class Editor : Window
                 }
                 else if (File.Exists(Path.Combine(dir, "screen.mp4")))
                 {
-                    var btn = DS.PillButton(Text("恢复录制", "Recover") + " · " + Path.GetFileName(dir), () => { try { Load(Project.Create(dir)); } catch (Exception ex) { Error(ex); } }, icon: "refresh");
+                    var btn = DS.PillButton(Text("恢复录制", "Recover") + " · " + Path.GetFileName(dir), () => { try { Load(Project.Create(dir, recorded: true)); } catch (Exception ex) { Error(ex); } }, icon: "refresh");
                     btn.Margin = new Thickness(0, 0, 0, 6); list.Children.Add(btn);
                 }
             }
@@ -216,7 +216,7 @@ internal sealed partial class Editor : Window
         thumbs?.Cancel(); thumbs = null;
         PausePlayer(refreshUi: false);
         InvalidateMix();
-        Media.ClearCache();
+        Media.ClearCache(p.Folder);
         still.Source = null;
         previewBitmap = null;
         undo.Clear(); redo.Clear(); pendingUndo = null;

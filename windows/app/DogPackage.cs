@@ -28,6 +28,18 @@ internal static class DogPackage
         element.Get(key) is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out double n) && double.IsFinite(n) ? n : fallback;
     static JsonElement[] Items(this JsonElement element, string name) =>
         element.Get(name) is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().ToArray() : [];
+    static ZoomCurve Easing(string name, ZoomCurve basis, JsonElement custom = default) => (basis with
+    {
+        Preset = name switch
+        {
+            "线性" or "linear" => "linear", "二次方缓动" or "quadratic" => "quadratic", "三次方缓动" or "cubic" => "cubic",
+            "五次平滑" or "quintic" => "quintic", "弹簧" or "spring" => "spring", "自定义曲线" or "custom" => "custom",
+            _ => basis.Preset
+        },
+        X1 = custom.Num("x1", basis.X1), X2 = custom.Num("x2", basis.X2),
+        Y1 = custom.Num("y1", basis.Y1), Y2 = custom.Num("y2", basis.Y2)
+    }).Normalize();
+
     static Guid Id(this JsonElement el, string key)
     {
         if (!Guid.TryParse(el.Str(key), out Guid id) || id == Primary) return Guid.Empty;
@@ -309,6 +321,11 @@ internal static class DogPackage
                     Cursor = cursor.Str("assetID") switch { "system.hidden" => "Hidden", "system.touch-dot" => "Dot", "system.arrow" => "Arrow",
                         "system.pointing-hand" => "hand", "system.crosshair" => "cross", "system.ibeam" => "text",
                         "system.open-hand" => "open", "system.closed-hand" => "grab", "system.not-allowed" => "no", _ => "Recorded" },
+                    ZoomEasing = Easing(motion.Str("defaultZoomEasing"), new ZoomCurve
+                    {
+                        Mass = motion.Num("screenSpringMass", 2.4), Stiffness = motion.Num("screenSpringStiffness", 210),
+                        Damping = motion.Num("screenSpringDamping", 42)
+                    }),
                     CursorMotion = motion.Str("cursor") switch { "适中" => "medium", "快速" => "rapid", "无" => "none", _ => "smooth" },
                     CursorTilt = cursor.Num("motionTiltStrength", 2), CursorMass = motion.Num("cursorSpringMass", 2.8),
                     CursorStiffness = motion.Num("cursorSpringStiffness", 450), CursorDamping = motion.Num("cursorSpringDamping", 66),
@@ -513,7 +530,8 @@ internal static class DogPackage
                             {
                                 MotionMode = tilt ? "screen3D" : "zoom", Tilt = target.Num("rotationY"), TiltY = target.Num("rotationX"),
                                 Zoom = target.Num("scale", 1.4), FocusX = focus.Num("x", .5), FocusY = focus.Num("y", .5),
-                                AutoZoom = false, FollowCursor = motion.Str("origin") == "automatic",
+                                ZoomEasing = Easing(motion.Str("easing"), c.Scene.ZoomEasing ?? new ZoomCurve(), motion.Get("customCurve")),
+                                AutoZoom = false, FollowCursor = motion.Str("origin") == "automatic", ClickFocus = motion.Str("origin") == "automatic",
                                 EnterDuration = tilt ? timing.Num("leadInDuration", .7) : motion.Num("enterDuration", .7),
                                 ExitDuration = exit, PushIn = motion.Str("paceMode") == "缓缓推进"
                             }

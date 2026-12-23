@@ -27,7 +27,7 @@ internal sealed partial class Composer : IDisposable
 
     public Composer(Project p) { project = p; }
 
-    static PointerTrack CachedPointer(string folder)
+    internal static PointerTrack CachedPointer(string folder)
     {
         var csv = Path.Combine(folder, "pointer.csv");
         long len = 0, ticks = 0;
@@ -104,9 +104,14 @@ internal sealed partial class Composer : IDisposable
         }
     }
 
-    internal static void ClearAssetCaches()
+    internal static void ClearAssetCaches(string? keepPointer = null)
     {
-        pointerCache.Clear();
+        // A newly completed take has already read and indexed pointer.csv to
+        // build editable zooms. Keep that track for its first preview.
+        if (keepPointer == null) pointerCache.Clear();
+        else foreach (var folder in pointerCache.Keys)
+            if (!string.Equals(keepPointer, folder, StringComparison.OrdinalIgnoreCase))
+                pointerCache.TryRemove(folder, out _);
         lock (assetGate)
         {
             ClearLayerCache();
@@ -125,21 +130,34 @@ internal sealed partial class Composer : IDisposable
     {
         double targetX = Math.Clamp(x, 0, 1);
         if (targetX <= 0 || targetX >= 1) return targetX;
+        static double Coordinate(double t, double a, double b)
+        {
+            double u = 1 - t;
+            return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t;
+        }
         double t = targetX;
         for (int i = 0; i < 7; i++)
         {
             double inv = 1 - t;
-            double cx = 3 * inv * inv * t * x1 + 3 * inv * t * t * x2 + t * t * t;
-            double err = cx - targetX;
-            if (Math.Abs(err) < 1e-5) break;
+            double err = Coordinate(t, x1, x2) - targetX;
+            if (Math.Abs(err) < 1e-5) return Coordinate(t, y1, y2);
             double dx = 3 * inv * inv * x1 + 6 * inv * t * (x2 - x1) + 3 * t * t * (1 - x2);
             if (Math.Abs(dx) < 1e-5) break;
             double next = t - err / dx;
             if (next < 0 || next > 1) break;
             t = next;
         }
-        double u = 1 - t;
-        return Math.Clamp(3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t, 0, 1);
+        // Custom handles can give a nearly flat tangent where Newton's
+        // method cannot take a useful step. Monotone bisection is bounded.
+        double lo = 0, hi = 1;
+        for (int i = 0; i < 20; ++i)
+        {
+            t = (lo + hi) / 2;
+            double xAt = Coordinate(t, x1, x2);
+            if (Math.Abs(xAt - targetX) < 1e-7) break;
+            if (xAt < targetX) lo = t; else hi = t;
+        }
+        return Coordinate(t, y1, y2);
     }
 
     static double Lerp(double a, double b, double t) => a + (b - a) * t;
@@ -159,6 +177,14 @@ internal sealed partial class Composer : IDisposable
 
     CameraPose PoseForScene(Scene s, double autoZoom, double autoFx, double autoFy, double smoothX, double smoothY)
     {
+        if (s.FollowCursor && s.ClickFocus)
+        {
+            // A quiet zone prevents small pointer movements from shaking
+            // labels and input fields when many clicks share a camera move.
+            double scale = Math.Max(1, s.Zoom);
+            return new(scale, Math.Clamp(s.FocusX, smoothX - .25 / scale, smoothX + .25 / scale),
+                Math.Clamp(s.FocusY, smoothY - .35 / scale, smoothY + .35 / scale), s.Tilt, s.TiltY, s.Crop);
+        }
         if (s.FollowCursor)
             return new(Math.Max(1.0, s.Zoom), Math.Clamp(smoothX, 0, 1), Math.Clamp(smoothY, 0, 1), s.Tilt, s.TiltY, s.Crop);
         double zoom = Math.Max(1, s.Zoom) * (1 + (s.AutoZoom ? .6 * autoZoom : 0));
@@ -201,13 +227,14 @@ internal sealed partial class Composer : IDisposable
             double rawEnter = Math.Clamp(reqEnter, 0, 3);
             double rawExit = touchesNext ? 0 : Math.Clamp(cur.Scene.ExitDuration, 0, 3);
             double scale = rawEnter + rawExit > dur && rawEnter + rawExit > 0.001 ? dur / (rawEnter + rawExit) : 1.0;
+            var easing = cur.Scene.ZoomEasing ?? ZoomCurve.Legacy;
             double enter = cur.Scene.PushIn ? dur : rawEnter * scale;
             double exit = cur.Scene.PushIn ? 0 : rawExit * scale;
 
             // Entry transition (from adjacent previous motion span OR previous clip end pose OR base clip)
             if (enter > .001 && rel < enter)
             {
-                double p = cur.Scene.PushIn ? CubicBezierEase(rel / enter, .28, .08, .72, .92) : CubicBezierEase(rel / enter);
+                double p = cur.Scene.PushIn ? CubicBezierEase(rel / enter, .28, .08, .72, .92) : easing.At(rel / enter);
                 CameraPose fromPose;
                 if (prevSpan != null)
                 {
@@ -231,7 +258,7 @@ internal sealed partial class Composer : IDisposable
             // Exit transition (only when NOT touching a following motion span)
             if (exit > .001 && rel > dur - exit)
             {
-                double p = CubicBezierEase((dur - rel) / exit);
+                double p = 1 - easing.At(1 - (dur - rel) / exit);
                 return InterpolatePoses(basePose, curPose, p);
             }
             var held = FramedViewport(curPose);
@@ -264,7 +291,7 @@ internal sealed partial class Composer : IDisposable
                 Math.Abs(prevPose.Tilt - curBasePose.Tilt) > 0.2 ||
                 Math.Abs(prevPose.TiltY - curBasePose.TiltY) > 0.2;
 
-            if (differs) return InterpolatePoses(prevPose, curBasePose, CubicBezierEase(clipRel / transDur));
+            if (differs) return InterpolatePoses(prevPose, curBasePose, (effectiveScene.ZoomEasing ?? ZoomCurve.Legacy).At(clipRel / transDur));
         }
         else if (curBasePose.Zoom > 1.02)
         {
@@ -273,7 +300,7 @@ internal sealed partial class Composer : IDisposable
             double transDur = Math.Clamp(effectiveScene.EnterDuration, 0, Math.Min(1.5, clip.Length * 0.5));
             if (transDur > 0.05 && clipRel >= 0 && clipRel < transDur)
             {
-                double p = CubicBezierEase(clipRel / transDur);
+                double p = (effectiveScene.ZoomEasing ?? ZoomCurve.Legacy).At(clipRel / transDur);
                 var neutral = new CameraPose(1, curBasePose.FocusX, curBasePose.FocusY, 0, 0, curBasePose.Crop);
                 return InterpolatePoses(neutral, curBasePose, p);
             }

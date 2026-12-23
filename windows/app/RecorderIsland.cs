@@ -285,7 +285,7 @@ internal sealed partial class Editor
                     if (!File.Exists(Path.Combine(dir, "screen.mp4")))
                         throw new IOException(Text("没有生成主视频。请确认程序文件完整，Windows N 版本需安装媒体功能包。",
                             "No main video was saved. Check the app files and the Media Feature Pack on Windows N."));
-                    Load(Project.Create(dir));
+                    Load(Project.Create(dir, recorded: true, stopClick: bar.LastStopClick));
                     if (SettingsStore.RecordingPreset is { Length: > 0 } preset)
                     {
                         try { ApplyPreset(ScenePreset.Named(preset), [0], true, auto: true); }

@@ -41,6 +41,10 @@ public sealed record Scene
     public double FocusY { get; set; } = .5;
     public bool AutoZoom { get; set; } = true;
     public bool FollowCursor { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClickFocus { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ZoomCurve? ZoomEasing { get; set; }
     public string MotionMode { get; set; } = "zoom";
     public double Tilt { get; set; }
     public double TiltY { get; set; }
@@ -155,7 +159,7 @@ public sealed partial class Project
     [JsonIgnore] public string Media => Path.Combine(Folder, "screen.mp4");
     [JsonIgnore] public double Length => Begin(Clips.Count);
     internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    public static Project Create(string folder)
+    public static Project Create(string folder, bool recorded = false, double? stopClick = null)
     {
         var meta = Tools.Probe(Path.Combine(folder, "screen.mp4"));
         var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds };
@@ -192,6 +196,13 @@ public sealed partial class Project
                     }
                 });
             }
+        }
+        else if (recorded && File.Exists(Path.Combine(folder, "pointer.csv")))
+        {
+            var clip = p.Clips[0];
+            clip.Scene.AutoZoom = false;
+            clip.Scene.ZoomEasing = new ZoomCurve();
+            p.Effects.AddRange(Composer.CachedPointer(folder).Plan(clip, p.Effects, stopClick));
         }
         var markerFile = Path.Combine(folder, "markers.txt");
         if (File.Exists(markerFile)) p.Markers = File.ReadLines(markerFile)

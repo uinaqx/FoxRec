@@ -195,6 +195,12 @@ public sealed partial class Project
                 throw new InvalidDataException("Invalid HTML motion edits");
         }
         Opening = Opening?.Normalize();
+        foreach (var clip in Clips) clip.Scene.ZoomEasing = clip.Scene.ZoomEasing?.Normalize();
+        foreach (var effect in Effects)
+        {
+            if (effect?.Scene == null) throw new InvalidDataException("Invalid effect scene");
+            effect.Scene.ZoomEasing = effect.Scene.ZoomEasing?.Normalize();
+        }
         if (Length > 1e7) throw new InvalidDataException("Invalid timeline duration");
         CompleteEdit();
         foreach (var clip in Clips.DistinctBy(c => c.SourceId))

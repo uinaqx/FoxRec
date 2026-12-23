@@ -150,7 +150,7 @@ internal static partial class Media
         return source.Copy();
     }
 
-    public static void ClearCache()
+    public static void ClearCache(string? keepPointer = null)
     {
         lock (stillCacheGate)
         {
@@ -158,7 +158,7 @@ internal static partial class Media
             frameLru.Clear();
             cachedMediaPath = null;
         }
-        Composer.ClearAssetCaches();
+        Composer.ClearAssetCaches(keepPointer);
         Analysis.Clear();
     }
 
