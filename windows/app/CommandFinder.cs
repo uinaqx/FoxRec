@@ -83,6 +83,9 @@ internal sealed partial class Editor
             Add("gif", "导出 GIF", "Export GIF", "", () => ExportDialog("gif"), "动图");
             Add("png", "保存当前帧", "Save current frame", "Ctrl+Shift+E", () => ExportDialog("frame"), "导出 图片 PNG export screenshot");
             Add("audio", "导出音频", "Export audio", "", () => ExportDialog("audio"), "M4A");
+            Add("wave-scope", includeSoundLanes ? "主轨波形仅显示片段声音" : "主轨波形包含独立音轨",
+                includeSoundLanes ? "Show clip audio only in primary waveform" : "Include audio lanes in primary waveform",
+                "", () => ShowSoundLanes(!includeSoundLanes), "waveform voiceover 配音 旁白 音频 波形");
             Add("source", "导出原始工程", "Export source project", "", () => ExportDialog("source"), "backup 备份");
             Add("original", "原片快速导出", "Quick original MP4", "", () =>
                 SaveTake(ProjectRecordings(p).First(take => take.Id == p.Clips[Index].SourceId)), "无损 转封装 remux stream copy");

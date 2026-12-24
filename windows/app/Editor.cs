@@ -124,6 +124,7 @@ internal sealed partial class Editor : Window
     public Editor(string? file, bool interactive = false)
     {
         this.interactive = interactive;
+        wave = interactive && SettingsStore.WaveformClips;
         if (interactive) (mediaWidth, inspectorWidth, timelineHeight, sidebarOpen) = SettingsStore.Workspace;
         Title = "FoxRec";
         Width = Math.Min(1260, SystemParameters.WorkArea.Width - 24);
@@ -392,16 +393,6 @@ internal sealed partial class Editor : Window
 
             var grid = new Grid { ClipToBounds = true };
             grid.Children.Add(img);
-            if (wave)
-            {
-                var silent = DS.Text(Text("没有声音", "No audio"), 11, SwiftViews.ColorBrush("#65645F"));
-                silent.HorizontalAlignment = HorizontalAlignment.Center;
-                silent.VerticalAlignment = VerticalAlignment.Bottom;
-                silent.Margin = new Thickness(0, 0, 0, 3);
-                silent.Visibility = Visibility.Collapsed;
-                silent.IsHitTestVisible = false;
-                grid.Children.Add(silent);
-            }
             var segmentBadge = new Border
             {
                 Background = SwiftViews.ColorBrush("#AD17181A"), CornerRadius = new CornerRadius(5),
@@ -865,7 +856,7 @@ internal sealed partial class Editor : Window
             undo.Push(before); redo.Clear();
             UpdateChromeState(rebuildHud: false);
             if (ActiveEffect != null || tabKey == "运镜" || syncTarget != null) DrawLanes();
-            if (tabKey == "声音")
+            if (tabKey == "声音" || syncTarget is { Mic: true } || ActiveLayer is { Kind: "audio" or "html" })
             {
                 foreach (var view in clipViews) view.Thumb.Tag = null;
                 RefreshVisibleStrips();

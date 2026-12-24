@@ -28,11 +28,12 @@ internal sealed class SyncCurve
     internal readonly SyncAnchor[] Points;
     internal readonly double DisplayRange;
 
-    internal SyncCurve(Project p, Guid source, bool microphone)
+    internal SyncCurve(Project p, Guid source, bool microphone, bool includeSegments = true)
     {
         Points = (microphone ? p.MicrophoneAnchors : p.CameraAnchors)
             .Where(a => a.SourceId == source).OrderBy(a => a.Time).ToArray();
         DisplayRange = Math.Max(.2, Points.Select(p => Math.Abs(p.Offset)).DefaultIfEmpty().Max());
+        if (!includeSegments) return;
         double start = 0;
         for (int i = 0; i < p.Clips.Count; i++)
         {

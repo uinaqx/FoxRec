@@ -200,6 +200,7 @@ internal static partial class Verification
             Pass("shared immutable frame survives cache eviction without copying pixels");
 
             Pass(CheckPeaks(folder, ct));
+            Pass("waveform contour on light and dark stages, display gain, compact bounds, viewport seams and audio fades");
             Pass(VerifyRetouch(cameraReference));
             VerifyPrimaryCamera(folder, ct);
             Pass("camera-only mirror, smoothing, brightness, DogSC mask and camera order, continuous video inset, reset, export and untouched source");

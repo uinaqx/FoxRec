@@ -915,11 +915,55 @@ internal sealed partial class Editor
         Capture("filmstrip-zoom");
         timelineScroll.ScrollToRightEnd(); UpdateLayout();
         Assert(clipViews[^1].Thumb.Source != null && clipViews[0].Thumb.Source == null, "scrolling did not switch filmstrip viewport");
-        wave = true; RebuildPrimaryTrack(); RefreshVisibleStrips();
+        var originalCard = clipViews[^1].Card;
+        SetWaveformMode(true);
         Assert(clipViews[^1].Thumb.Tag is StripPart { Audio: true }, "waveform not refreshed");
-        wave = false; RebuildPrimaryTrack(); ZoomAt(1); UpdateLayout();
+        SetWaveformMode(false); ZoomAt(1); UpdateLayout();
+        Assert(ReferenceEquals(originalCard, clipViews[^1].Card), "waveform toggle replaced clip controls");
         Assert(clipViews.All(v => v.Thumb.Source != null), "fit did not restore thumbnails");
         log("PASS 64x viewport-only filmstrips, pan, waveform and fit");
+        var scopeBefore = includeSoundLanes;
+        var audioBefore = d.Clips[0];
+        var voiceId = Guid.NewGuid();
+        var stem = new ProjectAsset(voiceId, "Waveform", "system.wav", "audio", d.Duration, 0, 0, true);
+        var speechTrack = new Layer { Kind = "audio", AssetId = voiceId, Start = 0, End = Math.Min(d.Length, d.Duration) };
+        d.Assets.Add(stem); d.Layers.Add(speechTrack);
+        d.Clips[0] = audioBefore with { Scene = audioBefore.Scene with { SystemMuted = true, MicMuted = true } };
+        try
+        {
+            ShowSoundLanes(false);
+            SetWaveformMode(true);
+            var firstStrip = clipViews[0].Thumb;
+            var silentNote = ((Grid)firstStrip.Parent).Children.OfType<TextBlock>().Single();
+            Assert(silentNote.Visibility == Visibility.Visible, "silent strip label");
+            ShowSoundLanes(true);
+            ShowSoundLanes(false);
+            if (LayerPeaks(d, speechTrack) is not { } read) throw new Exception("missing test soundtrack");
+            Assert(await read is { Audible: true }, "missing PCM voice index");
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert(silentNote.Visibility == Visibility.Visible && firstStrip.Tag is StripPart { Mixed: false },
+                "stale audio result overlaid a muted clip");
+            var audioScope = (MenuItem)timelineCenterMode.ContextMenu.Items[0];
+            audioScope.IsChecked = true;
+            audioScope.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert(includeSoundLanes && silentNote.Visibility == Visibility.Collapsed && firstStrip.Tag is StripPart { Mixed: true },
+                "separate voice track absent");
+            Capture("mixed-waveform");
+            ShowSoundLanes(false);
+            d.Layers.Remove(speechTrack);
+            speechTrack = speechTrack with { MainGroup = audioBefore.Group };
+            d.Layers.Add(speechTrack);
+            firstStrip.Tag = null;
+            RefreshVisibleStrips();
+            Assert(silentNote.Visibility == Visibility.Collapsed, "linked soundtrack missing from clip-only mode");
+        }
+        finally
+        {
+            d.Layers.Remove(speechTrack); d.Assets.Remove(stem); d.Clips[0] = audioBefore;
+            includeSoundLanes = scopeBefore;
+            SetWaveformMode(false); RefreshVisibleStrips();
+        }
+        log("PASS continuous waveform, attached audio, optional independent lanes, silent label and late result rejection");
         Click("timeline.labels"); Assert(compactLabels, "collapse track names"); Click("timeline.labels");
         ChooseTimelineTool("cut");
         CutAt(.8 * TrackWidth() / d.Length);

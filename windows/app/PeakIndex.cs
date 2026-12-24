@@ -17,9 +17,32 @@ internal sealed class PeakIndex
     internal bool Audible => levels[^1][0] != 0;
     internal int Bins => levels[0].Length;
     internal int Bytes { get; }
+    internal double DisplayGain { get; }
+    // Histogram and percentile used by DogSC EditorTimelineWaveformPresentation.
+    // Normalization is for drawing only. Never apply it to preview or export audio.
+    internal static double Gain(ReadOnlySpan<byte> bins)
+    {
+        Span<int> histogram = stackalloc int[256];
+        histogram.Clear();
+        int audible = 0;
+        foreach (byte peak in bins)
+            if (peak >= 8) { ++histogram[peak]; ++audible; }
+        if (audible == 0) return 1;
+        int remaining = Math.Max(1, (int)(audible * .90));
+        for (int i = 8; i < 256; ++i)
+            if ((remaining -= histogram[i]) <= 0) return Math.Clamp(.90 * 255 / i, 1, 12);
+        return 1;
+    }
+    internal static PeakIndex FromLevels(float[] values, double seconds)
+    {
+        if (values.Length < 1 || !double.IsFinite(seconds) || seconds <= 0) throw new InvalidDataException("Invalid envelope");
+        var bins = Array.ConvertAll(values, x => (byte)Math.Clamp((int)Math.Round(255 * x), 0, 255));
+        return new(bins, bins.Length / seconds);
+    }
     PeakIndex(byte[] bins, double frequency)
     {
         binsPerSecond = frequency;
+        DisplayGain = Gain(bins);
         var rows = new List<byte[]> { bins };
         Bytes = bins.Length;
         while (bins.Length > 1)

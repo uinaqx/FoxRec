@@ -75,7 +75,7 @@ internal sealed partial class Editor
                 ed.Show();
                 ed.Open(Path.GetFullPath(projectPath));
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                bool Loading() => ed.thumbs != null || ed.stillTask != null ||
+                bool Loading() => ed.thumbs != null || ed.stillTask != null || ed.waveformJobs.Values.Any(job => !job.IsCompleted) ||
                     ed.mediaPictures.Values.Any(job => !job.IsCompleted);
                 async Task Ready()
                 {
@@ -87,6 +87,9 @@ internal sealed partial class Editor
                 await Ready();
 
                 var current = ed.doc ?? throw new InvalidOperationException("Missing sample");
+                // The sample's recording stem is muted. Show its independent
+                // voice lane alongside the film for the overview screenshots.
+                ed.ShowSoundLanes(true);
                 var inspectorHost = ed.inspectorHost;
                 double sampleTime = current.Captions.FirstOrDefault() is { } cue ? (cue.Start + cue.End) * .5 : Math.Min(1.65, current.Length * .5);
                 ed.SetTime(sampleTime, true);
@@ -107,9 +110,11 @@ internal sealed partial class Editor
                 RenderVisual(surface, 1280, 760, 96, "snap-editor-overview.png");
                 var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 Appearance.Apply("dark");
+                ed.RefreshVisibleStrips();
                 await Task.Delay(200);
                 RenderVisual(surface, 1280, 760, 96, "snap-editor-dark.png");
                 Appearance.Apply("light");
+                ed.RefreshVisibleStrips();
                 ed.OpenSide("captions");
                 await Task.Delay(200);
                 RenderVisual(surface, 1280, 760, 96, "snap-editor-captions.png");

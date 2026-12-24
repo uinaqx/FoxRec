@@ -31,6 +31,8 @@ internal sealed partial class AppSettingsData
     public bool PauseOnSwitch { get; set; } = true;
     public bool TimelineSnap { get; set; }
     public bool TimelineSkimming { get; set; }
+    public bool ShowSoundLanes { get; set; }
+    public bool WaveformClips { get; set; }
     public CameraProfile? Studio { get; set; }
     public bool ShowCameraPreview { get; set; } = true;
     public string CameraShape { get; set; } = "circle";
@@ -171,6 +173,8 @@ internal static partial class SettingsStore
     public static bool PauseOnSwitch { get => data.PauseOnSwitch; set { data.PauseOnSwitch = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
     public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
+    public static bool ShowSoundLanes { get => data.ShowSoundLanes; set { data.ShowSoundLanes = value; Save(); } }
+    public static bool WaveformClips { get => data.WaveformClips; set { data.WaveformClips = value; Save(); } }
     public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
     public static bool ShowCameraPreview { get => data.ShowCameraPreview; set { data.ShowCameraPreview = value; Save(); } }
     public static string CameraShape { get => data.CameraShape is "roundedSquare" or "sourceAspect" ? data.CameraShape : "circle"; set { data.CameraShape = value; Save(); } }
@@ -378,6 +382,8 @@ internal sealed partial class SettingsWindow : Window
                 DS.InfoNote("info", Text("适屏模式按窗口大小和屏幕缩放比例播放，暂停后恢复原画。自动帧率会在四核及以上设备上用 60 FPS 预览高帧率素材。导出设置独立。", "Fit view adapts playback to the window and DPI, returning to full resolution on pause. Auto uses 60 FPS for high-rate media on four or more logical processors. Exports are independent."))
             ]));
             page.Children.Add(DS.Section(Text("时间线", "Timeline"), [
+                DS.ToggleRow(Text("主轨波形包含独立音轨", "Include audio lanes in primary waveform"),
+                    SettingsStore.ShowSoundLanes, v => { SettingsStore.ShowSoundLanes = v; onChanged(); }),
                 DS.ToggleRow(Text("默认开启磁吸对齐", "Enable timeline snapping"), SettingsStore.TimelineSnap, v => { SettingsStore.TimelineSnap = v; onChanged(); })
             ]));
             AddExportSettings(page);

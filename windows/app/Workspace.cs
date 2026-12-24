@@ -899,6 +899,8 @@ internal sealed partial class Editor
         {
             darkStage = SettingsStore.DarkStage;
             snapEnabled = SettingsStore.TimelineSnap;
+            includeSoundLanes = SettingsStore.ShowSoundLanes;
+            RefreshVisibleStrips();
             island?.RefreshFromSettings();
             StageBrush(); Chrome();
             if (doc == null) Empty(); else { Inspect(preserveScroll: true); QueueStill(immediate: true); }
@@ -1000,7 +1002,15 @@ internal sealed partial class Editor
         timelineLeftTools.Children.Add(Tool("sliders", Text("剪辑操作", "Edit actions"), TimelineActions));
         timelineCenterMode.Content = DS.Segmented(
             [(false, Text("画面", "Frames"), "film"), (true, Text("波形", "Waveform"), "waveform")],
-            wave, w => { wave = w; EditTools(); if (doc != null) { RebuildPrimaryTrack(); RefreshVisibleStrips(); LoadThumbsIfNeeded(); } });
+            wave, SetWaveformMode);
+        timelineCenterMode.ToolTip = Text("右键选择波形中包含的音轨", "Right-click to choose which audio lanes to show");
+        var scope = new MenuItem { IsCheckable = true, Header = Text("主轨波形包含独立音轨", "Include audio lanes in primary waveform") };
+        AutomationProperties.SetAutomationId(scope, "timeline.waveform.includeAudio");
+        scope.Click += (_, _) => ShowSoundLanes(scope.IsChecked);
+        var audioMenu = new ContextMenu();
+        audioMenu.Items.Add(scope);
+        audioMenu.Opened += (_, _) => scope.IsChecked = includeSoundLanes;
+        timelineCenterMode.ContextMenu = audioMenu;
 
         timelineRightTools.Children.Clear();
         timelineRightTools.Children.Add(TimelineToggle("timeline.snap", Text("吸附", "Snap"), "magnet", snapEnabled, () =>

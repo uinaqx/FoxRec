@@ -80,6 +80,8 @@ The completion card appears after the original recording and editable project ar
 
 ### Fine control
 
+Switch between **Frames** for thumbnails with a compact waveform and **Waveform** for a larger view. Right-click the switch and select **Include audio lanes in primary waveform** to see voiceovers and effects alongside each clip’s audio. FoxRec enlarges quiet waveforms for visibility without changing playback or export levels.
+
 - Search for **Camera sync lane** or **Microphone sync lane** with `Ctrl+P` on a clip with the corresponding independent track. Double-click to add a point. Drag horizontally to set time and vertically to set offset. Up and Down adjust by 5 ms, or 50 ms while holding Shift. Positive offsets advance the track. Enter previews the adjustment and returns to the point.
 - The camera layout menu includes left and right splits and custom presets. Linked camera and screen motion clips can move, trim and split together. A camera-only take can turn into an inset when you add a video overlay.
 - At a video overlay, find **Zoom overlay video** to adjust its focus separately. The focus tracks can be folded together. Hold Alt while dragging to bypass edge, center and spacing guides.
