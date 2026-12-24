@@ -665,6 +665,18 @@ internal sealed partial class Editor
         mediaWidth = 248; inspectorWidth = 285; ArrangeWorkspace(); UpdateLayout();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var unchanged = still.Source;
+        foreach (double size in new[] { 340, 480, 580, 705 })
+        {
+            hudControls.Width = size;
+            UpdateLayout(); FitTransport(); UpdateLayout();
+            Assert((Grid.GetRow(statusTools) == 1) == (size < 446) &&
+                previewMenu?.IsVisible == (size is >= 446 and < 644) && previewOptions?.IsVisible != previewMenu?.IsVisible &&
+                timeTotal?.IsVisible == (size != 480) &&
+                ReferenceEquals(still.Source, unchanged), "adaptive playback toolbar " + size);
+        }
+        hudControls.ClearValue(WidthProperty);
+        UpdateLayout();
+        log("PASS 340, 480, 580 and 705 DIP playback controls, compact quality menu, two rows and unchanged preview");
         LayoutMonitor(true); UpdateLayout();
         Assert(hudSurface.ActualWidth <= 567 && stageHost.Background is DrawingBrush &&
             Math.Abs(positionBar.ActualWidth - still.ActualWidth) < 2, "floating bar and picture-width scrubber");

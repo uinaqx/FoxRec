@@ -26,7 +26,12 @@ internal static class SnapshotRunner
         bitmap.Render(root);
     }
 
-    public static int Run(string projectPath, string outDir)
+    public static int Run(string projectPath, string outDir) => Editor.RunSnapshots(projectPath, outDir);
+}
+
+internal sealed partial class Editor
+{
+    internal static int RunSnapshots(string projectPath, string outDir)
     {
         Directory.CreateDirectory(outDir);
         int exitCode = 0;
@@ -41,7 +46,7 @@ internal static class SnapshotRunner
             int pxW = Math.Max(1, (int)Math.Round((root.ActualWidth + root.Margin.Left + root.Margin.Right) * dpi / 96.0));
             int pxH = Math.Max(1, (int)Math.Round((root.ActualHeight + root.Margin.Top + root.Margin.Bottom) * dpi / 96.0));
             var rtb = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
-            RenderContent(rtb, root);
+            SnapshotRunner.RenderContent(rtb, root);
             var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(rtb));
             using var fs = File.Create(Path.Combine(outDir, file));
             enc.Save(fs);
@@ -52,80 +57,100 @@ internal static class SnapshotRunner
             try
             {
                 var ed = new Editor(null) { Width = 1280, Height = 760, Left = -4000, Top = -4000 };
+                // Hosted desktops can be narrower than the layout being
+                // verified. A Canvas measures its child without a screen
+                // constraint, so we render the real editor at each size.
+                var surface = ed.workspaceRoot;
+                ed.Content = null;
+                var host = new System.Windows.Controls.Canvas();
+                host.Children.Add(surface);
+                ed.Content = host;
+                void Layout(int width, int height)
+                {
+                    ed.Width = surface.Width = width;
+                    ed.Height = surface.Height = height;
+                    ed.UpdateLayout();
+                }
+                Layout(1280, 760);
                 ed.Show();
                 ed.Open(Path.GetFullPath(projectPath));
-                await Task.Delay(1600);
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                bool Loading() => ed.thumbs != null || ed.stillTask != null ||
+                    ed.mediaPictures.Values.Any(job => !job.IsCompleted);
+                async Task Ready()
+                {
+                    for (int n = 0; n < 600 && Loading(); ++n) await Task.Delay(50);
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    if (Loading() || ed.still.Source == null)
+                        throw new TimeoutException("Editor pictures not available");
+                }
+                await Ready();
 
-                var setMat = typeof(Editor).GetField("materialKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var setTab = typeof(Editor).GetField("tabKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var setFrame = typeof(Editor).GetField("frameKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var setTime = typeof(Editor).GetMethod("SetTime", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var queueStill = typeof(Editor).GetMethod("QueueStill", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var inspect = typeof(Editor).GetMethod("Inspect", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var drawLanes = typeof(Editor).GetMethod("DrawLanes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                var inspectorHost = (System.Windows.Controls.DockPanel)typeof(Editor).GetField("inspectorHost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(ed)!;
-
-                var current = (Project)typeof(Editor).GetField("doc", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(ed)!;
+                var current = ed.doc ?? throw new InvalidOperationException("Missing sample");
+                var inspectorHost = ed.inspectorHost;
                 double sampleTime = current.Captions.FirstOrDefault() is { } cue ? (cue.Start + cue.End) * .5 : Math.Min(1.65, current.Length * .5);
-                setTime?.Invoke(ed, [sampleTime, true]);
-                queueStill?.Invoke(ed, [true]);
-                var stillJob = typeof(Editor).GetField("stillTask", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-                for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                ed.SetTime(sampleTime, true);
+                ed.QueueStill(true);
+                for (int i = 0; i < 120 && ed.stillTask != null; ++i) await Task.Delay(100);
                 await Task.Delay(350);
 
-                ed.Width = 1600; ed.Height = 950;
-                await Task.Delay(600);
-                RenderVisual((FrameworkElement)ed.Content, 1600, 950, 96, "snap-editor-wide.png");
-                ed.Width = 1280; ed.Height = 760;
+                Layout(1600, 950);
+                await Task.Delay(350);
+                await Ready();
+                if (ed.sourcePictures.Values.Any(holder => holder.Background is not ImageBrush))
+                    throw new InvalidOperationException("Missing source thumbnail in media bin");
+                if (!ed.sidePanel.IsVisible || surface.ActualWidth != 1600 || surface.ActualHeight != 950)
+                    throw new InvalidOperationException("Wide three-pane layout was constrained by the host");
+                RenderVisual(surface, 1600, 950, 96, "snap-editor-wide.png");
+                Layout(1280, 760);
                 await Task.Delay(250);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-overview.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-overview.png");
                 var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-                var side = typeof(Editor).GetMethod("OpenSide", flags)!;
                 Appearance.Apply("dark");
                 await Task.Delay(200);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-dark.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-dark.png");
                 Appearance.Apply("light");
-                side.Invoke(ed, ["captions"]);
+                ed.OpenSide("captions");
                 await Task.Delay(200);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-captions.png");
-                side.Invoke(ed, ["ai"]);
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-captions.png");
+                ed.OpenSide("ai");
                 await Task.Delay(200);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-assistant.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-assistant.png");
                 await ed.ShowExampleReview(sampleTime);
                 await Task.Delay(200);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-share.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-share.png");
                 ed.ClearExampleReview();
-                side.Invoke(ed, ["media"]);
-                typeof(Editor).GetField("sidebarOpen", flags)!.SetValue(ed, null);
-                typeof(Editor).GetField("overview", flags)!.SetValue(ed, false);
-                setMat?.SetValue(ed, "动效");
-                inspect?.Invoke(ed, [false]);
+                ed.OpenSide("media");
+                ed.sidebarOpen = null;
+                ed.overview = false;
+                ed.materialKey = "动效";
+                ed.Inspect(false);
                 await Task.Delay(350);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-background.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-background.png");
 
-                setFrame?.SetValue(ed, "布局");
-                inspect?.Invoke(ed, [false]);
+                ed.frameKey = "布局";
+                ed.Inspect(false);
                 await Task.Delay(250);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-layout.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-layout.png");
 
-                setTab?.SetValue(ed, "运镜");
+                ed.tabKey = "运镜";
                 int showing = current.Clips.FindLastIndex(c => !c.Scene.ScreenHidden && !c.Scene.PushIn);
                 if (showing >= 0)
                 {
                     double at = current.Begin(showing) + current.Clips[showing].Length * .6;
-                    setTime?.Invoke(ed, [at, true]);
-                    queueStill?.Invoke(ed, [true]);
-                    for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                    ed.SetTime(at, true);
+                    ed.QueueStill(true);
+                    for (int i = 0; i < 120 && ed.stillTask != null; ++i) await Task.Delay(100);
                 }
-                inspect?.Invoke(ed, [false]);
-                drawLanes?.Invoke(ed, null);
+                ed.Inspect(false);
+                ed.DrawLanes();
                 await Task.Delay(250);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-motion.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-motion.png");
                 if (inspectorHost.Children.OfType<System.Windows.Controls.ScrollViewer>().FirstOrDefault() is { } sv)
                 {
                     sv.ScrollToVerticalOffset(416);
                     await Task.Delay(150);
-                    RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-motion-curve.png");
+                    RenderVisual(surface, 1280, 760, 96, "snap-editor-motion-curve.png");
                     sv.ScrollToVerticalOffset(0);
                 }
 
@@ -134,49 +159,51 @@ internal static class SnapshotRunner
                     var style = current.Clips[showing].Scene;
                     var priorColor = style.Grade;
                     style.Grade = ColorGrade.Cool;
-                    setTab?.SetValue(ed, "画面");
-                    setFrame?.SetValue(ed, "调色");
-                    inspect?.Invoke(ed, [false]);
-                    queueStill?.Invoke(ed, [true]);
-                    for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                    ed.tabKey = "画面";
+                    ed.frameKey = "调色";
+                    ed.Inspect(false);
+                    ed.QueueStill(true);
+                    for (int i = 0; i < 120 && ed.stillTask != null; ++i) await Task.Delay(100);
                     await Task.Delay(200);
-                    RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-color.png");
+                    RenderVisual(surface, 1280, 760, 96, "snap-editor-color.png");
                     style.Grade = priorColor;
                 }
-                setTime?.Invoke(ed, [sampleTime, true]);
-                queueStill?.Invoke(ed, [true]);
-                for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
-                setTab?.SetValue(ed, "声音");
-                inspect?.Invoke(ed, [false]);
+                ed.SetTime(sampleTime, true);
+                ed.QueueStill(true);
+                for (int i = 0; i < 120 && ed.stillTask != null; ++i) await Task.Delay(100);
+                ed.tabKey = "声音";
+                ed.Inspect(false);
                 await Task.Delay(200);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-audio.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-audio.png");
 
-                setTab?.SetValue(ed, "光标");
-                inspect?.Invoke(ed, [false]);
+                ed.tabKey = "光标";
+                ed.Inspect(false);
                 await Task.Delay(200);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-cursor.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-cursor.png");
 
-                setTab?.SetValue(ed, "开场");
+                ed.tabKey = "开场";
                 var previousOpening = current.Opening;
                 current.Opening = new OpeningSequence { Enabled = true };
-                inspect?.Invoke(ed, [false]);
+                ed.Inspect(false);
                 await Task.Delay(200);
-                RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-opening.png");
+                RenderVisual(surface, 1280, 760, 96, "snap-editor-opening.png");
 
                 current.Opening = previousOpening;
-                ed.Width = 840; ed.Height = 600;
+                Layout(840, 600);
                 await Task.Delay(250);
-                RenderVisual((FrameworkElement)ed.Content, 840, 600, 192, "snap-editor-small-200dpi.png");
+                if (ed.sidePanel.IsVisible || surface.ActualWidth != 840 || surface.ActualHeight != 600)
+                    throw new InvalidOperationException("Compact layout did not collapse the sidebar");
+                RenderVisual(surface, 840, 600, 192, "snap-editor-small-200dpi.png");
 
                 if (current.Layers.FirstOrDefault(layer => layer.Kind == "image") is { } sticker)
                 {
-                    ed.Width = 1280; ed.Height = 760;
-                    typeof(Editor).GetMethod("SelectLayer", flags)!.Invoke(ed, [sticker, true]);
-                    for (int i = 0; i < 120 && stillJob.GetValue(ed) != null; ++i) await Task.Delay(100);
+                    Layout(1280, 760);
+                    ed.SelectLayer(sticker, true);
+                    for (int i = 0; i < 120 && ed.stillTask != null; ++i) await Task.Delay(100);
                     await Task.Delay(250);
                     if (RecorderIsland.FindButton(ed, "canvas.quick.background") is not { IsVisible: true })
                         throw new InvalidOperationException("No quick controls for the selected sticker.");
-                    RenderVisual((FrameworkElement)ed.Content, 1280, 760, 96, "snap-editor-sticker.png");
+                    RenderVisual(surface, 1280, 760, 96, "snap-editor-sticker.png");
                 }
 
                 var sounds = new SoundPalette();
@@ -272,7 +299,7 @@ internal sealed partial class Editor
         var example = doc = original.Snapshot();
         try
         {
-            Width = 1400; Height = 872;
+            Width = workspaceRoot.Width = 1400; Height = workspaceRoot.Height = 872;
             int index = Math.Max(0, example.Clips.FindIndex(c => !c.Scene.ScreenHidden));
             var clip = example.Clips[index];
             SetTime(example.Begin(index) + clip.Length * .55, true);
@@ -285,7 +312,7 @@ internal sealed partial class Editor
                 await Task.Delay(260);
                 inspectorScroll.ScrollToBottom();
                 UpdateLayout();
-                CaptureUi((FrameworkElement)Content, Path.Combine(folder, "snap-editor-" + name + ".png"));
+                CaptureUi(workspaceRoot, Path.Combine(folder, "snap-editor-" + name + ".png"));
             }
             materialKey = "壁纸";
             clip.Scene.BackgroundImage = null;

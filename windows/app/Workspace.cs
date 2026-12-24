@@ -22,6 +22,9 @@ internal sealed partial class Editor
     readonly StackPanel stageHudRow = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel stageReadout = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly Grid hudControls = new() { Height = 42 };
+    readonly Viewbox playTools = new() { StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Center };
+    readonly Viewbox statusTools = new() { StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Right };
+    FrameworkElement? previewOptions, previewMenu, cropLabel, timeTotal;
     readonly Border hudSurface = new() { Margin = new Thickness(12, 0, 12, 8), Padding = new Thickness(9, 0, 9, 0) };
     readonly Grid positionBar = new() { Background = Brushes.Transparent, Height = 15, Margin = new Thickness(24, 0, 24, 0), Cursor = Cursors.Hand };
     readonly Border elapsedBar = new() { Background = DS.Highlight, Height = 3, CornerRadius = new CornerRadius(2) };
@@ -195,13 +198,14 @@ internal sealed partial class Editor
         hudControls.ColumnDefinitions.Add(new());
         hudControls.ColumnDefinitions.Add(new() { Width = new GridLength(100) });
         hudControls.ColumnDefinitions.Add(new());
+        hudControls.RowDefinitions.Add(new() { Height = new GridLength(42) });
+        hudControls.RowDefinitions.Add(new());
         static Viewbox Fit(FrameworkElement child, HorizontalAlignment align) =>
             new() { Child = child, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = align };
         hudControls.Children.Add(Fit(stageHudRow, HorizontalAlignment.Left));
-        var playbackButtons = Fit(transport, HorizontalAlignment.Center);
-        Grid.SetColumn(playbackButtons, 1); hudControls.Children.Add(playbackButtons);
-        var status = Fit(stageReadout, HorizontalAlignment.Right);
-        Grid.SetColumn(status, 2); hudControls.Children.Add(status);
+        playTools.Child = transport; hudControls.Children.Add(playTools);
+        statusTools.Child = stageReadout; hudControls.Children.Add(statusTools);
+        hudControls.SizeChanged += (_, e) => { if (e.WidthChanged) FitTransport(); };
         hudSurface.Child = hudControls;
         hud.Children.Add(hudSurface);
         Grid.SetRow(hud, 1); stageHost.Children.Add(hud);
@@ -539,10 +543,34 @@ internal sealed partial class Editor
 
     string DurationText => Timecode(doc?.Length ?? 0);
 
+    // Keep labels legible when both sidebars are open. Reflow the existing
+    // controls in place so a resize never restarts playback or steals focus.
+    void FitTransport()
+    {
+        double width = hudControls.ActualWidth;
+        bool stacked = width is > 0 and < 446;
+        bool compact = !stacked && width < 644 || stacked && width < 312;
+        hudControls.Height = stacked ? 77 : 42;
+        hudControls.ColumnDefinitions[1].Width = new GridLength(stacked ? 0 : 100);
+        hudControls.ColumnDefinitions[2].Width = stacked ? new GridLength(100) : new GridLength(1, GridUnitType.Star);
+        Grid.SetColumn(playTools, stacked ? 2 : 1);
+        Grid.SetRow(statusTools, stacked ? 1 : 0);
+        Grid.SetColumn(statusTools, stacked ? 0 : 2);
+        Grid.SetColumnSpan(statusTools, stacked ? 3 : 1);
+        statusTools.HorizontalAlignment = stacked ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        if (timeTotal != null)
+            timeTotal.Visibility = width < 520 && !stacked ? Visibility.Collapsed : Visibility.Visible;
+        if (previewOptions != null) previewOptions.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (previewMenu != null) previewMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        if (cropLabel != null)
+            cropLabel.Visibility = (stacked ? width < 345 : width < 570) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     void RefreshTransport()
     {
         stageHudRow.Children.Clear();
         stageReadout.Children.Clear();
+        previewOptions = previewMenu = cropLabel = null;
         positionBar.Visibility = doc == null ? Visibility.Hidden : Visibility.Visible;
         hudRatioText = null;
         if (doc != null)
@@ -562,6 +590,7 @@ internal sealed partial class Editor
             var cropInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             cropInner.Children.Add(views.Icon("crop", 13.5, DS.SecondaryText));
             var cLbl = DS.Text(Text("裁切", "Crop"), 12, DS.SecondaryText, FontWeights.Medium);
+            cropLabel = cLbl;
             cLbl.Margin = new Thickness(5, 0, 0, 0); cropInner.Children.Add(cLbl);
             var cropBtn = SwiftViews.Hit(Text("裁切", "Crop"), "hud.crop",
                 new Border { Padding = new Thickness(8, 0, 8, 0), Height = 30, Child = cropInner },
@@ -618,24 +647,43 @@ internal sealed partial class Editor
         });
         stageReadout.Children.Add(time);
         var total = DS.Text(" / " + DurationText, 12, DS.TertiaryText);
+        timeTotal = total;
+        time.ToolTip = Text("总时长 ", "Duration ") + DurationText;
         total.Margin = new Thickness(2, 0, 8, 0); stageReadout.Children.Add(total);
         if (doc != null)
         {
-            var quality = DS.Segmented([(-1, Text("适屏", "Fit"), (string?)null), (360, Text("流畅", "Fast"), null), (720, Text("高清", "HD"), null),
-                (0, Text("原画", "Full"), null)],
-                SettingsStore.PreviewHeight, v =>
-                {
-                    bool resume = playing;
-                    PausePlayer(false);
-                    SettingsStore.PreviewHeight = v;
-                    RefreshTransport();
-                    if (resume) Play(); else QueueStill(true);
-                });
+            (int Value, string Label, string? Icon)[] choices = [
+                (-1, Text("适屏", "Fit"), null), (360, Text("流畅", "Fast"), null),
+                (720, Text("高清", "HD"), null), (0, Text("原画", "Full"), null)];
+            void Choose(int v)
+            {
+                if (v == SettingsStore.PreviewHeight) return;
+                bool resume = playing;
+                var loop = reviewLoop;
+                PausePlayer(false);
+                SettingsStore.PreviewHeight = v;
+                RefreshTransport();
+                if (resume) PlayAt(SettingsStore.PreviewFps, loop); else QueueStill(true);
+            }
+            var quality = previewOptions = DS.Segmented(choices, SettingsStore.PreviewHeight, Choose);
             var (w, h) = doc.Size(0);
             quality.ToolTip = Text($"适屏按窗口播放、暂停恢复原画 · 流畅 360p · 高清 720p · 原画 {w} × {h}。导出分辨率另设。",
                 $"Fit plays at display size and restores full detail on pause · Fast 360p · HD 720p · Full {w} × {h}. Exports are independent.");
             quality.Width = 156; stageReadout.Children.Add(quality);
+            var value = choices.FirstOrDefault(c => c.Value == SettingsStore.PreviewHeight).Label ?? choices[0].Label;
+            var face = new StackPanel { Orientation = Orientation.Horizontal };
+            face.Children.Add(DS.Text(value, 12, DS.PrimaryText, FontWeights.Medium));
+            var arrow = views.Icon("chevronDown", 9, DS.SecondaryText); arrow.Margin = new Thickness(5, 0, 0, 0);
+            face.Children.Add(arrow);
+            previewMenu = SwiftViews.Hit(Text("预览画质", "Preview quality") + " · " + value, "preview.quality",
+                new Border { Child = face, Padding = new Thickness(9, 6, 9, 6), Background = DS.PanelRaised, CornerRadius = new CornerRadius(9) },
+                button => Menu(button, choices.Select(choice =>
+                    ((SettingsStore.PreviewHeight == choice.Value ? "✓  " : "     ") + choice.Label +
+                        (choice.Value > 0 ? $" · {choice.Value}p" : ""), (Action)(() => Choose(choice.Value))))));
+            previewMenu.ToolTip = quality.ToolTip;
+            stageReadout.Children.Add(previewMenu);
         }
+        FitTransport();
         Clock();
     }
 
