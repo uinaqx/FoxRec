@@ -6,11 +6,11 @@
 #include <vector>
 
 // Both timestamps use the compositor's QPC time base (100 ns ticks).
-// At 60 Hz two surfaces can arrive in one output interval and none in the
-// next. Preserve their order within a two-frame budget. With stale timestamps,
-// slower capture settings or a backlog, catch up to the newest surface.
+// Two surfaces can arrive in one output interval and none in the next.
+// Preserve their order within a 33 ms budget (two periods at 60 Hz).
+// With stale timestamps or a backlog, catch up to the newest surface.
 inline bool keepCaptureFrame(int fps, int64_t now, int64_t timestamp) noexcept {
-    return fps == 60 && timestamp > 0 && timestamp <= now && now - timestamp <= 333333;
+    return (fps == 60 || fps == 30) && timestamp > 0 && timestamp <= now && now - timestamp <= 333333;
 }
 
 // A fixed-rate encoder and the compositor have independent phases. When
@@ -18,7 +18,7 @@ inline bool keepCaptureFrame(int fps, int64_t now, int64_t timestamp) noexcept {
 // before holding the previous image. Don't delay idle sources or add time
 // on every frame. All quantities are in 100 ns units.
 inline int64_t arrivalBudget(int fps, int64_t due, int64_t now, int64_t lastUpdate) noexcept {
-    if (fps != 60 || lastUpdate < 0 || now < lastUpdate || now - lastUpdate > 500000) return 0;
+    if ((fps != 60 && fps != 30) || lastUpdate < 0 || now < lastUpdate || now - lastUpdate > 500000) return 0;
     return std::clamp<int64_t>(60000 - (now - due), 0, 60000);
 }
 

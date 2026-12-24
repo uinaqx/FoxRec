@@ -32,12 +32,16 @@ int main() {
     assert(!keepCaptureFrame(60, 1000000, 666666));
     assert(!keepCaptureFrame(60, 1000000, 1000001));
     assert(!keepCaptureFrame(60, 1000000, 0));
-    assert(!keepCaptureFrame(30, 1000000, 833333));
+    assert(keepCaptureFrame(30, 1000000, 833333));
+    assert(!keepCaptureFrame(30, 1000000, 666666));
+    assert(!keepCaptureFrame(0, 1000000, 833333));
     assert(arrivalBudget(60, 166666, 166666, 0) == 60000);
     assert(arrivalBudget(60, 166666, 206666, 0) == 20000);
     assert(!arrivalBudget(60, 166666, 226666, 0));
     assert(!arrivalBudget(60, 1500000, 1500000, 500000));
-    assert(!arrivalBudget(30, 333333, 333333, 0));
+    assert(arrivalBudget(30, 333333, 333333, 0) == 60000);
+    assert(!arrivalBudget(30, 333333, 400000, 0));
+    assert(!arrivalBudget(15, 333333, 333333, 0));
     CaptureTiming timing;
     assert(!arrivalBudget(60, 0, 0, timing.lastUpdate));
     timing.sampled(true, false, 0, 0);

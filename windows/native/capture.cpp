@@ -190,7 +190,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     // their event alive independently of a pause, resize or shutdown.
     std::shared_ptr<winrt::handle> arrival;
     Direct3D11CaptureFramePool::FrameArrived_revoker notification;
-    if (fps == 60 && !compatibility) arrival = std::make_shared<winrt::handle>(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!compatibility) arrival = std::make_shared<winrt::handle>(CreateEventW(nullptr, FALSE, FALSE, nullptr));
     auto startGraphics = [&] {
         if (arrival && *arrival) {
             notification = pool.FrameArrived(winrt::auto_revoke, [arrival](auto&&, auto&&) noexcept {
@@ -206,7 +206,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         // lands just before the application sampling deadline. Allow nearby
         // updates without changing the requested output rate.
         if constexpr (requires { stream.MinUpdateInterval(8ms); }) {
-            try { stream.MinUpdateInterval(fps == 60 ? 0ms : 14ms); }
+            try { stream.MinUpdateInterval(fps == 60 ? 0ms : 4ms); }
             catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
         }
     };
@@ -414,7 +414,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             auto latest = acquire();
             for (int i = 1; i < buffers(); i++) {
                 if (!latest) break;
-                if (fps == 60 && take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
+                if (take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
                 auto next = pool.TryGetNextFrame();
                 if (!next) break;
                 ++superseded;

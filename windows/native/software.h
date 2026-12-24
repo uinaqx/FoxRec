@@ -281,6 +281,7 @@ public:
             << "\",\"pixelFormat\":\"" << (software ? "i420" : nv12 ? "nv12" : "rgb32")
             << "\",\"timing\":\"" << (adaptive ? "source" : "fixed")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
+            << ",\"encoderComplexity\":" << (movie ? movie->complexity : -1)
             << ",\"identical\":" << same << ",\"checkpoints\":" << sourceClock.checkpoints
             << ",\"adjustedTimes\":" << sourceClock.adjusted << ",\"omitted\":" << (adaptive ? samples - submitted : 0)
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized

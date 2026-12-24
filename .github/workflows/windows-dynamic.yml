@@ -2,6 +2,11 @@ name: Windows moving window capture
 on:
   workflow_dispatch:
     inputs:
+      tune:
+        description: Compare source sampling with the previous development build
+        type: boolean
+        required: false
+        default: false
       observe:
         description: Also measure direct WGC delivery of the synthetic chart without an encoder
         type: boolean
@@ -46,6 +51,12 @@ jobs:
           persist-credentials: false
           ref: 3dcb815e7ba1694d818cc50b60be79597c13e468
           path: reference
+      - uses: actions/checkout@v5
+        if: inputs.tune
+        with:
+          persist-credentials: false
+          ref: fb9ac8e4b6c6226a07f9d80f8dba877336ff414c
+          path: control
       - name: Compile the native recorder and moving chart
         shell: pwsh
         run: |
@@ -91,6 +102,21 @@ jobs:
           ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
           if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
+      - name: Measure the previous sampling and H.264 path on the same desktop
+        if: inputs.tune
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          ./control/windows/native/build.cmd $arch
+          if ($LASTEXITCODE) { throw 'Control compilation failed' }
+          $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
+          $control = "$PWD/control/windows/native/out$part"
+          $dir = "$env:RUNNER_TEMP/control-source"
+          New-Item -Type Directory -Force "$control/tools" | Out-Null
+          Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$control/tools"
+          ./DynamicCapture.exe "$control/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
+          if ($LASTEXITCODE) { throw 'Control recording failed' }
+          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$control/tools" --source
       - name: Measure original frame IDs without an encoder
         if: inputs.observe
         shell: pwsh
