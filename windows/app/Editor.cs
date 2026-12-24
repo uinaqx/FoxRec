@@ -258,7 +258,7 @@ internal sealed partial class Editor : Window
         if (!FlushSave()) return;
         // Probe the next file before detaching the current editor. An unreadable
         // or truncated take should leave the open timeline and its history intact.
-        double fps = Tools.Probe(p.Media).Fps;
+        double fps = PreviewTiming.EditRate(p.Media, Tools.Probe(p.Media).Fps);
         bool hasPointer = File.Exists(Path.Combine(p.Folder, "pointer.csv")) && File.ReadLines(Path.Combine(p.Folder, "pointer.csv")).Skip(1).Any();
         stillTask?.Cancel(); stillTask = null;
         thumbs?.Cancel(); thumbs = null;
@@ -274,6 +274,7 @@ internal sealed partial class Editor : Window
         tabKey = "画面"; frameKey = "背景"; overview = true; ResetSidePanel();
         pointerAvailable = hasPointer;
         sourceFps = fps;
+        secondaryRates.Clear();
         while (stage.Children.Count > 2) stage.Children.RemoveAt(stage.Children.Count - 1);
         SetTime(0);
         Refresh(structural: true);

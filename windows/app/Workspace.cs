@@ -590,6 +590,15 @@ internal sealed partial class Editor
     }
 
     double sourceFps = 30;
+    readonly Dictionary<Guid, double> secondaryRates = new();
+
+    double EditRate(Clip clip)
+    {
+        if (clip.SourceId == Guid.Empty || doc == null) return sourceFps;
+        if (secondaryRates.TryGetValue(clip.SourceId, out double rate)) return rate;
+        var path = doc.Track(clip, "screen.mp4");
+        return secondaryRates[clip.SourceId] = PreviewTiming.EditRate(path, Tools.Probe(path).Fps);
+    }
 
     void StepFrame(int direction)
     {
@@ -602,7 +611,7 @@ internal sealed partial class Editor
             int index = doc.Map(Math.Max(0, direction > 0 ? t : t - .0000001)).Index;
             var clip = doc.Clips[index];
             double start = doc.Begin(index);
-            double rate = clip.SourceId == Guid.Empty ? sourceFps : Tools.Probe(doc.Track(clip, "screen.mp4")).Fps;
+            double rate = EditRate(clip);
             double step = 1 / Math.Max(1, rate * (clip.Frozen ? 1 : clip.Speed));
             t = Math.Clamp(t + direction * step, start, start + clip.Length);
         }

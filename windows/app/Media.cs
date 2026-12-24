@@ -398,7 +398,7 @@ internal static partial class Media
     // A single source-time sampler feeds both interactive playback and encoded output.
     public static void Frames(Project p, Clip clip, double start, int count, int width, int height, int fps,
                               Composer composer, CancellationToken ct, Action<SKBitmap, int> visit, int clipIndex = -1,
-                              FrameSequence? sequence = null, Func<SKBitmap>? acquire = null)
+                              FrameSequence? sequence = null, Func<SKBitmap>? acquire = null, Func<int, bool>? skipRender = null)
     {
         var input = p.ForSource(clip);
         var (sw, sh) = SourceSize(input, width, height);
@@ -407,7 +407,7 @@ internal static partial class Media
         using var blank = hide ? new SKBitmap(2, 2) : null;
         if (hide || clip.Frozen) sequence?.CloseScreen();
         using var local = !hide && (sequence == null || clip.Frozen) ?
-            new Decoder(input.Media, at, sw, sh, clip.Frozen ? 30 : fps / clip.Speed, ct) : null;
+            new Decoder(input.Media, at, sw, sh, clip.Frozen ? 30 : fps / clip.Speed, ct, single: clip.Frozen) : null;
         var screen = hide ? null : local ?? sequence!.Get(input.Media, at, sw, sh, fps / clip.Speed, count, ct);
         var camera = Path.Combine(input.Folder, "camera.mp4");
         var offset = Offset(input);
@@ -428,6 +428,7 @@ internal static partial class Media
             if (i == 0 || !clip.Frozen) screen?.Next();
             if (cameraInfo.Seconds <= 0)
             {
+                if (skipRender?.Invoke(i) == true) continue;
                 var frame = owned ?? acquire!();
                 composer.Draw(frame, screen?.Frame ?? blank!, null, clip, source, clipIndex, renderFps: fps, ct: ct);
                 visit(frame, i);
@@ -441,6 +442,7 @@ internal static partial class Media
                 scene.CameraSize > 0 && CameraLayout.At(p, clip, source, width, height, cameraInfo.W / (double)cameraInfo.H).Opacity > 0;
             double step = clip.Frozen ? 0 : clip.Speed * adjustment.Rate / fps;
             var cam = show ? reader.Read(camera, cameraTime, cameraSize.W, cameraSize.H, step, ct) : null;
+            if (skipRender?.Invoke(i) == true) continue;
             var output = owned ?? acquire!();
             composer.Draw(output, screen?.Frame ?? blank!, cam, clip, source, clipIndex, renderFps: fps, ct: ct);
             visit(output, i);

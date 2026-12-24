@@ -26,6 +26,7 @@ internal sealed class AppSettingsData
     public bool DarkStage { get; set; }
     public bool FloatingTransport { get; set; } = true;
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
+    public int PreviewFps { get; set; }
     public bool TimelineSnap { get; set; } = true;
     public bool TimelineSkimming { get; set; }
     public CameraProfile? Studio { get; set; }
@@ -127,6 +128,7 @@ internal static class SettingsStore
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
     public static bool FloatingTransport { get => data.FloatingTransport; set { data.FloatingTransport = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
+    public static int PreviewFps { get => data.PreviewFps is 30 or 60 ? data.PreviewFps : 0; set { data.PreviewFps = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
     public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
     public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
@@ -276,7 +278,10 @@ internal sealed partial class SettingsWindow : Window
             ]));
             page.Children.Add(DS.Section(Text("预览画质", "Preview quality"), [
                 DS.Segmented([(360, Text("流畅 (360p)", "Fast (360p)"), (string?)null), (720, Text("高清 (720p)", "Sharp (720p)"), (string?)null)],
-                    SettingsStore.PreviewHeight, v => { SettingsStore.PreviewHeight = v; onChanged(); Render(); }, insideTile: true)
+                    SettingsStore.PreviewHeight, v => { SettingsStore.PreviewHeight = v; onChanged(); Render(); }, insideTile: true),
+                DS.Segmented([(0, Text("自动帧率", "Auto FPS"), (string?)null), (30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
+                    SettingsStore.PreviewFps, v => { SettingsStore.PreviewFps = v; onChanged(); Render(); }, insideTile: true),
+                DS.InfoNote("info", Text("自动模式会在四核及以上设备上用 60 FPS 预览高帧率素材。导出设置独立。", "Auto previews high-frame-rate footage at 60 FPS on PCs with four or more logical processors. Export settings are independent."))
             ]));
             page.Children.Add(DS.Section(Text("时间线", "Timeline"), [
                 DS.ToggleRow(Text("默认开启磁吸对齐", "Enable timeline snapping"), SettingsStore.TimelineSnap, v => { SettingsStore.TimelineSnap = v; onChanged(); })

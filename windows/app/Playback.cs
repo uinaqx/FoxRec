@@ -103,7 +103,7 @@ internal sealed partial class Editor
     // Render a small, bounded number of frames ahead of the UI. Decoding and
     // starting the next clip never block the WPF dispatcher or its media clock.
     static void ProducePreview(Project snap, double start, int width, int height, int fps,
-        ChannelWriter<PreviewFrame> frames, BlockingCollection<SKBitmap> available, CancellationToken ct)
+        ChannelWriter<PreviewFrame> frames, BlockingCollection<SKBitmap> available, PreviewTiming clock, CancellationToken ct)
     {
         try
         {
@@ -122,7 +122,8 @@ internal sealed partial class Editor
                     double source = range.Source + n * clip.Speed / fps;
                     if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, image)))
                         throw new OperationCanceledException(ct);
-                }, range.ClipIndex, sequence, () => available.Take(ct));
+                }, range.ClipIndex, sequence, () => available.Take(ct),
+                    n => n > 0 && n < range.Count - 1 && clock.Skip(range.FrameIndex + n, fps));
             }
             frames.TryComplete();
         }
@@ -135,7 +136,9 @@ internal sealed partial class Editor
         previous.Scene.SystemMuted == next.Scene.SystemMuted && previous.Scene.MicMuted == next.Scene.MicMuted &&
         previous.Scene.SystemVolume == next.Scene.SystemVolume && previous.Scene.MicVolume == next.Scene.MicVolume;
 
-    async void Play()
+    void Play() => PlayAt(SettingsStore.PreviewFps);
+
+    async void PlayAt(int requestedFps)
     {
         if (doc == null || operation != null) return;
         EndSkim();
@@ -153,8 +156,8 @@ internal sealed partial class Editor
         RefreshTransport();
         try
         {
-            double start = seek.Value >= snap.Length - .035 ? 0 : seek.Value;
-            const int fps = 30;
+            int fps = PreviewTiming.Rate(requestedFps, sourceFps);
+            double start = seek.Value >= snap.Length - 1.0 / fps ? 0 : seek.Value;
             var (width, height) = snap.Size(SettingsStore.PreviewHeight);
             if (previewBitmap == null || previewBitmap.PixelWidth != width || previewBitmap.PixelHeight != height)
                 previewBitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
@@ -178,7 +181,8 @@ internal sealed partial class Editor
                 pool.Add(bitmap); available.Add(bitmap);
             }
             var queue = Channel.CreateUnbounded<PreviewFrame>(new() { SingleReader = true, SingleWriter = true });
-            var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, queue.Writer, available, ct));
+            using var clock = new PreviewTiming(ct);
+            var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, queue.Writer, available, clock, ct));
             try
             {
                 int current = snap.Map(start).Index;
@@ -189,8 +193,6 @@ internal sealed partial class Editor
                     ct.ThrowIfCancellationRequested();
                     OpenAudio(snap, snap.Clips[current], mix);
                 }
-                var clock = new Stopwatch();
-                double stalled = 0;
                 while (await queue.Reader.WaitToReadAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -198,17 +200,18 @@ internal sealed partial class Editor
                     try
                     {
                         double t = frame.Number / (double)fps;
-                        if (!clock.IsRunning) clock.Start();
-                        double remaining = t + stalled - clock.Elapsed.TotalSeconds;
-                        if (remaining > .001) await Task.Delay(TimeSpan.FromSeconds(remaining), ct);
+                        if (frame.Number == 0) clock.Align(0);
+                        await clock.Until(t);
                         ct.ThrowIfCancellationRequested();
                         if (!ReferenceEquals(doc, p) || !ReferenceEquals(playback, src) || !playing) return;
                         // Drop obsolete buffered frames after a busy UI tick.
                         // If the decoder itself is behind, rebase once so a slow
                         // machine continues showing pictures instead of starving.
-                        if (remaining < -.05 && queue.Reader.TryPeek(out _)) continue;
-                        bool resync = remaining < -.12;
-                        if (resync) stalled -= remaining;
+                        double behind = clock.Elapsed - t;
+                        if (behind > 1.5 / fps && queue.Reader.TryPeek(out var next) &&
+                            next.Number / (double)fps <= clock.Elapsed) continue;
+                        bool resync = behind > .12;
+                        if (resync) clock.Align(t);
                         var clip = snap.Clips[frame.ClipIndex];
                         if (frame.ClipIndex != current)
                         {
@@ -221,10 +224,9 @@ internal sealed partial class Editor
                         }
                         if (windows != null && start + t >= windows.End - .000001)
                         {
-                            double waiting = clock.Elapsed.TotalSeconds;
                             await windows.Advance();
                             ct.ThrowIfCancellationRequested();
-                            stalled += clock.Elapsed.TotalSeconds - waiting;
+                            clock.Align(t);
                             resync = true;
                         }
                         display.WritePixels(bounds, frame.Bitmap.GetPixels(), byteCount, frame.Bitmap.RowBytes);
@@ -237,8 +239,7 @@ internal sealed partial class Editor
                     }
                     finally { available.Add(frame.Bitmap); }
                 }
-                double tail = snap.Length - start + stalled - clock.Elapsed.TotalSeconds;
-                if (tail > .001) await Task.Delay(TimeSpan.FromSeconds(tail), ct);
+                await clock.Until(snap.Length - start);
                 if (!ct.IsCancellationRequested && ReferenceEquals(doc, p)) SetTime(p.Length, false);
             }
             finally

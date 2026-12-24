@@ -271,6 +271,22 @@ internal sealed partial class Editor
         Assert(sourcePictures.TryGetValue(Guid.Empty, out var cover) && cover.Background is ImageBrush, "recording preview missing");
         Capture("overview");
         string counterRoot = Directory.CreateDirectory(Path.Combine(output, "report-secret-path")).FullName;
+        string testScreen = Path.Combine(counterRoot, "screen.mp4");
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"), """{"targetFps":60,"timing":"source"}""");
+        Assert(PreviewTiming.EditRate(testScreen, 5.1) == 60 && PreviewTiming.Rate(60, 29.97) == 60 &&
+            PreviewTiming.Rate(30, 59.94) == 30 && PreviewTiming.Rate(0, 29.97) == 30, "sparse source grid");
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"), """{"targetFps":600,"timing":"source"}""");
+        Assert(PreviewTiming.EditRate(testScreen, 29.97) == 29.97, "malformed source rate");
+        using (var stop = new CancellationTokenSource())
+        using (var clock = new PreviewTiming(stop.Token))
+        {
+            clock.Align(1);
+            Assert(clock.Skip(50, 60) && !clock.Skip(51, 60) && !clock.Skip(120, 60), "preview catch-up");
+            var waiting = clock.Until(10);
+            stop.Cancel();
+            try { await waiting; throw new Exception("timer ignored cancellation"); } catch (OperationCanceledException) { }
+        }
+        log("PASS 30/60 FPS preview, nominal sparse editing grid, bounded catch-up and cancellable timer");
         File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
             """{"source":"wgc","writer":"private-device","targetFps":60,"samples":600,"submitted":599,"seconds":10,"path":"private-file"}""");
         File.WriteAllText(Path.Combine(counterRoot, "mic-stats.json"),
@@ -835,11 +851,11 @@ internal sealed partial class Editor
         Undo(); Undo(); GoBack();
         Assert(Math.Abs(d.Captions[0].Start - originalStart) < .00001 && d.Layers.Single().Id == layerId, "group undo");
         log("PASS cross-track marquee bounds, nudge, copy, delete and undo");
-        SetTime(.4); Play();
+        SetTime(.4); PlayAt(60);
         for (int i = 0; i < 160 && playing && seek.Value < .75; ++i) await Task.Delay(50);
         Assert(seek.Value >= .75, "playhead failed to advance"); PausePlayer();
         await Ready();
-        log("PASS playback advanced to " + Timecode(seek.Value));
+        log("PASS playback advanced to " + Timecode(seek.Value) + " at a 60 FPS target");
         var mixFile = cachedPreviewMix;
         Assert(mixFile != null && File.Exists(mixFile), "missing playback mix");
         CommitScene(() => d.Clips[0].Scene.Radius = .131);
@@ -853,7 +869,7 @@ internal sealed partial class Editor
         // Exercise a cut and cancel while the producer can be blocked on its
         // buffer budget. Older tasks must never paint over the next position.
         double cutAt = d.Clips[0].Length;
-        SetTime(Math.Max(0, cutAt - .22)); Play();
+        SetTime(Math.Max(0, cutAt - .22)); PlayAt(30);
         for (int i = 0; i < 240 && playing && seek.Value < cutAt + .15; ++i) await Task.Delay(50);
         Assert(seek.Value >= cutAt + .15, "playback stopped at the clip boundary");
         PausePlayer();
