@@ -36,7 +36,9 @@ When recording a region, enter pixel dimensions, lock the aspect ratio or drag a
 
 New profiles start at 60 FPS. An upgrade keeps your previous frame rate. Choose **Source timing** on the recording bar or in settings. On the supported Windows Graphics Capture and NV12 path, FoxRec uses presentation timestamps, extends identical pictures and writes a recovery sample approximately every 200 ms during a hold. In compatibility mode the same switch is called **Merge still frames**. GDI uses desktop sampling times for H.264 and HEVC. **Fixed sampling** repeats the last picture when there is no new image. Camera-only mode and older system encoders use their own clocks.
 
-The recorder checks GPU color accuracy and times conversion and readback at the requested size. It uses the GPU when it is faster with room left for encoding. If it slows down repeatedly, the recorder switches to CPU conversion.
+For a lighter 4K recording, turn on **Half-size recording** on the recording bar. A 3840 × 2160 selection becomes 1920 × 1080. The full area is preserved, with each dimension halved and rounded down to an even number. Fine print can lose detail permanently. The camera track keeps its own resolution. Half size uses CPU scaling and color conversion.
+
+At original size, the recorder checks GPU color accuracy and times conversion and readback at the requested size. It uses the GPU when it is faster with room left for encoding. If it slows down repeatedly, the recorder switches to CPU conversion.
 
 Click the timer to compare samples, source updates and submissions. A static slide can produce about five recovery pictures a second while sampling at 60. Press `Ctrl+P` and search for **Recording details** to review per-second changes and jump to a problem interval still present in the main track. Missed deadlines and queue drops are separate. The app cannot recover pictures the source or desktop compositor never delivered. For persistent warnings, try a smaller region or 30 FPS.
 
@@ -116,7 +118,7 @@ In **Media → SFX**, choose one of 17 local presets. Try **Whoosh**, then click
 - Use `B` for the blade, `A` or `V` for selection, `K` for a layer keyframe and `M` for a marker. Jump between markers with `[` and `]`. Use `F11` to review full screen and `Ctrl+Shift+E` to save the current frame.
 - For chapter delivery, name the markers and choose the chapter option in video or audio export. Each chapter gets its own file. A manifest and optional time-shifted SRT captions accompany them.
 - For offline speech editing, use the captions panel or open the assistant with `Ctrl+K`. External assistants and MCP are optional. Review the proposed edits before applying them. Saving conversations is opt-in. When enabled, local MCP clients running as you can read the current timeline, caption text and project media IDs, types, durations and dimensions. Use `project_summary` to get the revision, then `timeline_get` or `subtitles_get` for pages. File paths and media contents stay out of these responses. **Share recorded pointer positions** is a separate opt-in switch. It resets when you disconnect. Clients can propose subtitle styles and full caption sequences, packaged motion graphics and layered sound effects. Expand the details before accepting a complete caption replacement.
-- Press `F1` for the guided tour and `Ctrl+/` for shortcuts.
+- Press `F1` for the guided tour and `Ctrl+/` for shortcuts. Search by English or Chinese action name, Windows shortcut or Mac gesture such as `⌥⌘I`.
 
 ### Choose an MP4
 
