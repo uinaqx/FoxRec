@@ -1,5 +1,6 @@
 """Decode frame identifiers from a moving full-HD chart. No audio input."""
 import csv
+from collections import Counter
 from itertools import groupby
 import json
 from pathlib import Path
@@ -21,6 +22,43 @@ def decode_id(row):
         result ^= gray
         gray >>= 1
     return result
+
+
+def check_chart_detail(tools, path, fps, ids):
+    """Check independently rendered moving chart rows outside the ID strip."""
+    # At x=244..855 the chart contains no GDI font pixels. Four full rows of
+    # bars and fine edges give a consistent comparison across Windows hosts.
+    samples = subprocess.check_output([
+        tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-i", path, "-an",
+        "-vf", r"select=not(mod(n\,30)),crop=612:144:244:96,extractplanes=y",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-"
+    ])
+    check(len(samples) == len(ids[::30]) * 612 * 144, "incomplete chart detail samples")
+
+    def luma(r, g, b):
+        return 16 + ((47 * r + 157 * g + 16 * b + 128) >> 8)
+
+    background = luma(21, 32, 52)
+    rows = [luma(29, 45, 67), luma(32, 61, 83)]
+    bars = [luma(237, 158, 102), luma(91, 207, 186)]
+    means = []
+    offset = 0
+    for frame in ids[::30]:
+        errors = 0
+        for y in range(96, 240):
+            line, row = divmod(y + (frame * 270 // fps), 36)
+            end = 200 + line * 127 % 390 if 11 <= row < 20 else 0
+            base = rows[line % 2] if row < 32 else background
+            color = bars[bool(line % 4)]
+            for low, high, reference in ((0, end, color), (end, 612, base)):
+                if high > low:
+                    counts = Counter(samples[offset + low:offset + high])
+                    errors += sum(abs(pixel - reference) * n for pixel, n in counts.items())
+            offset += 612
+        means.append(errors / (612 * 144))
+    avg = sum(means) / len(means)
+    print(f"Chart detail: {len(means)} pictures, BT.709 luma MAE {avg:.3f}, worst {max(means):.3f}/255")
+    check(avg < 5 and max(means) < 12, "moving chart detail degraded")
 
 
 def verify(folder, fps, seconds, tools, adaptive=False):
@@ -115,6 +153,8 @@ def verify(folder, fps, seconds, tools, adaptive=False):
               "new or missing source-timed frames after encoding")
         check(repeated <= stats["checkpoints"], "unexpected duplicate scene IDs in source-timed capture")
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")
+    if stats.get("pixelFormat") == "nv12":
+        check_chart_detail(tools, path, fps, ids)
     print("PASS 1920x1080 WGC window, complete decode, frame IDs, pointer and video time")
 
 

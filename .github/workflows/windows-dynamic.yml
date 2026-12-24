@@ -2,6 +2,10 @@ name: Windows moving window capture
 on:
   workflow_dispatch:
     inputs:
+      compare_latency:
+        description: Compare low-latency Media Foundation encoding on the same machine
+        type: boolean
+        default: false
       observe:
         description: Also measure direct WGC delivery of the synthetic chart without an encoder
         type: boolean
@@ -36,7 +40,7 @@ jobs:
       FOXREC_TEST_OBSERVER: ${{ inputs.observe }}
       DURATION: ${{ inputs.seconds || 60 }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -90,6 +94,17 @@ jobs:
           $dir = "$env:RUNNER_TEMP/motion-source"
           ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
           if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
+          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
+      - name: Compare driver low-latency mode with the same chart and pixel check
+        if: inputs.compare_latency && matrix.fps == 60
+        shell: pwsh
+        run: |
+          $env:CL = '/DFOXREC_TEST_LOW_LATENCY'
+          ./windows/native/build.cmd ${{ matrix.arch }}
+          if ($LASTEXITCODE) { throw 'Comparison build failed' }
+          $dir = "$env:RUNNER_TEMP/low-latency"
+          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
+          if ($LASTEXITCODE) { throw 'Low latency recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
       - name: Measure original frame IDs without an encoder
         if: inputs.observe
