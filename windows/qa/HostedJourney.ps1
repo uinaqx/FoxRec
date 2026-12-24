@@ -1,10 +1,18 @@
 ﻿# Exercise the normal executable, using UI Automation from a separate process.
 # Only a synthetic window is selected. Never use the desktop or any audio input.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Output)
+param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Output,[switch]$ChartDesktop)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     (Test-Path -LiteralPath $Output)) { throw 'Use a clean hosted test profile and a new scratch directory.' }
+if ($env:RUNNER_ARCH -eq 'arm64' -and !$ChartDesktop) {
+    # CheckCharts built this VM-only helper. Keep pointer input isolated
+    # from onboarding windows that may cover a hosted ARM desktop.
+    & "$env:RUNNER_TEMP/ChartDesktop.exe" $Exe $Output $PSCommandPath
+    if ($LASTEXITCODE) { throw "Isolated pointer and editor checks failed ($LASTEXITCODE)" }
+    Get-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
+    return
+}
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @"
 using System;
@@ -47,8 +55,6 @@ public class AffinityQA {
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, int data, UIntPtr extra);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref Point p);
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr keys, IntPtr position);
     static bool Aim(IntPtr window, int x, int y) {
         Point current;
         if (!SetCursorPos(x,y)) return false;
@@ -56,43 +62,25 @@ public class AffinityQA {
         return GetCursorPos(out current) && current.X == x && current.Y == y &&
             GetAncestor(WindowFromPoint(current), 2) == window;
     }
-    static void Post(IntPtr window, uint message, int keys, int x, int y) {
-        var p = new Point { X = x, Y = y };
-        if (message != 0x20A && !ScreenToClient(window, ref p)) throw new Exception("Missing chart editor");
-        var location = new IntPtr((p.X & 65535) | (p.Y << 16));
-        if (!PostMessage(window, message, new IntPtr(keys), location)) throw new Exception("Could not target editor");
-    }
-    // Dedicated hosted VM only. On a covered/non-input desktop, target the
-    // exact editor HWND with the same native messages, never another window.
     public static string Gesture(uint process, IntPtr window, int x, int y, int dx, int wheel, bool middle) {
         uint id;
         GetWindowThreadProcessId(window, out id);
         if (id != process || !IsWindowVisible(window)) throw new Exception("Not the chart editor");
         SetForegroundWindow(window);
         System.Threading.Thread.Sleep(100);
-        bool physical = Aim(window, x, y);
-        if (wheel != 0) {
-            if (physical) mouse_event(0x800, 0, 0, wheel, UIntPtr.Zero);
-            else { Post(window, 0x200, 0, x, y); Post(window, 0x20A, wheel << 16, x, y); }
-        } else {
-            int held = middle ? 16 : 1;
-            if (physical) mouse_event(middle ? 32u : 2u, 0, 0, 0, UIntPtr.Zero);
-            else { Post(window, 0x200, 0, x, y); Post(window, middle ? 0x207u : 0x201u, held, x, y); }
+        if (!Aim(window, x, y)) throw new Exception("Mouse did not reach the synthetic chart editor");
+        if (wheel != 0) mouse_event(0x800, 0, 0, wheel, UIntPtr.Zero);
+        else {
+            mouse_event(middle ? 32u : 2u, 0, 0, 0, UIntPtr.Zero);
             try {
                 for (int i = 1; i <= 6; i++) {
                     System.Threading.Thread.Sleep(60);
-                    if (physical) {
-                        if (!Aim(window, x + dx * i / 6, y)) throw new Exception("Gesture left the chart editor");
-                    }
-                    else Post(window, 0x200, held, x + dx * i / 6, y);
+                    if (!Aim(window, x + dx * i / 6, y)) throw new Exception("Gesture left the chart editor");
                 }
                 System.Threading.Thread.Sleep(80);
-            } finally {
-                if (physical) mouse_event(middle ? 64u : 4u, 0, 0, 0, UIntPtr.Zero);
-                else Post(window, middle ? 0x208u : 0x202u, 0, x + dx, y);
-            }
+            } finally { mouse_event(middle ? 64u : 4u, 0, 0, 0, UIntPtr.Zero); }
         }
-        return physical ? "desktop mouse" : "targeted window messages";
+        return "desktop mouse";
     }
 }
 "@
@@ -349,7 +337,9 @@ try {
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
-    $restored, $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
+    $pointer = 'PASS real desktop mouse, wheel zoom without a split, clip placement with snap off and on, middle-button pan and fit'
+    $entry = 'PASS direct settings from the launch bar twice, same window after close'
+    $entry, $pointer, $restored, $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
     Write-Host $summary
 } catch {
     $failure = $_

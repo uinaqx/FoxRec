@@ -23,10 +23,12 @@ Open **Settings → About FoxRec** for a manual release check. Automatic checks 
 
 1. Open **… → Try a sample project** on the recording bar. FoxRec creates a copy you can edit. Switch the interface language from **…** if needed.
 2. Press Space to play. Drag the playhead and use `S` to split, `F` to freeze and `Ctrl+Z` to undo.
-3. Select a clip and adjust its framing, zoom curve or color. Use **Show original** to compare colors without losing your settings. Select a video or image overlay to change its own appearance.
+3. Point at something in the preview and scroll up. A zoom appears on its own track. Drag the picture to reframe and drag the ends of the zoom to change its duration.
 4. Press `Ctrl+E` and export H.264 at 1080p and 30 FPS. To export just part of a take, press `I` and `O` at the range boundaries first.
 
 ## Record a take
+
+Click the gear or press `Ctrl+,` to open Settings. Press Esc or close the window to return to the same recording bar. The **…** menu stays open while you change frame rate, countdown or motion mode. Scroll inside it on smaller screens.
 
 Click or scroll over the source name to switch modes. Enable the microphone, system audio and camera separately. System audio normally includes all applications on the selected output device. For a window or mirroring session, choose **Selected app audio only** in recording settings to limit sound to the owner process and its children. Several windows or tabs may belong to those processes. If capture fails, FoxRec keeps the restriction. For a phone or tablet, select a mirroring window already open on the PC or choose a USB video capture device.
 
@@ -87,6 +89,12 @@ New takes and imported DogSC projects default to **Screen placement → Smooth f
 - Step with the arrow keys. For eligible 30/60 FPS sources, FoxRec reads ahead in the current direction up to the clip boundary. A separate camera track continues to use its own sync map.
 
 ### Fine control
+
+**Move a clip.** Drag the middle of a clip to position it, even on a single-take timeline. Shift-click to select adjacent clips and move them together. When clips collide, later material moves right into available space. Right-click **Move to time** to type seconds or a timecode. `Alt+Left/Right` nudges by a frame. Snapping on the main track reaches up to four display units or 80 ms, whichever is smaller. Hold Ctrl after starting a drag to bypass it.
+
+**Move along the timeline.** Middle-drag or Shift-scroll to pan past the last frame. Holding a clip near an edge scrolls automatically. `Ctrl+0` fits the full edit. Browsing beyond the end leaves export duration unchanged. Drop footage or choose **Extend to playhead** to add time. Empty time is black and silent until you place media on it. Double-click a gap to close it. Closing a gap also removes the corresponding interval on other tracks. `Ctrl+Z` restores it.
+
+**Zoom without cutting.** Scroll up over the preview or press `Z` to zoom at the center. No selection or cut is required. The new zoom spans up to 2.5 seconds and is already visible at the playhead. Keep scrolling to change its strength, then drag the picture to reframe. A wheel burst takes one undo step. Scroll back to 1× to remove a zoom created this way. If you are over a selected sticker, caption or overlay, the wheel resizes that object. Move outside it or use `Z` to zoom the screen.
 
 Switch between **Frames** for thumbnails with a compact waveform and **Waveform** for a larger view. Right-click the switch and select **Include audio lanes in primary waveform** to see voiceovers and effects alongside each clip’s audio. FoxRec enlarges quiet waveforms for visibility without changing playback or export levels.
 
