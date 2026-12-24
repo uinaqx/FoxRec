@@ -22,13 +22,13 @@ int main() {
         for (size_t i = 0; i < src.size(); ++i) src[i] = uint8_t((i * 17) ^ (i >> 6) ^ (i >> 3));
         layout.copy(dst.data() + 1, src.data() + 3, pitch);
         if (!(width & 1)) {
-            std::vector<uint8_t> ref(2 + height * width * 3 / 2, 77), out(ref.size(), 77), pair(2 + width * 8, 91);
+            std::vector<uint8_t> ref(2 + height * width * 3 / 2, 77), out(ref.size(), 77);
             planar::convert<true>(dst.data() + 1, width, height, ref.data() + 1);
-            planar::convert<true>(src.data() + 3, width, height, out.data() + 1, pitch, pair.data() + 1);
-            assert(ref == out && pair.front() == 91 && pair.back() == 91);
+            planar::convert<true, true>(src.data() + 3, width, height, out.data() + 1, pitch);
+            assert(ref == out && out.front() == 77 && out.back() == 77);
             planar::convert<false>(dst.data() + 1, width, height, ref.data() + 1);
-            planar::convert<false>(src.data() + 3, width, height, out.data() + 1, pitch, pair.data() + 1);
-            assert(ref == out && pair.front() == 91 && pair.back() == 91);
+            planar::convert<false, true>(src.data() + 3, width, height, out.data() + 1, pitch);
+            assert(ref == out && out.front() == 77 && out.back() == 77);
         }
         for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
             const auto* a = src.data() + 3 + 2 * y * pitch + 8 * x;
@@ -41,7 +41,7 @@ int main() {
         assert(dst.front() == 165 && dst.back() == 165);
         assert(layout.x(width) == .5 && layout.y(height) == .5);
     }
-    std::cout << "PASS half-size 2x2 average, paired NV12/I420 rows, odd SIMD tails, unaligned strides, guards and cursor mapping\n";
+    std::cout << "PASS half-size 2x2 average, fused NV12/I420, odd SIMD tails, unaligned strides, guards and cursor mapping\n";
     SourceClock cadence;
     assert(cadence.advance(true, 0, 166666, -300000) && cadence.last == 0);
     assert(!cadence.advance(false, 166666, 166667, -1));

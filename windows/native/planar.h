@@ -16,9 +16,16 @@
 namespace planar {
 #if defined(_M_X64) || defined(__x86_64__)
 struct Channels { __m128i b, g, r; };
-inline Channels read(const uint8_t* source) {
-    const auto first = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source));
-    const auto next = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source + 16));
+template<bool half>
+inline Channels read(const uint8_t* source, size_t pitch) {
+    __m128i first, next;
+    if constexpr (half) {
+        first = FrameLayout::halfFour(source, source + pitch);
+        next = FrameLayout::halfFour(source + 32, source + pitch + 32);
+    } else {
+        first = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source));
+        next = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source + 16));
+    }
     const auto mask = _mm_set1_epi32(255);
     return {
         _mm_packs_epi32(_mm_and_si128(first, mask), _mm_and_si128(next, mask)),
@@ -55,6 +62,15 @@ inline void chromaPair(__m128i cb, __m128i cr, uint8_t* target) {
 #elif defined(_M_ARM64) || defined(__aarch64__)
 // Process 16 columns per row. Pairwise widening lets both rows contribute
 // to eight chroma samples without splitting, duplicating or zipping results.
+template<bool half>
+inline uint8x16x4_t read16(const uint8_t* source, size_t pitch) {
+    if constexpr (!half) return vld4q_u8(source);
+    auto lo = FrameLayout::halfEight(source, source + pitch);
+    auto hi = FrameLayout::halfEight(source + 64, source + pitch + 64);
+    uint8x16x4_t result;
+    for (int c = 0; c < 4; ++c) result.val[c] = vcombine_u8(lo.val[c], hi.val[c]);
+    return result;
+}
 inline uint8x16_t luma16(uint8x16x4_t p) {
     const auto b = vdupq_n_u8(16), g = vdupq_n_u8(157), r = vdupq_n_u8(47);
     auto lo = vmull_u8(vget_low_u8(p.val[0]), vget_low_u8(b));
@@ -94,26 +110,20 @@ inline void chromaPair(int16x4_t cb, int16x4_t cr, uint8_t* target) {
 }
 #endif
 
-// Mapped D3D textures may include row padding. Produce NV12 or I420
-// directly with the same Y samples and 2x2 chroma averaging. For exact
-// half-size input, the caller provides two rows of reduced BGRA (8*w
-// bytes). Finish their Y and UV planes before touching the next four
-// source rows. This keeps the entire intermediate image out of memory.
-template<bool nv12 = false>
-inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t pitch = 0, uint8_t* halfRows = nullptr) noexcept {
-    if (!pitch) pitch = size_t(w) * (halfRows ? 8 : 4);
+// D3D textures may include row padding. In half mode each output row
+// consumes two source rows. Keep the reduced channels in registers and
+// convert directly, without a full-size or scanline BGRA intermediate.
+template<bool nv12 = false, bool half = false>
+inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t pitch = 0) noexcept {
+    constexpr int step = half ? 8 : 4;
+    if (!pitch) pitch = size_t(w) * step;
+    const size_t rowPitch = pitch * (half ? 2 : 1);
     auto* uv = output + size_t(w) * h;
     auto* u = uv;
     auto* v = u + size_t(w) * h / 4;
     for (int y = 0; y < h; y += 2) {
-        const auto* a = input + size_t(y) * pitch * (halfRows ? 2 : 1);
-        const auto* b = a + pitch;
-        if (halfRows) {
-            FrameLayout::halfRow(halfRows, a, b, w);
-            FrameLayout::halfRow(halfRows + w * 4, b + pitch, b + pitch * 2, w);
-            a = halfRows;
-            b = halfRows + w * 4;
-        }
+        const auto* a = input + size_t(y) * rowPitch;
+        const auto* b = a + rowPitch;
         auto* dst = output + size_t(y) * w;
         int x = 0;
         auto store = [&](auto cb, auto cr) {
@@ -125,7 +135,7 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t 
         };
 #if defined(_M_X64) || defined(__x86_64__)
         for (; x + 8 <= w; x += 8) {
-            const auto first = read(a + x * 4), second = read(b + x * 4);
+            const auto first = read<half>(a + x * step, pitch), second = read<half>(b + x * step, pitch);
             luma(first, dst + x); luma(second, dst + w + x);
             const auto blue = mean(first.b, second.b), green = mean(first.g, second.g), red = mean(first.r, second.r);
             store(_mm_sub_epi16(scaled(blue, 112), _mm_add_epi16(scaled(green, 86), scaled(red, 26))),
@@ -133,7 +143,7 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t 
         }
 #elif defined(_M_ARM64) || defined(__aarch64__)
         for (; x + 16 <= w; x += 16) {
-            const auto first = vld4q_u8(a + 4 * x), second = vld4q_u8(b + 4 * x);
+            const auto first = read16<half>(a + x * step, pitch), second = read16<half>(b + x * step, pitch);
             vst1q_u8(dst + x, luma16(first)); vst1q_u8(dst + w + x, luma16(second));
             const auto blue = mean16(first.val[0], second.val[0]);
             const auto green = mean16(first.val[1], second.val[1]);
@@ -147,7 +157,8 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t 
             } else { vst1_u8(u + x / 2, cb); vst1_u8(v + x / 2, cr); }
         }
         for (; x + 8 <= w; x += 8) {
-            const auto first = vld4_u8(a + 4 * x), second = vld4_u8(b + 4 * x);
+            const auto first = half ? FrameLayout::halfEight(a + x * step, a + x * step + pitch) : vld4_u8(a + x * step);
+            const auto second = half ? FrameLayout::halfEight(b + x * step, b + x * step + pitch) : vld4_u8(b + x * step);
             vst1_u8(dst + x, luma(first)); vst1_u8(dst + w + x, luma(second));
             auto blue = mean(first.val[0], second.val[0]);
             auto green = mean(first.val[1], second.val[1]);
@@ -160,9 +171,15 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t 
         for (; x < w; x += 2) {
             int blue = 0, green = 0, red = 0;
             for (int row = 0; row < 2; ++row) for (int col = 0; col < 2; ++col) {
-                const auto* pixel = (row ? b : a) + (x + col) * 4;
-                blue += pixel[0]; green += pixel[1]; red += pixel[2];
-                dst[row * w + x + col] = uint8_t(16 + ((16 * pixel[0] + 157 * pixel[1] + 47 * pixel[2] + 128) >> 8));
+                const auto* pixel = (row ? b : a) + (x + col) * step;
+                auto channel = [&](int c) -> int {
+                    if constexpr (half)
+                        return (pixel[c] + pixel[c+4] + pixel[c+pitch] + pixel[c+pitch+4] + 2) >> 2;
+                    return pixel[c];
+                };
+                const int bb = channel(0), gg = channel(1), rr = channel(2);
+                blue += bb; green += gg; red += rr;
+                dst[row * w + x + col] = uint8_t(16 + ((16 * bb + 157 * gg + 47 * rr + 128) >> 8));
             }
             blue = (blue + 2) / 4; green = (green + 2) / 4; red = (red + 2) / 4;
             auto cb = uint8_t(128 + ((112 * blue - 86 * green - 26 * red + 128) >> 8));

@@ -195,7 +195,6 @@ struct Converter {
         if (desc.Width != inputWidth || desc.Height != inputHeight || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
             throw winrt::hresult_invalid_argument();
         std::vector<uint8_t> scratch(size_t(inputWidth) * inputHeight * 4, 0x53);
-        std::vector<BYTE> rows(inputWidth == width ? 0 : width * 8);
         context->UpdateSubresource(pattern.get(), 0, nullptr, scratch.data(), inputWidth * 4, 0);
         auto measure = [&](bool useGpu) {
             const auto start = std::chrono::steady_clock::now();
@@ -205,8 +204,9 @@ struct Converter {
             D3D11_MAPPED_SUBRESOURCE map{};
             check_hresult(context->Map(resource, 0, D3D11_MAP_READ, 0, &map));
             if (useGpu) std::memcpy(scratch.data(), map.pData, size_t(stride) * height * 3 / 2);
-            else planar::convert<true>(static_cast<const BYTE*>(map.pData), width, height, scratch.data(),
-                                      map.RowPitch, rows.empty() ? nullptr : rows.data());
+            else if (inputWidth != width)
+                planar::convert<true, true>(static_cast<const BYTE*>(map.pData), width, height, scratch.data(), map.RowPitch);
+            else planar::convert<true>(static_cast<const BYTE*>(map.pData), width, height, scratch.data(), map.RowPitch);
             context->Unmap(resource, 0);
             using Ticks = std::chrono::duration<int64_t, std::ratio<1,10000000>>;
             return std::chrono::duration_cast<Ticks>(std::chrono::steady_clock::now() - start).count();

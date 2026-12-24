@@ -272,9 +272,7 @@ public:
             throw std::runtime_error("Invalid GPU conversion dimensions");
         const auto area = static_cast<DWORD>(layout.width * layout.height);
         const auto bytes = nv12 ? area * 3 / 2 : area * 4;
-        bool paired = !compact && halved && nv12;
-        if (paired) fallback.resize(layout.width * 8);
-        else if (!compact && (software || (nv12 && !original))) {
+        if (!compact && (software || (nv12 && !original && !halved))) {
             fallback.resize(area * 4);
             layout.copy(fallback.data(), pixels, pitch);
             if (software) return true;
@@ -290,7 +288,8 @@ public:
             else for (int row = 0; row < layout.height * 3 / 2; ++row)
                 std::memcpy(dest + size_t(row) * layout.width, pixels + size_t(row) * pitch, layout.width);
         }
-        else if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch, paired ? fallback.data() : nullptr);
+        else if (nv12 && halved) planar::convert<true, true>(pixels, layout.width, layout.height, dest, pitch);
+        else if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
         else layout.copy(dest, pixels, pitch);
         bool identical = false;
         if (adaptive && pending) {

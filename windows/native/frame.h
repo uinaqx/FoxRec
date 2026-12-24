@@ -136,37 +136,45 @@ struct FrameLayout {
     static constexpr int reducedDimension(int n) noexcept { return std::max(2, n / 4 * 2); }
 
     // At an exact 2:1 ratio each bilinear tap sits between four source
-    // texels. Average their sum once (no nested rounding). Read just the
-    // selected row, including when it is unaligned or has GPU padding.
-    static void halfRow(uint8_t* out, const uint8_t* topRow, const uint8_t* bottomRow, int count) noexcept {
-        int x = 0;
+    // texels. Average their sum once, including at half-integer ties.
+    // Planar conversion can consume the same lanes directly.
 #if defined(_M_X64) || defined(__x86_64__)
+    static inline __m128i halfFour(const uint8_t* a, const uint8_t* b) noexcept {
         const auto zero = _mm_setzero_si128(), bias = _mm_set1_epi16(2);
-        const auto opaque = _mm_set1_epi32(-16777216);
-        auto two = [&](int at) {
-            auto a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(topRow + at * 8));
-            auto b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(bottomRow + at * 8));
-            auto lo = _mm_add_epi16(_mm_unpacklo_epi8(a, zero), _mm_unpacklo_epi8(b, zero));
-            auto hi = _mm_add_epi16(_mm_unpackhi_epi8(a, zero), _mm_unpackhi_epi8(b, zero));
+        auto two = [&](int byte) {
+            auto u = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + byte));
+            auto v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + byte));
+            auto lo = _mm_add_epi16(_mm_unpacklo_epi8(u, zero), _mm_unpacklo_epi8(v, zero));
+            auto hi = _mm_add_epi16(_mm_unpackhi_epi8(u, zero), _mm_unpackhi_epi8(v, zero));
             auto sum = _mm_add_epi16(_mm_unpacklo_epi64(lo, hi), _mm_unpackhi_epi64(lo, hi));
             return _mm_srli_epi16(_mm_add_epi16(sum, bias), 2);
         };
+        return _mm_packus_epi16(two(0), two(16));
+    }
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    static inline uint8x8x4_t halfEight(const uint8_t* a, const uint8_t* b) noexcept {
+        auto u = vld4q_u8(a), v = vld4q_u8(b);
+        uint8x8x4_t pixels;
+        for (int c = 0; c < 3; ++c) {
+            auto sum = vpadalq_u8(vpaddlq_u8(u.val[c]), v.val[c]);
+            pixels.val[c] = vrshrn_n_u16(sum, 2);
+        }
+        pixels.val[3] = vdup_n_u8(255);
+        return pixels;
+    }
+#endif
+
+    static void halfRow(uint8_t* out, const uint8_t* topRow, const uint8_t* bottomRow, int count) noexcept {
+        int x = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+        const auto opaque = _mm_set1_epi32(-16777216);
         for (; x + 4 <= count; x += 4) {
-            auto pixels = _mm_packus_epi16(two(x), two(x + 2));
+            auto pixels = halfFour(topRow + x * 8, bottomRow + x * 8);
             _mm_storeu_si128(reinterpret_cast<__m128i*>(out + x * 4), _mm_or_si128(pixels, opaque));
         }
 #elif defined(_M_ARM64) || defined(__aarch64__)
-        for (; x + 8 <= count; x += 8) {
-            auto a = vld4q_u8(topRow + x * 8);
-            auto b = vld4q_u8(bottomRow + x * 8);
-            uint8x8x4_t pixels;
-            for (int c = 0; c < 3; ++c) {
-                auto sum = vaddq_u16(vpaddlq_u8(a.val[c]), vpaddlq_u8(b.val[c]));
-                pixels.val[c] = vrshrn_n_u16(sum, 2);
-            }
-            pixels.val[3] = vdup_n_u8(255);
-            vst4_u8(out + x * 4, pixels);
-        }
+        for (; x + 8 <= count; x += 8)
+            vst4_u8(out + x * 4, halfEight(topRow + x * 8, bottomRow + x * 8));
 #endif
         for (; x < count; ++x) {
             for (int c = 0; c < 3; ++c) {
