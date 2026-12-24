@@ -196,8 +196,26 @@ internal sealed partial class Editor
             if (SurfaceMotion.Enabled) await Task.Delay(220);
             CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "settings-" + tab + ".png"));
         }
-        Assert(ShortcutList("Ctrl+Shift+E").Children.Count == 1 && ShortcutList("Shift").Children.Count >= 4,
-            "search by keyboard modifier");
+        var cheats = ShortcutWindow();
+        cheats.Show();
+        var shortcuts = (DockPanel)cheats.Content;
+        var filter = shortcuts.Children.OfType<TextBox>().Single();
+        var scroll = shortcuts.Children.OfType<ScrollViewer>().Single();
+        cheats.UpdateLayout();
+        var commands = ((StackPanel)scroll.Content).Children.OfType<Grid>().ToArray();
+        Assert(commands.Length >= 50 && commands.Select(r => r.ColumnDefinitions[0].ActualWidth).Distinct().Count() == 1 &&
+            scroll.ScrollableWidth < 1, "shortcut alignment or horizontal overflow");
+        CaptureUi(shortcuts, Path.Combine(output, "shortcuts.png"));
+        foreach (var term in new[] { "Ctrl+Shift+E", "⌥⌘I", "⌘⇧V", "control + S", "保存项目", "save project", "⇧⌘Z" })
+        {
+            filter.Text = term;
+            cheats.UpdateLayout();
+            Assert(((StackPanel)scroll.Content).Children.OfType<Grid>().Count() == 1, "shortcut search " + term);
+        }
+        filter.Text = "Shift";
+        Assert(((StackPanel)scroll.Content).Children.OfType<Grid>().Count() >= 4, "search by keyboard modifier");
+        cheats.Close();
+        log("PASS aligned shortcut keycaps, Windows and Mac modifiers, bilingual actions and keyboard search");
         log("PASS settings navigation, edit defaults, camera and microphone privacy, assistant configuration, shortcut filter");
         ClickUi(settings, "settings.section.about");
         if (SurfaceMotion.Enabled) await Task.Delay(220);

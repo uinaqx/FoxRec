@@ -330,9 +330,19 @@ internal sealed partial class Editor
         }, retime: false);
         ShowToast(Text($"已将{pane}设置应用到 {doc.Clips.Count} 段，保留独立效果", $"Applied {SwiftViews.Local(pane)} to {doc.Clips.Count} clips. Separate effects kept."));
     }
+    static readonly Lazy<FontFamily?> KeyFont = new(() => Fonts.SystemFontFamilies
+        .FirstOrDefault(f => f.Source.Equals("Consolas", StringComparison.OrdinalIgnoreCase)));
     internal static StackPanel ShortcutList(string query = "")
     {
         var panel = new StackPanel();
+        Grid.SetIsSharedSizeScope(panel, true);
+        static string Fold(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c)))
+            .Replace('＋', '+').Replace('−', '-').Replace("⌘", "Ctrl+").Replace("⇧", "Shift+").Replace("⌥", "Alt+")
+            .Replace("Control+", "Ctrl+", StringComparison.OrdinalIgnoreCase)
+            .Replace("Cmd+", "Ctrl+", StringComparison.OrdinalIgnoreCase)
+            .Replace("Alt+Ctrl+", "Ctrl+Alt+", StringComparison.OrdinalIgnoreCase)
+            .Replace("Shift+Ctrl+", "Ctrl+Shift+", StringComparison.OrdinalIgnoreCase);
+        query = Fold(query);
         void Group(string title)
         {
             if (query.Length > 0) return;
@@ -340,76 +350,127 @@ internal sealed partial class Editor
             heading.Margin = new Thickness(0, panel.Children.Count == 0 ? 4 : 16, 0, 6);
             panel.Children.Add(heading);
         }
-        void Row(string keys, string label)
+        void Row(string keys, string zh, string en)
         {
-            if (!(label + " " + keys.Replace(" ", "")).Contains(query.Replace(" ", ""), StringComparison.OrdinalIgnoreCase)) return;
-            var row = new DockPanel { MinHeight = 32, Margin = new Thickness(0, 1, 0, 1) };
-            var key = new Border { Background = DS.ControlWell, BorderBrush = DS.Hairline, BorderThickness = new Thickness(.75),
-                CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(8, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center, Child = DS.Text(keys, 11.5, DS.PrimaryText, FontWeights.SemiBold) };
-            DockPanel.SetDock(key, Dock.Right);
-            var name = DS.Text(label, 12.5, DS.PrimaryText);
+            if (query.Length > 0)
+            {
+                var options = Fold(zh + "|" + en + "|" + keys);
+                int match = options.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+                if (match < 0) return;
+                // A complete Ctrl+S does not match Ctrl+Shift+... while
+                // partial searches like "Shift" or "Ctrl+" still work.
+                if (query.Contains('+') && query[^1] != '+' && match + query.Length < options.Length &&
+                    char.IsAsciiLetterOrDigit(options[match + query.Length])) return;
+            }
+            var row = new Grid { MinHeight = 32, Margin = new Thickness(0, 1, 0, 1) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 96, MaxWidth = 214, SharedSizeGroup = "Gesture" });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            var glyph = DS.Text(keys, 11, DS.PrimaryText, FontWeights.Medium);
+            glyph.TextWrapping = TextWrapping.Wrap;
+            // Use the bundled face for CJK and symbols. Minimal Windows
+            // installations may not have any of the optional system faces.
+            glyph.FontFamily = keys.All(c => c < 128) && KeyFont.Value is { } mono ? mono : App.InterfaceFont;
+            var key = new Border { Background = DS.PanelRaised, BorderBrush = DS.Hairline, BorderThickness = new Thickness(1, 1, 1, 1.5),
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 10, 0),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Child = glyph };
+            var name = DS.Text(Text(zh, en), 12.5, DS.PrimaryText);
+            Grid.SetColumn(name, 1);
+            name.VerticalAlignment = VerticalAlignment.Center;
             name.TextWrapping = TextWrapping.Wrap;
             row.Children.Add(key); row.Children.Add(name); panel.Children.Add(row);
         }
         Group(Text("播放与浏览", "Playback and navigation"));
-        Row("Space", Text("播放或暂停", "Play or pause"));
-        Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));
-        Row("Ctrl + P", Text("搜索命令、标记和字幕，或跳至时间", "Find commands, markers, captions or jump to time"));
-        Row("Ctrl + Shift + F", Text("显示或隐藏预览统计", "Show or hide preview stats"));
-        Row("F11  ·  Esc", Text("进入、退出全屏预览", "Full-screen preview, exit"));
-        Row("Ctrl + L", Text("循环播放选区或当前片段", "Loop range or current clip"));
-        Row(Text("Ctrl + 滚轮或双指捏合", "Ctrl + wheel or pinch"), Text("缩放时间线并保持指针位置", "Zoom at the pointer"));
-        Row("M  ·  [ / ]", Text("添加、跳转标记", "Add or navigate markers"));
-        Row("Ctrl + ＋ / − / 0", Text("时间线缩放、适应", "Timeline zoom and fit"));
+        Row("Space", "空格播放或暂停", "Play or pause");
+        Row("← / →   ·   Shift + ← / →", "前后 1 帧或 5 帧", "Step 1 or 5 frames");
+        Row(Text("拖动进度条", "Drag progress bar"), "快速定位播放头", "Seek to a position");
+        Row("Ctrl + P", "搜索命令、标记和字幕，或跳至时间", "Find commands, markers, captions or jump to time");
+        Row("Ctrl + Shift + F", "显示或隐藏预览统计", "Show or hide preview stats");
+        Row("F11  ·  Esc", "进入、退出全屏预览", "Full-screen preview, exit");
+        Row("Ctrl + L", "循环播放选区或当前片段", "Loop range or current clip");
+        Row(Text("Ctrl + 滚轮或双指捏合", "Ctrl + wheel or pinch"), "缩放时间线并保持指针位置", "Zoom at the pointer");
+        Row("M  ·  [ / ]", "添加、跳转标记", "Add or navigate markers");
+        Row("Ctrl + ＋ / − / 0", "时间线缩放、适应", "Timeline zoom and fit");
         Group(Text("项目与导出", "Projects and export"));
-        Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
-        Row("Ctrl + Shift + O", Text("搜索最近项目", "Search recent projects"));
-        Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
-        Row("Alt + X", Text("导出选中主片段范围", "Export selected main clip range"));
-        Row("Ctrl + Alt + L / I", Text("显示或隐藏侧栏、导入录屏", "Toggle sidebar, import recording"));
-        Row("Ctrl + [", Text("返回全片设置", "Back to project settings"));
-        Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
-        Row("Ctrl + Shift + C", Text("复制当前帧到剪贴板", "Copy current frame to clipboard"));
+        Row("Ctrl + O", "打开项目", "Open project");
+        Row("Ctrl + S", "保存项目", "Save project");
+        Row("Ctrl + E", "导出成片", "Export video");
+        Row("Ctrl + Shift + O", "搜索最近项目", "Search recent projects");
+        Row("I / O", "标记导出入点、出点", "Set in and out points");
+        Row("Alt + X", "导出选中主片段范围", "Export selected main clip range");
+        Row("Ctrl + Alt + L", "显示或隐藏素材侧栏", "Toggle media sidebar");
+        Row("Ctrl + Alt + I", "导入录屏项目", "Import recording project");
+        Row("Ctrl + I", "导入素材", "Import media");
+        Row("Ctrl + [", "返回全片设置", "Back to project settings");
+        Row("Ctrl + Shift + E", "保存当前帧", "Save current frame");
+        Row("Ctrl + Shift + C", "复制当前帧到剪贴板", "Copy current frame to clipboard");
         Group(Text("剪辑和轨道", "Editing and tracks"));
-        Row("A · V / B", Text("选择、切割工具", "Select, blade tools"));
-        Row("Ctrl + " + Text("单击 / 框选", "click / drag"), Text("跨轨多选", "Select across tracks"));
-        Row("Shift + " + Text("单击", "click"), Text("连续选择主片段", "Select consecutive main clips"));
-        Row(Text("悬停剪切点", "Hover at cut"), Text("合并片段或还原缺口", "Join clips or restore a cut"));
-        Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
-        Row("K", Text("添加或移除画面关键帧", "Add or remove a layer keyframe"));
-        Row(Text("双击同步轨", "Double-click sync lane"), Text("添加摄像头或麦克风校准点", "Add camera or microphone sync point"));
-        Row("↑ / ↓  ·  Shift + ↑ / ↓", Text("校准点提前或延后 5 / 50 ms", "Nudge sync by 5 or 50 ms"));
-        Row("Enter  ·  Esc", Text("同步轨加点或试听，关闭同步轨", "Insert or audition a point, close sync lane"));
-        Row(Text("拖动效果轨空白处", "Drag empty effect lane"), Text("创建缩放或运动片段", "Create a zoom or motion clip"));
-        Row("S   ·   F", Text("分割、定格", "Split, freeze"));
-        Row("Q / W", Text("修剪左侧或右侧，主轨自动合拢", "Trim left or right, ripple on main"));
-        Row("Alt + " + Text("单击", "click"), Text("在指针处分割主片段", "Split main clip at pointer"));
-        Row(Text("扫视", "Skim") + " · S / Q / W", Text("悬停预览并在指针处剪辑", "Preview and edit at the pointer"));
-        Row("Ctrl + " + Text("拖动中按住", "hold during drag"), Text("暂时关闭时间线吸附", "Temporarily disable snapping"));
-        Row("Esc", Text("取消时间线拖动", "Cancel a timeline drag"));
-        Row("Shift + " + Text("拖动标尺", "drag ruler"), Text("选择时间范围", "Select a time range"));
-        Row("D / Delete", Text("删除选中内容并合拢主轨", "Delete selection and close the gap"));
-        Row("Ctrl + C / V", Text("复制片段、粘贴片段或图片", "Copy clip, paste clip or image"));
-        Row("Ctrl + Shift + V", Text("仅粘贴属性", "Paste properties only"));
-        Row("Ctrl + Z / Y", Text("撤销、重做", "Undo, redo"));
+        Row("A · V / B", "选择、切割工具", "Select, blade tools");
+        Row("Ctrl + " + Text("单击 / 框选", "click / drag"), "跨轨多选", "Select across tracks");
+        Row("Shift + " + Text("单击", "click"), "连续选择主片段", "Select consecutive main clips");
+        Row(Text("悬停剪切点", "Hover at cut"), "合并片段或还原缺口", "Join clips or restore a cut");
+        Row("Ctrl + D", "复制一组到其末尾", "Duplicate group at its end");
+        Row("K", "添加或移除画面关键帧", "Add or remove a layer keyframe");
+        Row(Text("双击同步轨", "Double-click sync lane"), "添加摄像头或麦克风校准点", "Add camera or microphone sync point");
+        Row("↑ / ↓  ·  Shift + ↑ / ↓", "校准点提前或延后 5 / 50 ms", "Nudge sync by 5 or 50 ms");
+        Row("Enter  ·  Esc", "同步轨加点或试听，关闭同步轨", "Insert or audition a point, close sync lane");
+        Row(Text("拖动效果轨空白处", "Drag empty effect lane"), "创建缩放或运动片段", "Create a zoom or motion clip");
+        Row("S   ·   F", "分割、定格", "Split, freeze");
+        Row("Q / W", "修剪左侧或右侧，主轨自动合拢", "Trim left or right, ripple on main");
+        Row("Alt + " + Text("单击", "click"), "在指针处分割主片段", "Split main clip at pointer");
+        Row(Text("扫视", "Skim") + " · S / Q / W", "悬停预览并在指针处剪辑", "Preview and edit at the pointer");
+        Row("Ctrl + " + Text("拖动中按住", "hold during drag"), "暂时关闭时间线吸附", "Temporarily disable snapping");
+        Row("Esc", "取消时间线拖动", "Cancel a timeline drag");
+        Row("Shift + " + Text("拖动标尺", "drag ruler"), "选择时间范围", "Select a time range");
+        Row("D / Delete", "删除选中内容并合拢主轨", "Delete selection and close the gap");
+        Row("Ctrl + C", "复制片段或效果", "Copy clip or effect");
+        Row("Ctrl + V", "粘贴片段或图片，扫视时粘贴到指针处", "Paste clip or image at the skim position or playhead");
+        Row("Ctrl + Shift + V", "仅粘贴属性", "Paste properties only");
+        Row("Ctrl + Z", "撤销", "Undo");
+        Row("Ctrl + Y / Ctrl + Shift + Z", "重做", "Redo");
         Group(Text("通用与录制", "General and recording"));
-        Row("Ctrl + ,", Text("设置", "Settings"));
-        Row(Text("双击分栏柄", "Double-click divider"), Text("恢复面板默认尺寸", "Reset pane size"));
-        Row("Ctrl + K", Text("剪辑助手", "Editing assistant"));
-        Row("Ctrl + Alt + M / P / S", Text("录制标记、暂停、停止", "Recording marker, pause, stop"));
-        Row("F1", Text("分步引导", "Guided tour"));
-        Row("Ctrl + /", Text("快捷键速查", "Shortcuts"));
+        Row("Ctrl + ,", "设置", "Settings");
+        Row(Text("双击分栏柄", "Double-click divider"), "恢复面板默认尺寸", "Reset pane size");
+        Row("Ctrl + K", "剪辑助手", "Editing assistant");
+        Row("Ctrl + Alt + M", "添加录制标记", "Add recording marker");
+        Row("Ctrl + Alt + P", "暂停或继续录制", "Pause or resume recording");
+        Row("Ctrl + Alt + S", "停止录制", "Stop recording");
+        Row("F1", "分步引导", "Guided tour");
+        Row("Ctrl + /", "快捷键速查", "Shortcuts");
         if (panel.Children.Count == 0) panel.Children.Add(DS.Text(Text("没有匹配的快捷键", "No shortcuts found"), 13, DS.SecondaryText));
         return panel;
     }
-    void Shortcuts()
+    Window ShortcutWindow()
     {
         var panel = ShortcutList();
-        panel.Margin = new Thickness(18);
-        var win = Dialog(this, Text("快捷键速查", "Shortcuts"), new ScrollViewer { Content = panel,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(200, SystemParameters.WorkArea.Height - 84) });
-        win.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) win.Close(); };
-        win.ShowDialog();
+        panel.Measure(new Size(530, double.PositiveInfinity));
+        double column = panel.Children.OfType<Grid>().Select(r => r.Children[0].DesiredSize.Width).DefaultIfEmpty(96).Max();
+        var page = new DockPanel { Margin = new Thickness(18, 12, 12, 12) };
+        var hint = Text("搜索操作或按键", "Search actions or keys");
+        var title = DS.Text(hint, 12, DS.SecondaryText);
+        title.Margin = new Thickness(0, 0, 0, 6);
+        DockPanel.SetDock(title, Dock.Top); page.Children.Add(title);
+        var search = SettingsWindow.Field(hint, "shortcuts.search");
+        search.Margin = new Thickness(0, 0, 6, 8);
+        DockPanel.SetDock(search, Dock.Top); page.Children.Add(search);
+        var list = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 8, 0) };
+        page.Children.Add(list);
+        var win = Dialog(this, Text("快捷键速查", "Shortcuts"), page,
+            Math.Min(344 + Math.Clamp(column, 96, 214), Math.Max(300, SystemParameters.WorkArea.Width - 24)));
+        win.SizeToContent = SizeToContent.Manual;
+        win.Height = Math.Min(526, Math.Max(220, SystemParameters.WorkArea.Height - 24));
+        search.TextChanged += (_, _) => { list.Content = ShortcutList(search.Text); list.ScrollToTop(); };
+        win.Loaded += (_, _) => search.Focus();
+        win.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Escape) { win.Close(); e.Handled = true; }
+            if (e.Key is System.Windows.Input.Key.PageDown or System.Windows.Input.Key.PageUp)
+            {
+                if (e.Key == System.Windows.Input.Key.PageUp) list.PageUp(); else list.PageDown();
+                e.Handled = true;
+            }
+        };
+        return win;
     }
+    void Shortcuts() => ShortcutWindow().ShowDialog();
 }

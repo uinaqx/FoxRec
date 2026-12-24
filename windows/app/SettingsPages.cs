@@ -9,7 +9,7 @@ namespace DogSC;
 
 internal sealed partial class SettingsWindow
 {
-    static TextBox Field(string label, string id, string initial = "")
+    internal static TextBox Field(string label, string id, string initial = "")
     {
         var box = new TextBox { Text = initial, Padding = new Thickness(10, 7, 10, 7), Background = DS.PanelRaised,
             Foreground = DS.PrimaryText, CaretBrush = DS.PrimaryText, BorderBrush = DS.Hairline,
