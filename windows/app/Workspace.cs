@@ -800,7 +800,7 @@ internal sealed partial class Editor
                     Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(doc.ProjectFile,
                         Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
                     PausePlayer(); stillTask?.Cancel(); thumbs?.Cancel(); Media.ClearCache();
-                    InvalidateMix(); doc = null; selectedClipIndex = -1; undo.Clear(); redo.Clear();
+                    InvalidateMix(); FlushTracks(); trackIdentity = null; doc = null; selectedClipIndex = -1; undo.Clear(); redo.Clear();
                     primaryTrack.Children.Clear(); clipViews.Clear(); effectLanes.Children.Clear(); effectGutter.Children.Clear(); laneLayouts.Clear(); ruler.Children.Clear();
                     still.Source = null; Title = "FoxRec"; tabStrip.Content = null; seek.Maximum = 0; attachedTracks.Children.Clear(); attachedLabels.Children.Clear(); lowerTracks.Children.Clear(); lowerLabels.Children.Clear(); ResetSidePanel(); RenderSidePanel(); Empty();
                 }
@@ -822,7 +822,7 @@ internal sealed partial class Editor
         }, Record, () =>
         {
             ResetPanes();
-            if (!IsVisible) return;
+            if (!IsVisible) { placementApplied = false; return; }
             var work = SystemParameters.WorkArea;
             WindowState = WindowState.Normal;
             Width = Math.Min(1260, work.Width - 24);
@@ -844,7 +844,9 @@ internal sealed partial class Editor
 
     void ProjectMenu(Button anchor)
     {
-        var options = new List<(string, Action)> { (Text("打开项目…", "Open project…"), Pick),
+        var options = new List<(string, Action)> {
+            (Text("搜索命令、标记和字幕    Ctrl+P", "Find commands, markers and captions    Ctrl+P"), FindCommand),
+            (Text("打开项目…", "Open project…"), Pick),
             (Text("最近项目   Ctrl+Shift+O", "Recent projects   Ctrl+Shift+O"), () => BrowseRecent(this)),
             (Text("新录制", "New recording"), Record),
             (Text("从视频新建项目…", "New project from video…"), ImportNewVideo),

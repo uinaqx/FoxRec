@@ -274,7 +274,7 @@ internal sealed partial class Editor
         if (island != null) { island.Activate(); return; }
         if (!FlushSave()) return;
         FloatingMemo.Current?.Close();
-        PausePlayer(); if (IsVisible) Hide();
+        PausePlayer(); if (IsVisible) { RememberPlacement(); Hide(); }
         island = new RecorderIsland(StartTake, owner =>
         {
             var file = new Microsoft.Win32.OpenFileDialog { Filter = "FoxRec (*.foxrec;*.dogscwin)|*.foxrec;*.dogscwin" };

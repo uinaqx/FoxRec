@@ -144,6 +144,7 @@ internal sealed partial class Editor : Window
         };
         Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; return; } if (recording) { e.Cancel = true; return; } stillTask?.Cancel(); thumbs?.Cancel(); PausePlayer(refreshUi: false); InvalidateMix(); if (!FlushSave()) { e.Cancel = true; return; } previewScratch?.Dispose(); previewScratch = null; };
         Closed += (_, _) => { ResetPictures(); Media.ClearCache(); RevokeReview(); bridge?.Dispose(); bridge = null; };
+        PreparePresentation();
         Chrome(); Empty();
         Loaded += (_, _) =>
         {
@@ -269,8 +270,9 @@ internal sealed partial class Editor : Window
         previewBitmap = null;
         undo.Clear(); redo.Clear(); pendingUndo = null;
         selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
-        doc = p; selectedClipIndex = 0; timelineZoom = 1.0;
-        hiddenRows.Clear(); foldedTracks.Clear(); showAllLayers = false;
+        FlushTracks();
+        doc = p; selectedClipIndex = 0;
+        ReadTrackPresentation(p);
         blade = rangeTool = false; EditTools(); Gutter();
         tabKey = "画面"; frameKey = "背景"; overview = true; ResetSidePanel();
         pointerAvailable = hasPointer;
@@ -931,7 +933,9 @@ internal sealed partial class Editor : Window
         if (e.Key == Key.F11) { e.Handled = true; FullScreenReview(); return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.L && doc != null)
+        if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.P)
+        { if (!e.IsRepeat) FindCommand(); }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.L && doc != null)
         { if (!e.IsRepeat) ToggleLoop(); }
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.X && doc != null)
             ExportDialog(selectedClips: true);

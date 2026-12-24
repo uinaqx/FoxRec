@@ -21,9 +21,10 @@ internal sealed partial class SettingsWindow
 
     void AddExportSettings(StackPanel page)
     {
-        var reset = DS.PillButton(Text("恢复编辑窗口大小与面板布局", "Reset editor window and panel sizes"), () =>
+        var reset = DS.PillButton(Text("重置编辑窗口、面板和当前时间线布局", "Reset window, panels and current timeline layout"), () =>
         {
             SettingsStore.SaveWorkspace(null, null, null, null);
+            SettingsStore.Placement = null;
             resetWorkspace?.Invoke();
         }, "refresh", id: "settings.workspace.reset");
         var clearStyle = DS.PillButton(Text("重置贴图、叠加视频和运镜的创建偏好", "Reset new sticker, video and motion styles"),

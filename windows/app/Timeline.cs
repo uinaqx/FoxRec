@@ -238,17 +238,7 @@ public sealed partial class Project
         foreach (var c in Clips) { head += c.Length; yield return head; }
     }
 
-    public IEnumerable<double> MarkerTimes()
-    {
-        double begin = 0;
-        foreach (var clip in Clips)
-        {
-            if (!clip.Frozen)
-                foreach (double t in Source(clip)?.Markers ?? Markers)
-                    if (t >= clip.Start && t < clip.End) yield return begin + (t - clip.Start) / clip.Speed;
-            begin += clip.Length;
-        }
-    }
+    public IEnumerable<double> MarkerTimes() => VisibleMarkers(labels: false).Select(m => m.Time);
 
     public int InsertAt(double time, Clip insert)
     {

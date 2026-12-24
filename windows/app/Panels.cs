@@ -368,10 +368,11 @@ internal sealed partial class Editor
                 }
                 var applyAll = DS.PillButton(Text("将倍率应用到全部缩放", "Apply zoom to all"), () => Edit(() =>
                 {
-                    foreach (var ef in doc.Effects.Where(e => e.Kind == EffectKind.Motion)) ef.Scene.Zoom = s.Zoom;
+                    foreach (var ef in doc.Effects.Where(e => e.Kind == EffectKind.Motion && e.Scene.MotionMode == "zoom")) ef.Scene.Zoom = s.Zoom;
                     for (int i = 0; i < doc.Clips.Count; i++)
-                        if (doc.Clips[i].Scene.Zoom > 1.01) doc.Clips[i].Scene.Zoom = s.Zoom;
-                }), icon: "layers");
+                        if (doc.Clips[i].Scene is { MotionMode: "zoom", Zoom: > 1.01 }) doc.Clips[i].Scene.Zoom = s.Zoom;
+                    if (interactive) SettingsStore.Creation = SettingsStore.Creation with { Zoom = s.Zoom };
+                }), icon: "layers", id: "zoom.applyAll");
                 curveItems.Add(applyAll);
                 inspector.Children.Add(DS.Section(Text("缩放曲线", "Zoom curve"), curveItems.ToArray()));
             }

@@ -28,7 +28,7 @@ internal sealed partial class Editor
         eye.Height = 22; eye.Width = 26; eye.MinWidth = 22;
         var fold = Tool(compactLabels ? "chevron" : "chevronLeft", Text("收起或展开轨道名称", "Toggle track labels"), _ =>
         {
-            compactLabels = !compactLabels; Gutter(); DrawLanes();
+            compactLabels = !compactLabels; RememberTracks(); Gutter(); DrawLanes();
         });
         fold.MinWidth = 14; fold.Width = 18; fold.Height = 22;
         AutomationProperties.SetAutomationId(fold, "timeline.labels");
@@ -49,7 +49,7 @@ internal sealed partial class Editor
         var popup = CardPopup(anchor, body);
         var showAll = Tool("eye", Text("显示全部", "Show all"), _ =>
         {
-            hiddenRows.Clear(); foldedTracks.Clear(); showAllLayers = true; Gutter(); DrawLanes(); popup.IsOpen = false;
+            hiddenRows.Clear(); foldedTracks.Clear(); showAllLayers = true; RememberTracks(); Gutter(); DrawLanes(); popup.IsOpen = false;
         });
         body.Children.Add(Heading(Text("轨道显示", "Visible tracks"), showAll));
         void Option(string key, string name, int count)
@@ -57,6 +57,7 @@ internal sealed partial class Editor
             var opt = DS.ToggleRow($"{name}  ·  {count}", !hiddenRows.Contains(key), enabled =>
             {
                 if (enabled) hiddenRows.Remove(key); else hiddenRows.Add(key);
+                RememberTracks();
                 DrawLanes();
             });
             opt.IsEnabled = count > 0 || hiddenRows.Contains(key);
@@ -154,6 +155,7 @@ internal sealed partial class Editor
         double anchor = pivot ?? (head >= 0 && head <= viewport ? head : viewport / 2);
         double ratio = (left + anchor) / TrackWidth();
         timelineZoom = scale;
+        RememberTracks();
         double value = Math.Log2(scale);
         if (timelineZoomSlider != null && Math.Abs(timelineZoomSlider.Value - value) > .00001)
             timelineZoomSlider.Value = value;

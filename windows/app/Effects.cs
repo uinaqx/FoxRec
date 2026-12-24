@@ -195,7 +195,7 @@ internal sealed partial class Editor
         var kind = tabKey switch { "画面" => EffectKind.Canvas, "运镜" => EffectKind.Motion, "光标" => EffectKind.Pointer, _ => EffectKind.Camera };
         if (active == null)
         {
-            string addLabel = "+ " + TrackName(kind) + Text("效果片段", " effect clip");
+            string addLabel = TrackName(kind) + Text("效果片段", " effect clip");
             var addBtn = DS.PillButton(addLabel, () => AddEffect(kind), icon: "plus", variant: kind == EffectKind.Motion ? "primary" : "quiet", id: "effect.add." + kind);
             addBtn.Margin = new Thickness(0, 2, 0, 10);
             inspector.Children.Add(addBtn);
@@ -237,7 +237,8 @@ internal sealed partial class Editor
         inspector.Children.Add(del);
         if (active.Kind == EffectKind.Motion)
         {
-            var addMore = DS.PillButton(Text("+ 添加新运镜片段", "+ Add another motion clip"), () => AddEffect(EffectKind.Motion), icon: "plus");
+            var addMore = DS.PillButton(Text("添加新运镜片段", "Add another motion clip"),
+                () => AddEffect(EffectKind.Motion, threeD: active.Scene.MotionMode == "screen3D"), icon: "plus");
             addMore.Margin = new Thickness(0, 0, 0, 10);
             inspector.Children.Add(addMore);
         }

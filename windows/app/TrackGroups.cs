@@ -56,6 +56,7 @@ internal sealed partial class Editor
         void Toggle()
         {
             if (!foldedTracks.Add(key)) foldedTracks.Remove(key);
+            RememberTracks();
             DrawLanes();
         }
         var button = SwiftViews.Hit(text, "tracks.fold." + key, line, _ => Toggle());
@@ -77,7 +78,7 @@ internal sealed partial class Editor
         if (visuals && rows > 3)
         {
             var expand = new MenuItem { Header = showAllLayers ? Text("仅显示前三层", "Show first three") : Text("显示全部图层", "Show all layers") };
-            expand.Click += (_, _) => { showAllLayers = !showAllLayers; foldedTracks.Remove(key); DrawLanes(); };
+            expand.Click += (_, _) => { showAllLayers = !showAllLayers; foldedTracks.Remove(key); RememberTracks(); DrawLanes(); };
             menu.Items.Insert(0, expand);
         }
         button.ContextMenu = menu;
@@ -89,7 +90,7 @@ internal sealed partial class Editor
         string label = showAllLayers ? Text("收起", "Less") : Text($"另 {count} 层", $"+{count} more");
         var more = SwiftViews.Hit(label, "tracks.more", new Border { Height = 22, CornerRadius = new CornerRadius(5),
             Background = DS.ControlWell, Child = DS.Text(compactLabels ? (showAllLayers ? "−" : $"+{count}") : label, 11, DS.SecondaryText) },
-            _ => { showAllLayers = !showAllLayers; DrawLanes(); });
+            _ => { showAllLayers = !showAllLayers; RememberTracks(); DrawLanes(); });
         more.ToolTip = showAllLayers ? Text("仅显示前三层", "Show first three") : Text("显示全部图层", "Show all layers");
         var row = new Grid { Height = 24 };
         row.Children.Add(more);
@@ -98,7 +99,7 @@ internal sealed partial class Editor
         var note = DS.Text(showAllLayers ? Text("仅显示前三层", "Show first three") : Text($"展开其余 {count} 层", $"Show {count} more layers"), 11, DS.SecondaryText);
         note.Margin = new Thickness(10, 0, 0, 0);
         strip.Children.Add(note);
-        strip.MouseLeftButtonDown += (_, e) => { e.Handled = true; showAllLayers = !showAllLayers; DrawLanes(); };
+        strip.MouseLeftButtonDown += (_, e) => { e.Handled = true; showAllLayers = !showAllLayers; RememberTracks(); DrawLanes(); };
         attachedTracks.Children.Add(strip);
     }
 
@@ -106,7 +107,7 @@ internal sealed partial class Editor
     {
         var menu = new ContextMenu();
         var hide = new MenuItem { Header = Text("隐藏轨道", "Hide track") };
-        hide.Click += (_, _) => { hiddenRows.Add(key); Gutter(); DrawLanes(); };
+        hide.Click += (_, _) => { hiddenRows.Add(key); RememberTracks(); Gutter(); DrawLanes(); };
         var remove = new MenuItem { Header = Text("清空轨道…", "Clear track…"), Foreground = DS.DestructiveInk };
         remove.Click += (_, _) =>
         {

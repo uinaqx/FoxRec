@@ -118,6 +118,11 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        VerifyPresentation(d);
+        log("PASS native restore bounds, project-specific zoom, visibility, folding, invalid values and layout reset");
+        VerifyFinder(d, output);
+        await Ready();
+        log("PASS bilingual commands, keyboard selection, direct and relative jumps, marker and caption lookup");
         foreach (string label in new[] { "Trim pauses and add captions", "自动精简停顿并添加双语字幕" })
         {
             var action = DS.PillButton(label, () => { }, "scissors");
