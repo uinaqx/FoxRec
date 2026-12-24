@@ -427,9 +427,11 @@ internal sealed partial class Composer : IDisposable
             var style = new Chrome(layout, s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0, title);
             var src = SKRect.Create((crop.Left + (float)x * crop.Width) * screen.Width, (crop.Top + (float)y * crop.Height) * screen.Height,
                 (float)span * crop.Width * screen.Width, (float)span * crop.Height * screen.Height);
-            bool bake = CacheChrome && movie == null && screenTreatment == null &&
+            bool repeating = previousChrome == style;
+            bool stable = CacheChrome && screenTreatment == null &&
                 opening == OpeningPose.Rest && ReusableChrome(style, projection.IsIdentity && (!s.Intro || project.Opening != null)) &&
-                (style.Shadow > .01 || mockup.Length != 0) && (long)output.Width * output.Height * 4 <= 40 * 1024 * 1024 &&
+                (style.Shadow > .01 || mockup.Length != 0) && (long)output.Width * output.Height * 4 <= 40 * 1024 * 1024;
+            bool bake = stable && movie == null &&
                 (scaledBg != null || s.Material is not ("cyberDriftGrid" or "starfieldDots" or "auroraFluid"));
             // The centre of an opaque screen replaces the background completely.
             // Avoid copying or scaling those hidden pixels. Keep a conservative
@@ -448,10 +450,15 @@ internal sealed partial class Composer : IDisposable
                 }
             }
             Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, bake ? style : null);
+            // On a moving background, draw the reusable frame in the same
+            // clipped pass. The screen will replace the opaque centre. Wait
+            // for a repeated layout before allocating a separate shadow mask.
+            bool separate = !bake && stable && repeating && projection.IsIdentity;
+            if (separate) DrawChrome(canvas, unit, style, output.Width, output.Height);
             if (cover) canvas.Restore();
             if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
             canvas.Save(); canvas.Concat(ref projection);
-            if (!bake) DrawChrome(canvas, unit, style);
+            if (!bake && !separate) DrawChrome(canvas, unit, style);
             var clipPath = PrimaryClip(box, radius, window && layout.Trim == null);
             canvas.Save();
             if (layout.Trim is { Outer: > 0 } trim && trim.Outer > radius + trim.Bezel)
@@ -591,7 +598,7 @@ internal sealed partial class Composer : IDisposable
     }
     public void Dispose()
     {
-        paint.Dispose(); primaryClip?.Dispose(); activeBackdrop?.Dispose();
+        paint.Dispose(); primaryClip?.Dispose(); activeBackdrop?.Dispose(); shadowCoverage?.Dispose();
         fluid?.Dispose(); maskedScreen?.Dispose(); DisposeLayers();
     }
 }

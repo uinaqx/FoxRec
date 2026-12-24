@@ -151,6 +151,8 @@ internal static partial class Verification
                     reference.Draw(direct, transparent, null, clip, time, 0, n == 1);
                     Check(fast.GetPixelSpan().SequenceEqual(direct.GetPixelSpan()), $"incorrect alpha over background {i} at {time}");
                 }
+                if (layouts[i].Material is "auroraFluid" or "cyberDriftGrid")
+                    Check(cached.ShadowBuilds == 1 && reference.ShadowBuilds == 0, "animated backdrop rebuilt a stable shadow");
             }
             var plane = new Clip(0, 4, 1, basis with { BorderWidth = 3, Radius = .17 });
             p.Clips = [plane];

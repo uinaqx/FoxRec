@@ -225,6 +225,7 @@ internal static partial class Verification
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             VerifyFrameCache(p);
+            Pass("one reusable shadow for each moving background, including alpha over Aurora and animated grid");
             Pass("72 cached versus direct pixel renders plus 72 translucent, independent frame radii, title, shadow, bezel, wallpaper reload, color and animation");
             Pass("72 opaque projected renders, perspective, corners and rotated crop match uncached pixels");
             VerifyScreenMotion(p);

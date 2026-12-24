@@ -9,6 +9,43 @@ internal sealed partial class Composer
     internal bool CacheChrome { get; init; } = true;
     readonly record struct Chrome(Geometry Shape, double Shadow, string Title);
     Chrome? previousChrome;
+    // A video or animated background cannot include a pre-baked frame.
+    // Keep only the coverage of the last stable shadow. No screen or
+    // wallpaper pixels, at most 9 MiB even for a 4096 x 2304 output.
+    SKBitmap? shadowCoverage;
+    (int W, int H, SKRect Box, float Radius, float Sigma) shadowKey;
+    internal int ShadowBuilds { get; private set; }
+
+    void DrawShadow(SKCanvas canvas, SKRect box, float radius, float sigma, byte opacity, int w, int h)
+    {
+        using var tint = new SKPaint { IsAntialias = true, Color = SKColors.Black.WithAlpha(opacity) };
+        if (w <= 0 || h <= 0 || (long)w * h > 4096 * 2304 || !canvas.TotalMatrix.IsIdentity)
+        {
+            using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, sigma);
+            tint.MaskFilter = blur;
+            ContinuousCorners.Draw(canvas, box, radius, tint);
+            return;
+        }
+        var key = (w, h, box, radius, sigma);
+        if (shadowCoverage == null || shadowKey != key)
+        {
+            shadowCoverage?.Dispose();
+            shadowCoverage = null;
+            using var mask = new SKBitmap(w, h, SKColorType.Alpha8, SKAlphaType.Premul);
+            using (var layer = new SKCanvas(mask))
+            {
+                layer.Clear(SKColors.Transparent);
+                using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, sigma);
+                using var brush = new SKPaint { IsAntialias = true, Color = SKColors.White, MaskFilter = blur };
+                ContinuousCorners.Draw(layer, box, radius, brush);
+            }
+            mask.SetImmutable();
+            shadowCoverage = mask.SharePixels();
+            shadowKey = key;
+            ShadowBuilds++;
+        }
+        canvas.DrawBitmap(shadowCoverage, 0, 0, tint);
+    }
 
     // A resting tilted card has the same frame, shadow and homography on
     // every sample, even when its contents are moving. Wait for two matching
@@ -39,17 +76,16 @@ internal sealed partial class Composer
     // Draw the parts behind the screen image. A static shadow, bezel and
     // title bar depend on the layout but never on screen, camera or cursor
     // pixels. Animated framing and content-dependent effects bypass baking.
-    static void DrawChrome(SKCanvas canvas, float unit, Chrome style)
+    void DrawChrome(SKCanvas canvas, float unit, Chrome style, int w = 0, int h = 0)
     {
         var (_, mockup, window, frameScale, titleBarH, frameBox, box, radius, _) = style.Shape;
         var outer = style.Shape.Trim?.Outer ?? radius;
         var shadowStrength = style.Shadow;
         if (shadowStrength > .01)
         {
-            using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(210 * shadowStrength)), IsAntialias = true };
-            using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .018f * (float)(.6 + shadowStrength * .6)));
-            shadow.MaskFilter = blur;
-            var r = frameBox; r.Offset(0, unit * .014f); ContinuousCorners.Draw(canvas, r, outer, shadow);
+            var r = frameBox; r.Offset(0, unit * .014f);
+            DrawShadow(canvas, r, outer, Math.Max(1, unit * .018f * (float)(.6 + shadowStrength * .6)),
+                (byte)(210 * shadowStrength), w, h);
         }
         if (mockup is "dark" or "phone" or "tablet")
         {
