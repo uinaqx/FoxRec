@@ -17,6 +17,11 @@ on:
         type: boolean
         required: false
         default: false
+      recovery_only:
+        description: Repeat window close and recorder interruption with full decoding on both architectures
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -25,14 +30,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.rapid_changes && '["gdi"]' || '["wgc","gdi"]') }}
+        mode: ${{ fromJSON(inputs.recovery_only && '["wgc"]' || inputs.rapid_changes && '["gdi"]' || '["wgc","gdi"]') }}
         arch: [x64, arm64]
         include:
           - arch: x64
             runner: windows-2025
           - arch: arm64
             runner: windows-11-arm
-    name: ${{ inputs.rapid_changes && 'Rapid changes' || (inputs.encoding_load && '10 minute concurrent encode' || '60 minute') }} ${{ matrix.arch }} ${{ matrix.mode }} recording
+    name: ${{ inputs.recovery_only && 'Repeated recovery' || inputs.rapid_changes && 'Rapid changes' || (inputs.encoding_load && '10 minute concurrent encode' || '60 minute') }} ${{ matrix.arch }} ${{ matrix.mode }} recording
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 85
     steps:
@@ -74,6 +79,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Could not write Media Foundation test frames' }
           python -B windows/qa/CheckCadence.py "$env:RUNNER_TEMP/cadence" "$env:CAPTURE_BIN/tools"
       - name: Check every frame including pause boundaries
+        if: ${{ !inputs.recovery_only }}
         shell: pwsh
         env:
           ENCODING_LOAD: ${{ inputs.encoding_load }}
@@ -85,7 +91,8 @@ jobs:
         shell: pwsh
         run: |
           $env:Path = "$env:CAPTURE_BIN/tools;$env:Path"
-          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery"
+          $runs = ${{ inputs.recovery_only && 8 || 1 }}
+          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery" -Repetitions $runs
       - name: Diagnostics
         if: failure()
         shell: pwsh

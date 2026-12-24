@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Folder,[int]$Seconds=1810,[switch]$RegionTest)
+param([Parameter(Mandatory)][string]$Folder,[int]$Seconds=1810,[switch]$RegionTest,[switch]$ConfirmClosure)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
@@ -19,5 +19,8 @@ $timer.Add_Tick({
  $bar.Value=$phase
  if($sec -gt $Seconds -or (Test-Path (Join-Path $Folder 'end-signal'))){$win.Close()}
 })
+if ($ConfirmClosure) {
+ $win.Add_Closed({[IO.File]::WriteAllText((Join-Path $Folder 'window-closed'),[Diagnostics.Stopwatch]::GetTimestamp().ToString())})
+}
 $null=$win.ShowDialog()
 $timer.Stop()
