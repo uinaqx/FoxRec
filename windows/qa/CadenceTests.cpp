@@ -1,6 +1,7 @@
 #include "../native/software.h"
 #include "../native/presentation.h"
 #include "../native/planar_gpu.h"
+#include "../native/camera_output.h"
 
 static void testBufferReuse() {
     com_ptr<IMFMediaBuffer> retained;
@@ -133,6 +134,38 @@ static void writeChart(bool source, bool mixed = false, bool delayed = false, bo
     std::cout << "Sent " << sent << " numbered samples across " << ticks << " ticks.\n";
 }
 
+// Use the actual camera sink with controlled frame timing and no camera.
+static void cameraChart(int rate) {
+    constexpr int w = 320, h = 180;
+    auto movie = openMovie(folder / (rate == 30 ? L"camera30.mp4" : L"camera60.mp4"),
+        w, h, rate, MFVideoFormat_NV12, true);
+    CameraOutput stream;
+    MediaBuffers pool;
+    const int count = 10 * rate;
+    const DWORD bytes = w * h * 3 / 2;
+    auto when = [rate](int i) { return i * 10010000LL / rate; };
+    for (int i = 0; i < count; ++i) {
+        if (i == 13 || i == 14 || i == count - 5) continue;
+        auto buffer = pool.acquire(bytes);
+        BYTE* data = nullptr;
+        check_hresult(buffer->Lock(&data, nullptr, nullptr));
+        const int gray = i ^ (i >> 1);
+        for (int cell = 0; cell < 16; ++cell) {
+            auto bright = cell == 15 || (cell && (gray & (1 << (cell - 1))));
+            std::memset(data + cell * (w / 16), bright ? 235 : 16, w / 16);
+        }
+        for (int y = 1; y < h; y++) std::memcpy(data + y * w, data, w);
+        std::memset(data + w * h, 128, w * h / 2);
+        check_hresult(buffer->Unlock());
+        check_hresult(buffer->SetCurrentLength(bytes));
+        stream.append(*movie, std::move(buffer), when(i));
+    }
+    stream.close(*movie, when(count));
+    movie->close();
+    if (!pool.reused) throw std::runtime_error("No camera buffers reused");
+    std::cout << "Camera " << rate << ": " << pool.allocated << " allocated, " << pool.reused << " reused.\n";
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 2;
     try {
@@ -142,6 +175,7 @@ int wmain(int argc, wchar_t** argv) {
         testPresentation();
         check_hresult(MFStartup(MF_VERSION));
         testBufferReuse();
+        cameraChart(30); cameraChart(60);
         writeChart(false);
         folder /= L"source";
         fs::create_directory(folder);

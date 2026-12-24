@@ -77,6 +77,27 @@ def verify(folder, tools, adaptive=False):
     print(f"PASS {len(expected_ids)} distinct input IDs, {len(ids) - len(expected_ids)} repeated frames, {duration:.3f} s")
 
 
+def verify_camera(folder, tools, fps):
+    movie = folder / f"camera{fps}.mp4"
+    result = json.loads(subprocess.check_output([
+        tools / "ffprobe.exe", "-v", "error", "-show_entries",
+        "stream=duration,time_base:frame=best_effort_timestamp_time", "-of", "json", movie
+    ]))
+    track = result["streams"][0]
+    pts = [float(f["best_effort_timestamp_time"]) for f in result["frames"]]
+    pixels = subprocess.check_output([
+        tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-i", movie, "-an",
+        "-vf", "scale=16:1:flags=neighbor,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"
+    ])
+    ids = [decode_id(pixels[i:i + 16]) for i in range(0, len(pixels), 16)]
+    expected = [i for i in range(10 * fps) if i not in (13, 14, 10 * fps - 5)]
+    check(len(pts) == len(expected) and ids == expected, "camera sample loss, duplication or reordering")
+    max_error = max(abs(stamp - i * 1.001 / fps) for i, stamp in zip(expected, pts))
+    print(f"Camera {fps * 1000}/1001, {len(ids)} frames, time base {track['time_base']}, "
+          f"duration {track['duration']} s, maximum PTS error {max_error * 1e6:.1f} us")
+    check(abs(float(track["duration"]) - 10.01) < .00005 and max_error < .00005, "camera lost fractional timing")
+
+
 class TimingTests(unittest.TestCase):
     def test_partial_desktop(self):
         blue, green = bytes([35, 65, 210]), bytes([35, 210, 65])
@@ -105,6 +126,8 @@ class TimingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) == 3:
+        for nominal in (30, 60):
+            verify_camera(Path(sys.argv[1]), Path(sys.argv[2]), nominal)
         verify(Path(sys.argv[1]), Path(sys.argv[2]))
         verify(Path(sys.argv[1]) / "source", Path(sys.argv[2]), adaptive=True)
         verify(Path(sys.argv[1]) / "delayed", Path(sys.argv[2]))

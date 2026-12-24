@@ -76,7 +76,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'GPU pixel tests failed' }
           ./RawStreamTests.exe "$env:RUNNER_TEMP/frames.mkv"
           if ($LASTEXITCODE) { throw 'Color check failed' }
-      - name: Verify recorded frame IDs across four missing scheduler ticks
+      - name: Verify source changes, camera sync, rounding and missed scheduler ticks
         if: matrix.mode == 'wgc'
         shell: pwsh
         run: |

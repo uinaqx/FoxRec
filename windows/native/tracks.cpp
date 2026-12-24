@@ -1,5 +1,7 @@
 #include "media.h"
 #include "camera_modes.h"
+#include "camera_output.h"
+#include "media_buffers.h"
 #include "status.h"
 #include "audio_clock.h"
 #include "process_audio.h"
@@ -421,6 +423,7 @@ struct PreviewWriter {
 // Normalize it while the camera owns the sample and pass only independent,
 // tightly packed NV12 buffers to the writer and preview.
 struct CameraPicture {
+    MediaBuffers buffers;
     UINT32 width{}, height{}, stride{}, left{}, top{}, visibleW{}, visibleH{};
     bool yuy2{};
     std::vector<BYTE> packed, storage;
@@ -481,7 +484,7 @@ struct CameraPicture {
         if (crop) storage.resize(size_t(width) * height * 3 / 2);
         com_ptr<IMFMediaBuffer> src, dst;
         check_hresult(sample->ConvertToContiguousBuffer(src.put()));
-        check_hresult(MFCreateMemoryBuffer(size, dst.put()));
+        dst = buffers.acquire(size);
         BYTE* data = nullptr;
         check_hresult(dst->Lock(&data, nullptr, nullptr));
         HRESULT hr = crop ? read(src.get(), storage.data(), static_cast<DWORD>(storage.size())) : read(src.get(), data, size);
@@ -591,6 +594,7 @@ void cameraTrack(long long epoch) {
             rate = std::clamp(int(double(actualN) / actualD + .5), 1, 120);
         auto tempPath = folder / (cameraOnly ? L"screen.mp4" : L"camera-recording.mp4");
         auto movie = previewOnly ? nullptr : openMovie(tempPath, w, h, rate, MFVideoFormat_NV12, cameraOnly);
+        CameraOutput output;
         PreviewWriter preview;
         if (demoPreview) report("Preview size " + std::to_string(w) + "x" + std::to_string(h));
         if (previewOnly && !preview.view) throw std::runtime_error("Cannot connect camera preview");
@@ -648,10 +652,6 @@ void cameraTrack(long long epoch) {
             auto dstBuf = picture.copy(sample.get(), preview, received);
             if (previewOnly) continue;
             sample = nullptr;
-            com_ptr<IMFSample> copySample;
-            check_hresult(MFCreateSample(copySample.put()));
-            check_hresult(copySample->AddBuffer(dstBuf.get()));
-
             if (lastPts < 0) {
                 // Match the screen path: start audio at the first complete
                 // image, not after the encoder and control loop acknowledge it.
@@ -667,7 +667,7 @@ void cameraTrack(long long epoch) {
             long long pts = time - start - (pauseTotal - pauseAtStart);
             if (pts <= lastPts || std::abs(pts - wall) > 2500000) pts = wall;
             pts = std::max(lastPts + 1, pts);
-            movie->write(copySample.get(), pts, 10000000LL / rate);
+            output.append(*movie, std::move(dstBuf), pts);
             if (cameraOnly) {
                 liveStatus.frame();
                 if (lastPts < 0 || pts / 10000000 != lastPts / 10000000) {
@@ -689,7 +689,11 @@ void cameraTrack(long long epoch) {
         }
 
         // Strict deadlock-free teardown: finalize MP4 first (independent buffers), drop any last sample, then release reader & shutdown source.
-        if (movie) movie->close(lastPts >= 0);
+        if (movie) {
+            auto end = endTime100.load();
+            output.close(*movie, end > firstReceived ? end - firstReceived - (pausedTotal100.load() - pauseAtStart) : 0);
+            movie->close(lastPts >= 0);
+        }
         { std::lock_guard lock(cb->mtx); cb->sample = nullptr; }
         reader = nullptr;
         if (source) { source->Shutdown(); source = nullptr; }

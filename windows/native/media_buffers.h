@@ -2,7 +2,7 @@
 #include "media.h"
 #include <array>
 
-// One instance per screen stream. The sink can retain an IMFMediaBuffer even
+// One instance per video stream. The sink can retain an IMFMediaBuffer even
 // after releasing its sample. Only the last buffer reference recycles the
 // allocation. No reliance on WriteSample completing synchronously, queue age
 // or a fixed number of pictures in flight.
