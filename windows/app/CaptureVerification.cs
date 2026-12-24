@@ -134,7 +134,9 @@ internal sealed partial class Editor
                 Desktop.Rect? crop = new Desktop.Rect { L = x - width / 2, R = x + width / 2, T = y - height / 2, B = y + height / 2 };
                 if (window)
                 {
-                    display = new Desktop.Source(view.Text, "window", view.Handle, display.Bounds);
+                    display = new Desktop.Source(view.Text, "window", view.Handle, display.Bounds, (uint)Environment.ProcessId);
+                    Require(!Desktop.WindowEnded(display), "live window detected as closed");
+                    Require(Desktop.WindowEnded(display with { ProcessId = uint.MaxValue }), "window identity changed");
                     crop = null;
                 }
                 Log($"Starting {mode} {display.Name} ({x},{y})");
@@ -193,14 +195,24 @@ internal sealed partial class Editor
                 Require(bar.Statistics!.FreeMiB > 0, "free space reporting");
                 Log($"Live stats {bar.Statistics.Frames} frames, {bar.Statistics.FreeMiB} MiB free, no inactive audio data");
                 if (mode == "gdi-hevc") bar.SetStopTimer(.12);
+                else if (mode == "window")
+                {
+                    view.Close();
+                    Require(Desktop.WindowEnded(display), "window closure not detected by controller");
+                }
                 else
                 {
                     bar.SetStopTimer(0);
                     Require(bar.StopTime == null, "cancel time limit");
                     ClickUi(bar, "recorder.stop");
                 }
-                await completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
-                view.Close();
+                await completed.Task.WaitAsync(TimeSpan.FromSeconds(mode == "window" ? 10 : 30));
+                if (!view.IsDisposed) view.Close();
+                if (mode == "window")
+                {
+                    Require(File.Exists(Path.Combine(output, "capture-stats.json")), "missing final counters after window close");
+                    Log("PASS target window closed without a manual stop, video counters finalized");
+                }
 
                 var project = Project.Create(output);
                 Require(mode == "window" || project.Width == width && project.Height == height, "physical region size");

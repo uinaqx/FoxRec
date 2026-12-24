@@ -62,6 +62,13 @@ internal static class Desktop
         }
         return true;
     }
+    // After capture has started a hidden or minimized window is still
+    // owned by the same application. Only an invalid or reassigned HWND
+    // should route the recording bar into the save-and-timeout path.
+    internal static bool WindowEnded(Source source) =>
+        source.Kind == "window" && (GetWindowThreadProcessId(source.Handle, out var pid) == 0 ||
+            source.ProcessId != 0 && pid != source.ProcessId);
+
     public static bool StillAvailable(Source source)
     {
         if (source.Kind == "camera") return true;
@@ -583,6 +590,8 @@ internal sealed class RecordingBar : Window
             Completed?.Invoke(folder);
             return;
         }
+        if (!stopPending && Desktop.WindowEnded(target))
+            Stop("complete");
         if (stopPending)
         {
             double waitSec = (Stopwatch.GetTimestamp() - stopRequestedTicks) / (double)Stopwatch.Frequency;

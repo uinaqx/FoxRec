@@ -226,6 +226,22 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         layout.reset(sw, sh, w, h);
     };
     prepare();
+    auto closeGraphics = [&] {
+        // Only the capture thread touches the immediate context. All mapped
+        // frames and temporary textures are out of scope when we get here.
+        if (context) { context->ClearState(); context->Flush(); }
+        auto close = [](auto& resource) {
+            if (!resource) return;
+            try { resource.Close(); }
+            catch (const winrt::hresult_error& error) {
+                constexpr uint32_t alreadyClosed = 0x80000013u; // RO_E_CLOSED, absent in some MinGW headers
+                if (static_cast<uint32_t>(error.code().value) != alreadyClosed) throw;
+            }
+            resource = nullptr;
+        };
+        close(session);
+        close(pool);
+    };
     ScreenOutput movie(w, h, fps, compatibility);
     std::ofstream csv(folder / L"pointer.csv");
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
@@ -254,8 +270,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 // No frame from the pause interval may become the first
                 // frame after resume. Static windows do not send another
                 // image after a paused repaint, so restart the session too.
-                session.Close(); session = nullptr;
-                pool.Close(); pool = nullptr;
+                closeGraphics();
                 resumeCapture = true;
             }
             Sleep(10);
@@ -354,11 +369,16 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             }
         }
     }
+    // All submitted frames own their storage. Finalize the recording and
+    // its index before asking the graphics service to tear down the session.
+    // A delayed service reply must not hold the last video fragment open.
     take.stop();
-    if (session) session.Close();
-    if (pool) pool.Close();
     csv.close();
     movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks);
+    handler.revoke();
+    staging = nullptr;
+    closeGraphics();
+    item = nullptr;
     if (closed->load()) report("Capture source closed. Recording saved.");
     if (!frames) throw std::runtime_error("No screen frames were recorded.");
 }
