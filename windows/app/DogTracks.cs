@@ -65,6 +65,16 @@ internal static partial class DogPackage
         part.Get("videoOrigin").Flag("microphone") ? "voice" :
         part.Str("kind") is "effect" or "音效" ? "effect" : "music";
 
+    static AudioOrigin? DetachedOrigin(Project project, JsonElement item)
+    {
+        var source = item.Get("videoOrigin");
+        Guid owner = source.Id("group");
+        if (owner == Guid.Empty || !project.Clips.Any(c => c.SoundBinding?.Group == owner)) return null;
+        double ratio = source.Num("videoSecondsPerAudioSecond", 1), rate = source.Num("videoRateAtDetach", 1);
+        if (ratio is <= 0 or > 1e6 || rate is < .25 or > 100) return null;
+        return new(owner, source.Num("videoTimeAtAudioZero"), ratio, rate);
+    }
+
     // A detached video no longer supplies native audio. For linked parts,
     // intersect on the original video clock before mapping to edit time.
     // Gain, mute, trim and fades apply separately to each occurrence.

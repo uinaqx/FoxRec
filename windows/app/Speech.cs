@@ -128,7 +128,9 @@ internal static partial class Speech
             foreach (var c in p.Clips)
                 if (!c.Scene.MicMuted && c.Scene.MicVolume > .001 && File.Exists(p.Track(c, "mic.wav")))
                     c.Scene.SystemMuted = true;
-            p.Layers.RemoveAll(l => l.Kind is not ("audio" or "video" or "html") || l.AudioRole != "voice");
+            p.Layers.RemoveAll(l => l.Kind is not ("audio" or "video" or "html") || l.AudioRole != "voice" &&
+                !(p.AssetById(l.AssetId) is { RecordingId: Guid id, File: "system.wav" } &&
+                    !File.Exists(Path.Combine(p.SourceFolder(id), "mic.wav"))));
             AudioMix.Render(p, audio, work.FullName, p.Length, ct);
             peaks?.Invoke(PeakIndex.Read(audio, ct));
             ct.ThrowIfCancellationRequested();

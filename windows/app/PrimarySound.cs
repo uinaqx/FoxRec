@@ -131,7 +131,18 @@ public sealed partial class Project
     {
         var parts = Layers.Where(l => l.Kind == "audio" && l.AudioOrigin?.Group == group).ToList();
         var indices = Enumerable.Range(0, Clips.Count).Where(i => Clips[i].SoundBinding?.Group == group).ToArray();
-        if (indices.Length == 0 || parts.Count == 0) return -1;
+        if (indices.Length == 0) return -1;
+        if (parts.Count == 0)
+        {
+            if (indices.Any(i => !Clips[i].SoundBinding!.Native)) return -1;
+            foreach (int i in indices)
+            {
+                var clip = Clips[i]; var binding = clip.SoundBinding!;
+                Clips[i] = clip with { SoundBinding = null,
+                    Scene = clip.Scene with { SystemMuted = binding.SystemMuted, MicMuted = binding.MicMuted } };
+            }
+            return indices[0];
+        }
         var linked = new List<Layer>();
         foreach (int i in indices)
         {

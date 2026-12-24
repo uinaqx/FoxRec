@@ -474,10 +474,13 @@ internal static partial class DogPackage
                 double end = still ? from + duration : Math.Min(limit, from + duration);
                 if (from < 0 || end <= from || duration <= 0) throw new InvalidDataException("Invalid segment timing");
                 double speed = Math.Clamp(segment.Num("playbackRate", 1), .25, 100);
-                if (ImportAttachment(p, Override(segment), p.Length, (end - from) / speed, from, speed, group, scene, 1, Media, notes))
-                    scene.SystemMuted = scene.MicMuted = true;
+                var mixOverride = Override(segment);
+                bool linked = ImportAttachment(p, mixOverride, p.Length, (end - from) / speed, from, speed, group, scene, 1, Media, notes);
+                Guid binding = mixOverride.Get("videoAudio").Get("detached").Id("_0");
+                if (linked) scene.SystemMuted = scene.MicMuted = true;
                 p.Clips.Add(new Clip(from, end, speed, scene)
                     { SourceId = id, Group = group, OverlayOrigin = origin, FreezeFrame = still ? 0 : null,
+                        ExternalMix = linked, SoundBinding = binding != Guid.Empty ? new SoundBinding(binding, false, true, true) : null,
                         PlainInsert = insert.ValueKind == JsonValueKind.Object && !insert.Flag("usesFrameStyle"),
                         PrimaryCamera = insert.ValueKind != JsonValueKind.Object && primaryCameras.Contains(id) });
             }
@@ -627,6 +630,7 @@ internal static partial class DogPackage
                     PanX = placement.Num("x", .5), PanY = placement.Num("y", .5), Zoom = item.Num("contentScale", 1),
                     FadeIn = item.Num("fadeIn"), FadeOut = item.Num("fadeOut"),
                     AudioRole = list == "videoClips" ? "effect" : Role(item),
+                    AudioOrigin = list == "audioClips" ? DetachedOrigin(p, item) : null,
                     MainStyle = asset.RecordingId is { } recordingId ? new(recordingId, Guid.NewGuid(),
                         new Scene { MicMuted = true, AutoZoom = false }, asset.File) : null,
                     Volume = item.Num("volume", 1), Frozen = item.Flag("isFreezeFrame")

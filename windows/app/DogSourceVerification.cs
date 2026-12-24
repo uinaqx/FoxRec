@@ -85,7 +85,9 @@ internal static partial class Verification
           "videoClips":[{"recordingSourceID":"11111111-1111-1111-1111-111111111111","volume":0.3,"sourceStart":0.1,
              "timing":{"startTime":0.02,"duration":0.32},"videoAudio":{"linked":{"_0":[
              {"sourcePath":"line.wav","timing":{"startTime":0.1,"duration":0.25},"volume":0.7,"kind":"effect"}]}}}],
-          "audioClips":[{"sourcePath":"line.wav","timing":{"startTime":1.15,"duration":0.4},"volume":0.25,"kind":"effect"}]}}
+          "audioClips":[{"sourcePath":"line.wav","timing":{"startTime":1.15,"duration":0.4},"volume":0.25,"kind":"effect",
+             "videoOrigin":{"group":"aaaaaaaa-0000-0000-0000-000000000004","videoTimeAtAudioZero":0.05,
+             "videoSecondsPerAudioSecond":1,"videoRateAtDetach":1}}]}}
         """;
         File.WriteAllText(path, data);
         var p = DogPackage.Import(path, Path.Combine(folder, "converted-sources"), ct);
@@ -99,6 +101,15 @@ internal static partial class Verification
             p.Clips[3].Scene is { BorderWidth: 5, CropLeft: 0, MockupStyle: "windowDark", SystemMuted: true, MicMuted: true },
             "explicit clip crop or factory insert");
         var linked = p.VisualCompanions(clip, p.Begin(1));
+        var independent = p.Snapshot();
+        var separate = independent.Layers.Single(l => l.AudioOrigin != null);
+        var binding = separate.AudioOrigin!.Group;
+        separate.Start -= .4; separate.End -= .4;
+        Check(independent.Clips[3].SoundBinding?.Group == binding && independent.ReattachSound(binding) == 3 &&
+            independent.Layers.Any(l => l.MainGroup == independent.Clips[3].Group && Near(l.Start, 1.2) &&
+                Near(l.End, 1.55) && Near(l.Volume, .25)), "DogSC detached audio must relink to video-local coordinates");
+        Check(independent.DetachSound(1) is { AudioOrigin: not null } &&
+            independent.Layers.Count(l => l.AudioOrigin != null) == 2, "linked take cannot add extra native WAVs");
         var desktop = linked.Single(l => l.AudioRole == "effect");
         var voice = linked.Single(l => l.AudioRole == "voice");
         Check(Near(desktop.Start, 0) && Near(desktop.End, .3) && Near(desktop.FadeIn, .05) && Near(desktop.FadeOut, .1) &&
