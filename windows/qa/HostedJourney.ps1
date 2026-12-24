@@ -204,7 +204,8 @@ try {
     $null = Wait-For 'restored editor' { $windowPattern.Current.WindowVisualState -eq [Windows.Automation.WindowVisualState]::Normal }
     $null = Find-Control $editor '播放' -ByName
     if ([Math]::Abs($range.Current.Value - $rest) -gt 0.001 -or $rest -ge $duration) { throw 'Minimized editor advanced playback' }
-    Write-Host "PASS actual window minimize and restore at $rest seconds"
+    $restored = "PASS actual window minimize and restore at $rest seconds"
+    Write-Host $restored
     # The recording island, tips, and project are separate top-level windows.
     # Close the actual editor used above, not an arbitrary process window.
     $windowPattern.Close()
@@ -220,7 +221,7 @@ try {
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
-    $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
+    $restored, $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
     Write-Host $summary
 } catch {
     $failure = $_

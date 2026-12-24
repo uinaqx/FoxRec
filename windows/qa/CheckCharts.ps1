@@ -20,7 +20,7 @@ function Test-Recording([string]$source, [bool]$adaptive) {
     if ($LASTEXITCODE) { throw 'Cannot read window recording' }
     $video = $probe.streams[0]
     if ($desktop) {
-        python -B ./windows/qa/CheckLongCapture.py $folder --fragments-only
+        python -B ./windows/qa/CheckLongCapture.py $folder --fragments-only | Tee-Object -FilePath "$folder/test.txt" -Append
         if ($LASTEXITCODE) { throw 'Incomplete timed desktop recording' }
         $codec = if ($source.EndsWith('hevc')) { 'hevc' } else { 'h264' }
         if ($stats.source -ne 'gdi' -or $stats.targetFps -ne 60 -or $video.width -ne 320 -or $video.height -ne 180 -or
@@ -65,7 +65,7 @@ function Test-Recording([string]$source, [bool]$adaptive) {
     # Check opposite colors above and below the midline on every decoded frame.
     $crop = if ($desktop) { '64:100' } else { '64:400' }
     & "$env:FOXREC_APP/tools/ffmpeg.exe" -nostdin -v error -xerror -i $movie -map 0:v -vf "crop=$crop,scale=1:2:flags=neighbor,format=rgb24" -fps_mode passthrough -f rawvideo "$folder/chart.rgb"
-    if ($LASTEXITCODE) { throw 'Full HD recording decode failed' }
+    if ($LASTEXITCODE) { throw "Recording decode failed for $source" }
     $pixels = [IO.File]::ReadAllBytes("$folder/chart.rgb")
     if ($pixels.Length -ne $pts.Count * 6) { throw 'Missing RGB samples' }
     $flipped = $false

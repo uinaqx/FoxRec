@@ -34,7 +34,7 @@ When recording a region, enter pixel dimensions, lock the aspect ratio or drag a
 
 ### Check a 60 FPS recording
 
-New profiles start at 60 FPS. An upgrade keeps your previous frame rate. Choose **Source timing** on the recording bar or in settings. On the supported Windows Graphics Capture and NV12 path, FoxRec uses the presentation timestamps, extends identical pictures and writes a recovery sample approximately every 200 ms during a hold. **Fixed sampling** repeats the last picture when there is no new image. Compatibility capture, camera-only mode and older encoders have their own timing constraints.
+New profiles start at 60 FPS. An upgrade keeps your previous frame rate. Choose **Source timing** on the recording bar or in settings. On the supported Windows Graphics Capture and NV12 path, FoxRec uses presentation timestamps, extends identical pictures and writes a recovery sample approximately every 200 ms during a hold. In compatibility mode the same switch is called **Merge still frames**. GDI uses desktop sampling times for H.264 and HEVC. **Fixed sampling** repeats the last picture when there is no new image. Camera-only mode and older system encoders use their own clocks.
 
 The recorder checks GPU color accuracy and times conversion and readback at the requested size. It uses the GPU when it is faster with room left for encoding. If it slows down repeatedly, the recorder switches to CPU conversion.
 
@@ -70,6 +70,7 @@ The completion card appears after the original recording and editable project ar
 
 **Fit** matches playback resolution to the actual viewport and DPI, then restores full detail on pause. Fast uses 360p and HD uses 720p. Narrow windows move quality choices into a menu. Use editing settings to choose Auto, 30 or 60 FPS for preview. Windows with at least four logical processors can preview high-rate sources at 60 FPS in Auto. Actual throughput depends on the device and the edit.
 
+- Switching applications pauses preview and releases the full-size preview buffers. Return and press Space to continue. For a second monitor, turn off **Pause preview when switching apps** in **Editing & export**. Minimizing still pauses preview. Recording and export continue.
 - Press `Ctrl+P` to find commands in English or Chinese, search captions or markers, or enter a time such as `1:23`, `+5` or `-2`.
 - Mark a range with `I` and `O` and press `Ctrl+L` to review it repeatedly. Without a marked range, the selected main clip or clips will loop. Press again to stop.
 - Use `Ctrl+Shift+F` to inspect submissions, WPF rendering callbacks, unconfirmed frames, skips and holds. A callback does not confirm a physical display refresh. `Ctrl+Shift+C` copies the composed frame.
