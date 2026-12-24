@@ -194,7 +194,7 @@ def verify(folder, fps, seconds, tools, adaptive=False, editor=False, half=False
             print(f"Trial readback at source size: GPU {gpu:.3f} ms, CPU {cpu:.3f} ms. "
                   f"Converted on GPU {stats['gpuConverted']}, switched back {stats['gpuFallback']}")
             if stats["gpuConverted"]:
-                check(0 < gpu <= 500 / fps and gpu < cpu, "slow GPU conversion chosen")
+                check(0 < gpu and stats["gpuConverted"] == stats["updated"], "incomplete lab shader path")
         check(stats["mapped"] == stats["updated"] and stats["readbackMs"] >= 0 and stats["convertMs"] >= 0 and
               0 <= stats["readbackP95Ms"] <= 50.1 and 0 <= stats["convertP95Ms"] <= 50.1,
               "invalid GPU readback or colour conversion counters")

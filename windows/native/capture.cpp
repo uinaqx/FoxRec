@@ -310,7 +310,14 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     FrameLayout layout;
     com_ptr<ID3D11Texture2D> staging;
     std::unique_ptr<gpu420::Converter> compact;
-    bool stagedPlanar = false;
+    bool stagedPlanar = false, logged = false;
+    wchar_t trial[3]{};
+    GetEnvironmentVariableW(L"FOXREC_LAB",trial,3);
+    const bool shaderLab = trial[0]==L'B' || trial[0]==L'C' || trial[0]==L'D';
+    bool direct = trial[0]==L'C' || trial[0]==L'D';
+    bool ahead = trial[0]==L'E';
+    bool flushNow = trial[0]==L'F';
+    com_ptr<ID3D11Texture2D> other;
     const bool region = t.width > 0 || t.height > 0;
     auto prepare = [&] {
         int sw = region ? selectedW : (size.Width & ~1);
@@ -324,6 +331,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         staging = nullptr;
         check_hresult(gpu->CreateTexture2D(&desc, nullptr, staging.put()));
+        if(ahead) {
+            other = nullptr;
+            check_hresult(gpu->CreateTexture2D(&desc, nullptr, other.put()));
+        }
         layout.reset(sw, sh, w, h);
     };
     prepare();
@@ -337,14 +348,24 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
         stagedTime = frame.SystemRelativeTime().count();
         auto beginCopy = clock100();
-        stagedPlanar = compact && layout.srcW == w && layout.srcH == h;
-        ID3D11Texture2D* input = stagedPlanar ? compact->image.get() : staging.get();
-        context->CopySubresourceRegion(input, 0, 0, 0, 0, tex.get(), 0, &box);
-        if (stagedPlanar) compact->convert(context.get());
+        stagedPlanar = compact && layout.srcW == compact->sw && layout.srcH == compact->sh;
+        com_ptr<ID3D11ShaderResourceView> frameView;
+        D3D11_TEXTURE2D_DESC desc{};
+        tex->GetDesc(&desc);
+        if (stagedPlanar && direct && desc.Width == compact->sw && desc.Height == compact->sh) {
+            if (FAILED(gpu->CreateShaderResourceView(tex.get(),nullptr,frameView.put()))) direct=false;
+        }
+        if (!logged) {
+            report("Frame W=" + std::to_string(desc.Width) + " H=" + std::to_string(desc.Height) + " bind=" + std::to_string(desc.BindFlags) +
+                " cpu=" + std::to_string(desc.CPUAccessFlags) + " usage=" + std::to_string(desc.Usage) + " direct=" + std::to_string(frameView?1:0));
+            logged=true;
+        }
+        if (!frameView) context->CopySubresourceRegion(stagedPlanar ? compact->image.get() : staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+        if (stagedPlanar) compact->convert(context.get(),frameView.get());
         // With a complete early frame and at least 2 ms before the next
         // sample, submit the queued copy before sleeping. A near-deadline
         // Map already flushes the context, so do not pay for a second flush.
-        if (due - beginCopy >= 20000) context->Flush();
+        if (flushNow || ahead || due - beginCopy >= 20000) context->Flush();
         copyCost = clock100() - beginCopy;
         tex = nullptr;
         frame.Close();
@@ -362,13 +383,13 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     };
     CaptureTiming timing;
     ScreenOutput movie(w, h, fps, compatibility, followSource, selectedW, selectedH);
-    if (gpuColor && !halfSize && movie.acceptsNV12() && gpu420::hardware(gpu.get()) &&
+    if (gpuColor && shaderLab && halfSize && movie.acceptsNV12() &&
         int64_t(w) * h >= 1280 * 720 && int64_t(w) * h <= 4096 * 2304) {
         try {
-            compact = gpu420::Converter::create(gpu.get(), context.get(), w, h);
+            compact = gpu420::Converter::create(gpu.get(), context.get(), w, h, true, trial[0]==L'D');
             if (compact) {
                 timing.color = compact->benchmark(context.get(), staging.get());
-                if (!timing.color.worthUsing(fps)) compact.reset();
+                report("Lab cost: cpu=" + std::to_string(timing.color.cpu) + " shader=" + std::to_string(timing.color.gpu));
             } else report("GPU colour self-test did not match. Using CPU conversion.");
         } catch (const winrt::hresult_error&) {
             compact.reset();
@@ -522,8 +543,30 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             auto beginMap = clock100();
             ID3D11Resource* resource = staging.get();
             if (stagedPlanar) resource = compact->staging.get();
-            auto mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
-            if (FAILED(mapped) && stagedPlanar) {
+            const auto thisTime = stagedTime;
+            const auto thisCost = copyCost;
+            bool primed = false;
+            auto mapped = context->Map(resource, 0, D3D11_MAP_READ, ahead ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0, &map);
+            if (ahead && mapped == DXGI_ERROR_WAS_STILL_DRAWING) {
+                auto until = beginMap + 150000;
+                while (clock100() < until) {
+                    auto frame = nextFrame();
+                    if(frame) {
+                        auto content = frame.ContentSize();
+                        if (content.Width != size.Width || content.Height != size.Height) {early = frame; break;}
+                        std::swap(staging,other);
+                        stage(frame);
+                        primed = true;
+                        break;
+                    }
+                    mapped = context->Map(resource, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+                    if (mapped != DXGI_ERROR_WAS_STILL_DRAWING) break;
+                    Sleep(1);
+                }
+                if (mapped == DXGI_ERROR_WAS_STILL_DRAWING)
+                    mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
+            }
+            if (FAILED(mapped) && stagedPlanar && !direct) {
                 // The private input still contains this presentation. Retry
                 // the very same pixels on the CPU, then stay on that path.
                 context->CopyResource(staging.get(), compact->image.get());
@@ -536,23 +579,24 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             }
             check_hresult(mapped);
             auto mappedAt = clock100();
-            timing.readback.add(copyCost + mappedAt - beginMap);
+            timing.readback.add(thisCost + mappedAt - beginMap);
             try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData),
                                          stagedPlanar ? compact->stride : map.RowPitch, stagedPlanar); }
             catch (...) { context->Unmap(resource, 0); throw; }
             context->Unmap(resource, 0);
             auto convertedAt = clock100();
             timing.conversion.add(convertedAt - mappedAt);
-            if (stagedPlanar && timing.color.overloaded(copyCost + convertedAt - beginMap, fps)) {
+            if (!shaderLab && stagedPlanar && timing.color.overloaded(copyCost + convertedAt - beginMap, fps)) {
                 // This picture is complete. Switch the next one, retaining
                 // the same NV12 queue, source clock and comparison buffer.
                 compact.reset();
             }
-            staged = false;
+            staged = primed;
+            if(primed) ++timing.prefetched;
             ++delivered;
             fresh = true;
             if (!take.epoch) take.start(mask, clock100());
-            if (movie.followsSource()) sourceTime = stagedTime - take.epoch - pausedTotal100.load();
+            if (movie.followsSource()) sourceTime = thisTime - take.epoch - pausedTotal100.load();
         }
         // Start the clock on the first real frame, never write a black lead-in.
         if (!take.epoch) { Sleep(2); continue; }

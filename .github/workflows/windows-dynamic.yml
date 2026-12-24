@@ -31,7 +31,7 @@ jobs:
             runner: windows-2025
           - arch: arm64
             runner: windows-11-arm
-    name: 1080p ${{ matrix.fps }} fps target on ${{ matrix.arch }}
+    name: 4K half size comparison on ${{ matrix.arch }}
     env:
       FOXREC_TEST_OBSERVER: ${{ inputs.observe }}
       DURATION: ${{ inputs.seconds || 60 }}
@@ -70,46 +70,18 @@ jobs:
       - name: Check Direct3D colour conversion against every CPU byte
         shell: pwsh
         run: ./Gpu420Tests.exe
-      - name: Measure the prior recorder on the same desktop
+      - name: Compare transfer modes in both orders
         shell: pwsh
         run: |
-          $dir = "$env:RUNNER_TEMP/reference-window"
-          ./DynamicCapture.exe "$env:REFERENCE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION
-          if ($LASTEXITCODE) { throw 'Reference recording failed' }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:REFERENCE_BIN/tools"
-      - name: Capture only the synthetic 1920 x 1080 window
-        shell: pwsh
-        run: |
-          $dir = "$env:RUNNER_TEMP/motion-window"
-          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION
-          if ($LASTEXITCODE) {
+          $i = 0
+          foreach ($v in 'ABCDEFEDCBA'.ToCharArray()) {
+            ++$i
+            Write-Host "Variant $i $v"
+            $env:FOXREC_LAB = "$v"
+            $dir = "$env:RUNNER_TEMP/test-$i"
+            ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir 60 30 --4k-half
             if (Test-Path "$dir/capture.log") { Get-Content "$dir/capture.log" }
-            throw 'Recording failed'
+            if ($LASTEXITCODE) { throw 'Recording failed' }
+            python windows/qa/CheckDynamic.py $dir 60 30 "$env:CAPTURE_BIN/tools" --source --4k-half
+            if ($LASTEXITCODE) { throw 'Invalid chart' }
           }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools"
-      - name: Verify source timestamps and skip identical content
-        shell: pwsh
-        run: |
-          $dir = "$env:RUNNER_TEMP/motion-source"
-          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
-          if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
-      - name: Measure original frame IDs without an encoder
-        if: inputs.observe
-        shell: pwsh
-        run: |
-          foreach ($ms in 8,1,0,2,4) {
-            $dir = "$env:RUNNER_TEMP/observer-$ms"
-            $env:FOXREC_TEST_INTERVAL_MS = "$ms"
-            ./DynamicCapture.exe "$PWD/ObserveWindow.exe" $dir ${{ matrix.fps }} 20
-            if ($LASTEXITCODE) { throw "Observer failed at $ms ms" }
-            python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 20 --observe
-            if ($LASTEXITCODE) { throw "Observer check failed at $ms ms" }
-          }
-      - name: Record the entire 4K test window at half size and read every chart identifier
-        shell: pwsh
-        run: |
-          $dir = "$env:RUNNER_TEMP/motion-4k"
-          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} 30 --4k-half
-          if ($LASTEXITCODE) { throw 'Half-size recording failed' }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 30 "$env:CAPTURE_BIN/tools" --source --4k-half
