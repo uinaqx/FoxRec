@@ -2,6 +2,31 @@
 #include "../native/presentation.h"
 #include "../native/planar_gpu.h"
 #include "../native/camera_output.h"
+#include "../native/capture_shutdown.h"
+
+static void testGraphicsRelease() {
+    struct Signals {
+        winrt::handle resume{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+        winrt::handle done{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    };
+    auto signals = std::make_shared<Signals>();
+    if (!signals->resume || !signals->done) throw std::runtime_error("No graphics test events");
+    if (!releaseAfterSave([] {})) throw std::runtime_error("Normal graphics cleanup timed out");
+    bool sawError = false;
+    try { releaseAfterSave([] { throw std::runtime_error("release test"); }); }
+    catch (const std::runtime_error& e) { sawError = std::string_view(e.what()) == "release test"; }
+    if (!sawError) throw std::runtime_error("Missing failed graphics release");
+    auto now = clock100();
+    bool finished = releaseAfterSave([signals] {
+        if (WaitForSingleObject(signals->resume.get(), 5000) == WAIT_OBJECT_0)
+            SetEvent(signals->done.get());
+    }, 120);
+    auto elapsed = clock100() - now;
+    SetEvent(signals->resume.get());
+    if (finished || elapsed >= 25000000 || WaitForSingleObject(signals->done.get(), 5000) != WAIT_OBJECT_0)
+        throw std::runtime_error("Blocking post-save service call");
+    std::cout << "PASS normal, exceptional and blocked final graphics service calls in " << elapsed / 1e4 << " ms\n";
+}
 
 static void testBufferReuse() {
     com_ptr<IMFMediaBuffer> retained;
@@ -180,6 +205,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!fs::create_directories(folder)) return 2;
         winrt::init_apartment();
         testPresentation();
+        testGraphicsRelease();
         check_hresult(MFStartup(MF_VERSION));
         testBufferReuse();
         cameraChart(30); cameraChart(60);

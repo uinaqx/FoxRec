@@ -63,11 +63,12 @@ public:
         }
         return false;
     }
-    ~Presentation() {
+    void restore() noexcept {
         while (count) {
             auto hwnd = changed[--count];
             if (GetPropW(hwnd, marker) != owner()) continue;
             if (ShowWindowAsync(hwnd, SW_SHOWNA)) RemovePropW(hwnd, marker);
         }
     }
+    ~Presentation() { restore(); }
 };

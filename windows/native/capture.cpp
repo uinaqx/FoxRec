@@ -4,6 +4,7 @@
 #include "software.h"
 #include "resume.h"
 #include "presentation.h"
+#include "capture_shutdown.h"
 #include "planar_gpu.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
@@ -179,7 +180,7 @@ struct CaptureScheduling {
 struct PresentationInbox {
     std::mutex mutex;
     Direct3D11CaptureFrame first{nullptr}, second{nullptr};
-    long long replaced = 0;
+    std::atomic_llong replaced{0};
     bool accepting = true;
 
     void receive(const Direct3D11CaptureFramePool& from) noexcept {
@@ -214,7 +215,7 @@ struct PresentationInbox {
         for (auto* f : {&first, &second}) {
             if (*f) { f->Close(); *f = nullptr; }
         }
-        return replaced;
+        return replaced.load();
     }
 };
 
@@ -353,17 +354,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         // Only the capture thread touches the immediate context. All mapped
         // frames and temporary textures are out of scope when we get here.
         if (context) { context->ClearState(); context->Flush(); }
-        auto close = [](auto& resource) {
-            if (!resource) return;
-            try { resource.Close(); }
-            catch (const winrt::hresult_error& error) {
-                constexpr uint32_t alreadyClosed = 0x80000013u; // RO_E_CLOSED, absent in some MinGW headers
-                if (static_cast<uint32_t>(error.code().value) != alreadyClosed) throw;
-            }
-            resource = nullptr;
-        };
-        close(session);
-        close(pool);
+        closeCaptureObject(session);
+        closeCaptureObject(pool);
     };
     CaptureTiming timing;
     ScreenOutput movie(w, h, fps, compatibility, followSource);
@@ -606,14 +598,33 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     trace();
     cadence.close();
     csv.close();
-    stopWatching();
+    desktopItems.restore();
+    if (inbox) superseded += inbox->replaced.load();
     movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks, timing, resources);
-    handler.revoke();
-    staging = nullptr;
-    closeGraphics();
-    item = nullptr;
-    if (closed->load()) report("Capture source closed. Recording saved.");
     if (!frames) throw std::runtime_error("No screen frames were recorded.");
+    if (closed->load()) report("Capture source closed. Recording saved.");
+    if (!compatibility) {
+        // The free-threaded frame pool, session and device are agile. Transfer
+        // the last references together. Neither callback refers to the stack.
+        auto finishGraphics = [notification = std::move(notification), handler = std::move(handler),
+            inbox = std::move(inbox), early = std::move(early), staging = std::move(staging),
+            compact = std::move(compact), context = std::move(context), gpu = std::move(gpu),
+            device = std::move(device), session = std::move(session), pool = std::move(pool),
+            item = std::move(item)]() mutable {
+            notification.revoke();
+            handler.revoke();
+            if (inbox) inbox->stop();
+            closeCaptureObject(early);
+            staging = nullptr;
+            compact.reset();
+            if (context) { context->ClearState(); context->Flush(); }
+            closeCaptureObject(session);
+            closeCaptureObject(pool);
+            item = nullptr; context = nullptr; device = nullptr; gpu = nullptr;
+        };
+        if (!releaseAfterSave(std::move(finishGraphics)))
+            report("Recording saved. Windows graphics cleanup is still pending.");
+    }
 }
 
 // A private stop event and the editor process both bound the preview
