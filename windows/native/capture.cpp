@@ -171,6 +171,53 @@ struct CaptureScheduling {
     ~CaptureScheduling() { if (handle) AvRevertMmThreadCharacteristics(handle); }
 };
 
+// Pull presentations out of the WGC queue while Map, conversion or the
+// encoder occupies the recorder thread. Only agile frame references travel
+// between threads. The immediate D3D context stays on the recorder thread.
+// Two frames in the inbox leave headroom in the four-buffer pool even while
+// the recorder is copying one texture.
+struct PresentationInbox {
+    std::mutex mutex;
+    Direct3D11CaptureFrame first{nullptr}, second{nullptr};
+    long long replaced = 0;
+    bool accepting = true;
+
+    void receive(const Direct3D11CaptureFramePool& from) noexcept {
+        try {
+            std::lock_guard lock(mutex);
+            if (!accepting) return;
+            auto frame = from.TryGetNextFrame();
+            if (!frame) return;
+            if (second) {
+                first.Close();
+                first = std::move(second);
+                ++replaced;
+            }
+            if (first) second = std::move(frame);
+            else first = std::move(frame);
+        } catch (const winrt::hresult_error&) {
+            // A closed pool can finish its last callback during a resize.
+            // The capture thread retries TryGetNextFrame and handles errors.
+        }
+    }
+
+    Direct3D11CaptureFrame take(const Direct3D11CaptureFramePool& from) {
+        std::lock_guard lock(mutex);
+        if (!first) return from.TryGetNextFrame();
+        auto result = std::move(first);
+        first = std::move(second);
+        return result;
+    }
+    long long stop() {
+        std::lock_guard lock(mutex);
+        accepting = false;
+        for (auto* f : {&first, &second}) {
+            if (*f) { f->Close(); *f = nullptr; }
+        }
+        return replaced;
+    }
+};
+
 void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource, unsigned presentation, bool gpuColor) {
     DWORD originalPID = 0;
     if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
@@ -187,18 +234,30 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     winrt::Windows::Graphics::SizeInt32 size{};
     auto closed = std::make_shared<std::atomic_bool>(false);
     GraphicsCaptureItem::Closed_revoker handler;
-    // The free-threaded event must not access the immediate D3D context.
-    // Its only job is to wake the capture loop. In-flight callbacks keep
-    // their event alive independently of a pause, resize or shutdown.
+    // In-flight callbacks keep their event and inbox alive independently
+    // of a pause, resize or shutdown. Each new session has a fresh inbox.
     std::shared_ptr<winrt::handle> arrival;
+    std::shared_ptr<PresentationInbox> inbox;
+    long long superseded = 0;
+    auto buffers = [&] { return fps == 60 && int64_t(size.Width) * size.Height <= 4096 * 2160 ? 4 : 3; };
     Direct3D11CaptureFramePool::FrameArrived_revoker notification;
     if (!compatibility) arrival = std::make_shared<winrt::handle>(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-    auto startGraphics = [&] {
+    auto watchFrames = [&] {
         if (arrival && *arrival) {
-            notification = pool.FrameArrived(winrt::auto_revoke, [arrival](auto&&, auto&&) noexcept {
+            if (buffers() == 4) inbox = std::make_shared<PresentationInbox>();
+            notification = pool.FrameArrived(winrt::auto_revoke, [arrival, inbox](auto&& sender, auto&&) noexcept {
+                if (inbox) inbox->receive(sender);
                 SetEvent(arrival->get());
             });
         }
+    };
+    auto stopWatching = [&] {
+        notification.revoke();
+        if (inbox) { superseded += inbox->stop(); inbox.reset(); }
+    };
+    auto nextFrame = [&] { return inbox ? inbox->take(pool) : pool.TryGetNextFrame(); };
+    auto startGraphics = [&] {
+        watchFrames();
         session.StartCapture();
     };
     RECT originalBounds = t.bounds();
@@ -212,7 +271,6 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
         }
     };
-    auto buffers = [&] { return fps == 60 && int64_t(size.Width) * size.Height <= 4096 * 2160 ? 4 : 3; };
     if (compatibility) {
         if (t.window || !t.monitor) throw std::runtime_error("Compatibility mode requires a monitor.");
         size.Width = originalBounds.right - originalBounds.left;
@@ -289,7 +347,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         staged = true;
     };
     auto closeGraphics = [&] {
-        notification.revoke();
+        stopWatching();
         if (early) { early.Close(); early = nullptr; }
         staged = false;
         // Only the capture thread touches the immediate context. All mapped
@@ -342,7 +400,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     CaptureScheduling schedule;
     auto deadline = clock100() + 80000000;
     bool resumeCapture = false;
-    long long delivered = 0, resized = 0, superseded = 0;
+    long long delivered = 0, resized = 0;
     auto trace = [&] {
         if (!cadence || frames <= reported) return;
         cadence << frames << ',' << samples << ',' << (compatibility ? samples : delivered) << ','
@@ -391,7 +449,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             // Memory is bounded even on displays faster than the output.
             auto wake = arrival && !early && !staged ? arrival->get() : nullptr;
             if (wait.untilNext(nextDue - elapsed, wake)) {
-                early = pool.TryGetNextFrame();
+                early = nextFrame();
                 if (early) {
                     ++timing.prefetched;
                     auto content = early.ContentSize();
@@ -413,13 +471,13 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         auto acquire = [&] {
             if (early) return std::exchange(early, Direct3D11CaptureFrame{nullptr});
             if (arrival && *arrival) ResetEvent(arrival->get());
-            auto frame = pool.TryGetNextFrame();
+            auto frame = nextFrame();
             if (!frame && arrival && *arrival && take.epoch) {
                 auto budget = arrivalBudget(fps, nextDue, elapsed, timing.lastUpdate);
                 if (budget > 0) {
                     wait.untilNext(budget, arrival->get());
                     waited = true;
-                    frame = pool.TryGetNextFrame();
+                    frame = nextFrame();
                     now = clock100();
                     elapsed = now - take.epoch - pausedTotal100.load();
                 }
@@ -439,7 +497,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             for (int i = 1; i < buffers(); i++) {
                 if (!latest) break;
                 if (take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
-                auto next = pool.TryGetNextFrame();
+                auto next = nextFrame();
                 if (!next) break;
                 ++superseded;
                 latest.Close();
@@ -450,9 +508,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 // A growing window may have been clipped to the old pool. Drop
                 // that frame, release all surfaces, then request its new size.
                 latest.Close(); latest = nullptr;
+                stopWatching();
                 ++resized; size = content;
                 prepare();
                 pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
+                watchFrames();
                 continue;
             }
             if (content.Width >= t.x + layout.srcW && content.Height >= t.y + layout.srcH) stage(latest);
@@ -534,6 +594,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     trace();
     cadence.close();
     csv.close();
+    stopWatching();
     movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks, timing, resources);
     handler.revoke();
     staging = nullptr;

@@ -55,7 +55,7 @@ jobs:
         if: inputs.tune
         with:
           persist-credentials: false
-          ref: be500c7776a8a6c153f77aa161abd1a9b9661627
+          ref: 196f5fc7b44e7005263a1ab42588942ecb1f3278
           path: control
       - name: Compile the native recorder and moving chart
         shell: pwsh
@@ -105,7 +105,7 @@ jobs:
           ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
           if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
-      - name: Measure the pre-flush readback path on the same desktop
+      - name: Measure the event-only capture path on the same desktop
         if: inputs.tune
         shell: pwsh
         run: |
