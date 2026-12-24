@@ -13,13 +13,14 @@ namespace DogSC;
 // Appearance only. Presets never carry source paths, recorded media, edits,
 // camera calibration or the linkage of the original project.
 internal sealed record LayoutPreset(string Name, bool Full, string Shape, string Corner, double CameraX,
-    double CameraY, double Size, double Roundness, double ScreenX, double ScreenY, double Scale)
+    double CameraY, double Size, double Roundness, double ScreenX, double ScreenY, double Scale,
+    bool Docked = false, double ScaleDuringZoom = 1)
 {
     internal static LayoutPreset From(string name, Scene camera, Scene screen) =>
         new(name.Trim(), camera.CameraFullscreen, camera.CameraShape, camera.CameraCorner,
             camera.CameraX, camera.CameraY, camera.CameraSize, camera.CameraRoundness,
             screen.MovesCard ? screen.FocusX : screen.ContentX, screen.MovesCard ? screen.FocusY : screen.ContentY,
-            screen.MovesCard ? screen.Zoom : screen.ContentScale);
+            screen.MovesCard ? screen.Zoom : screen.ContentScale, camera.CameraDocked, camera.CameraScaleDuringZoom);
 
     internal Scene Camera(Scene basis) => basis with
     {
@@ -28,7 +29,8 @@ internal sealed record LayoutPreset(string Name, bool Full, string Shape, string
         CameraCorner = Corner is "BL" or "TL" or "TR" ? Corner : "BR",
         CameraX = CameraX < 0 ? -1 : Math.Clamp(CameraX, 0, 1),
         CameraY = CameraY < 0 ? -1 : Math.Clamp(CameraY, 0, 1),
-        CameraSize = Math.Clamp(Size, .02, .95), CameraRoundness = Math.Clamp(Roundness, 0, 1)
+        CameraSize = Math.Clamp(Size, .02, .95), CameraRoundness = Math.Clamp(Roundness, 0, 1),
+        CameraDocked = Docked, CameraScaleDuringZoom = Math.Clamp(ScaleDuringZoom, .1, 2)
     };
 
     internal Scene Screen(Scene basis) => basis with

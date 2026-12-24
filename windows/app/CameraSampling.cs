@@ -17,7 +17,8 @@ internal readonly record struct CameraDemand(int Width, int Height)
         double x = width / 2d, y = 0;
         void Include(Scene scene)
         {
-            double w = scene.CameraFullscreen ? width : width * Math.Clamp(scene.CameraSize, .02, .95);
+            double size = scene.CameraSize * Math.Clamp(scene.CameraScaleDuringZoom, 1, 2);
+            double w = scene.CameraFullscreen ? width : width * Math.Clamp(size, .02, .95);
             double h = scene.CameraFullscreen ? height : scene.CameraShape switch
             {
                 "circle" or "square" => w,
@@ -25,9 +26,15 @@ internal readonly record struct CameraDemand(int Width, int Height)
                 "wide" => w * 9 / 16,
                 _ => 0 // original aspect follows the cropped source
             };
+            if (!scene.CameraFullscreen && scene.CameraDocked)
+            {
+                h = Math.Min(width, height) * Math.Clamp(size, 72d / 1080, 1.2);
+                // Original aspect is determined by the decoded height.
+                w = scene.CameraShape == "rounded" ? 0 : h * CameraLayout.DockAspect(scene.CameraShape, 1);
+            }
             double zoom = Math.Clamp(scene.CameraZoom, 1, 4);
             x = Math.Max(x, w * zoom / visibleX);
-            y = Math.Max(y, Math.Min(h, height) * zoom / visibleY);
+            y = Math.Max(y, Math.Min(h, height * (scene.CameraDocked ? 1.2 : 1)) * zoom / visibleY);
         }
         Include(clip.Scene);
         // Decode at one stable size through the entire transition. A change

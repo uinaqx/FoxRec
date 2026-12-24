@@ -74,6 +74,10 @@ The completion card appears after the original recording and editable project ar
 
 ## Preview and trim
 
+New takes and imported DogSC projects default to **Screen placement → Smooth frame and camera cuts**. During playback and export, the frame settles in 240 ms and the camera takes up to 360 ms. Pausing shows the current clip’s own settings. Turn the option off for a hard cut.
+
+**Camera → Appearance → Edge docking** measures the inset height against the shorter edge of the canvas and reserves space for the border. Older projects keep their width-based sizing and center positioning. **Zoom link** adjusts the inset as the screen zooms in. At a screen zoom of 1.565× or higher, the default for new recordings is 70% of the inset size. Choose 1× to hold its size.
+
 **Fit** matches playback resolution to the actual viewport and DPI, then restores full detail on pause. Fast uses 360p and HD uses 720p. Narrow windows move quality choices into a menu. Use editing settings to choose Auto, 30 or 60 FPS for preview. Windows with at least four logical processors can preview high-rate sources at 60 FPS in Auto. Actual throughput depends on the device and the edit.
 
 - Switching applications pauses preview and releases the full-size preview buffers. Return and press Space to continue. For a second monitor, turn off **Pause preview when switching apps** in **Editing & export**. Minimizing still pauses preview. Recording and export continue.
@@ -144,6 +148,8 @@ In **Media → SFX**, choose one of 17 local presets. Try **Whoosh**, then click
 - Approved PNG, motion preview and audio files use temporary paths that may include your Windows user name. Choose **Clear shared result** to revoke access. Editing the project, disconnecting or starting another request also expires the previous result. Copies already made by the client are beyond the editor’s control.
 
 ## Keep your work safe
+
+The DogSC importer reads media bin entries, per-clip crops, muted tracks, gain overrides, source-specific camera and frame settings, and linked or detached sound. Relinked parts become editable Windows audio clips. Listen across trims and speed changes after conversion.
 
 Recordings default to **Videos → FoxRec**. Copy the whole project directory when moving it. The manifest, audio tracks, camera file, pointer data, assets and Sources folder belong together. Saved versions reuse the same media. To import a macOS project, copy the complete `.dogscproject` directory and select its `project.json`. Review `import-notes.txt` for missing media or unsupported paths. Only authorize rendering of HTML you trust.
 

@@ -23,6 +23,7 @@ internal sealed partial class Editor
         string? mode = null;
         double baseX = 0, baseY = 0;
         double resizeStart = 1, offsetX = 0, offsetY = 0;
+        float cameraWidth = 0, cameraHeight = 0;
         Point resizeCenter = new();
         SkiaSharp.SKMatrix? toSource = null;
         Scene? target = null;
@@ -89,7 +90,15 @@ internal sealed partial class Editor
             if (!camera.CameraHidden && (primaryAsCamera || File.Exists(doc.Track(clip, "camera.mp4"))))
             {
                 var meta = Tools.Probe(doc.Track(clip, primaryAsCamera ? "screen.mp4" : "camera.mp4"));
-                var pose = CameraLayout.Display(doc, clip, t, camera, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H, inset);
+                double zoom = 1;
+                var screen = doc.SceneAt(clip, t);
+                if (!primaryAsCamera && !screen.ScreenHidden && (camera.CameraScaleDuringZoom != 1 || clip.Scene.CameraScaleDuringZoom != 1))
+                {
+                    using var view = new Composer(doc);
+                    zoom = (1 - Math.Clamp(screen.Crop, 0, .4) * 2) / view.InspectCamera(seek.Value).Span;
+                }
+                var pose = CameraLayout.Display(doc, clip, t, camera, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H, inset, zoom);
+                cameraWidth = pose.Box.Width; cameraHeight = pose.Box.Height;
                 if (Composer.SlotAt(doc, seek.Value) is { } slot && pose.Opacity > .001)
                 {
                     var frame = Composer.CameraFrame(doc, seek.Value, (float)still.ActualWidth, (float)still.ActualHeight, pose, camera);
@@ -210,7 +219,12 @@ internal sealed partial class Editor
             {
                 if (mode == "layer" && layer != null) layer.SetPose(layer.Pose(seek.Value) with
                     { X = Math.Clamp(x - offsetX, 0, 1), Y = Math.Clamp(y - offsetY, 0, 1) });
-                if (mode == "camera" && target != null) { target.CameraX = x; target.CameraY = y; }
+                if (mode == "camera" && target != null)
+                {
+                    float width = (float)still.ActualWidth, height = (float)still.ActualHeight, unit = Math.Min(width, height);
+                    target.CameraX = CameraLayout.Position(target, x, width, cameraWidth, unit);
+                    target.CameraY = CameraLayout.Position(target, y, height, cameraHeight, unit);
+                }
                 if (mode == "pan" && target != null)
                 {
                     if (target.CameraZoom < 1.02) target.CameraZoom = 1.25;
@@ -268,7 +282,7 @@ internal sealed partial class Editor
                 CommitScene(() =>
                 {
                     if (framing) s.CameraZoom = Math.Clamp(s.CameraZoom * factor, 1, 4);
-                    else s.CameraSize = Math.Clamp(s.CameraSize * factor, .08, .6);
+                    else s.CameraSize = Math.Clamp(s.CameraSize * factor, .05, .8);
                 }, true);
             }
             else if (tabKey == "运镜" && !overview)

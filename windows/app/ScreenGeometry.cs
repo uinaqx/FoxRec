@@ -11,16 +11,18 @@ internal sealed partial class Composer
         public FrameAppearance.Metrics? Trim { get; init; }
     }
 
-    Geometry LayoutScreen(Clip clip, double source, Scene s, float w, float h, double camTiltX, double camTiltY, OpeningPose opening)
+    Geometry LayoutScreen(Clip clip, double source, Scene s, float w, float h, double camTiltX, double camTiltY, OpeningPose opening,
+        double aspect = 0)
     {
         var input = project.Source(clip);
-        int screenWidth = input?.Width ?? project.Width, screenHeight = input?.Height ?? project.Height;
+        float screenWidth = input?.Width ?? project.Width, screenHeight = input?.Height ?? project.Height;
         float unit = Math.Min(w, h);
         float pad = (float)Math.Clamp(s.Padding, 0, .35) * unit;
         double openingDur = Math.Clamp(s.OpeningDuration, .2, 4);
         bool legacy = project.Opening == null && s.Intro;
         double intro = legacy ? CubicBezierEase((source - project.EffectStart(EffectKind.Motion, clip, source)) / clip.Speed / openingDur) : 1;
         var crop = SourceCrop(s);
+        if (aspect > 0) screenWidth = (float)(aspect * screenHeight * crop.Height / crop.Width);
         string mockup = !string.IsNullOrEmpty(s.MockupStyle) ? s.MockupStyle : (s.Frame ? "dark" : "");
         bool window = mockup is "window" or "windowDark" or "browser" or "browserDark" or "windows";
         float frameScale = (float)Math.Clamp(s.FrameScale, .4, 2);

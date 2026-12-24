@@ -156,6 +156,7 @@ internal sealed partial class Editor
         double anchor = pivot ?? (head >= 0 && head <= viewport ? head : viewport / 2);
         double ratio = (left + anchor) / TrackWidth();
         timelineZoom = scale;
+        UpdateZoomButtons();
         RememberTracks();
         double value = Math.Log2(scale);
         if (timelineZoomSlider != null && Math.Abs(timelineZoomSlider.Value - value) > .00001)

@@ -1437,6 +1437,13 @@ internal sealed partial class Editor
         Width = 840; Height = 600; sidebarOpen = null; ArrangeWorkspace();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Assert(leftColumn.ActualWidth == 0 && stageHost.ActualWidth > 320, "compact workspace");
+        Assert(Compression(1600, 900, new Size(2560, 1440)) == 0 &&
+            Compression(1600, 900, new Size(1920, 1080)) == .46 &&
+            Compression(1260, 720, default) == .5 && Compression(840, 600, default) == 1,
+            "window / display budget");
+        Assert(timelineIconsOnly && compactTimeline && timelineZoomSlider?.Width == 64 &&
+            timelineLeftTools.LayoutTransform == Transform.Identity &&
+            RecorderIsland.FindButton(timelineLeftTools, "timeline.undo") != null, "icon-only timeline controls");
         ZoomAt(1); UpdateLayout();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Assert(timelineScroll.ScrollableWidth < .51 && timelineScroll.HorizontalOffset < .51 &&
@@ -1446,6 +1453,13 @@ internal sealed partial class Editor
             timelineCenterMode.TranslatePoint(new Point(timelineCenterMode.ActualWidth, 0), timelineTopBar).X <=
             timelineRightTools.TranslatePoint(new Point(), timelineTopBar).X + .5, "compact timeline toolbar overlap");
         Capture("compact");
+        Assert(timelineMinus?.IsEnabled == false && timelineFit?.IsEnabled == false && timelinePlus?.IsEnabled == true,
+            "zoom button minimum");
+        Click("timeline.zoom.in");
+        Assert(Math.Abs(timelineZoom - 1.5) < .0001 && timelineFit!.IsEnabled, "timeline zoom and fit availability");
+        Click("timeline.fit");
+        Assert(timelineZoom == 1 && !timelineFit!.IsEnabled, "timeline fit action");
+        log("PASS compact timeline at 840, 28-unit targets, monitor pressure, zoom bounds and fit");
         Click("editor.save");
         log("PASS export panel, compact workspace and save button");
         long cost = CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 0);

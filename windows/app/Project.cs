@@ -105,6 +105,11 @@ public sealed record Scene
     public double CameraShadow { get; set; }
     public bool CameraHidden { get; set; }
     public double CameraSize { get; set; } = .22;
+    // Existing projects use a width fraction and normalized centre. The
+    // DogSC model uses short-side height and position along the free space.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CameraDocked { get; set; }
+    public double CameraScaleDuringZoom { get; set; } = 1;
     public double CameraOpacity { get; set; } = 1;
     public double CameraEnterDuration { get; set; }
     public double CameraExitDuration { get; set; }
@@ -138,6 +143,8 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     public bool PrimaryCamera { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Layer? OverlayOrigin { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PlainInsert { get; init; }
     [JsonIgnore] public bool Frozen => FreezeFrame.HasValue;
     public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;
@@ -156,6 +163,8 @@ public sealed partial class Project
     public string Ratio { get; set; } = "Source";
     // null keeps the per-clip entrance used by earlier Windows projects.
     public OpeningSequence? Opening { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SmoothCuts { get; set; }
     internal OpeningSequence OpeningStyle()
     {
         if (Opening != null) return Opening;
@@ -193,11 +202,18 @@ public sealed partial class Project
     {
         var meta = Tools.Probe(Path.Combine(folder, "screen.mp4"));
         var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds,
-            VideoExport = SettingsStore.DefaultVideo,
+            VideoExport = SettingsStore.DefaultVideo, SmoothCuts = recorded,
             NormalizeVoice = recorded && SettingsStore.NormalizeRecordings && File.Exists(Path.Combine(folder, "mic.wav")) };
         var manualFile = Path.Combine(folder, "manual-focus.txt");
         bool manualMode = File.Exists(manualFile);
-        p.Clips.Add(new(0, p.Duration, 1, new Scene { AutoZoom = !manualMode, FollowCursor = false }));
+        var appearance = new Scene { AutoZoom = !manualMode, FollowCursor = false };
+        if (recorded)
+            appearance = appearance with
+            {
+                CameraDocked = true, CameraScaleDuringZoom = .7, CameraSize = .29, CameraX = .96, CameraY = .47,
+                CameraShape = "square", CameraRoundness = .5, CameraShadow = .25, CameraBorder = 3, CameraIntro = false
+            };
+        p.Clips.Add(new(0, p.Duration, 1, appearance));
         if (manualMode)
         {
             double zoom = SettingsStore.ManualFocusZoom;
@@ -272,6 +288,7 @@ public sealed partial class Project
         AudioLead = AudioLead,
         CameraContentCrop = CameraContentCrop,
         Ratio = Ratio,
+        SmoothCuts = SmoothCuts,
         Opening = Opening == null ? null : Opening with { Order = [..Opening.Order], Included = [..Opening.Included] },
         Folder = Folder,
         ProjectFileName = ProjectFileName,

@@ -225,6 +225,7 @@ public sealed partial class Project
     public void Restore(Project state)
     {
         VideoExport = state.VideoExport;
+        SmoothCuts = state.SmoothCuts;
         Opening = state.Opening; Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
         CameraContentCrop = state.CameraContentCrop;
         Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;
@@ -384,6 +385,10 @@ public sealed partial class Project
                 lane.Add(l with
                 {
                     Id = remapped[l.Id], Start = Math.Max(0, slice.Map(a)), End = slice.Map(b),
+                    // A companion's fades run on its owner's clock. A
+                    // standalone narration has user-set output seconds.
+                    FadeIn = l.MainGroup.HasValue ? Math.Max(0, l.FadeIn - (a - l.Start)) * slice.Rate : l.FadeIn,
+                    FadeOut = l.MainGroup.HasValue ? Math.Max(0, l.FadeOut - (l.End - b)) * slice.Rate : l.FadeOut,
                     Offset = l.Sample(a), Speed = Math.Clamp(l.Speed / slice.Rate, 1d / 256, 256)
                 });
             }

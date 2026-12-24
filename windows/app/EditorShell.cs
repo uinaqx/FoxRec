@@ -130,11 +130,44 @@ internal sealed partial class Editor
 
     void OnWorkspaceResize(object sender, SizeChangedEventArgs e) => ArrangeWorkspace();
 
+    // Match EditorWorkspaceLayout in window-local device-independent
+    // units. A screen's physical resolution must never become a zoom value.
+    Size usableDisplay;
+    double compression;
+    bool UpdateScreenBudget()
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return false;
+        var screen = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var available = new Size(screen.Width / dpi.DpiScaleX, screen.Height / dpi.DpiScaleY);
+        if (available == usableDisplay) return false;
+        usableDisplay = available;
+        return true;
+    }
+
+    static double Compression(double width, double height, Size monitor)
+    {
+        double window = Math.Max((1440 - width) / 360, (820 - height) / 220);
+        double screen = monitor.Width <= 0 || monitor.Height <= 0 ? 0 :
+            Math.Max((2048 - monitor.Width) / 640, (1200 - monitor.Height) / 260);
+        return Math.Round(Math.Clamp(Math.Max(window, screen), 0, 1), 2, MidpointRounding.AwayFromZero);
+    }
+
     void ArrangeWorkspace()
     {
         double width = workspaceRoot.ActualWidth > 0 ? workspaceRoot.ActualWidth : ActualWidth > 0 ? ActualWidth : Width;
         double height = workspaceRoot.ActualHeight > 0 ? workspaceRoot.ActualHeight : ActualHeight > 0 ? ActualHeight : Height;
         if (!double.IsFinite(width) || !double.IsFinite(height)) return;
+        if (IsVisible && usableDisplay.Width <= 0) UpdateScreenBudget();
+        compression = Compression(width, height, usableDisplay);
+        compactTimeline = compression > 0 && width < 1320;
+        bool symbols = compression > 0 && width < 1120;
+        if (symbols != timelineIconsOnly)
+        {
+            timelineIconsOnly = symbols;
+            if (timelineZoomSlider != null) EditTools();
+        }
         bool displaySide = sidebarOpen ?? width >= 1150;
         double minStage = Math.Clamp(width * .36, 318, 620);
         double right = Math.Clamp(inspectorWidth ?? Math.Clamp(width * .174, 266, 336), 260,
@@ -145,8 +178,7 @@ internal sealed partial class Editor
         if (mediaResize != null) mediaResize.Visibility = sidePanel.Visibility;
         rightColumn.Width = new GridLength(right);
         ArrangeTrackHeight(height);
-        timelineLeftTools.LayoutTransform = width < 1000 ? new ScaleTransform(.83, .83) : Transform.Identity;
-        if (timelineZoomSlider != null) timelineZoomSlider.Width = width < 1000 ? 46 : 86;
+        if (timelineZoomSlider != null) timelineZoomSlider.Width = compactTimeline ? 64 : 96;
         if (displaySide && sidePanel.Children.Count == 0) RenderSidePanel();
     }
 
@@ -155,14 +187,17 @@ internal sealed partial class Editor
         if (!double.IsFinite(height)) return;
         trackRow.MinHeight = 150;
         trackRow.MaxHeight = Math.Max(165, height - 316);
-        // Match DogSC's 228–300 point automatic budget. The client area
-        // already reflects the current Windows monitor's per-monitor DPI.
-        double compression = Math.Clamp(Math.Max((1440 - workspaceRoot.ActualWidth) / 360, (820 - height) / 220), 0, 1);
+        // Respect a user-sized pane. Only the automatic height uses the
+        // compact screen budget, reserving room for the main clip row.
+        double surrounding = 28 - 10 * compression;
+        double budget = Math.Max(170, height - (320 - 60 * compression) - surrounding);
+        double compact = Math.Max(170, Math.Min(budget, height * .44));
+        double maxAuto = budget + (compact - budget) * compression;
         static double Rows(StackPanel section) => section.Children.OfType<FrameworkElement>()
             .Sum(row => double.IsFinite(row.Height) ? row.Height : 33);
         double fitPrimary = 144 + Rows(attachedTracks);
         double below = Rows(lowerTracks) + Rows(effectLanes);
-        double preferred = Math.Min(Math.Max(Math.Min(fitPrimary + below, height * .34), 300 - 72 * compression), Math.Max(170, height * .4));
+        double preferred = Math.Min(maxAuto, Math.Ceiling(Math.Max(300 - 72 * compression, Math.Max(fitPrimary, Math.Min(fitPrimary + below, height * .34)))));
         trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? preferred, 150, trackRow.MaxHeight));
     }
 

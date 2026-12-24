@@ -153,6 +153,14 @@ internal static partial class Verification
         try
         {
             VerifyPixelPipe();
+            Pass(CheckDocks());
+            string video = Path.Combine(folder, "素材 test.mp4");
+            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
+                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
+            CheckDogTracks(folder, video, example, ct);
+            Pass("DogSC per-segment gain and mute, linked and detached sound, clip and source crops, frame overrides, recording overlays and asset bin");
+            CheckCutAppearance(folder, video);
+            Pass("240 ms card geometry and 360 ms camera handoff, short cuts, incoming crop, continuous silhouette, manual pause and 25 matching poses");
             Pass("native I420 and NV12 planes, BT.709 range, SIMD tail, checked stride and capacity");
             Pass(VerifyContinuousCorners());
             VerifyReadAhead(Path.Combine(example, "screen.mp4"), ct);
@@ -239,9 +247,6 @@ internal static partial class Verification
             Pass("linked camera and screen layouts, independent split IDs, 170 frames of camera, screen and zoom continuity");
             Pass(CheckVersions(p, folder));
             Pass(VerifyOriginal(p, Guid.Empty, Path.Combine(folder, "原画含音轨.mp4"), true, ct));
-            string video = Path.Combine(folder, "素材 test.mp4");
-            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
-                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
             CheckTransfers(p, folder, video, ct);
             Pass("main and overlay round trips, detached and linked audio, editable HTML, keyframes, speech sync and project merging");
             CheckChapterExport(p, folder, ct);

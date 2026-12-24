@@ -187,31 +187,36 @@ internal static class DS
         return btn;
     }
 
-    public static FrameworkElement Segmented<T>(IReadOnlyList<(T Value, string Label, string? Icon)> options, T selected, Action<T> onSelect, bool insideTile = false) where T : notnull
+    public static FrameworkElement Segmented<T>(IReadOnlyList<(T Value, string Label, string? Icon)> options, T selected,
+        Action<T> onSelect, bool insideTile = false, bool? timelineIcons = null) where T : notnull
     {
         var grid = new Grid();
         for (int i = 0; i < options.Count; i++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var opt = options[i];
+            bool symbol = timelineIcons == true && opt.Icon != null;
             bool active = EqualityComparer<T>.Default.Equals(opt.Value, selected);
             var fg = active ? PrimaryText : SecondaryText;
             var inner = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (opt.Icon != null)
             {
-                var glyph = SwiftViews.Shared.Icon(opt.Icon, 14, fg);
-                glyph.Margin = new Thickness(0, 0, 5, 0);
+                var glyph = SwiftViews.Shared.Icon(opt.Icon, timelineIcons.HasValue ? 16 : 14, fg);
+                glyph.Margin = new Thickness(0, 0, symbol ? 0 : timelineIcons.HasValue ? 6 : 5, 0);
                 inner.Children.Add(glyph);
             }
-            inner.Children.Add(Text(opt.Label, 12.5, fg, active ? FontWeights.SemiBold : FontWeights.Normal));
+            if (!symbol) inner.Children.Add(Text(opt.Label, timelineIcons.HasValue ? 13 : 12.5, fg,
+                active ? FontWeights.SemiBold : FontWeights.Normal));
+            double padding = symbol ? 6 : timelineIcons.HasValue ? 10 : 5;
             var pill = new Border
             {
                 Background = active ? PanelRaised : Brushes.Transparent,
                 Effect = active ? SoftShadow(4, 1, .10) : null,
                 CornerRadius = new CornerRadius(6), Height = 28,
-                Padding = new Thickness(5, 0, 5, 0), Child = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = inner }
+                Padding = new Thickness(padding, 0, padding, 0), Child = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = inner }
             };
             var btn = SwiftViews.Hit(opt.Label, opt.Label, pill, _ => { if (!active) onSelect(opt.Value); });
+            if (timelineIcons.HasValue) btn.MinWidth = 28;
             btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             Grid.SetColumn(btn, i);
             grid.Children.Add(btn);

@@ -36,14 +36,18 @@ public sealed partial class Project
 
     internal Layer[] VisualCompanions(Clip clip, double at)
     {
-        if (clip.OverlayOrigin == null) return [];
         var result = new List<Layer>();
         foreach (var layer in Layers)
         {
-            if (layer.MainGroup != clip.Group && clip.OverlayOrigin.DetachedAudio != layer.Id) continue;
+            if (layer.MainGroup != clip.Group && clip.OverlayOrigin?.DetachedAudio != layer.Id) continue;
             double a = Math.Max(at, layer.Start), b = Math.Min(at + clip.Length, layer.End);
             if (b <= a) continue;
-            result.Add(layer with { Start = a - at, End = b - at, Offset = layer.Sample(a) });
+            result.Add(layer with
+            {
+                Start = a - at, End = b - at, Offset = layer.Sample(a),
+                FadeIn = Math.Max(0, layer.FadeIn - (a - layer.Start)),
+                FadeOut = Math.Max(0, layer.FadeOut - (layer.End - b))
+            });
         }
         return [..result];
     }
@@ -51,11 +55,11 @@ public sealed partial class Project
     internal void PasteCompanions(int index, Layer[] companions)
     {
         var clip = Clips[index];
-        if (clip.OverlayOrigin is not { } origin) return;
         double at = Begin(index);
         var ids = companions.ToDictionary(l => l.Id, _ => Guid.NewGuid());
         Guid? Remap(Guid? id) => id is Guid key && ids.TryGetValue(key, out var mapped) ? mapped : null;
-        Clips[index] = clip with { OverlayOrigin = origin with { Id = Guid.NewGuid(), DetachedAudio = Remap(origin.DetachedAudio) } };
+        if (clip.OverlayOrigin is { } origin)
+            Clips[index] = clip with { OverlayOrigin = origin with { Id = Guid.NewGuid(), DetachedAudio = Remap(origin.DetachedAudio) } };
         foreach (var layer in companions)
             Layers.Add(layer with
             {
@@ -171,7 +175,13 @@ public sealed partial class Project
         var basis = saved ?? new Layer { Kind = "video", AssetId = asset.Id, X = .76, Y = .73, Size = .38 };
         bool linked = asset.RecordingId != null;
         var detached = TakeDetached(saved);
-        var companion = Layers.FirstOrDefault(l => l.MainGroup == clip.Group && l.Start < at + clip.Length && l.End > at);
+        // A promoted asset can reuse its own embedded sound. A recording
+        // with edited DogSC audio may instead own several unrelated files.
+        // None of those files can stand in for the video or its framing.
+        var companion = saved == null ? null : Layers.FirstOrDefault(l => l.MainGroup == clip.Group &&
+            l.AssetId == saved.AssetId && l.Start < at + clip.Length && l.End > at);
+        var tracks = VisualCompanions(clip, at).Where(l => l.Kind == "audio" &&
+            l.MainGroup == clip.Group && l.Id != companion?.Id).ToArray();
         var overlay = basis with
         {
             Id = Guid.NewGuid(), AssetId = companion?.AssetId ?? asset.Id,
@@ -188,6 +198,9 @@ public sealed partial class Project
         Clips.RemoveAt(index);
         ReconcileTiming(old);
         Layers.Add(overlay);
+        foreach (var track in tracks)
+            Layers.Add(track with { Id = Guid.NewGuid(), MainGroup = null, Start = start + track.Start,
+                End = start + track.End, DetachedAudio = null });
         PlaceDetached(detached, start - at);
         CompleteEdit();
         return overlay;

@@ -39,10 +39,22 @@ internal static partial class Verification
             "adjacent camera hand-off");
         using var first = Media.RenderStillBitmap(p, .1, 180, ct);
         using var mid = Media.RenderStillBitmap(p, .5, 180, ct);
+        // DogSC horizontal camera height = .4 * 180, width = 1.5 * 72.
+        // A 6.8 px safe margin places it at (155.6, 68.16), with its
+        // centre at (209.6, 104.16). The former 272 px probe is outside.
+        var rect = CameraLayout.Display(p, p.Clips[0], .5, p.Clips[0].Scene, 320, 180, 16d / 9, 1).Box;
+        Check(Math.Abs(rect.Left - 155.6) < .001 && Math.Abs(rect.Top - 68.16) < .001 &&
+            Math.Abs(rect.Width - 108) < .001 && Math.Abs(rect.Height - 72) < .001, "DogSC inset dimensions");
         bool Inset(SKBitmap frame) => frame.GetPixel(32, 80).Green > 150 &&
-            frame.GetPixel(208, 117).Red > 150 && frame.GetPixel(272, 117).Blue > 125;
+            frame.GetPixel(182, 104).Red > 150 && frame.GetPixel(237, 104).Blue > 125 &&
+            frame.GetPixel(272, 117).Green > 150;
         Check(first.GetPixel(32, 80).Red > 150 && Inset(mid),
-            $"inset shape before/after cut {first.GetPixel(32,80)} / {mid.GetPixel(32,80)} / {mid.GetPixel(208,117)} / {mid.GetPixel(272,117)}");
+            $"inset shape before/after cut {first.GetPixel(32,80)} / {mid.GetPixel(32,80)} / {mid.GetPixel(182,104)} / {mid.GetPixel(237,104)}");
+        var legacy = p.Snapshot();
+        legacy.Clips[0].Scene.CameraDocked = false;
+        using var centered = Media.RenderStillBitmap(legacy, .5, 180, ct);
+        Check(centered.GetPixel(32, 80).Green > 150 && centered.GetPixel(208, 117).Red > 150 &&
+            centered.GetPixel(272, 117).Blue > 125, "legacy centre-positioned camera");
         var output = Path.Combine(folder, "camera-inset.mp4");
         Media.Export(p, output, 180, 30, false, ct, _ => { });
         using var decoded = new Decoder(output, 0, 320, 180, 30, ct);

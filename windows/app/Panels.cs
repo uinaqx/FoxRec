@@ -170,6 +170,8 @@ internal sealed partial class Editor
                     DS.PillButton(Text("重置裁切", "Reset crop"), () => Edit(() => s.Crop = s.CropLeft = s.CropRight = s.CropTop = s.CropBottom = 0), "refresh")
                 ]));
                 inspector.Children.Add(DS.Section(Text("画面位置", "Screen placement"), [
+                    DS.ToggleRow(Text("平滑衔接画框与摄像头", "Smooth frame and camera cuts"),
+                        doc.SmoothCuts, v => Edit(() => doc.SmoothCuts = v)),
                     DS.BarSlider(Text("内容缩放", "Scale"), s.ContentScale, .1, 3, .01, v => $"{v:P0}", v => Edit(() => s.ContentScale = v), onPreview: v => Live(() => s.ContentScale = v)),
                     Percent("X", s.ContentX, 1, v => s.ContentX = v), Percent("Y", s.ContentY, 1, v => s.ContentY = v),
                     ColorChoices(Text("描边", "Stroke"), s.BorderColor, value => Edit(() => s.BorderColor = value)),
@@ -538,7 +540,7 @@ internal sealed partial class Editor
                         [("TL", Text("左上", "TL"), (string?)null), ("TR", Text("右上", "TR"), (string?)null), ("BL", Text("左下", "BL"), (string?)null), ("BR", Text("右下", "BR"), (string?)null)],
                         s.CameraCorner, v => Edit(() => { s.CameraCorner = v; s.CameraX = s.CameraY = -1; }), insideTile: true),
                     DS.Segmented(
-                        [("rounded", Text("圆角矩形", "Rounded"), "shapeRounded"), ("circle", Text("圆形", "Circle"), "shapeCircle")],
+                        [("rounded", Text("原始比例", "Original"), "shapeRounded"), ("circle", Text("圆形", "Circle"), "shapeCircle")],
                         s.CameraShape, v => Edit(() => s.CameraShape = v), insideTile: true),
                     DS.Segmented([("square", Text("方形", "Square"), (string?)null), ("portrait", Text("竖屏", "Portrait"), (string?)null),
                         ("wide", Text("宽屏", "Wide"), (string?)null)], s.CameraShape, v => Edit(() => s.CameraShape = v)),
@@ -549,15 +551,22 @@ internal sealed partial class Editor
                     }))
                 ]));
                 inspector.Children.Add(DS.Section(Text("外观", "Appearance"), [
+                    DS.Segmented([(true, Text("贴边定位", "Edge docking"), (string?)null), (false, Text("中心定位", "Center"), null)],
+                        s.CameraDocked, v => Edit(() => s.CameraDocked = v), insideTile: true),
                     DS.KnobRow(
-                        DS.DialKnob(Text("大小", "Size"), s.CameraSize * 100, 8, 60, 1, v => $"{v:0}%", v => Edit(() => s.CameraSize = v / 100)),
+                        DS.DialKnob(Text("大小", "Size"), s.CameraSize * 100, 5, 80, 1, v => $"{v:0}%", v => Edit(() => s.CameraSize = v / 100)),
                         DS.DialKnob(Text("圆角", "Roundness"), s.CameraRoundness * 100, 0, 100, 5, v => $"{v:0}%", v => Edit(() => s.CameraRoundness = v / 100))
                     ),
-                    DS.BarSlider(Text("描边", "Border"), s.CameraBorder, 0, 16, .5, v => $"{v:0.#} px", v => Edit(() => s.CameraBorder = v), onPreview: v => Live(() => s.CameraBorder = v)),
+                    DS.BarSlider(Text("描边", "Border"), s.CameraBorder, 0, 18, .5, v => $"{v:0.#} px", v => Edit(() => s.CameraBorder = v), onPreview: v => Live(() => s.CameraBorder = v)),
                     DS.BarSlider(Text("阴影", "Shadow"), s.CameraShadow, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraShadow = v), onPreview: v => Live(() => s.CameraShadow = v)),
                     DS.BarSlider(Text("不透明度", "Opacity"), s.CameraOpacity, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraOpacity = v), onPreview: v => Live(() => s.CameraOpacity = v)),
                     DS.ToggleRow(Text("镜像摄像头", "Mirror camera"), s.CameraMirror, v => Edit(() => s.CameraMirror = v)),
                     DS.ToggleRow(Text("摄像头出场动画", "Camera entrance"), s.CameraIntro, v => Edit(() => s.CameraIntro = v))
+                ]));
+                inspector.Children.Add(DS.Section(Text("缩放联动", "Zoom link"), [
+                    DS.BarSlider(Text("录屏放大时", "When zoomed in"), s.CameraScaleDuringZoom, .35, 1.25, .01,
+                        v => $"{v:0.00}×", v => Edit(() => s.CameraScaleDuringZoom = v), onPreview: v => Live(() => s.CameraScaleDuringZoom = v)),
+                    DS.Text(Text("设为 1× 可保持摄像头大小不变。", "Set to 1× for a constant camera size."), 11, DS.SecondaryText)
                 ]));
                 if (ActiveEffect?.Kind == EffectKind.Camera)
                     inspector.Children.Add(DS.Section(Text("摄像头运镜", "Camera motion"), [

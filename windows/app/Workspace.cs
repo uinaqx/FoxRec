@@ -127,6 +127,8 @@ internal sealed partial class Editor
     readonly ContentControl timelineCenterMode = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     readonly StackPanel timelineRightTools = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
     Slider? timelineZoomSlider;
+    Button? timelineMinus, timelinePlus, timelineFit, timelineUndo;
+    bool timelineIconsOnly, compactTimeline;
 
     double TrackWidth()
     {
@@ -153,6 +155,11 @@ internal sealed partial class Editor
         MinHeight = Math.Min(600, SystemParameters.WorkArea.Height);
         UseLayoutRounding = true;
         SizeChanged += (_, _) => ArrangeWorkspace();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke((Action)ArrangeWorkspace);
+        LocationChanged += (_, _) =>
+        {
+            if (IsVisible && timelineZoomSlider != null && UpdateScreenBudget()) ArrangeWorkspace();
+        };
         EnableDrop();
         FontFamily = App.InterfaceFont;
         Content = workspaceRoot;
@@ -396,9 +403,11 @@ internal sealed partial class Editor
         scrollHost.Children.Add(timelineScroll);
         trackArea.Children.Add(scrollHost);
 
+        timelineLeftTools.HorizontalAlignment = HorizontalAlignment.Left;
+        timelineCenterMode.Margin = new Thickness(8, 0, 7, 0);
         timelineTopBar.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         timelineTopBar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        timelineTopBar.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        timelineTopBar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         Grid.SetColumn(timelineLeftTools, 0); Grid.SetColumn(timelineCenterMode, 1); Grid.SetColumn(timelineRightTools, 2);
         timelineTopBar.Children.Add(timelineLeftTools); timelineTopBar.Children.Add(timelineCenterMode); timelineTopBar.Children.Add(timelineRightTools);
 
@@ -802,6 +811,7 @@ internal sealed partial class Editor
             hudRatioText.Text = doc.Ratio == "Source" ? Text("原始", "Auto") : doc.Ratio;
         }
         UpdateToolbarButtonStates(toolbarRoot);
+        if (timelineUndo != null) timelineUndo.IsEnabled = undo.Count > 0;
     }
 
     FrameworkElement? toolbarRoot;
@@ -973,9 +983,13 @@ internal sealed partial class Editor
         timelineLeftTools.Children.Clear();
         var modes = DS.Segmented<string>([
             ("select", Text("选择", "Select"), "cursor"), ("cut", Text("切割", "Blade"), "scissors")
-        ], blade ? "cut" : rangeTool ? "range" : "select", ChooseTimelineTool);
-        modes.Width = 142; modes.Margin = new Thickness(0, 0, 5, 0);
+        ], blade ? "cut" : rangeTool ? "range" : "select", ChooseTimelineTool, timelineIcons: timelineIconsOnly);
+        modes.Margin = new Thickness(0, 0, 5, 0);
         timelineLeftTools.Children.Add(modes);
+        timelineUndo = Tool("undo", Text("撤销 · Ctrl+Z", "Undo · Ctrl+Z"), _ => Undo());
+        AutomationProperties.SetAutomationId(timelineUndo, "timeline.undo");
+        timelineUndo.IsEnabled = undo.Count > 0;
+        timelineLeftTools.Children.Add(timelineUndo);
         var rangeBtn = Tool("fit", Text("范围选择 · Shift 拖动标尺", "Range selection · Shift-drag ruler"), _ =>
             ChooseTimelineTool(rangeTool ? "select" : "range"));
         rangeBtn.Background = rangeTool ? DS.ControlWell : Brushes.Transparent;
@@ -1002,7 +1016,7 @@ internal sealed partial class Editor
         timelineLeftTools.Children.Add(Tool("sliders", Text("剪辑操作", "Edit actions"), TimelineActions));
         timelineCenterMode.Content = DS.Segmented(
             [(false, Text("画面", "Frames"), "film"), (true, Text("波形", "Waveform"), "waveform")],
-            wave, SetWaveformMode);
+            wave, SetWaveformMode, timelineIcons: timelineIconsOnly);
         timelineCenterMode.ToolTip = Text("右键选择波形中包含的音轨", "Right-click to choose which audio lanes to show");
         var scope = new MenuItem { IsCheckable = true, Header = Text("主轨波形包含独立音轨", "Include audio lanes in primary waveform") };
         AutomationProperties.SetAutomationId(scope, "timeline.waveform.includeAudio");
@@ -1024,20 +1038,20 @@ internal sealed partial class Editor
             "Hover to preview when paused. S splits, Q trims left and W trims right at the pointer.");
         timelineRightTools.Children.Add(skimButton);
 
-        var fitBtn = SwiftViews.Hit(Text("全部", "Fit"), "timeline.fit",
-            new Border { Padding = new Thickness(6, 0, 6, 0), Height = 26, Child = DS.Text(Text("全部", "Fit"), 11.5, timelineZoom > 1.05 ? DS.SecondaryText : DS.TertiaryText, FontWeights.Medium) },
-            _ => ZoomAt(1));
+        var fitBtn = timelineFit = TimelineToggle("timeline.fit", Text("适应", "Fit"), "fit", false, () => ZoomAt(1));
+        fitBtn.ToolTip = Text("显示完整时间线 · Ctrl+0", "Fit timeline · Ctrl+0");
         fitBtn.Margin = new Thickness(0, 0, 4, 0);
         timelineRightTools.Children.Add(fitBtn);
 
-        var minusBtn = SwiftViews.Hit(Text("缩小时间线", "Zoom out"), "timeline.zoom.out", views.Icon("minus", 12, DS.SecondaryText), _ =>
+        var minusBtn = timelineMinus = SwiftViews.Hit(Text("缩小时间线", "Zoom out"), "timeline.zoom.out", views.Icon("minus", 14, DS.SecondaryText), _ =>
         {
-            ZoomAt(timelineZoom / 1.4);
+            ZoomAt(timelineZoom / 1.5);
         });
-        minusBtn.Width = 22; minusBtn.Height = 24;
+        minusBtn.Width = minusBtn.Height = 28;
         timelineRightTools.Children.Add(minusBtn);
 
-        timelineZoomSlider = new Slider { Style = (Style)Application.Current.FindResource("TimelineScale"), Minimum = 0, Maximum = Math.Log2(MaxZoom), Value = Math.Log2(timelineZoom), Width = ActualWidth < 1000 ? 46 : 86, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
+        timelineZoomSlider = new Slider { Style = (Style)Application.Current.FindResource("TimelineScale"), Minimum = 0, Maximum = Math.Log2(MaxZoom), Value = Math.Log2(timelineZoom), Width = compactTimeline ? 64 : 96, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
+        AutomationProperties.SetName(timelineZoomSlider, Text("时间线缩放", "Timeline zoom"));
         timelineZoomSlider.ValueChanged += (_, _) =>
         {
             var zoom = Math.Pow(2, timelineZoomSlider.Value);
@@ -1045,12 +1059,21 @@ internal sealed partial class Editor
         };
         timelineRightTools.Children.Add(timelineZoomSlider);
 
-        var plusBtn = SwiftViews.Hit(Text("放大时间线", "Zoom in"), "timeline.zoom.in", views.Icon("plus", 12, DS.SecondaryText), _ =>
+        var plusBtn = timelinePlus = SwiftViews.Hit(Text("放大时间线", "Zoom in"), "timeline.zoom.in", views.Icon("plus", 14, DS.SecondaryText), _ =>
         {
-            ZoomAt(timelineZoom * 1.4);
+            ZoomAt(timelineZoom * 1.5);
         });
-        plusBtn.Width = 22; plusBtn.Height = 24;
+        plusBtn.Width = plusBtn.Height = 28;
         timelineRightTools.Children.Add(plusBtn);
+        UpdateZoomButtons();
+    }
+
+    void UpdateZoomButtons()
+    {
+        if (timelineFit != null) timelineFit.IsEnabled = timelineZoom > 1.01;
+        if (timelineMinus != null) timelineMinus.IsEnabled = timelineZoom > 1;
+        if (timelinePlus != null) timelinePlus.IsEnabled = timelineZoom < MaxZoom;
+        if (timelineZoomSlider != null) timelineZoomSlider.ToolTip = $"{timelineZoom:P0}";
     }
 
     void RefreshTabStrip()

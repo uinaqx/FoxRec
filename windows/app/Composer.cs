@@ -364,6 +364,13 @@ internal sealed partial class Composer : IDisposable
         var s = SceneAt(clip, source);
         double sample = clip.Sample(source);
         double timeline = ClipStart(clipIndex) + (source - clip.Start) / clip.Speed;
+        Scene? previousCamera = null;
+        double cameraProgress = 1, cardAspect = 0;
+        if (renderFps > 0 && project.SmoothCuts && clipIndex > 0)
+        {
+            s = CutStyle(clipIndex, (source - clip.Start) / clip.Speed, s, camera != null, out previousCamera, out cameraProgress);
+            if (!string.IsNullOrEmpty(s.MockupStyle)) cardAspect = CardAspect(clipIndex, timeline);
+        }
         paint.FilterQuality = fastQuality ? SKFilterQuality.Low : SKFilterQuality.Medium;
         float w = output.Width, h = output.Height, unit = Math.Min(w, h);
         using var canvas = new SKCanvas(output);
@@ -387,6 +394,7 @@ internal sealed partial class Composer : IDisposable
         // picture instead of opening a second decoder or showing it twice.
         if (primaryAsCamera) camera = s.ScreenHidden ? null : WithSourceMasks(screen, timeline);
         bool hidePrimary = clip.PrimaryCamera && (s.CameraHidden || treatment.HideCamera >= 1);
+        double screenZoom = 1;
         if (!primaryAsCamera && !hidePrimary && !s.ScreenHidden && treatment.HideScreen < 1 && opening.Opacity > 0)
         {
             screen = WithSourceMasks(screen, timeline);
@@ -405,6 +413,7 @@ internal sealed partial class Composer : IDisposable
                 ? (default(CursorSample), 0d) : pointer.Display(sample + s.CursorOffset, s);
             var smooth = pointer.SmoothCursorAt(sample + s.CursorOffset);
             var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY, smooth.X, smooth.Y);
+            screenZoom = (1 - Math.Clamp(s.Crop, 0, .4) * 2) / span;
 
             // Interpolate the rendered pointer across cuts without changing click times or the camera target.
             double sinceCut = (source - clip.Start) / clip.Speed;
@@ -421,8 +430,15 @@ internal sealed partial class Composer : IDisposable
                 }
             }
 
-            var layout = LayoutScreen(clip, source, s, w, h, camTiltX, camTiltY, opening);
+            var layout = LayoutScreen(clip, source, s, w, h, camTiltX, camTiltY, opening, cardAspect);
             var (crop, mockup, window, _, _, frameBox, box, radius, projection) = layout;
+            var content = box;
+            if (cardAspect > 0)
+            {
+                var take = project.Source(clip);
+                content = FitCard(box, (take?.Width ?? project.Width) * (double)crop.Width /
+                    ((take?.Height ?? project.Height) * (double)crop.Height));
+            }
             float sw = box.Width, sh = box.Height;
             string title = mockup.StartsWith("browser", StringComparison.Ordinal) ? s.BrowserAddress ?? s.FrameTitle : s.FrameTitle;
             var style = new Chrome(layout, s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0, title);
@@ -438,7 +454,7 @@ internal sealed partial class Composer : IDisposable
             // Source-attached redactions replace the screen bitmap. Require
             // the unmodified decoder view and an invariant drawing transform.
             BaseKey? key = null;
-            if (CacheChrome && fixedBackground && !clip.PrimaryCamera && !blurScene.FocusBlur &&
+            if (CacheChrome && fixedBackground && cardAspect == 0 && !clip.PrimaryCamera && !blurScene.FocusBlur &&
                 screenTreatment == null && opening == OpeningPose.Rest && projection.IsIdentity &&
                 decoder is { PictureVersion: > 0 } && ReferenceEquals(screen, decoder.Frame) &&
                 output.ColorType == SKColorType.Bgra8888 && output.AlphaType == SKAlphaType.Opaque &&
@@ -449,7 +465,7 @@ internal sealed partial class Composer : IDisposable
             // The centre of an opaque screen replaces the background completely.
             // Avoid copying or scaling those hidden pixels. Keep a conservative
             // inset for rounded corners, anti-aliasing and fractional crop edges.
-            bool cover = !reuse && CacheChrome && screenTreatment == null && !blurScene.FocusBlur &&
+            bool cover = !reuse && cardAspect == 0 && CacheChrome && screenTreatment == null && !blurScene.FocusBlur &&
                 screen.AlphaType == SKAlphaType.Opaque && src.Left >= 0 && src.Top >= 0 &&
                 src.Right <= screen.Width && src.Bottom <= screen.Height && sw > 96 && sh > 96;
             if (cover)
@@ -480,8 +496,8 @@ internal sealed partial class Composer : IDisposable
                 canvas.ClipPath(outside, SKClipOperation.Intersect, true);
             }
             canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
-            float px = box.Left + (float)((p.X * screen.Width - src.Left) / src.Width) * sw;
-            float py = box.Top + (float)((p.Y * screen.Height - src.Top) / src.Height) * sh;
+            float px = content.Left + (float)((p.X * screen.Width - src.Left) / src.Width) * content.Width;
+            float py = content.Top + (float)((p.Y * screen.Height - src.Top) / src.Height) * content.Height;
             using var primaryFilter = ColorGrade.Filter(s.Grade, clip.PrimaryCamera ? s.CameraLight : 0);
             if (primaryFilter != null) paint.ColorFilter = primaryFilter;
             if (clip.PrimaryCamera)
@@ -493,14 +509,14 @@ internal sealed partial class Composer : IDisposable
             {
                 float sigma = Math.Max(1, unit * .01f * (float)Math.Clamp(blurScene.FocusStrength, .05, 1));
                 using var blur = SKImageFilter.CreateBlur(sigma, sigma);
-                paint.ImageFilter = blur; canvas.DrawBitmap(screen, src, box, paint); paint.ImageFilter = null;
+                paint.ImageFilter = blur; canvas.DrawBitmap(screen, src, content, paint); paint.ImageFilter = null;
                 bool trackFocus = p.Visible && (blurScene.AutoZoom || blurScene.FollowCursor);
                 canvas.Save(); using var focus = new SKPath(); focus.AddCircle(trackFocus ? px : box.MidX,
                     trackFocus ? py : box.MidY, unit * (float)Math.Clamp(blurScene.FocusRadius, .03, .7));
                 canvas.ClipPath(focus, SKClipOperation.Intersect, true);
-                canvas.DrawBitmap(screen, src, box, paint); canvas.Restore();
+                canvas.DrawBitmap(screen, src, content, paint); canvas.Restore();
             }
-            else if (!reuse) canvas.DrawBitmap(screen, src, box, paint);
+            else if (!reuse) canvas.DrawBitmap(screen, src, content, paint);
             if (saveBase) SaveBase(canvas, output);
             if (clip.PrimaryCamera)
             {
@@ -553,7 +569,8 @@ internal sealed partial class Composer : IDisposable
         else Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, null);
         DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct, clip, source);
         if (camera != null && s.CameraSize > 0 && treatment.HideCamera < 1 &&
-            CameraLayout.Display(project, clip, source, s, w, h, camera.Width / (double)camera.Height, inset) is { Opacity: > 0 } pose)
+            CameraLayout.Display(project, clip, source, s, w, h, camera.Width / (double)camera.Height,
+                inset, screenZoom, previousCamera, cameraProgress) is { Opacity: > 0 } pose)
         {
             var frame = CameraFrame(project, timeline, w, h, pose, s);
             var cameraOpening = primaryAsCamera ? opening : Entrance("camera", timeline);
@@ -590,7 +607,7 @@ internal sealed partial class Composer : IDisposable
             if (insetDecoration && s.CameraBorder > 0 && frame.Decoration > 0)
             {
                 using var border = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke,
-                    StrokeWidth = (float)Math.Clamp(s.CameraBorder, 0, 24) * frame.Decoration * unit / 1000 };
+                    StrokeWidth = (float)Math.Clamp(s.CameraBorder, 0, s.CameraDocked ? 18 : 24) * frame.Decoration * unit / (s.CameraDocked ? 1080 : 1000) };
                 canvas.DrawPath(mask, border);
             }
             if (opacity != null) canvas.Restore();

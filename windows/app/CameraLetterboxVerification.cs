@@ -51,6 +51,10 @@ internal static partial class Verification
         doc.SetCameraAperture(clip, crop);
         clip.Scene.ScreenHidden = true;
         clip.Scene.CameraIntro = false;
+        var square = CameraLayout.At(doc, clip, .6, 320, 320, 1);
+        Check(clip.Scene.CameraDocked && clip.Scene.CameraShape == "square" &&
+            Math.Abs(square.Box.Width - square.Box.Height) < .001, "new take default square mask");
+        clip.Scene.CameraShape = "rounded"; // original, cropped sensor aspect
         var layout = CameraLayout.At(doc, clip, .6, 320, 320, 1);
         Check(Math.Abs(layout.Box.Width / layout.Box.Height - crop.Width) < 1e-5, "camera hit area matches content");
         clip.Scene.CameraFullscreen = true;

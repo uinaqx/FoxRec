@@ -13,7 +13,7 @@ namespace DogSC;
 // Read-only importer for RecorderCore's compact DogSC project.json (v23–28).
 // Never write into the input package, follow a link, load a system path from
 // the manifest, or render scripts without a separate, explicit opt-in.
-internal static class DogPackage
+internal static partial class DogPackage
 {
     static readonly Guid Primary = Guid.Parse("00000000-0000-0000-0000-000000000001");
     static JsonElement Get(this JsonElement parent, string name) =>
@@ -70,6 +70,7 @@ internal static class DogPackage
         using var json = JsonDocument.Parse(File.ReadAllBytes(manifest));
         var timeline = json.RootElement.Get("timeline");
         return timeline.Items("animationClips").Any(c => HtmlMotion.IsPage(c.Str("sourcePath"))) ||
+            timeline.Items("mediaAssets").Any(c => HtmlMotion.IsPage(c.Str("path"))) ||
             timeline.Get("sourceSequence").Items("segments").Any(s => s.Get("media").Str("motionPath").Length > 0);
     }
     static Dictionary<string, string> ParameterValues(JsonElement item)
@@ -142,13 +143,15 @@ internal static class DogPackage
         {
             var cameraAnchors = new List<SyncAnchor>();
             var micAnchors = new List<SyncAnchor>();
-            var primaryCameras = new Dictionary<Guid, JsonElement>();
+            var primaryCameras = new HashSet<Guid>();
+            var sources = new Dictionary<Guid, JsonElement>();
             void ConvertTracks(JsonElement take, string dir, Guid recording)
             {
                 Directory.CreateDirectory(dir);
+                sources.Add(recording, take);
                 var media = take.Get("media");
                 bool primaryCamera = take.Get("capture").Str("source") is "仅摄像头" or "cameraOnly";
-                if (primaryCamera) primaryCameras.Add(recording, take.Get("cameraAppearance"));
+                if (primaryCamera) primaryCameras.Add(recording);
                 var screen = media.Get("screen");
                 string input = Resolve(root, screen.Str("relativePath", primaryCamera
                     ? media.Get("camera").Str("relativePath", "media/camera-0001.mov") : "media/device-0001.mov"));
@@ -203,6 +206,7 @@ internal static class DogPackage
             }
             ConvertTracks(doc, folder, Guid.Empty);
             var p = Project.Create(folder);
+            p.SmoothCuts = true;
             if (doc.Get("exportSettings") is { ValueKind: JsonValueKind.Object } output)
                 p.VideoExport = new VideoOutput(
                     output.Str("resolution") switch { "720p" => 720, "1080p" => 1080, "1440p" => 1440, "4K" => 2160, _ => 0 },
@@ -282,6 +286,30 @@ internal static class DogPackage
             var timeline = doc.Get("timeline");
             var sequence = timeline.Get("sourceSequence");
             var segments = sequence.Items("segments");
+            var settings = OccurrenceMix(timeline);
+            JsonElement Override(JsonElement segment) => Guid.TryParse(segment.Str("id"), out var id)
+                ? settings.GetValueOrDefault(id) : default;
+            // Items can be in the media bin without appearing on any track.
+            foreach (var entry in timeline.Items("mediaAssets"))
+            {
+                token.ThrowIfCancellationRequested();
+                string relative = entry.Str("path");
+                if (string.IsNullOrWhiteSpace(relative)) continue;
+                try
+                {
+                    var asset = HtmlMotion.IsPage(relative) ? Motion(relative, default) : Media(relative);
+                    string label = entry.Str("name").Trim();
+                    if (asset != null && label.Length is > 0 and <= 256)
+                    {
+                        int at = p.Assets.FindIndex(a => a.Id == asset.Id);
+                        if (at >= 0) p.Assets[at] = asset with { Name = label };
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+                {
+                    notes.Add(Text("素材栏项目需重新导入 ", "Reimport library item ") + Path.GetFileName(relative));
+                }
+            }
             var opening = doc.Get("openingSequence");
             if (opening.ValueKind == JsonValueKind.Object)
             {
@@ -305,26 +333,35 @@ internal static class DogPackage
             {
                 var style = segment.Get("sceneStyle");
                 var screen = style.Get("canvas").Or(canvas);
-                bool primary = primaryCameras.TryGetValue(segment.Id("sourceID"), out var savedCamera) &&
-                    segment.Get("media").ValueKind != JsonValueKind.Object;
-                var camera = style.Get("camera").Or(savedCamera.Or(doc.Get("camera")));
+                Guid sourceId = RecordingId(segment);
+                if (!sources.TryGetValue(sourceId, out var source)) throw new InvalidDataException("Unknown recording");
+                var insert = segment.Get("media");
+                bool inserted = insert.ValueKind == JsonValueKind.Object;
+                bool primary = !inserted && primaryCameras.Contains(sourceId);
+                var card = inserted ? insert.Get("screenAppearance") : source.Get("screenAppearance");
+                if (style.Get("canvas").ValueKind == JsonValueKind.Object || inserted && FactoryVideoCard(insert, card)) card = screen;
+                card = card.Or(screen);
+                var camera = style.Get("camera").Or(source.Get("cameraAppearance").Or(doc.Get("camera")));
                 var cursor = style.Get("cursor").Or(doc.Get("cursorStyle"));
                 var motion = style.Get("motion").Or(doc.Get("motion"));
-                var crop = segment.Get("crop").Or(canvas.Get("crop"));
+                var inheritedCrop = inserted ? style.Get("canvas").Get("crop") :
+                    sourceId == Guid.Empty ? canvas.Get("crop") : source.Get("crop");
+                var crop = segment.Get("crop").Or(inheritedCrop);
                 var audio = doc.Get("audio");
+                var mix = Override(segment);
                 var background = screen.Get("backgroundSource");
                 var scene = new Scene
                 {
                     AutoZoom = false, Padding = Math.Clamp(screen.Num("padding", 100) / 1080, 0, .35),
-                    Radius = screen.Num("cornerRadius", 24) / 1080, BorderWidth = screen.Num("borderWidth"),
-                    BorderColor = screen.Str("borderColor", "#FFFFFF"), ShadowStrength = screen.Num("shadowStrength", .28),
+                    Radius = card.Num("cornerRadius", 24) / 1080, BorderWidth = card.Num("borderWidth"),
+                    BorderColor = card.Str("borderColor", "#FFFFFF"), ShadowStrength = card.Num("shadowStrength", .28),
                     ContentScale = screen.Num("contentScale", 1), ContentX = screen.Get("contentPosition").Num("x", .5), ContentY = screen.Get("contentPosition").Num("y", .5),
                     CropLeft = crop.Num("x"), CropTop = crop.Num("y"), CropRight = Math.Max(0, 1 - crop.Num("x") - crop.Num("width", 1)),
                     CropBottom = Math.Max(0, 1 - crop.Num("y") - crop.Num("height", 1)),
-                    FrameTitle = screen.Str("screenFrameTitle"),
-                    BrowserAddress = screen.Str("screenFrameBrowserAddress"),
-                    BorderOpacity = Math.Clamp(screen.Num("insetOpacity", 1), 0, 1),
-                    FrameScale = screen.Num("screenFrameScale", 1), MockupStyle = screen.Str("screenFrame") switch
+                    FrameTitle = card.Str("screenFrameTitle"),
+                    BrowserAddress = card.Str("screenFrameBrowserAddress"),
+                    BorderOpacity = Math.Clamp(card.Num("insetOpacity", .125), 0, 1),
+                    FrameScale = card.Num("screenFrameScale", 1), MockupStyle = card.Str("screenFrame") switch
                     {
                         "windowLight" => "window", "windowDark" => "windowDark", "browserLight" => "browser", "browserDark" => "browserDark",
                         var f when f.StartsWith("devicePhone") => "phone", var f when f.StartsWith("deviceTablet") => "tablet", _ => ""
@@ -337,16 +374,23 @@ internal static class DogPackage
                     },
                     MaterialScale = screen.Num("patternScale", 1), MaterialOpacity = screen.Num("patternOpacity", 1),
                     BackgroundBlur = Math.Clamp(screen.Num("backgroundBlur") / 50, 0, 1),
-                    SystemVolume = audio.Num("systemVolume", .82), MicVolume = audio.Num("microphoneVolume", .9),
-                    SystemMuted = audio.Flag("isSystemMuted"), MicMuted = audio.Flag("isMicrophoneMuted"),
+                    SystemVolume = mix.Num("systemVolume", audio.Num("systemVolume", .82)),
+                    MicVolume = mix.Num("microphoneVolume", audio.Num("microphoneVolume", .9)),
+                    SystemMuted = mix.Flag("isSystemMuted", audio.Flag("isSystemMuted")),
+                    MicMuted = mix.Flag("isMicrophoneMuted", audio.Flag("isMicrophoneMuted")),
                     CameraFullscreen = camera.Flag("isFullscreen", primary), PrimaryInset = primary && !camera.Flag("isFullscreen", true),
                     CameraHidden = camera.Flag("isHidden"), CameraMirror = camera.Flag("isMirrored", true),
-                    CameraX = camera.Get("position").Num("x", .83), CameraY = camera.Get("position").Num("y", .72),
+                    CameraX = camera.Get("position").Num("x", .96), CameraY = camera.Get("position").Num("y", .47),
+                    CameraDocked = true, CameraIntro = false, CameraScaleDuringZoom = Math.Clamp(camera.Num("scaleDuringZoom", .7), .1, 2),
                     CameraSize = camera.Num("size", .29), CameraRoundness = camera.Num("roundness", .5),
                     CameraShadow = camera.Num("shadowStrength", .25), CameraBorder = camera.Num("borderWidth", 3),
                     CameraPanX = camera.Get("contentPosition").Num("x", .5), CameraPanY = camera.Get("contentPosition").Num("y", .5),
                     CameraZoom = camera.Num("contentScale", 1), CameraBeauty = camera.Get("beauty").Num("smoothing"), CameraLight = camera.Get("beauty").Num("whitening"),
-                    CameraShape = camera.Str("shape") switch { "圆形" => "circle", "方形" => "square", "纵向" => "portrait", "横向" => "wide", _ => "rounded" },
+                    CameraShape = camera.Str("shape") switch
+                    {
+                        "圆形" or "circle" => "circle", "纵向" or "vertical" => "portrait",
+                        "横向" or "horizontal" or "圆角矩形" => "wide", "原始比例" or "original" => "rounded", _ => "square"
+                    },
                     Cursor = cursor.Str("assetID") switch { "system.hidden" => "Hidden", "system.touch-dot" => "Dot", "system.arrow" => "Arrow",
                         "system.pointing-hand" => "hand", "system.crosshair" => "cross", "system.ibeam" => "text",
                         "system.open-hand" => "open", "system.closed-hand" => "grab", "system.not-allowed" => "no", _ => "Recorded" },
@@ -366,10 +410,10 @@ internal static class DogPackage
                 if (scene.MockupStyle is { Length: > 0 } styleName)
                 {
                     var defaults = FrameAppearance.Defaults(styleName);
-                    string decoration = screen.Str("screenFrame");
-                    scene.FrameDetail = new(Math.Clamp(screen.Num("screenFrameToolbarScale", defaults.Toolbar), .65, 1.6),
-                        Math.Clamp(screen.Num("screenFrameOuterCornerRadius", defaults.OuterRadius), 0, 160),
-                        Math.Clamp(screen.Num("screenFrameContentCornerRadius", defaults.ContentRadius), 0, 160),
+                    string decoration = card.Str("screenFrame");
+                    scene.FrameDetail = new(Math.Clamp(card.Num("screenFrameToolbarScale", defaults.Toolbar), .65, 1.6),
+                        Math.Clamp(card.Num("screenFrameOuterCornerRadius", defaults.OuterRadius), 0, 160),
+                        Math.Clamp(card.Num("screenFrameContentCornerRadius", defaults.ContentRadius), 0, 160),
                         decoration.EndsWith("Portrait") ? "portrait" : decoration.EndsWith("Landscape") ? "landscape" : "auto");
                 }
                 if (background.Str("kind") is "projectImage" or "projectVideo") scene.BackgroundImage = Media(background.Str("relativePath")).File;
@@ -379,10 +423,10 @@ internal static class DogPackage
             }
             p.Clips.Clear();
             if (sequence.Str("kind") != "edited") p.Clips.Add(new(0, p.Duration, 1, Appearance(default))
-                { PrimaryCamera = primaryCameras.ContainsKey(Guid.Empty) });
+                { PrimaryCamera = primaryCameras.Contains(Guid.Empty) });
             foreach (var segment in segments)
             {
-                var id = segment.Id("sourceID");
+                var id = RecordingId(segment);
                 var insert = segment.Get("media");
                 var scene = Appearance(segment);
                 double from = segment.Num("sourceStart"), duration = segment.Num("sourceDuration");
@@ -422,14 +466,20 @@ internal static class DogPackage
                         p.Clips.RemoveAt(p.Clips.Count - 1);
                         still = insert.Str("stillRole") is "freeze" or "overlayTail";
                     }
-                    if (!insert.Flag("usesFrameStyle")) scene = scene with { Padding = 0, Radius = 0, Shadow = false, MockupStyle = "" };
+                    if (!insert.Flag("usesFrameStyle") && segment.Get("sceneStyle").ValueKind != JsonValueKind.Object)
+                        scene = scene with { Padding = 0, Radius = 0, Shadow = false, MockupStyle = "", BorderWidth = 0,
+                            FrameDetail = null, ContentX = .5, ContentY = .5, ContentScale = 1 };
                 }
                 double limit = id == Guid.Empty ? p.Duration : p.Sources.Single(x => x.Id == id).Duration;
                 double end = still ? from + duration : Math.Min(limit, from + duration);
                 if (from < 0 || end <= from || duration <= 0) throw new InvalidDataException("Invalid segment timing");
-                p.Clips.Add(new Clip(from, end, Math.Clamp(segment.Num("playbackRate", 1), .25, 100), scene)
+                double speed = Math.Clamp(segment.Num("playbackRate", 1), .25, 100);
+                if (ImportAttachment(p, Override(segment), p.Length, (end - from) / speed, from, speed, group, scene, 1, Media, notes))
+                    scene.SystemMuted = scene.MicMuted = true;
+                p.Clips.Add(new Clip(from, end, speed, scene)
                     { SourceId = id, Group = group, OverlayOrigin = origin, FreezeFrame = still ? 0 : null,
-                        PrimaryCamera = insert.ValueKind != JsonValueKind.Object && primaryCameras.ContainsKey(id) });
+                        PlainInsert = insert.ValueKind == JsonValueKind.Object && !insert.Flag("usesFrameStyle"),
+                        PrimaryCamera = insert.ValueKind != JsonValueKind.Object && primaryCameras.Contains(id) });
             }
             if (p.Clips.Count == 0) throw new InvalidDataException("Empty DogSC timeline");
             ImportTiming(p, timeline, Media, Motion, notes);
@@ -531,16 +581,21 @@ internal static class DogPackage
                 Animated = curve is "linear" or "smooth", Entrance = "fade", AnimationCurve = curve == "linear" ? "linear" : "smooth",
                 EnterDuration = item.Num("transitionInDuration", .3), ExitDuration = item.Num("transitionOutDuration", .3) });
         }
-        var visualTracks = new[] { "stickerClips", "videoClips", "audioClips", "animationClips" };
+        var visualTracks = new[] { "videoClips", "stickerClips", "animationClips", "audioClips" };
         foreach (var (list, item) in visualTracks.SelectMany(key => timeline.Items(key).Select(entry => (key, entry)))
-            .OrderBy(pair => pair.entry.Num("layerIndex")))
+            .OrderBy(pair => pair.entry.Num("layerIndex")).ThenBy(pair => Array.IndexOf(visualTracks, pair.key))
+            .ThenBy(pair => pair.entry.Str("id"), StringComparer.OrdinalIgnoreCase))
             {
                 var (a, b) = Range(item);
                 if (b <= a) continue;
                 string path = item.Str("sourcePath", item.Str("relativePath"));
-                if (string.IsNullOrEmpty(path) || Path.IsPathRooted(path) || HtmlMotion.IsPage(path) && list != "animationClips")
+                bool recording = list == "videoClips" && item.Get("recordingSourceID").ValueKind == JsonValueKind.String;
+                if (recording && !Guid.TryParse(item.Str("recordingSourceID"), out _))
+                    throw new InvalidDataException("Invalid recording overlay ID");
+                if (!recording && (string.IsNullOrEmpty(path) || Path.IsPathRooted(path) || HtmlMotion.IsPage(path) && list != "animationClips"))
                 { notes.Add(Text("外部素材需重新导入 ", "Reimport external asset ") + Path.GetFileName(path)); continue; }
-                var asset = list == "animationClips" ? motionAsset(path, item) : media(path);
+                var asset = recording ? RecordingOverlay(p, item.Id("recordingSourceID")) :
+                    list == "animationClips" ? motionAsset(path, item) : media(path);
                 if (asset == null) continue;
                 var placement = item.Get("contentPosition");
                 bool sticker = list == "stickerClips";
@@ -571,10 +626,14 @@ internal static class DogPackage
                     Opacity = item.Num("opacity", 1), Muted = item.Flag("isMuted"),
                     PanX = placement.Num("x", .5), PanY = placement.Num("y", .5), Zoom = item.Num("contentScale", 1),
                     FadeIn = item.Num("fadeIn"), FadeOut = item.Num("fadeOut"),
-                    AudioRole = item.Str("kind") is "effect" or "音效" ? "effect" : "music",
+                    AudioRole = list == "videoClips" ? "effect" : Role(item),
+                    MainStyle = asset.RecordingId is { } recordingId ? new(recordingId, Guid.NewGuid(),
+                        new Scene { MicMuted = true, AutoZoom = false }, asset.File) : null,
                     Volume = item.Num("volume", 1), Frozen = item.Flag("isFreezeFrame")
                 };
                 p.Layers.Add(layer);
+                if (list == "videoClips" && !layer.Frozen && ImportAttachment(p, item, a, b - a, layer.Offset, layer.Speed, null, null,
+                    layer.Muted ? 0 : layer.Volume, media, notes)) layer.Muted = true;
                 if (asset.Kind == "html") AttachSound(p, layer, item, media, notes);
                 if (item.Flag("ducksUnderSpeech")) p.DuckMusic = true;
             }

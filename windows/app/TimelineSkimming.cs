@@ -144,17 +144,20 @@ internal sealed partial class Editor
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var ink = enabled ? DS.Highlight : DS.SecondaryText;
-        panel.Children.Add(views.Icon(icon, 13, ink));
-        var text = DS.Text(label, 11.5, ink, enabled ? FontWeights.SemiBold : FontWeights.Medium);
-        text.Margin = new Thickness(4, 0, 0, 0);
-        panel.Children.Add(text);
+        panel.Children.Add(views.Icon(icon, 16, ink));
+        if (!timelineIconsOnly)
+        {
+            var text = DS.Text(label, 12.5, ink, FontWeights.Medium);
+            text.Margin = new Thickness(6, 0, 0, 0);
+            panel.Children.Add(text);
+        }
         var button = SwiftViews.Hit(label, id, new Border
         {
-            Background = enabled ? SwiftViews.ColorBrush("#14C4633F") : DS.ControlWell,
-            CornerRadius = new CornerRadius(12), Height = 26, Padding = new Thickness(8, 0, 8, 0), Child = panel
+            Background = Brushes.Transparent, Height = 28, MinWidth = 28,
+            Padding = timelineIconsOnly ? new Thickness(6, 0, 6, 0) : new Thickness(9, 0, 9, 0), Child = panel
         }, _ => toggle());
         AutomationProperties.SetItemStatus(button, enabled ? Text("已开启", "On") : Text("已关闭", "Off"));
-        button.Margin = new Thickness(0, 0, 5, 0);
+        button.Margin = new Thickness(0, 0, 2, 0);
         return button;
     }
 
