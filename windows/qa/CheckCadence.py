@@ -21,6 +21,8 @@ def verify(folder, tools, adaptive=False):
     movie = folder / "screen.mp4"
     report = json.loads((folder / "capture-stats.json").read_text())
     check(report["writer"] == "media-foundation", "expected native Media Foundation writer")
+    delayed = folder.name == "delayed"
+    expected_ids = [i for i in range(ticks) if i % 3 != 1] if delayed else sent
     if adaptive:
         if folder.name == "gpu":
             check(report["gpuConverted"] == 300 and report["pixelFormat"] == "nv12",
@@ -28,6 +30,9 @@ def verify(folder, tools, adaptive=False):
             print("Checking alternating D3D11 and CPU pictures with two padding bytes per row")
         check(report["timing"] == "source" and report["samples"] == 600 and report["targetFps"] == 60,
               "expected original timestamps")
+    elif delayed:
+        check(report["targetFps"] == 60 and report["submitted"] == 400 and report["timing"] == "fixed",
+              "expected a fixed clock with 200 missed intervals")
     else:
         check(all(report[k] == v for k, v in stats.items()), "unexpected test input")
     probe = json.loads(subprocess.check_output([
@@ -57,9 +62,12 @@ def verify(folder, tools, adaptive=False):
             check(abs(pts[ids.index(i)] - expected_time) < .001, f"source clock changed on {i}")
         print("PASS VFR retains every distinct ID, individual timestamps, static tail and only planned checkpoints")
         return
-    check_presentations(report, times, pts, len(ids), duration)
-    check([value for value, _ in groupby(ids)] == sent, "a submitted sample was lost, invented or reordered")
-    print(f"PASS {len(sent)} distinct input IDs, {len(ids) - len(sent)} repeated frames, {duration:.3f} s")
+    check_presentations(report, [round(i / report["targetFps"], 6) for i in expected_ids], pts, len(ids), duration)
+    check([value for value, _ in groupby(ids)] == expected_ids, "a submitted sample was lost, invented or reordered")
+    if delayed:
+        check(abs(duration - 10) < .001, "output compressed by repeated clock gaps")
+        print("PASS 400 changes, 200 missed ticks at 60 fps, exact 10-second output")
+    print(f"PASS {len(expected_ids)} distinct input IDs, {len(ids) - len(expected_ids)} repeated frames, {duration:.3f} s")
 
 
 class TimingTests(unittest.TestCase):
@@ -92,6 +100,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 3:
         verify(Path(sys.argv[1]), Path(sys.argv[2]))
         verify(Path(sys.argv[1]) / "source", Path(sys.argv[2]), adaptive=True)
+        verify(Path(sys.argv[1]) / "delayed", Path(sys.argv[2]))
         verify(Path(sys.argv[1]) / "gpu", Path(sys.argv[2]), adaptive=True)
     else:
         unittest.main()

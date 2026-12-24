@@ -79,10 +79,10 @@ static void testPresentation() {
 
 // Exercise the production MF sink without touching the desktop. Four absent
 // ticks make CFR filling reproducible even when the runner is otherwise idle.
-static void writeChart(bool source, bool mixed = false) {
+static void writeChart(bool source, bool mixed = false, bool delayed = false) {
     const int width = mixed ? 642 : 640;
     constexpr int height = 360, ticks = 600;
-    const int fps = source ? 60 : 30;
+    const int fps = source || delayed ? 60 : 30;
     ScreenOutput movie(width, height, fps, false, source);
     if (source && !movie.followsSource()) throw std::runtime_error("No NV12 source timing");
     FrameLayout layout;
@@ -99,7 +99,8 @@ static void writeChart(bool source, bool mixed = false) {
     }
     int sent = 0;
     for (int tick = 0; tick < ticks; ++tick) {
-        if (!source && (tick == 72 || tick == 183 || tick == 184 || tick == 509)) continue;
+        if (delayed && tick % 3 == 1) continue;
+        if (!source && !delayed && (tick == 72 || tick == 183 || tick == 184 || tick == 509)) continue;
         // Duplicate every second input image. Also hold a still in the
         // middle and at the very end, spanning several recovery checkpoints.
         int id = source ? ((tick >= 96 && tick < 267) ? 96 : std::min(548, tick / 2 * 2)) : tick;
@@ -126,7 +127,8 @@ static void writeChart(bool source, bool mixed = false) {
         movie.write({}, pts, (tick + 1) * 10000000LL / fps - pts, changed, pts - (tick % 7) * 1000);
         ++sent;
     }
-    movie.close(sent, ticks * 10000000LL / fps, fps, false, sent, 0, 0, {});
+    CaptureTiming timing; timing.missed = ticks - sent;
+    movie.close(sent, ticks * 10000000LL / fps, fps, false, sent, 0, 0, {}, timing);
     std::cout << "Sent " << sent << " numbered samples across " << ticks << " ticks.\n";
 }
 
@@ -146,6 +148,9 @@ int wmain(int argc, wchar_t** argv) {
         folder = folder.parent_path() / L"gpu";
         fs::create_directory(folder);
         writeChart(true, true);
+        folder = folder.parent_path() / L"delayed";
+        fs::create_directory(folder);
+        writeChart(false, false, true);
         check_hresult(MFShutdown());
         winrt::uninit_apartment();
         return 0;

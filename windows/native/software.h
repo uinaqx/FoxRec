@@ -264,12 +264,18 @@ public:
     }
     void write(std::shared_ptr<BYTE> surface, long long pts, long long duration, bool changed = true, long long source = -1) {
         if (software) { software->write(fallback.data(), fallback.size(), pts, std::move(surface)); return; }
-        if (!adaptive) { submit(image.get(), pts, duration); return; }
         const auto previous = sourceClock.last;
-        if (sourceClock.advance(changed, pts, duration, source)) {
-            if (pending) submit(pending.get(), previous, sourceClock.last - previous);
-            pending = image;
+        if (adaptive) {
+            if (!sourceClock.advance(changed, pts, duration, source)) return;
+        } else {
+            // Keep a fixed grid, including when a slow driver misses ticks.
+            // The fragmented MP4 writer can shorten the track if a sample
+            // ends before the next timestamp. Hold its buffer for one sample
+            // to supply the exact duration without manufacturing images.
+            sourceClock.last = pts;
         }
+        if (pending) submit(pending.get(), previous, sourceClock.last - previous);
+        pending = image;
     }
     bool followsSource() const noexcept { return adaptive; }
     long long identical() const noexcept { return same; }
