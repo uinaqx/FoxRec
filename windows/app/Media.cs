@@ -165,9 +165,10 @@ internal static partial class Media
         Analysis.Clear();
     }
 
-    static (int, int) SourceSize(Project p, int w, int h)
+    static (int, int) SourceSize(Project p, Clip clip, int w, int h)
     {
-        double scale = Math.Min(1, Math.Max(w / (double)p.Width, h / (double)p.Height) * 1.3);
+        var crop = Composer.SourceCrop(clip.Scene);
+        double scale = Math.Min(1, Math.Max(w / (p.Width * (double)crop.Width), h / (p.Height * (double)crop.Height)) * 1.3);
         return (Math.Max(2, (int)(p.Width * scale) / 2 * 2), Math.Max(2, (int)(p.Height * scale) / 2 * 2));
     }
     static double Offset(Project p)
@@ -176,10 +177,10 @@ internal static partial class Media
         return File.Exists(path) && double.TryParse(File.ReadAllText(path), CultureInfo.InvariantCulture, out var v) ? v : 0;
     }
 
-    static (SKBitmap Screen, SKBitmap? Camera) DecodeSourceCached(Project p, double sourceTime, double cameraLead,
+    static (SKBitmap Screen, SKBitmap? Camera) DecodeSourceCached(Project p, Clip clip, double sourceTime, double cameraLead,
         int w, int h, CameraDemand demand, CancellationToken ct)
     {
-        var (sw, sh) = SourceSize(p, w, h);
+        var (sw, sh) = SourceSize(p, clip, w, h);
         var key = ((long)Math.Round(sourceTime * 10000), (long)Math.Round(cameraLead * 10000));
         lock (stillCacheGate)
         {
@@ -246,7 +247,7 @@ internal static partial class Media
     static bool TryCopyCachedPair(Project edit, Clip clip, Project input, double sourceTime, double cameraLead,
         int width, int height, out SKBitmap? scr, out SKBitmap? cam)
     {
-        var (sw, sh) = SourceSize(input, width, height);
+        var (sw, sh) = SourceSize(input, clip, width, height);
         var key = ((long)Math.Round(sourceTime * 10000), (long)Math.Round(cameraLead * 10000));
         scr = null; cam = null;
         lock (stillCacheGate)
@@ -342,7 +343,7 @@ internal static partial class Media
         bool hasCamera = File.Exists(p.Track(clip, "camera.mp4"));
         var (scr, cam) = p.SceneAt(clip, t).ScreenHidden && !hasCamera
             ? (new SKBitmap(2, 2), (SKBitmap?)null)
-            : DecodeSourceCached(input, sample, cameraLead, w, h, hasCamera ? CameraDemand.For(p, clip, w, h) : default, ct);
+            : DecodeSourceCached(input, clip, sample, cameraLead, w, h, hasCamera ? CameraDemand.For(p, clip, w, h) : default, ct);
         var dest = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
         try
         {
@@ -401,7 +402,7 @@ internal static partial class Media
                               FrameSequence? sequence = null, Func<SKBitmap>? acquire = null, Func<int, bool>? skipRender = null)
     {
         var input = p.ForSource(clip);
-        var (sw, sh) = SourceSize(input, width, height);
+        var (sw, sh) = SourceSize(input, clip, width, height);
         double at = Math.Clamp(clip.Sample(start), 0, Math.Max(0, input.Duration - .00001));
         bool hide = clip.Scene.ScreenHidden && !p.Effects.Any(e => e.Kind == EffectKind.Canvas && e.Group == clip.Group && !e.Scene.ScreenHidden);
         using var blank = hide ? new SKBitmap(2, 2) : null;

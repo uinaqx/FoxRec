@@ -488,7 +488,10 @@ internal sealed partial class Editor
     void PositionHead()
     {
         double w = TrackWidth();
-        double x = doc == null || doc.Length <= 0 ? 0 : Math.Max(0, (w - 2) * seek.Value / doc.Length);
+        // seek.Maximum follows the edited duration. Don't sum the entire
+        // timeline on each preview tick or mouse movement.
+        double fraction = doc == null || seek.Maximum <= 0 ? 0 : Math.Clamp(seek.Value / seek.Maximum, 0, 1);
+        double x = Math.Max(0, (w - 2) * fraction);
         playheadShift.X = Math.Max(0, x - 5);
         if (playing && timelineZoom > 1 && timelineScroll.ViewportWidth > 0)
         {
@@ -496,7 +499,7 @@ internal sealed partial class Editor
             if (x < left || x > left + timelineScroll.ViewportWidth - 8)
                 timelineScroll.ScrollToHorizontalOffset(Math.Max(0, x - timelineScroll.ViewportWidth * .14));
         }
-        elapsedBar.Width = doc == null || doc.Length <= 0 ? 0 : positionBar.ActualWidth * Math.Clamp(seek.Value / doc.Length, 0, 1);
+        elapsedBar.Width = positionBar.ActualWidth * fraction;
     }
 
     string DurationText => Timecode(doc?.Length ?? 0);
@@ -574,7 +577,8 @@ internal sealed partial class Editor
         total.Margin = new Thickness(2, 0, 8, 0); stageReadout.Children.Add(total);
         if (doc != null)
         {
-            var quality = DS.Segmented([(360, Text("流畅", "Fast"), (string?)null), (720, Text("高清", "HD"), (string?)null)],
+            var quality = DS.Segmented([(360, Text("流畅", "Fast"), (string?)null), (720, Text("高清", "HD"), null),
+                (0, Text("原画", "Full"), null)],
                 SettingsStore.PreviewHeight, v =>
                 {
                     bool resume = playing;
@@ -583,8 +587,10 @@ internal sealed partial class Editor
                     RefreshTransport();
                     if (resume) Play(); else QueueStill(true);
                 });
-            quality.ToolTip = Text("流畅预览 360p · 高清预览 720p。导出分辨率另设。", "Fast preview at 360p or HD at 720p. Export resolution is independent.");
-            quality.Width = 88; stageReadout.Children.Add(quality);
+            var (w, h) = doc.Size(0);
+            quality.ToolTip = Text($"流畅 360p · 高清 720p · 原画 {w} × {h}。导出分辨率另设。",
+                $"Fast 360p · HD 720p · Full {w} × {h}. Export resolution is independent.");
+            quality.Width = 124; stageReadout.Children.Add(quality);
         }
         Clock();
     }

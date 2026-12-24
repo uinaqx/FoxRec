@@ -121,7 +121,11 @@ internal sealed partial class CameraMonitor : IDisposable
         double dw = w + 24 - window.Width, dh = h + 24 - window.Height;
         if (window.IsLoaded)
         {
-            window.Left -= dw / 2; window.Top -= dh / 2;
+            double nextX = window.Left - dw / 2, nextY = window.Top - dh / 2;
+            window.Left = Math.Clamp(nextX, SystemParameters.VirtualScreenLeft,
+                Math.Max(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - w - 24));
+            window.Top = Math.Clamp(nextY, SystemParameters.VirtualScreenTop,
+                Math.Max(SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - h - 24));
         }
         window.Width = w + 24; window.Height = h + 24;
         aperture.Width = w; aperture.Height = h;

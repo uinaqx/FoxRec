@@ -296,12 +296,27 @@ public sealed partial class Project
     }
     public (int W, int H) Size(int height)
     {
-        double ratio = Width / (double)Height;
+        // A common project crop defines the native canvas. Clip-specific
+        // crops are edits inside a stable canvas, never resolution switches.
+        double nativeW = Math.Max(2, Width), nativeH = Math.Max(2, Height);
+        if (Clips.Count != 0)
+        {
+            var crop = Composer.SourceCrop(Clips[0].Scene);
+            if ((crop.Width < 1 || crop.Height < 1) &&
+                Clips.All(c => Composer.SourceCrop(c.Scene) == crop) &&
+                Effects.All(e => e.Kind != EffectKind.Canvas || Composer.SourceCrop(e.Scene) == crop))
+            {
+                nativeW = Math.Max(2, nativeW * crop.Width);
+                nativeH = Math.Max(2, nativeH * crop.Height);
+            }
+        }
+        double ratio = nativeW / nativeH;
         string[] parts = Ratio.Split(':');
         if (parts.Length == 2 && double.TryParse(parts[0], CultureInfo.InvariantCulture, out double x) && double.TryParse(parts[1], CultureInfo.InvariantCulture, out double y)
             && x is > 0 and <= 100000 && y is > 0 and <= 100000) ratio = Math.Clamp(x / y, .1, 10);
-        static int Even(double value) => Math.Max(2, 2 * (int)Math.Round(value * .5));
-        double h = height > 0 ? height / Math.Min(1, ratio) : Height;
+        static int Even(double value) => Math.Max(2, 2 * (int)Math.Round(value * .5, MidpointRounding.AwayFromZero));
+        double h = height > 0 ? height / Math.Min(1, ratio) : Math.Min(nativeH, nativeW / ratio);
+        if (height is 1080 or 1440 or 2160 && Ratio == "Source") h = height * 16d / 9 / Math.Max(1, ratio);
         // Keep ultrawide, tall and custom ratios inside the selected long edge.
         if (height >= 1080 || height > 0 && (ratio > 3 || ratio < .33)) h = Math.Min(h, (height * 16d / 9) / Math.Max(1, ratio));
         h = Math.Min(h, 8192 / Math.Max(1, ratio));

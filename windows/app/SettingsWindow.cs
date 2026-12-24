@@ -25,10 +25,10 @@ internal sealed partial class AppSettingsData
     public bool EditorTourSeen { get; set; }
     public int MediaSize { get; set; } = 108;
     public bool DarkStage { get; set; }
-    public bool FloatingTransport { get; set; } = true;
-    public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
+    public bool FloatingTransport { get; set; }
+    public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 0 : 360;
     public int PreviewFps { get; set; }
-    public bool TimelineSnap { get; set; } = true;
+    public bool TimelineSnap { get; set; }
     public bool TimelineSkimming { get; set; }
     public CameraProfile? Studio { get; set; }
     public bool ShowCameraPreview { get; set; } = true;
@@ -160,7 +160,7 @@ internal static partial class SettingsStore
     public static int MediaSize { get => Math.Clamp(data.MediaSize, 70, 160); set { if (data.MediaSize != value) { data.MediaSize = Math.Clamp(value, 70, 160); Save(); } } }
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
     public static bool FloatingTransport { get => data.FloatingTransport; set { data.FloatingTransport = value; Save(); } }
-    public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
+    public static int PreviewHeight { get => data.PreviewHeight is 0 or 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static int PreviewFps { get => data.PreviewFps is 30 or 60 ? data.PreviewFps : 0; set { data.PreviewFps = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
     public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
@@ -341,7 +341,8 @@ internal sealed partial class SettingsWindow : Window
                     SettingsStore.FloatingTransport, v => { SettingsStore.FloatingTransport = v; onChanged(); Render(); }, insideTile: true)
             ]));
             page.Children.Add(DS.Section(Text("预览画质", "Preview quality"), [
-                DS.Segmented([(360, Text("流畅 (360p)", "Fast (360p)"), (string?)null), (720, Text("高清 (720p)", "Sharp (720p)"), (string?)null)],
+                DS.Segmented([(360, Text("流畅 (360p)", "Fast (360p)"), (string?)null), (720, Text("高清 (720p)", "HD (720p)"), null),
+                    (0, Text("原画", "Full resolution"), null)],
                     SettingsStore.PreviewHeight, v => { SettingsStore.PreviewHeight = v; onChanged(); Render(); }, insideTile: true),
                 DS.Segmented([(0, Text("自动帧率", "Auto FPS"), (string?)null), (30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
                     SettingsStore.PreviewFps, v => { SettingsStore.PreviewFps = v; onChanged(); Render(); }, insideTile: true),

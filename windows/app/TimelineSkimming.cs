@@ -112,7 +112,7 @@ internal sealed partial class Editor
             {
                 try
                 {
-                    if (Media.TryRenderScrubTo(current, at, Math.Min(360, height), ref skimScratch) && skimScratch != null)
+                    if (Media.TryRenderScrubTo(current, at, 360, ref skimScratch) && skimScratch != null)
                         ShowSkim(skimScratch, at);
                     else skimPicture.Visibility = Visibility.Collapsed;
                 }

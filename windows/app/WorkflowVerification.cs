@@ -129,6 +129,13 @@ internal static partial class Verification
                 largeCanvas.Size(0) == (7680, 4320), "H.264 output adaptation changed requested size");
             largeCanvas.Ratio = "9:16"; largeCanvas.Height = 7680;
             Check(ExportProfile.Default.Dimensions(largeCanvas, 0) == (2304, 4096), "vertical H.264 output adaptation");
+            var cropped = new Project { Width = 1920, Height = 1080, Clips = [new(0, 1, 1,
+                new() { CropLeft = .25, CropRight = .25, CropTop = .1, CropBottom = .1 })] };
+            Check(cropped.Size(0) == (960, 864), "native crop bounds");
+            cropped.Ratio = "16:9";
+            Check(cropped.Size(0) == (960, 540), "requested aspect enlarged the source");
+            cropped.Clips.Add(new(1, 2, 1, new()));
+            Check(cropped.Size(0) == (1920, 1080), "clip crop changed a multi-layout canvas");
             var options = new AssistantOptions(Model: "user-model.2", Effort: "high");
             string[] codex = options.Arguments("codex", "plan.txt"), claude = options.Arguments("claude", "plan.txt");
             Check(codex.Contains("read-only") && codex.Contains("user-model.2") && codex[^1] == "-" &&

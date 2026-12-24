@@ -985,7 +985,16 @@ internal sealed partial class Editor : Window
         e.Handled = true;
     }
 
-    // Zero-PNG, zero-FFmpeg 60fps scrub preview from LRU or in-RAM ProjectMediaCache!
+    // Never rasterize a UHD preview on the dispatcher while dragging.
+    static int InteractionHeight(Project project)
+    {
+        int selected = SettingsStore.PreviewHeight;
+        if (selected > 0) return selected;
+        var (w, h) = project.Size(0);
+        return (long)w * h > 1280 * 720 ? 720 : 0;
+    }
+
+    // Use LRU or in-memory filmstrip pixels while the pointer is moving.
     void RenderScrubPreview(bool force = false)
     {
         if (doc == null || playing || operation != null) return;
@@ -993,7 +1002,7 @@ internal sealed partial class Editor : Window
         if (!force && now - lastScrubMs < 16) return;
         lastScrubMs = now;
         stillTask?.Cancel();
-        if (Media.TryRenderScrubTo(doc, seek.Value, SettingsStore.PreviewHeight, ref previewScratch) && previewScratch != null)
+        if (Media.TryRenderScrubTo(doc, seek.Value, InteractionHeight(doc), ref previewScratch) && previewScratch != null)
         {
             PresentBitmap(previewScratch);
         }
@@ -1004,7 +1013,7 @@ internal sealed partial class Editor : Window
     {
         if (doc == null || playing || operation != null) return;
         stillTask?.Cancel();
-        if (Media.TryRenderScrubTo(doc, seek.Value, SettingsStore.PreviewHeight, ref previewScratch) && previewScratch != null)
+        if (Media.TryRenderScrubTo(doc, seek.Value, InteractionHeight(doc), ref previewScratch) && previewScratch != null)
             PresentBitmap(previewScratch);
         else QueueStill();
     }
@@ -1013,14 +1022,14 @@ internal sealed partial class Editor : Window
     {
         stillTask?.Cancel(); if (doc == null || playing || operation != null) return;
         var d = doc; double t = seek.Value; int h = SettingsStore.PreviewHeight;
-        // Fast path: if frame is already cached in LRU, render synchronously with zero delay & zero PNG!
-        if (Media.TryRenderFastTo(d, t, h, ref previewScratch, fastQuality: false) && previewScratch != null)
+        int interactiveHeight = InteractionHeight(d);
+        if (h == interactiveHeight && Media.TryRenderFastTo(d, t, h, ref previewScratch, fastQuality: false) && previewScratch != null)
         {
             PresentBitmap(previewScratch);
             return;
         }
         // Instant placeholder from RAM cache while FFmpeg decodes full-res frame in background
-        if (Media.TryRenderScrubTo(d, t, h, ref previewScratch) && previewScratch != null)
+        if (Media.TryRenderScrubTo(d, t, interactiveHeight, ref previewScratch) && previewScratch != null)
             PresentBitmap(previewScratch);
 
         var src = new CancellationTokenSource(); var ct = src.Token; var snap = d.Snapshot(); stillTask = src;
