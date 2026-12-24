@@ -20,6 +20,7 @@
     <EmbeddedResource Include="../models/yunet-320.onnx" LogicalName="FoxRec.YuNet" />
     <PackageReference Include="PuppeteerSharp" Version="25.19.0"/>
     <Content Include="../native/out/$(NativeSubfolder)FoxRec.Capture.exe" Link="FoxRec.Capture.exe" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../native/out/$(NativeSubfolder)FoxRec.Pixels.dll" Link="FoxRec.Pixels.dll" CopyToOutputDirectory="PreserveNewest"/>
     <Content Condition="'$(IncludeVendor)' != 'false'" Include="../vendor/$(NativeSubfolder)*.exe;../vendor/$(NativeSubfolder)*.dll;../vendor/$(NativeSubfolder)*.onnx;../vendor/$(NativeSubfolder)*-tokens.txt;../vendor/$(NativeSubfolder)*.fst;../vendor/$(NativeSubfolder)melo-lexicon.txt" Link="tools/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../Resources/en.lproj/Localizable.strings" Link="en.strings" CopyToOutputDirectory="PreserveNewest"/>
     <EmbeddedResource Include="../source-ui/Views.json" LogicalName="DogSC.Views.json" />

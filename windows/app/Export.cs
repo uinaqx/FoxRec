@@ -108,15 +108,14 @@ internal static partial class Media
                 var (w, h) = p.Size(height);
                 int bitrate = profile.VideoRate(w, h, fps);
                 bool staticMovie = total > 1 && p.Clips.Count == 1 && CanHold(p, p.Clips[0]);
-                var filter = "scale=out_color_matrix=bt709";
-                if (staticMovie) filter += $",tpad=stop_mode=clone:stop={total - 1}";
                 string hardware = profile.Hardware ? HardwareEncoder.Select(profile.Hevc, w, h, fps, ct) : "";
                 void Encode(string device)
                 {
                     bool accelerated = device.Length > 0;
                     string codec = accelerated ? device : profile.Hevc ? "libx265" : "libx264";
                     reportEncoder?.Invoke(codec);
-                    var args = RawInput(w, h, fps);
+                    var pixels = PixelPipe.Create(w, h, accelerated);
+                    var args = RawInput(w, h, fps, pixels);
                     args.AddRange(["-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy", "-c:v", codec]);
                     if (accelerated) args.AddRange(HardwareEncoder.Options(device));
                     else
@@ -124,11 +123,15 @@ internal static partial class Media
                         args.AddRange(["-threads", Math.Clamp(Environment.ProcessorCount, 2, 12).ToString(), "-preset", "veryfast"]);
                         if (profile.Hevc) args.AddRange(["-x265-params", "pools=4:frame-threads=2:log-level=error"]);
                     }
+                    var filters = new List<string>();
+                    if (pixels == null) filters.Add("scale=out_color_matrix=bt709");
+                    if (staticMovie) filters.Add($"tpad=stop_mode=clone:stop={total - 1}");
+                    if (filters.Count > 0) args.AddRange(["-vf", string.Join(",", filters)]);
                     args.AddRange(["-b:v", bitrate.ToString(), "-pix_fmt", accelerated ? "nv12" : "yuv420p",
-                        "-vf", filter, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
+                        "-colorspace", "bt709", "-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709"]);
                     if (profile.Hevc) args.AddRange(["-tag:v", "hvc1"]);
                     args.AddRange(["-movflags", "+faststart", temp]);
-                    EncodePipe(p, args, w, h, interval.Start, staticMovie ? 1 : total, fps, ct, staticMovie ? _ => { } : progress);
+                    EncodePipe(p, args, w, h, interval.Start, staticMovie ? 1 : total, fps, ct, staticMovie ? _ => { } : progress, pixels);
                 }
                 try { Encode(hardware); }
                 catch (IOException) when (hardware.Length > 0 && !ct.IsCancellationRequested)

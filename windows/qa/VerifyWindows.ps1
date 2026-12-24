@@ -19,7 +19,7 @@ $demo = Join-Path $AppFolder 'Demo'
 if (!(Test-Path -LiteralPath (Join-Path $demo 'project.foxrec'))) {
     $demo = Join-Path (Split-Path -Parent $AppFolder) 'Demo'
 }
-foreach ($path in $exe, (Join-Path $AppFolder 'FoxRec.Capture.exe'), $manifest,
+foreach ($path in $exe, (Join-Path $AppFolder 'FoxRec.Capture.exe'), (Join-Path $AppFolder 'FoxRec.Pixels.dll'), $manifest,
         (Join-Path $demo 'project.foxrec'), (Join-Path $demo 'project.dogscwin')) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path. Set -AppFolder to the directory containing FoxRec.exe." }
 }

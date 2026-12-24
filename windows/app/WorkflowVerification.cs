@@ -120,6 +120,8 @@ internal static partial class Verification
         }
         try
         {
+            VerifyPixelPipe();
+            Pass("native I420 and NV12 planes, BT.709 range, SIMD tail, checked stride and capacity");
             VerifyPromptScript();
             Pass("script layout, caret, off-script speech, retakes, duplicate cues, Mandarin and English alignment");
             SKBitmap view;
@@ -159,6 +161,8 @@ internal static partial class Verification
             var p = Project.Create(folder);
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
+            VerifyFrameCache(p);
+            Pass("54 cached versus direct pixel renders, title, shadow, bezel, wallpaper reload, color and animation");
             Pass(CheckVersions(p, folder));
             string video = Path.Combine(folder, "素材 test.mp4");
             Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",

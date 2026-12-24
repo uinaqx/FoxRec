@@ -6,10 +6,38 @@ namespace DogSC;
 
 internal sealed partial class Composer
 {
+    internal bool CacheChrome { get; init; } = true;
+    readonly record struct Chrome(Geometry Shape, double Shadow, string Title);
+
+    // Draw the parts behind the screen image. A static shadow, bezel and
+    // title bar depend on the layout but never on screen, camera or cursor
+    // pixels. Animated framing and content-dependent effects bypass baking.
+    static void DrawChrome(SKCanvas canvas, float unit, Chrome style)
+    {
+        var (_, mockup, window, frameScale, titleBarH, frameBox, box, radius, _) = style.Shape;
+        var shadowStrength = style.Shadow;
+        if (shadowStrength > .01)
+        {
+            using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(210 * shadowStrength)), IsAntialias = true };
+            using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .018f * (float)(.6 + shadowStrength * .6)));
+            shadow.MaskFilter = blur;
+            var r = frameBox; r.Offset(0, unit * .014f); canvas.DrawRoundRect(r, radius, radius, shadow);
+        }
+        if (mockup is "dark" or "phone" or "tablet")
+        {
+            float inset = unit * frameScale * (mockup == "tablet" ? .026f : .011f);
+            using var bezel = new SKPaint { Color = new SKColor(23, 23, 25), IsAntialias = true };
+            var r = box; r.Inflate(inset, inset); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
+            bezel.Style = SKPaintStyle.Stroke; bezel.StrokeWidth = Math.Max(1, inset * .21f);
+            bezel.Color = new SKColor(100, 100, 103); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
+        }
+        else if (window) WindowDecoration(canvas, frameBox, radius, titleBarH, mockup, style.Title);
+    }
+
     // Only cache the background, never foreground content or project timing.
     // The immutable wallpaper reference is replaced if its timestamp changes.
     readonly record struct BackdropKey(int Width, int Height, string Color, string? Material,
-        double Scale, double Opacity, double Blur, SKBitmap? Wallpaper);
+        double Scale, double Opacity, double Blur, SKBitmap? Wallpaper, Chrome? Frame, SKFilterQuality Filter);
 
     static readonly LinkedList<(BackdropKey Key, SKBitmap Image)> backdrops = new();
     static long backdropBytes;
@@ -53,10 +81,10 @@ internal sealed partial class Composer
         }
     }
 
-    void Backdrop(SKCanvas canvas, Scene scene, int w, int h, SKBitmap? image, bool movie, double time)
+    void Backdrop(SKCanvas canvas, Scene scene, int w, int h, SKBitmap? image, bool movie, double time, Chrome? frame)
     {
         float sigma = (float)Math.Clamp(scene.BackgroundBlur, 0, 1) * Math.Min(w, h) * .05f;
-        if (image != null && sigma <= .01f)
+        if (image != null && sigma <= .01f && !frame.HasValue)
         {
             if (!movie) canvas.DrawBitmap(image, 0, 0);
             else canvas.DrawBitmap(image, Cover(SKRect.Create(w, h), image.Width, image.Height, 1, .5, .5), paint);
@@ -90,6 +118,7 @@ internal sealed partial class Composer
         {
             if (image != null)
             {
+                if (sigma <= .01f) { target.DrawBitmap(image, 0, 0); return; }
                 using var blur = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
                 using var brush = new SKPaint { ImageFilter = blur, FilterQuality = paint.FilterQuality };
                 target.DrawBitmap(image, Cover(SKRect.Create(w, h), image.Width, image.Height, 1, .5, .5), brush);
@@ -107,11 +136,16 @@ internal sealed partial class Composer
         }
         if (movie || (long)w * h * 4 > 40 * 1024 * 1024) { Rasterize(canvas); return; }
         var key = new BackdropKey(w, h, scene.Background, scene.Material, scene.MaterialScale,
-            scene.MaterialOpacity, scene.BackgroundBlur, image);
+            scene.MaterialOpacity, scene.BackgroundBlur, image, frame,
+            image != null && sigma > .01f ? paint.FilterQuality : SKFilterQuality.None);
         using var hit = FindBackdrop(key);
         if (hit != null) { canvas.DrawBitmap(hit, 0, 0); return; }
         using var result = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
-        using (var c = new SKCanvas(result)) Rasterize(c);
+        using (var c = new SKCanvas(result))
+        {
+            Rasterize(c);
+            if (frame is { } style) DrawChrome(c, Math.Min(w, h), style);
+        }
         result.SetImmutable();
         AddBackdrop(key, result);
         canvas.DrawBitmap(result, 0, 0);

@@ -150,19 +150,24 @@ internal static partial class Media
         finally { RemoveStagedFile(temp); }
     }
 
-    static List<string> RawInput(int w, int h, int fps) =>
-        ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
-            "-video_size", $"{w}x{h}", "-framerate", fps.ToString(), "-i", "pipe:0"];
+    static List<string> RawInput(int w, int h, int fps, PixelPipe? pixels = null)
+    {
+        List<string> args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
+            "-pixel_format", pixels?.Format ?? "bgra", "-video_size", $"{w}x{h}", "-framerate", fps.ToString()];
+        if (pixels != null) args.AddRange(["-colorspace", "bt709", "-color_range", "tv"]);
+        args.AddRange(["-i", "pipe:0"]);
+        return args;
+    }
 
     static void EncodePipe(Project p, List<string> args, int w, int h, double start, int total, int fps,
-        CancellationToken ct, Action<double> progress)
+        CancellationToken ct, Action<double> progress, PixelPipe? pixels = null)
     {
         using var encoder = Tools.Start("ffmpeg", args, input: true);
         using var reg = ct.Register(() => Tools.Kill(encoder));
         var errors = encoder.StandardError.ReadToEndAsync();
         try
         {
-            StreamFrames(p, encoder.StandardInput.BaseStream, w, h, start, total, fps, ct, progress);
+            StreamFrames(p, encoder.StandardInput.BaseStream, w, h, start, total, fps, ct, progress, pixels);
             encoder.StandardInput.Close();
             encoder.WaitForExit();
             ct.ThrowIfCancellationRequested();

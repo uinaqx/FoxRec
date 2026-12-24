@@ -359,14 +359,12 @@ internal sealed partial class Composer : IDisposable
             scaledBg = VideoLayer(layer, movie, when, output.Width, renderFps, fastQuality, ct);
         }
         else scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
-        Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample);
         var treatment = BackdropForLayers(timeline);
         var opening = Entrance("screen", timeline);
         if (!s.ScreenHidden && treatment.HideScreen < 1 && opening.Opacity > 0)
         {
             screen = WithSourceMasks(screen, timeline);
             using var screenTreatment = TreatmentPaint(opening.Opacity * (1 - treatment.HideScreen), treatment.ScreenBlur, unit);
-            if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
             var (_, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
             var (p, rotation) = pointer.Display(sample + s.CursorOffset, s);
             var smooth = pointer.SmoothCursorAt(sample + s.CursorOffset);
@@ -388,26 +386,17 @@ internal sealed partial class Composer : IDisposable
             }
 
             var layout = LayoutScreen(clip, source, s, w, h, camTiltX, camTiltY, opening);
-            var (crop, mockup, window, frameScale, titleBarH, frameBox, box, radius, projection) = layout;
+            var (crop, mockup, window, _, _, frameBox, box, radius, projection) = layout;
             float sw = box.Width, sh = box.Height;
+            var style = new Chrome(layout, s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0, s.FrameTitle);
+            bool bake = CacheChrome && movie == null && screenTreatment == null && projection.IsIdentity &&
+                opening == OpeningPose.Rest && (!s.Intro || project.Opening != null) &&
+                (style.Shadow > .01 || mockup.Length != 0) && (long)output.Width * output.Height * 4 <= 40 * 1024 * 1024 &&
+                (scaledBg != null || s.Material is not ("cyberDriftGrid" or "starfieldDots" or "auroraFluid"));
+            Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, bake ? style : null);
+            if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
             canvas.Save(); canvas.Concat(ref projection);
-            double shadowStrength = s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0;
-            if (shadowStrength > .01)
-            {
-                using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(210 * shadowStrength)), IsAntialias = true };
-                using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .018f * (float)(.6 + shadowStrength * .6)));
-                shadow.MaskFilter = blur;
-                var r = frameBox; r.Offset(0, unit * .014f); canvas.DrawRoundRect(r, radius, radius, shadow);
-            }
-            if (mockup is "dark" or "phone" or "tablet")
-            {
-                float inset = unit * frameScale * (mockup == "tablet" ? .026f : .011f);
-                using var bezel = new SKPaint { Color = new SKColor(23, 23, 25), IsAntialias = true };
-                var r = box; r.Inflate(inset, inset); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
-                bezel.Style = SKPaintStyle.Stroke; bezel.StrokeWidth = Math.Max(1, inset * .21f);
-                bezel.Color = new SKColor(100, 100, 103); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
-            }
-            else if (window) WindowDecoration(canvas, frameBox, radius, titleBarH, mockup, s.FrameTitle);
+            if (!bake) DrawChrome(canvas, unit, style);
             using var clipPath = new SKPath();
             if (window)
             {
@@ -469,6 +458,7 @@ internal sealed partial class Composer : IDisposable
             canvas.Restore();
             if (screenTreatment != null) canvas.Restore();
         }
+        else Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, null);
         DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct);
         if (camera != null && s.CameraSize > 0 && treatment.HideCamera < 1 &&
             CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height) is { Opacity: > 0 } pose)

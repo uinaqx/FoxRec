@@ -78,6 +78,7 @@ if (!$UseExistingCapture) {
     if ($LASTEXITCODE) { throw 'Native capture build failed. Install Visual Studio C++ and the Windows 11 SDK.' }
 }
 Test-WindowsExecutable (Join-Path $native 'FoxRec.Capture.exe')
+Test-WindowsExecutable (Join-Path $native 'FoxRec.Pixels.dll')
 & (Join-Path $win 'prepare-tools.ps1') -Arch $Arch -ArchiveCache $ArchiveCache -Offline:$Offline -Compact:$Compact -SkipFFmpeg:([bool]$FFmpegBin)
 $null = New-Item -ItemType Directory -Force -Path $stage
 try {
@@ -132,7 +133,7 @@ try {
         $package = ($framework.name + ".Runtime.win-$Arch/").ToLowerInvariant() + $framework.version
         Copy-PackageNotices $framework.name (Join-Path $packages $package)
     }
-    foreach ($name in 'FoxRec.exe', 'FoxRec.Capture.exe', 'tools/ffmpeg.exe', 'tools/ffprobe.exe', 'libSkiaSharp.dll', 'sherpa-onnx-c-api.dll', 'onnxruntime.dll') {
+    foreach ($name in 'FoxRec.exe', 'FoxRec.Capture.exe', 'FoxRec.Pixels.dll', 'tools/ffmpeg.exe', 'tools/ffprobe.exe', 'libSkiaSharp.dll', 'sherpa-onnx-c-api.dll', 'onnxruntime.dll') {
         Test-WindowsExecutable (Join-Path $out $name)
     }
     if ($Zip) { Write-PortableZip }

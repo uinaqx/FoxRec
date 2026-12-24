@@ -1,0 +1,96 @@
+using System;
+using System.IO;
+using SkiaSharp;
+
+namespace DogSC;
+
+internal static partial class Verification
+{
+    static void VerifyPixelPipe()
+    {
+        // A width that exercises both the SIMD kernel and the scalar tail.
+        const int width = 18, height = 6, area = width * height;
+        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColors.Red);
+            using var blue = new SKPaint { Color = SKColors.Blue };
+            canvas.DrawRect(8, 0, 10, height, blue);
+        }
+        var planar = PixelPipe.Create(width, height, false) ?? throw new IOException("No I420 conversion");
+        var packed = PixelPipe.Create(width, height, true) ?? throw new IOException("No NV12 conversion");
+        var a = planar.Convert(bitmap);
+        var b = packed.Convert(bitmap);
+        Check(a.Length == area * 3 / 2 && b.Length == a.Length && a[..area].SequenceEqual(b[..area]), "luma planes");
+        for (int i = 0; i < area; i++)
+            Check(a[i] == (i % width < 8 ? 63 : 32), "incorrect BT.709 Y");
+        for (int i = 0; i < area / 4; i++)
+        {
+            bool red = i % (width / 2) < 4;
+            Check(a[area + i] == b[area + 2 * i] && a[area + i] == (red ? 102 : 240) &&
+                a[area + area / 4 + i] == b[area + 2 * i + 1] && b[area + 2 * i + 1] == (red ? 240 : 118),
+                "incorrect BT.709 UV");
+        }
+        var output = new byte[a.Length];
+        var p = bitmap.GetPixels();
+        Check(PixelPipe.Create(11, 8, true) == null && PixelPipe.Create(4, 0, false) == null &&
+            PixelPipe.FoxRecBgra420(p, bitmap.ByteCount - 1, bitmap.RowBytes, width, height, output, output.Length, 0) == 0 &&
+            PixelPipe.FoxRecBgra420(p, bitmap.ByteCount, bitmap.RowBytes, width, height, output, output.Length - 1, 1) == 0 &&
+            PixelPipe.FoxRecBgra420(p, bitmap.ByteCount, bitmap.RowBytes - 1, width, height, output, output.Length, 1) == 0 &&
+            PixelPipe.FoxRecBgra420(p, bitmap.ByteCount, int.MaxValue, width, height, output, output.Length, 0) == 0 &&
+            output.AsSpan().IndexOfAnyExcept((byte)0) == -1, "invalid dimensions, stride or capacity accepted");
+        GC.KeepAlive(bitmap);
+    }
+
+    static void VerifyFrameCache(Project project)
+    {
+        var p = project.Snapshot();
+        using var screen = new SKBitmap(160, 90);
+        using var fast = new SKBitmap(456, 256, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using var direct = new SKBitmap(fast.Info);
+        string name = "test-wallpaper.png", path = Path.Combine(project.Folder, name);
+        void Wallpaper(SKColor color)
+        {
+            using var tile = new SKBitmap(16, 12);
+            tile.Erase(color);
+            using var stream = File.Create(path);
+            tile.Encode(stream, SKEncodedImageFormat.Png, 100);
+        }
+        var basis = new Scene { AutoZoom = false, MockupStyle = "browserDark", FrameTitle = "FoxRec" };
+        Scene[] layouts = [
+            basis, basis with { FrameTitle = "编辑" }, basis with { ShadowStrength = .16 }, basis with { Radius = .13 },
+            basis with { ContentScale = .84, ContentY = .72 }, basis with { MockupStyle = "phone", Grade = ColorGrade.Crisp },
+            basis with { MockupStyle = "tablet", BorderWidth = 2 }, basis with { Background = "#310721" },
+            basis with { MockupStyle = "", Padding = .16 }, basis with { MockupStyle = "windows" },
+            basis with { BackgroundImage = name }, basis with { BackgroundImage = name, BackgroundBlur = .17 },
+            basis with { Material = "auroraFluid" }, basis with { Material = "cyberDriftGrid" },
+            basis with { Intro = true, OpeningPreset = "light3D" }, basis with { TiltY = 12, Zoom = 1.3 },
+            basis with { ScreenHidden = true }, basis with { BackgroundImage = name }
+        ];
+        try
+        {
+            Wallpaper(SKColors.Purple);
+            for (int i = 0; i < layouts.Length; ++i)
+            {
+                if (i == layouts.Length - 1)
+                {
+                    Wallpaper(SKColors.Aqua);
+                    File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+                }
+                var clip = new Clip(0, 4, 1, layouts[i]);
+                p.Clips = [clip];
+                using var cached = new Composer(p);
+                using var reference = new Composer(p) { CacheChrome = false };
+                for (int n = 0; n < 3; n++)
+                {
+                    screen.Erase(n == 1 ? SKColors.Orange : SKColors.Blue);
+                    double time = .1 + n * .33;
+                    cached.Draw(fast, screen, null, clip, time, 0, n == 1);
+                    reference.Draw(direct, screen, null, clip, time, 0, n == 1);
+                    Check(fast.GetPixelSpan().SequenceEqual(direct.GetPixelSpan()), $"stale frame cache: layout {i} at {time}");
+                }
+            }
+        }
+        finally { File.Delete(path); }
+    }
+}
