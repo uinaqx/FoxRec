@@ -2,6 +2,7 @@
 #include "camera_modes.h"
 #include "status.h"
 #include "audio_clock.h"
+#include "process_audio.h"
 #include <avrt.h>
 #include <audiopolicy.h>
 #include <cstring>
@@ -130,6 +131,7 @@ struct AudioHealth {
         try {
             std::ofstream file(folder / (label + "-stats.json"));
             file << "{\"rate\":48000,\"packets\":" << packets << ",\"inputFrames\":" << supplied
+                 << ",\"scope\":\"" << (label == "mic" ? "microphone" : audioApplication ? "application" : "device") << "\""
                  << ",\"silentFrames\":" << silent << ",\"deviceZeroFrames\":" << zero
                  << ",\"insertedFrames\":" << padded << ",\"discardedFrames\":" << trimmed
                  << ",\"discontinuities\":" << resets << ",\"timestampErrors\":" << timestampErrors
@@ -204,30 +206,36 @@ void audioTrack(bool loopback) {
         AudioHealth health;
         health.mmcss = scheduling.handle != nullptr;
         std::unique_ptr<Wave> wave;
-        auto devices = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
+        bool scoped = loopback && audioApplication != 0;
+        com_ptr<IMMDeviceEnumerator> devices;
+        if (!scoped) devices = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
         std::wstring id = loopback ? renderId : micId;
         uint64_t last = 0;
         int failures = 0;
         while (!stopping) {
             try {
                 com_ptr<IMMDevice> dev;
-                if (id.empty()) {
+                if (!scoped && id.empty()) {
                     check_hresult(devices->GetDefaultAudioEndpoint(loopback ? eRender : eCapture, eConsole, dev.put()));
                     // On disconnect never silently switch to a different microphone.
                     LPWSTR current = nullptr;
                     check_hresult(dev->GetId(&current));
                     id = current;
                     CoTaskMemFree(current);
-                } else check_hresult(devices->GetDevice(id.c_str(), dev.put()));
+                } else if (!scoped) check_hresult(devices->GetDevice(id.c_str(), dev.put()));
                 winrt::handle available{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
                 com_ptr<IAudioClient> client;
                 WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
-                DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+                DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+                if (!scoped) flags |= AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
                 if (loopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
                 auto open = [&](DWORD mode, REFERENCE_TIME buffer) {
                     client = nullptr;
-                    auto hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void());
-                    if (FAILED(hr)) return hr;
+                    if (scoped) client = application_audio::activate(audioApplication);
+                    else {
+                        auto hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void());
+                        if (FAILED(hr)) return hr;
+                    }
                     return client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | mode, buffer, 0, &format, nullptr);
                 };
                 // Keep 500 ms of endpoint headroom for CPU and disk stalls.
@@ -239,10 +247,11 @@ void audioTrack(bool loopback) {
                 if (SUCCEEDED(client->GetBufferSize(&capacity))) health.capacity = capacity;
                 com_ptr<IAudioCaptureClient> input;
                 check_hresult(client->GetService(__uuidof(IAudioCaptureClient), input.put_void()));
-                const bool idle = !signalled && loopback && idleOutput(dev.get());
+                const bool idle = !signalled && loopback && (scoped || idleOutput(dev.get()));
                 check_hresult(client->Start());
                 const auto started = clock100();
                 if (!wave) wave = std::make_unique<Wave>(folder / (label + ".wav"));
+                if (scoped) applicationReady.store(true);
                 if (failures) report(label + ": device reconnected.");
                 AudioClock clock;
                 PeakMeter meter;

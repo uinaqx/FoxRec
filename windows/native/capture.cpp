@@ -71,6 +71,8 @@ struct Take {
         // A slow or absent input must not hold up the screen indefinitely.
         const auto deadline = clock100() + AudioWarmup::overall;
         while (audioReady.load() < static_cast<int>(tracks.size()) && !shouldStop(parent) && clock100() < deadline) Sleep(5);
+        if (audioApplication && !applicationReady.load())
+            throw std::runtime_error("Selected application audio unavailable. Other applications were not recorded.");
     }
     void start(int mask, long long now) {
         epoch = now;
@@ -524,7 +526,7 @@ int wmain(int argc, wchar_t** argv) {
     bool devices = argc == 2 && std::wstring(argv[1]) == L"--devices";
     demoPreview = argc == 7 && std::wstring_view(argv[1]) == L"--demo-preview";
     previewOnly = demoPreview || (argc == 7 && std::wstring_view(argv[1]) == L"--camera-preview");
-    if (!devices && !previewOnly && (argc < 10 || argc > 21)) return 2;
+    if (!devices && !previewOnly && (argc < 10 || argc > 22)) return 2;
     if (!devices && !previewOnly) folder = argv[1];
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -560,6 +562,19 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 17 && std::wstring_view(argv[16]).starts_with(L"Local\\FoxRec-preview-")) previewMap = argv[16];
         if (argc >= 18) liveStatus.connect(argv[17]);
         if (argc >= 19) cameraHeight = _wtoi(argv[18]);
+        winrt::handle selectedApplication;
+        if (argc >= 22) {
+            const DWORD expected = std::stoul(argv[21]);
+            DWORD observed{};
+            if (!t.window || !(_wtoi(argv[9]) & 1) || !expected ||
+                !GetWindowThreadProcessId(t.window, &observed) || observed != expected)
+                throw std::runtime_error("Selected window has changed. Choose the window again.");
+            selectedApplication.attach(OpenProcess(SYNCHRONIZE, FALSE, expected));
+            if (!selectedApplication || WaitForSingleObject(selectedApplication.get(), 0) != WAIT_TIMEOUT ||
+                !GetWindowThreadProcessId(t.window, &observed) || observed != expected)
+                throw std::runtime_error("Selected window has changed. Choose the window again.");
+            audioApplication = observed;
+        }
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
         else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop",

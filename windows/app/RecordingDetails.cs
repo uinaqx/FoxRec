@@ -122,6 +122,9 @@ internal sealed class RecordingDetails
                 (Text("数据中断 / 时间戳异常", "Discontinuities / clock errors"), $"{Number(data, "discontinuities"):0} / {Number(data, "timestampErrors"):0}"),
                 (Text("最长包间隔", "Longest packet interval"), $"{Number(data, "maxPacketGapMs"):0.#} ms")
             ]));
+            if (name == "system" && Label(data, "scope") is "application" or "device")
+                Sections[^1].Rows.Add((Text("录音范围", "Audio scope"), Label(data, "scope") == "application"
+                    ? Text("所选应用及其子进程", "Selected app and children") : Text("输出设备全部声音", "All device audio")));
             if (data.TryGetProperty("firstPacketMs", out var wait) && wait.ValueKind == JsonValueKind.Number &&
                 wait.TryGetDouble(out var ms) && ms is >= 0 and < 1e10)
                 Sections[^1].Rows.Add((Text("首包等待", "First packet wait"), $"{ms:0.#} ms"));

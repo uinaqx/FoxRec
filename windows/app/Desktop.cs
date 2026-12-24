@@ -305,6 +305,7 @@ internal sealed class RecordingBar : Window
         foreach (var v in new[] { dir, backend, source.Handle.ToInt64().ToString(), r.L.ToString(), r.T.ToString(), (r.R - r.L).ToString(), (r.B - r.T).ToString(), fps.ToString(), mask.ToString(), Environment.ProcessId.ToString(),
             SettingsStore.Device(1), SettingsStore.Device(2), SettingsStore.Device(4),
             (hevc ?? SettingsStore.CaptureHevc) ? "hevc" : "h264", SettingsStore.CompactWindow ? "1" : "0" }) psi.ArgumentList.Add(v);
+        uint audioApp = CaptureDevices.ApplicationId(source, mask, SettingsStore.WindowAudioOnly);
         if ((mask & 4) != 0)
         {
             try { SettingsStore.Studio.Save(dir, source.Kind == "camera"); }
@@ -319,6 +320,7 @@ internal sealed class RecordingBar : Window
         presentation = source.Kind == "monitor"
             ? (SettingsStore.HideDesktopIcons ? 1 : 0) | (SettingsStore.HideTaskbar ? 2 : 0) : 0;
         psi.ArgumentList.Add(presentation.ToString());
+        if (audioApp != 0) psi.ArgumentList.Add(audioApp.ToString(System.Globalization.CultureInfo.InvariantCulture));
         try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
         catch { preview?.Dispose(); stats?.Dispose(); throw; }
         if (preview != null && SettingsStore.ShowCameraPreview)

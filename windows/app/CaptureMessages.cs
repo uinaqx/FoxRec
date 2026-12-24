@@ -26,6 +26,10 @@ internal static class CaptureMessages
             "Windows Graphics Capture unavailable. Select compatibility mode for monitor or region capture." =>
                 "系统屏幕捕获不可用。显示器和区域录制可以改用兼容模式。",
             "No frames from Windows Graphics Capture" => "系统未返回画面，请检查目标窗口是否最小化或受保护。",
+            "Selected application audio unavailable. Other applications were not recorded." =>
+                "无法启动所选应用录音。未录制其他应用的声音。请检查 Windows 音频服务或关闭系统声音后重试。",
+            "Selected window has changed. Choose the window again." => "窗口已变更，请重新选择要录制的窗口。",
+            "Explorer could not hide all requested desktop items." => "资源管理器未能隐藏全部指定项目，请检查桌面。",
             "Capture source closed. Recording saved." => "录制来源已关闭，已保存现有内容。",
             "Monitor layout changed. Recording stopped and saved." => "显示器布局已变化，录制已停止并保存。",
             "Invalid source rectangle" or "Region no longer fits this display" => "区域已超出显示器范围，请重新框选。",

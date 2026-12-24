@@ -35,6 +35,7 @@ internal sealed partial class AppSettingsData
     public string CameraShape { get; set; } = "circle";
     public bool HideDesktopIcons { get; set; }
     public bool HideTaskbar { get; set; }
+    public bool WindowAudioOnly { get; set; }
     public bool Countdown { get; set; }
     public bool EditImmediately { get; set; }
     public bool CaptureHevc { get; set; }
@@ -169,6 +170,7 @@ internal static partial class SettingsStore
     public static string CameraShape { get => data.CameraShape is "roundedSquare" or "sourceAspect" ? data.CameraShape : "circle"; set { data.CameraShape = value; Save(); } }
     public static bool HideDesktopIcons { get => data.HideDesktopIcons; set { data.HideDesktopIcons = value; Save(); } }
     public static bool HideTaskbar { get => data.HideTaskbar; set { data.HideTaskbar = value; Save(); } }
+    public static bool WindowAudioOnly { get => data.WindowAudioOnly; set { data.WindowAudioOnly = value; Save(); } }
     public static bool EditImmediately { get => data.EditImmediately; set { data.EditImmediately = value; Save(); } }
     public static bool Countdown { get => data.Countdown; set { data.Countdown = value; Save(); } }
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
@@ -407,6 +409,9 @@ internal sealed partial class SettingsWindow : Window
             ]));
             page.Children.Add(DS.Section(Text("默认采集输入", "Default capture inputs"), [
                 DS.ToggleRow(Text("录制系统声音", "System audio"), (mask & 1) != 0, v => SetBit(1, v)),
+                DS.ToggleRow(Text("录窗口或投屏时仅录所选应用的声音", "Window or mirror capture · selected app audio only"),
+                    SettingsStore.WindowAudioOnly, v => { SettingsStore.WindowAudioOnly = v; onChanged(); }),
+                DS.InfoNote("speaker", CaptureDevices.ApplicationAudioHint),
                 DS.ToggleRow(Text("录制麦克风", "Microphone"), (mask & 2) != 0, v => SetBit(2, v)),
                 DS.ToggleRow(Text("录制摄像头", "Camera"), (mask & 4) != 0, v => SetBit(4, v))
             ]));

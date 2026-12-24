@@ -63,8 +63,8 @@ internal sealed class RecorderIsland : Window
                 Text("单击这里或滚动鼠标，在显示器、窗口、区域、仅摄像头和投屏窗口之间切换。",
                     "Click or scroll here for a display, window, region, camera or mirrored mobile window."), PlacementMode.Top),
             new(inputs, "microphone", Text("选择声音与摄像头", "Choose inputs"),
-                Text("每个输入都能单独开启和选设备。系统声音会录下所选输出设备播放的全部声音。",
-                    "Choose each device independently. System audio includes everything playing on the selected output."), PlacementMode.Top),
+                Text("每个输入都能单独开启和选设备。录窗口时，系统声音可只选当前应用。",
+                    "Choose each device independently. For a window, you can record just its application's audio."), PlacementMode.Top),
             new(save, "folder", Text("设置保存位置", "Set the project folder"),
                 Text("打开设置选择保存位置和帧率，也可试用示例副本。点红色按钮开始录制，按 F1 重看引导。",
                     "Choose a project folder, adjust frame rate or try a sample. The red button starts recording. F1 replays this tour."), PlacementMode.Top)
@@ -148,9 +148,24 @@ internal sealed class RecorderIsland : Window
             };
             if (bit == 4 && mode == "camera") panel.Children.Add(DS.Text(Text("当前使用摄像头作为主画面", "Camera is the main video source"), 12));
             else panel.Children.Add(card);
-            var picker = CaptureDevices.Picker(bit);
-            picker.Margin = new Thickness(0, 8, 0, 0);
-            panel.Children.Add(picker);
+            bool windowAudio = bit == 1 && mode is "window" or "mirror";
+            if (windowAudio)
+            {
+                var scope = DS.Segmented([(false, Text("全部系统声音", "All system audio"), (string?)null),
+                    (true, Text("所选窗口应用", "Selected app"), null)], SettingsStore.WindowAudioOnly, v =>
+                {
+                    SettingsStore.WindowAudioOnly = v;
+                    Act(id, anchor, step);
+                });
+                scope.Margin = new Thickness(0, 8, 0, 0);
+                panel.Children.Add(scope);
+            }
+            if (!windowAudio || !SettingsStore.WindowAudioOnly)
+            {
+                var picker = CaptureDevices.Picker(bit);
+                picker.Margin = new Thickness(0, 8, 0, 0);
+                panel.Children.Add(picker);
+            }
             if (bit == 4)
             {
                 var studio = DS.PillButton(Text("取景与画面设置…", "Camera studio…"), () =>
@@ -165,7 +180,8 @@ internal sealed class RecorderIsland : Window
             {
                 "microphone" => Text("独立保存为 mic.wav，可在编辑器调节音量", "Saved as mic.wav; adjustable in editor"),
                 "camera" => Text("独立保存为 camera.mp4，支持画中画布局", "Saved as camera.mp4 for PiP layout"),
-                _ => Text("通过 WASAPI 环回录制系统声音", "Captures desktop audio via WASAPI loopback")
+                _ when windowAudio && SettingsStore.WindowAudioOnly => CaptureDevices.ApplicationAudioHint,
+                _ => Text("录制所选输出设备播放的所有声音。", "Captures all audio playing on the chosen output.")
             }, 11, DS.TertiaryText);
             hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new Thickness(2, 8, 2, 0);
             if (mode != "camera" || bit != 4) panel.Children.Add(hint);

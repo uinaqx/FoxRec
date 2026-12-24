@@ -39,6 +39,8 @@ inline std::atomic<int> audioReady{0};
 inline std::atomic<long long> cameraEpoch{0};
 inline std::atomic_bool cameraDone{false};
 inline std::wstring renderId, micId, cameraId, previewMap;
+inline DWORD audioApplication = 0;
+inline std::atomic_bool applicationReady{false};
 inline bool useHevc{}, compactWindow{}, cameraOnly{};
 inline int cameraFps = 30, cameraHeight{};
 inline bool previewOnly{}, demoPreview{};

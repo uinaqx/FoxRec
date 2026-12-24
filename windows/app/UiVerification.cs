@@ -1066,6 +1066,14 @@ internal sealed partial class Editor
         ClickUi(cameraSetup, "studio.cancel");
         Assert(!cameraSetup.Accepted && !cameraSetup.IsVisible, "studio cancellation");
         CameraMonitor.CheckFrameProtocol();
+        var ownedWindow = new Desktop.Source("owned", "window", IntPtr.Zero, default, 197);
+        Assert(CaptureDevices.ApplicationId(ownedWindow, 1, true) == 197 &&
+            CaptureDevices.ApplicationId(ownedWindow, 2, true) == 0 &&
+            CaptureDevices.ApplicationId(ownedWindow, 1, false) == 0 &&
+            CaptureDevices.ApplicationId(ownedWindow with { Kind = "monitor" }, 1, true) == 0, "window audio routing");
+        try { CaptureDevices.ApplicationId(ownedWindow with { ProcessId = 0 }, 1, true); throw new Exception("missing application id accepted"); }
+        catch (InvalidOperationException) { }
+        log("PASS selected window audio routing and missing process validation");
         log("PASS device parsing, physical region geometry, preview size changes and torn-frame rejection");
         bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task.Unwrap());
         try
