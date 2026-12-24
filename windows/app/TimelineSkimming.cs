@@ -216,11 +216,12 @@ internal sealed partial class Editor
                 return;
             }
             double start = doc.Begin(index);
-            if (!Inside(t, start, start + clip.Length)) return;
+            if (!clip.CanCut(source, SourceFrame(clip))) return;
             double seam = left ? start : t;
-            Change(() => doc.Clips[index] = left ? clip with { Start = source } : clip with { End = source });
-            SetTime(seam, true);
-            QueueStill(true);
+            double previousLength = doc.Length;
+            Change(() => doc.Clips[index] = left ? clip with { Start = source } : clip with { End = source }, playhead: seam);
+            KeepTimeScale(previousLength);
+            RevealTimelinePosition(seam);
         }
     }
 }

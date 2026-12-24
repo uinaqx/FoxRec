@@ -127,10 +127,11 @@ internal sealed partial class Editor
         log("PASS direct canvas wheel, pointer focus and visible first frame, one undo per burst, retiming, last frame, hidden lane and independent 3D");
         VerifyFreePlacement(d, output);
         await Ready(true);
-        log("PASS free placement, 400 offsets, moving one long clip, linked timing, stable pixel scale, pan past end, gaps, save, undo and redo");
+        log("PASS free placement, 400 offsets, moving one long clip, linked timing, stable pixel scale, pan past end, gaps, crop, stable playhead, 100000 snap edges, save, undo and redo");
         await VerifyLongTimeline(d, output);
         await Ready(true);
         log("PASS one-hour 60 FPS timeline, horizontal and coalesced wheel, 4096x end, visible ticks, bounded filmstrip, control stretch and fit");
+        log("PASS first and last single-frame cuts at 30, 59.94 and 60, trim, undo and double-speed source step");
         Assert(PreviewTiming.Fit((3840, 2160), 1080, 600, 60) == (1152, 648) &&
             PreviewTiming.Fit((3840, 2160), 3840, 2160, 60) == (1600, 900) &&
             PreviewTiming.Fit((2160, 3840), 2160, 3840, 30) == (1080, 1920) &&

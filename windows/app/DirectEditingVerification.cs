@@ -89,12 +89,38 @@ internal sealed partial class Editor
             d.Clips = [new Clip(0, d.Duration, 1, new Scene())];
             Refresh(0); UpdateLayout();
             double previousWidth = TrackWidth();
+            SetTime(d.Duration * .75);
             ApplyRate(0, 2);
             UpdateLayout();
             Check(Math.Abs(TrackWidth() - previousWidth / 2) <= 1 && timelineFit?.IsEnabled == true &&
-                d.Clips[0].End == d.Duration && d.Length == d.Duration / 2, "stretch follows pointer below fit");
+                d.Clips[0].End == d.Duration && d.Length == d.Duration / 2 &&
+                Math.Abs(seek.Value - d.Duration * .375) < .00001, "stretch follows pointer below fit and preserves source frame");
             Undo(); UpdateLayout();
-            Check(Math.Abs(TrackWidth() - previousWidth) <= 1 && d.Clips[0].Speed == 1, "stretch undo");
+            Check(Math.Abs(TrackWidth() - previousWidth) <= 1 && d.Clips[0].Speed == 1 &&
+                Math.Abs(seek.Value - d.Duration * .75) < .00001, "stretch undo");
+            foreach (double fps in new[] { 60d, 60000d / 1001, 30d })
+            {
+                sourceFps = fps;
+                double frame = 1 / fps;
+                SplitAtTime(frame / 2);
+                Check(d.Clips.Count == 1, "accidental subframe split");
+                SplitAtTime(frame);
+                SplitAtTime(d.Duration - frame);
+                Check(d.Clips.Count == 3 && Math.Abs(d.Clips[0].Length - frame) < .000001 &&
+                    Math.Abs(d.Clips[2].Length - frame) < .000001, $"first and last frame at {fps}");
+                Undo(); Undo();
+                SetTime(frame, true); Trim(true);
+                Check(Math.Abs(d.Clips[0].Start - frame) < .000001, "trim a single source frame");
+                Undo();
+                SetTime(d.Duration - frame, true); TimelineEdit(Key.W);
+                Check(Math.Abs(d.Clips[0].End - d.Duration + frame) < .000001, "trim last source frame");
+                Undo();
+            }
+            sourceFps = 60;
+            ApplyRate(0, 2);
+            SetTime(0, true); StepFrame(1); SplitAtTime(seek.Value);
+            Check(d.Clips.Count == 2 && Math.Abs(d.Clips[0].End - 1d / 60) < .000001 &&
+                Math.Abs(d.Clips[0].Length - 1d / 120) < .000001, "single source frame at 2x");
         }
         finally
         {
@@ -130,6 +156,19 @@ internal sealed partial class Editor
                 Undo(); Check(d.Layers.Count == 0, "undo detach");
             }
             var a = Take(4); var b = Take(2); var c = Take(1);
+            var crop = new Project { Width = 1600, Height = 900, Ratio = "Source",
+                Clips = [a with { Scene = new Scene { CropLeft = .25, CropRight = .25 } }] };
+            var export = crop.Size(1080);
+            var preview = crop.Size(0);
+            crop.Clips.Insert(0, Project.Gap(2)); crop.ExtendTo(9);
+            Check(preview.W < preview.H && crop.Size(0) == preview && crop.Size(1080) == export, "letterbox after a gap");
+            Check(PrimaryPlacement.SnapEdges([0, 1, 3.01], .96, 2.05, .05, out var guide) == .96 &&
+                guide == 3.01, "nearest edge must win");
+            var edges = Enumerable.Range(0, 100_000).Select(i => i * .5).ToArray();
+            for (int i = 1; i < edges.Length; i += 7)
+                Check(PrimaryPlacement.SnapEdges(edges, i * .5 + .01, 0, .08, out var snap) == i * .5 &&
+                    snap == i * .5 && PrimaryPlacement.SnapEdges(edges, i * .5 + .1, 0, .08, out _) == i * .5 + .1,
+                    "long lane snap radius and immediate release");
             var space = new Project { Clips = [a, b, Project.Gap(2), c] };
             var first = new PrimaryPlacement(space, 0, 0, 0);
             first.Move(.02);
@@ -203,8 +242,14 @@ internal sealed partial class Editor
                 var pixel = black.GetPixel(black.Width / 2, black.Height / 2);
                 Check(pixel.Red + pixel.Green + pixel.Blue <= 2, "gap revealed a source after style change");
             }
-            Undo(); Check(d.Clips.Count == 1 && d.Length == oldLength && d.Captions.Single().Start == .25, "move undo");
-            Redo(); Check(d.Clips.Count == 2 && d.Begin(1) == 1.25, "move redo");
+            Undo(); Check(d.Clips.Count == 1 && d.Length == oldLength && d.Captions.Single().Start == .25 &&
+                Math.Abs(seek.Value - .3) < .000001, "move undo keeps grabbed picture");
+            Redo(); Check(d.Clips.Count == 2 && d.Begin(1) == 1.25 && Index == 1 &&
+                Math.Abs(seek.Value - 1.55) < .000001, "move redo keeps grabbed picture");
+            PositionClip(Index, 1.25 + 1d / 60, follow: true);
+            Check(Math.Abs(seek.Value - 1.55 - 1d / 60) < .000001 && Math.Abs(d.Map(seek.Value).Source - .3) < .000001,
+                "one-frame nudge with focus");
+            Undo();
             SetTime(.3, true);
             ClickUi(this, "timeline.gap.close");
             Check(d.Clips.Count == 1 && d.Clips[0].Lineage == clip.Lineage && d.Length == oldLength, "close gap");

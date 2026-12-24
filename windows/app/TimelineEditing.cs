@@ -158,7 +158,11 @@ internal sealed partial class Editor
                 selectedEffect = doc.SplitEffect(e, at).Id;
             });
         }
-        else Change(() => doc.Split(t));
+        else
+        {
+            var frame = SourceFrame(doc.Clips[doc.Map(t).Index]);
+            Change(() => doc.Split(t, frame));
+        }
     }
     void FreezeSelection()
     {
@@ -305,6 +309,7 @@ internal sealed partial class Editor
                 double anchor = 0, a = start, b = end;
                 int edge = 0;
                 bool moved = false;
+                double[]? snapEdges = null;
                 bool OverPrimary(Point point) => edge == 0 && item?.CanMoveToMain == true && OnMainRow(point);
                 int Edge(double x) => x <= Math.Min(8, pill.ActualWidth / 4) ? -1 : x >= pill.ActualWidth - Math.Min(8, pill.ActualWidth / 4) ? 1 : 0;
                 void Select()
@@ -327,21 +332,24 @@ internal sealed partial class Editor
                     }
                     moved = false;
                     anchor = e.GetPosition(lane).X; edge = Edge(e.GetPosition(pill).X);
-                    isTimelineDragging = BeginTimelineDrag(pill, () => { a = start; b = end; moved = false; });
+                    isTimelineDragging = BeginTimelineDrag(pill, () => { a = start; b = end; moved = false; snapEdges = null; });
                 };
                 void Drag(double x, bool toMain)
                 {
                     if (!moved && Math.Abs(x - anchor) < 2.5 && !toMain) return;
                     moved = true;
                     double delta = (x - anchor) / TrackWidth() * duration;
-                    double Snap(double value)
+                    double Snap(double value, double length = 0)
                     {
                         if (!ShouldSnap) return value;
-                        var targets = d.CutTimes().Concat(d.MarkerTimes()).Append(seek.Value)
-                            .Concat(lane.Edges(cue?.Id ?? item!.Id));
-                        double best = targets.MinBy(n => Math.Abs(n - value));
-                        if (Math.Abs(best - value) * TrackWidth() / duration > 4) return value;
-                        ShowSnapGuide(best / duration * TrackWidth()); return best;
+                        // Index the full lane once per drag. Even invisible cues
+                        // can be alignment targets after scrolling across them.
+                        snapEdges ??= d.CutTimes().Concat(d.MarkerTimes()).Append(seek.Value)
+                            .Concat(lane.Edges(cue?.Id ?? item!.Id)).Order().ToArray();
+                        double best = PrimaryPlacement.SnapEdges(snapEdges, value, length,
+                            MainSnapRadius(TrackWidth() / duration), out var guide);
+                        if (guide is double position) ShowSnapGuide(position / duration * TrackWidth());
+                        return best;
                     }
                     HideSnapGuide();
                     double min = Math.Min(.05, end - start);
@@ -359,8 +367,7 @@ internal sealed partial class Editor
                     }
                     else
                     {
-                        double left = Snap(start + delta);
-                        if (left == start + delta) left = Snap(end + delta) - (end - start);
+                        double left = Snap(start + delta, end - start);
                         a = Math.Clamp(left, 0, Math.Max(0, 1e7 - (end - start))); b = a + end - start;
                     }
                     Canvas.SetLeft(pill, a / duration * TrackWidth());
@@ -379,6 +386,7 @@ internal sealed partial class Editor
                 {
                     if (!pill.IsMouseCaptured) return;
                     Drag(e.GetPosition(lane).X, OverPrimary(e.GetPosition(primaryTrack)));
+                    snapEdges = null;
                     ReleaseTimelineDrag(pill); e.Handled = true;
                     if (!moved) { Select(); return; }
                     if (item != null && OverPrimary(e.GetPosition(primaryTrack)))

@@ -181,7 +181,13 @@ internal sealed partial class Editor
         if (time >= doc.Length) time = Math.Max(0, doc.Length - Math.Min(1d / 60, doc.Clips[^1].Length / 2));
         var (index, source) = doc.Map(time);
         var clip = doc.Clips[index];
-        if (doc.SceneAt(clip, source).ScreenHidden) return false;
+        if (doc.SceneAt(clip, source).ScreenHidden)
+        {
+            if (delta > 0) ShowToast(clip.IsGap
+                ? Text("这里是空白，请把播放头移到视频上", "This is a gap. Move the playhead to a clip.")
+                : Text("这里隐藏了主画面，请在主画面可见处放大", "The main picture is hidden here. Zoom where it is visible."));
+            return true;
+        }
         var existing = doc.EffectAt(EffectKind.Motion, source, clip.Group);
         if (existing != null && existing.Scene.MotionMode != "zoom") return false;
         if (existing == null && delta < 0) return true;

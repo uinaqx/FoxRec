@@ -109,4 +109,33 @@ internal static partial class Verification
         Check(data.Length >= 48000 * 2 * 1.48 && Peak(0, 22000) < 8 && Peak(24000, 47000) > 200,
             "source sound did not move by half a second");
     }
+
+    static void CheckEdgeFrames(string folder, CancellationToken ct)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(folder, "edge-frames")).FullName;
+        Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=lime:s=320x180:r=60:d=1",
+            "-vf", "drawbox=c=red:t=fill:enable='eq(n,0)',drawbox=c=blue:t=fill:enable='eq(n,59)'",
+            "-c:v", "libx264", "-crf", "12", Path.Combine(dir, "screen.mp4")], ct);
+        const double step = 1d / 60;
+        var p = Project.Create(dir);
+        p.Clips = [new(0, 1, 1, new Scene { AutoZoom = false, Padding = 0, Shadow = false, Intro = false })];
+        p.Split(step, step); p.Split(1 - step, step); p.Save();
+        p = Project.Open(p.ProjectFile);
+        Check(p.Clips.Count == 3 && Math.Abs(p.Clips[^1].Start - (1 - step)) < .000001, "lost edge cut on reopen");
+        foreach (var count in new[] { 60, 2 })
+        {
+            if (count == 2) p.Clips.RemoveAt(1);
+            var output = Path.Combine(dir, $"edges-{count}.mp4");
+            Media.Export(p, output, 180, 60, false, ct, _ => { });
+            Check(Math.Abs(Tools.Probe(output).Seconds - count * step) < .002, "wrong edge duration");
+            using var video = new Decoder(output, 0, 320, 180, 60, ct);
+            for (int i = 0; i < count; ++i)
+            {
+                Check(video.Next(), "truncated edge export");
+                var c = video.Frame.GetPixel(160, 90);
+                Check(i == 0 ? c.Red > 190 && c.Green < 40 : i == count - 1 ? c.Blue > 190 && c.Green < 40 :
+                    c.Green > 190 && c.Red < 40 && c.Blue < 40, $"edge picture {i} of {count} was {c}");
+            }
+        }
+    }
 }

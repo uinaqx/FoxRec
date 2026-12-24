@@ -493,6 +493,51 @@ internal sealed partial class Editor : Window
                 RefreshClipSelectionVisuals();
             };
 
+            double[] trimStops = [];
+            double minFrame = 0;
+            void TrimCard(double dx)
+            {
+                if (doc == null || dragMode is not (2 or 3)) return;
+                if (!lifted)
+                {
+                    lifted = isTimelineDragging = true;
+                    hoverGuide.Visibility = Visibility.Collapsed;
+                    card.BorderBrush = DS.Highlight;
+                    card.BorderThickness = new Thickness(2);
+                    if (card.Width < 4096) card.Effect = DS.SoftShadow(10, 3, .16);
+                }
+                bool left = dragMode == 2;
+                var active = doc.Clips[clipIdx];
+                double speed = active.Speed;
+                double start = doc.Begin(clipIdx);
+                double value = (left ? origStart : origEnd) + dx * speed / pixels;
+                double bound = active.IsGap ? origStart + Math.Max(minFrame,
+                    1e7 - totalLen + (origEnd - origStart) / speed) * speed : doc.Limit(active);
+                double low = left ? 0 : Math.Min(bound, origStart + minFrame);
+                double high = left ? Math.Max(0, origEnd - minFrame) : bound;
+                value = Math.Clamp(value, low, high);
+                double edge = start + (value - origStart) / speed;
+                // Snap to the playhead at mouse-down, never to the preview
+                // head that this very drag is continuously repositioning.
+                double result = PrimaryPlacement.SnapEdges(trimStops, edge, 0, MainSnapRadius(pixels), out var guide);
+                double actual = Math.Clamp(value + (result - edge) * speed, low, high);
+                if (guide.HasValue && Math.Abs(start + (actual - origStart) / speed - result) < .000001)
+                    ShowSnapGuide(result * pixels);
+                else HideSnapGuide();
+                var trimmed = left ? active with { Start = actual } : active with { End = actual };
+                doc.Clips[clipIdx] = trimmed;
+                double newWidth = SegmentWidth(trimmed.Length * pixels);
+                double newLeft = leftX + 1 + (left ? clipW - newWidth : 0);
+                Canvas.SetLeft(card, newLeft);
+                card.Width = newWidth;
+                badge.Text = active.IsGap ? Timecode(trimmed.Length) : $"{trimmed.Length:0.00}s" +
+                    (speed == 1 ? "" : $" · {speed:0.##}×");
+                SetTime(start + (left ? 0 : Math.Max(0, trimmed.Length - minFrame / speed)));
+                ShowDragHud(left ? newLeft : newLeft + newWidth, 2, $"{Timecode(actual)} · {trimmed.Length:0.000}s");
+                RenderScrubPreview();
+            }
+            void TrimAtPointer() => TrimCard(Mouse.GetPosition(primaryTrack).X - startMouseX);
+
             card.MouseMove += (_, e) =>
             {
                 if (doc == null || clipIdx >= doc.Clips.Count) return;
@@ -507,9 +552,6 @@ internal sealed partial class Editor : Window
                 double dx = curX - startMouseX;
                 if (Math.Abs(dx) >= 2.5 || dragMode == 1 && OverSecondary(e)) dragged = true;
                 if (!dragged) return;
-                double w = Math.Max(1, TrackWidth());
-                var curClip = doc.Clips[clipIdx];
-
                 if (dragMode == 4)
                 {
                     StretchCard(dx);
@@ -517,71 +559,8 @@ internal sealed partial class Editor : Window
                 }
                 else if (dragMode is 2 or 3)
                 {
-                    if (!lifted)
-                    {
-                        lifted = true;
-                        isTimelineDragging = true;
-                        hoverGuide.Visibility = Visibility.Collapsed;
-                        card.BorderBrush = DS.Highlight;
-                        card.BorderThickness = new Thickness(2.0);
-                        if (card.Width < 4096) card.Effect = DS.SoftShadow(10, 3, 0.16);
-                    }
-                    double dtSrc = (dx / w) * totalLen * curClip.Speed;
-                    double snapTol = MainSnapRadius(w / totalLen);
-                    bool snapped = false;
-                    double snapPx = 0;
-
-                    if (dragMode == 2)
-                    {
-                        double ns = Math.Clamp(origStart + dtSrc, 0, Math.Max(0, origEnd - 0.12));
-                        if (ShouldSnap)
-                        {
-                            double outEdge = doc.Begin(clipIdx) + (ns - origStart) / curClip.Speed;
-                            var targets = MarkerTimes().Append(seek.Value);
-                            double best = targets.MinBy(t => Math.Abs(t - outEdge));
-                            if (Math.Abs(best - outEdge) < snapTol)
-                            {
-                                ns = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, 0, Math.Max(0, origEnd - 0.12));
-                                snapped = true; snapPx = best / totalLen * w;
-                            }
-                        }
-                        if (snapped) ShowSnapGuide(snapPx); else HideSnapGuide();
-                        doc.Clips[clipIdx] = curClip with { Start = ns };
-                        double newW = SegmentWidth(doc.Clips[clipIdx].Length / totalLen * w);
-                        double deltaW = clipW - newW;
-                        double newLeft = leftX + 1 + deltaW;
-                        Canvas.SetLeft(card, newLeft);
-                        card.Width = newW;
-                        badge.Text = curClip.Speed != 1 ? $"{doc.Clips[clipIdx].Length:0.0}s · {curClip.Speed:0.##}×" : $"{doc.Clips[clipIdx].Length:0.0}s";
-                        double outT = doc.Begin(clipIdx);
-                        SetTime(outT, false);
-                        ShowDragHud(newLeft, 2, $"{Timecode(ns)} · {doc.Clips[clipIdx].Length:0.00}s");
-                        RenderScrubPreview();
-                    }
-                    else
-                    {
-                        double ne = Math.Clamp(origEnd + dtSrc, Math.Min(doc.Limit(curClip), origStart + 0.12), doc.Limit(curClip));
-                        if (ShouldSnap)
-                        {
-                            double outEdge = doc.Begin(clipIdx) + (ne - origStart) / curClip.Speed;
-                            var targets = MarkerTimes().Append(seek.Value);
-                            double best = targets.MinBy(t => Math.Abs(t - outEdge));
-                            if (Math.Abs(best - outEdge) < snapTol)
-                            {
-                                ne = Math.Clamp(origStart + (best - doc.Begin(clipIdx)) * curClip.Speed, Math.Min(doc.Limit(curClip), origStart + 0.12), doc.Limit(curClip));
-                                snapped = true; snapPx = best / totalLen * w;
-                            }
-                        }
-                        if (snapped) ShowSnapGuide(snapPx); else HideSnapGuide();
-                        doc.Clips[clipIdx] = curClip with { End = ne };
-                        double newW = SegmentWidth(doc.Clips[clipIdx].Length / totalLen * w);
-                        card.Width = newW;
-                        badge.Text = curClip.Speed != 1 ? $"{doc.Clips[clipIdx].Length:0.0}s · {curClip.Speed:0.##}×" : $"{doc.Clips[clipIdx].Length:0.0}s";
-                        double outT = Math.Max(0, doc.Begin(clipIdx) + doc.Clips[clipIdx].Length - 0.02);
-                        SetTime(outT, false);
-                        ShowDragHud(leftX + 1 + newW, 2, $"{Timecode(ne)} · {doc.Clips[clipIdx].Length:0.00}s");
-                        RenderScrubPreview();
-                    }
+                    TrimCard(dx);
+                    FollowDrag(TrimAtPointer, intoEmptyTime: dragMode == 3);
                 }
                 else if (dragMode == 1)
                 {
@@ -626,6 +605,11 @@ internal sealed partial class Editor : Window
                 origEnd = doc.Clips[clipIdx].End;
                 dragged = false; lifted = false; placement = null;
                 var original = doc.Clips[clipIdx];
+                if (dragMode is 2 or 3)
+                {
+                    minFrame = Math.Min(origEnd - origStart, SourceFrame(original));
+                    trimStops = MarkerTimes().Append(seek.Value).Order().ToArray();
+                }
                 BeginTimelineDrag(card, () =>
                 {
                     dragMode = 0;
@@ -651,6 +635,12 @@ internal sealed partial class Editor : Window
                     placement ??= DragPlacement(clipIdx);
                     placement.Move(placement.Start + distance / pixels, MainSnapRadius(pixels));
                 }
+                else if (mode is 2 or 3 && (dragged || Math.Abs(distance) >= 2.5))
+                {
+                    dragged = true;
+                    TrimCard(distance);
+                }
+                trimStops = [];
                 dragMode = 0; isTimelineDragging = false;
                 ReleaseTimelineDrag(card);
                 dropLine.Visibility = Visibility.Collapsed;
@@ -667,7 +657,20 @@ internal sealed partial class Editor : Window
                     card.Effect = null;
                     var trimmed = doc.Clips[clipIdx];
                     doc.Clips[clipIdx] = trimmed with { Start = origStart, End = origEnd };
-                    Change(() => doc.Clips[clipIdx] = trimmed, clipIdx);
+                    ClearSecondarySelection();
+                    double head = doc.Begin(clipIdx) + (mode == 2 ? 0 : Math.Max(0, trimmed.Length - minFrame / trimmed.Speed));
+                    if (trimmed.Start == origStart && trimmed.End == origEnd)
+                    {
+                        badge.Text = badgeTxt;
+                        selectedClipIndex = clipIdx;
+                        ResetPlacement(); LayoutPrimaryTrack(); Inspect(); DrawLanes(); QueueStill(true);
+                        if (mode == 3 && distance > 2.5 && !trimmed.Frozen && origEnd >= doc.Limit(trimmed) - .000001)
+                            ShowToast(Text("已到素材末尾。按住 Ctrl 拖右边缘可以放慢视频。", "End of footage. Ctrl-drag the right edge to slow it down."));
+                        return;
+                    }
+                    Change(() => doc.Clips[clipIdx] = trimmed, clipIdx, playhead: head);
+                    KeepTimeScale(totalLen);
+                    RevealTimelinePosition(head);
                 }
                 else if (dragged && mode == 1 && placement != null)
                 {
@@ -716,7 +719,7 @@ internal sealed partial class Editor : Window
                     AddM(Text("分离音频", "Detach audio"), () => SeparateSound(clipIdx));
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
                 var at = doc.Map(seek.Value);
-                if (at.Index == clipIdx && at.Source - c.Start > .034 && c.End - at.Source > .034)
+                if (at.Index == clipIdx && c.CanCut(at.Source, SourceFrame(c)))
                 {
                     AddM(Text("波纹删除播放头之前 (Q)", "Ripple trim before playhead (Q)"), () => Trim(true));
                     AddM(Text("波纹删除播放头之后 (W)", "Ripple trim after playhead (W)"), () => Trim(false));
@@ -771,15 +774,16 @@ internal sealed partial class Editor : Window
     }
 
     // Structural timeline refresh: NEVER tears down the window chrome, and paints from cached filmstrip immediately!
-    void Refresh(int? selected = null, bool structural = true)
+    void Refresh(int? selected = null, bool structural = true, double? playhead = null)
     {
         if (doc == null) return;
         ClearFuture();
         syncing = true;
         seek.Maximum = doc.Length; seek.IsMoveToPointEnabled = true;
+        if (playhead.HasValue) seek.Value = Math.Clamp(playhead.Value, 0, doc.Length);
         int i = selected.HasValue ? Math.Clamp(selected.Value, 0, doc.Clips.Count - 1) : doc.Map(seek.Value).Index;
         selectedClipIndex = i;
-        if (selected.HasValue) seek.Value = Math.Clamp(doc.Begin(i), 0, doc.Length);
+        if (selected.HasValue && !playhead.HasValue) seek.Value = Math.Clamp(doc.Begin(i), 0, doc.Length);
         syncing = false;
 
         if (structural)
@@ -852,7 +856,7 @@ internal sealed partial class Editor : Window
     }
 
     // Structural edit (split, trim, delete, reorder, speed, effect add/move/trim/delete)
-    void Change(Action edit, int? selected = null, bool retime = true, bool keepBlankTime = false)
+    void Change(Action edit, int? selected = null, bool retime = true, bool keepBlankTime = false, double? playhead = null)
     {
         if (doc == null || Index < 0 || operation != null) return;
         try
@@ -872,7 +876,7 @@ internal sealed partial class Editor : Window
             catch { doc.Restore(old); throw; }
             ScheduleSave();
             undo.Push(before); redo.Clear();
-            Refresh(selected, structural: true);
+            Refresh(selected, structural: true, playhead: playhead);
         }
         catch (Exception e) { pendingUndo = null; Error(e); }
     }
@@ -893,15 +897,30 @@ internal sealed partial class Editor : Window
         to.Push(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)); from.Pop();
         double oldLength = doc.Length;
         bool preserveScale = doc.Clips.Any(c => c.IsGap) || old.Clips.Any(c => c.IsGap) ||
-            doc.Clips.Count == old.Clips.Count && doc.Clips.Zip(old.Clips).Any(pair => pair.First.Speed != pair.Second.Speed);
+            doc.Clips.Count == old.Clips.Count && doc.Clips.Zip(old.Clips).Any(pair =>
+                pair.First.Lineage == pair.Second.Lineage && (pair.First.Speed != pair.Second.Speed ||
+                pair.First.Start != pair.Second.Start || pair.First.End != pair.Second.End));
+        double? anchor = preserveScale && !future.HasValue ? SamePicture(doc, old, seek.Value) : null;
         doc.Restore(old); ClearSecondarySelection();
         Title = doc.DisplayTitle + " · FoxRec";
-        ScheduleSave(); Refresh(structural: true);
+        ScheduleSave(); Refresh(structural: true, playhead: anchor);
         if (preserveScale) KeepTimeScale(oldLength);
+        if (anchor.HasValue) RevealTimelinePosition(seek.Value);
         return true;
     }
 
-    void Trim(bool start) { if (doc == null || Index < 0) return; var c = doc.Clips[Index]; var (i, s) = doc.Map(seek.Value); if (i != Index || s - c.Start < .034 || c.End - s < .034) return; Change(() => doc.Clips[Index] = start ? c with { Start = s } : c with { End = s }, Index); }
+    void Trim(bool start)
+    {
+        if (doc == null || Index < 0) return;
+        var c = doc.Clips[Index];
+        var (i, s) = doc.Map(seek.Value);
+        if (i != Index || !c.CanCut(s, SourceFrame(c))) return;
+        double length = doc.Length;
+        double at = start ? doc.Begin(i) : seek.Value;
+        Change(() => doc.Clips[i] = start ? c with { Start = s } : c with { End = s }, i, playhead: at);
+        KeepTimeScale(length);
+        RevealTimelinePosition(at);
+    }
     void Move(int d) { if (doc == null || Index < 0 || Index + d < 0 || Index + d >= doc.Clips.Count) return; int i = Index; Change(() => { (doc.Clips[i], doc.Clips[i + d]) = (doc.Clips[i + d], doc.Clips[i]); }, i + d); }
     void Delete() { if (DeleteSecondary()) return; if (doc != null && ActiveEffect is { } effect) { Change(() => { doc.Effects.Remove(effect); selectedEffect = null; }); return; } if (doc == null || Index < 0 || !doc.CanRemove(Index)) return; if (doc.Clips[Index].IsGap) { CloseSpaces(false); return; } int i = Index; Change(() => doc.Clips.RemoveAt(i), Math.Min(i, doc.Clips.Count - 2)); }
 
@@ -950,7 +969,7 @@ internal sealed partial class Editor : Window
             MoveGroup((e.SystemKey == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Left or Key.Right && doc != null &&
             Index >= 0 && group.Count == 0 && ActiveEffect == null && ActiveCue == null && ActiveLayer == null)
-            PositionClip(Index, doc.Begin(Index) + (key == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));
+            PositionClip(Index, doc.Begin(Index) + (key == Key.Left ? -1 : 1) / Math.Max(1, sourceFps), follow: true);
         else if (chosenAssets.Count > 0 && e.Key == Key.Delete && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
             SetInBin(chosenAssets, false);
         else if (ctrl && e.Key == Key.A && sidePanel.IsKeyboardFocusWithin && sideMode == "media")

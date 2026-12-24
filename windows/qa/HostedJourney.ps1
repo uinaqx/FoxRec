@@ -333,6 +333,23 @@ try {
         $null = Wait-For 'stretch undo' { [Math]::Abs($range.Current.Maximum - $duration) -lt .001 }
         Write-Host "PASS Ctrl and right edge drag by $dx px, custom speed and stable scale, source range and undo"
         $clip = Surface 'timeline.clip.0'
+        $x = [int]($clip.Right - 5)
+        $dx = [int]($clip.Width * -.16)
+        $expectedEnd = $duration * (1 + $dx / ($clip.Width + 2))
+        $null = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$false)
+        $null = Wait-For 'plain right edge trim kept scale and speed' {
+            $c = (Read-Project).Clips
+            $c.Count -eq 1 -and $c[0].Speed -eq 1 -and $c[0].Start -eq 0 -and [Math]::Abs($c[0].End - $expectedEnd) -lt .04
+        }
+        $trimmed = Surface 'timeline.clip.0'
+        if ([Math]::Abs($trimmed.Width - $clip.Width - $dx) -gt 6) { throw 'Trimmed clip jumped back to fit' }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'undo trim' {
+            [Math]::Abs($range.Current.Maximum - $duration) -lt .001 -and
+                [Math]::Abs((Surface 'timeline.clip.0').Width - $clip.Width) -lt 3
+        }
+        Write-Host "PASS plain trim by $dx px changed only the source end, stable pixels and undo"
+        $clip = Surface 'timeline.clip.0'
         $x = [int]($clip.Left + $clip.Width * .64)
         $null = [AffinityQA]::SideScroll($app.Id,$editorHandle,$x,$y,120)
         $null = Wait-For 'horizontal wheel pan' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
@@ -342,6 +359,21 @@ try {
         $dx = [int]($clip.Width * -.21)
         $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$true)
         $null = Wait-For 'pan beyond end at fit' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
+        $after = Surface 'timeline.clip.0'
+        $tailX = [int](($clip.Right + $after.Right) * .5)
+        $null = [AffinityQA]::Gesture($app.Id,$editorHandle,$tailX,$y,0,0,$false)
+        $null = Find-Control $editor 'timeline.extend'
+        if ((Read-Project).Clips.Count -ne 1 -or [Math]::Abs($range.Current.Maximum - $duration) -gt .001) {
+            throw 'Browsing after the last frame changed the original take'
+        }
+        Press-Control $editor 'timeline.extend'
+        $null = Wait-For 'explicit tail extension' {
+            $c = (Read-Project).Clips
+            $c.Count -eq 2 -and $c[1].IsGap -and $range.Current.Maximum -gt ($duration + .12)
+        }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'undo tail extension' { (Read-Project).Clips.Count -eq 1 -and [Math]::Abs($range.Current.Maximum - $duration) -lt .001 }
+        Write-Host 'PASS click in open time, preserve duration, explicit extension and undo'
         Press-Control $editor 'timeline.fit'
         $null = Wait-For 'back to fit' { [Math]::Abs((Surface 'timeline.clip.0').Left - $clip.Left) -lt 3 }
         if ((Read-Project).Clips.Count -ne 1 -or [Math]::Abs($range.Current.Maximum - $duration) -gt .001) { throw 'Pan changed duration' }
@@ -407,7 +439,7 @@ try {
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
-    $pointer = 'PASS real desktop mouse, wheel zoom without a split, drag to reframe from overview, clip placement with snap off and on, Ctrl stretch, horizontal wheel, middle-button pan and fit'
+    $pointer = 'PASS real desktop mouse, wheel zoom without a split, drag to reframe from overview, clip placement with snap off and on, Ctrl stretch, trim, horizontal wheel, middle-button pan and fit, tail extension and undo'
     $entry = 'PASS direct settings from the launch bar twice, same window after close'
     $entry, $pointer, $restored, $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
     Write-Host $summary

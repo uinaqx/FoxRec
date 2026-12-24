@@ -59,7 +59,7 @@ internal sealed partial class Editor
         return result;
     }
 
-    void DrawGroup(List<Hit>? hits = null, double shift = 0)
+    void DrawGroup(List<Hit>? hits = null)
     {
         groupArt.Children.Clear();
         if (group.Count == 0) return;
@@ -72,7 +72,7 @@ internal sealed partial class Editor
                 CornerRadius = new CornerRadius(5), BorderBrush = DS.Highlight,
                 BorderThickness = new Thickness(1.5), Background = SwiftViews.ColorBrush("#1EC4633F")
             };
-            Canvas.SetLeft(outline, hit.Bounds.Left + shift);
+            Canvas.SetLeft(outline, hit.Bounds.Left);
             Canvas.SetTop(outline, hit.Bounds.Top);
             groupArt.Children.Add(outline);
         }
@@ -92,6 +92,41 @@ internal sealed partial class Editor
         Point from = new();
         bool moving = false, dragged = false;
         double delta = 0;
+        ExportInterval limits = default;
+        double[]? snapEdges = null;
+        var translation = new TranslateTransform();
+        void EndMove()
+        {
+            snapEdges = null;
+            groupArt.RenderTransform = Transform.Identity;
+            translation.X = 0;
+        }
+        void UpdateMove(Point at)
+        {
+            if (doc == null || hits == null) return;
+            if (!dragged && Math.Abs(at.X - from.X) < 2.5) return;
+            if (!dragged)
+            {
+                limits = GroupExtent(doc, group);
+                DrawGroup(hits);
+                groupArt.RenderTransform = translation;
+                dragged = true;
+            }
+            double pixels = TrackWidth() / seek.Maximum;
+            double position = limits.Start + (at.X - from.X) / pixels;
+            double length = limits.End - limits.Start;
+            HideSnapGuide();
+            if (ShouldSnap)
+            {
+                snapEdges ??= doc.CutTimes().Concat(doc.MarkerTimes()).Append(seek.Value).Order().ToArray();
+                position = PrimaryPlacement.SnapEdges(snapEdges, position, length, MainSnapRadius(pixels), out var guide);
+                if (guide.HasValue) ShowSnapGuide(guide.Value * pixels);
+            }
+            delta = Math.Clamp(position - limits.Start, -limits.Start, Math.Max(0, 1e7 - limits.End));
+            translation.X = delta * pixels;
+            ShowDragHud(at.X, 2, $"{Timecode(limits.Start + delta)} – {Timecode(limits.End + delta)}");
+        }
+        void ContinueMove() => UpdateMove(Mouse.GetPosition(filmTracks));
         filmTracks.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (doc == null || operation != null || isTimelineDragging || rangeTool || blade) return;
@@ -155,6 +190,7 @@ internal sealed partial class Editor
             isTimelineDragging = BeginTimelineDrag(filmTracks, () =>
             {
                 hits = null;
+                EndMove();
                 group.Clear(); group.UnionWith(previous);
                 marquee.Visibility = Visibility.Collapsed;
             });
@@ -164,24 +200,15 @@ internal sealed partial class Editor
         {
             if (!filmTracks.IsMouseCaptured || hits == null || doc == null) return;
             var at = e.GetPosition(filmTracks);
-            if (!dragged && (at - from).Length < 4) return;
-            dragged = true;
             if (moving)
             {
-                double distance = (at.X - from.X) * doc.Length / TrackWidth();
-                var limits = GroupExtent(doc, group);
-                if (ShouldSnap)
-                {
-                    var target = doc.CutTimes().Concat(doc.MarkerTimes()).Append(seek.Value)
-                        .SelectMany(t => new[] { t - limits.Start, t - limits.End }).MinBy(d => Math.Abs(d - distance));
-                    if (Math.Abs(target - distance) * TrackWidth() / doc.Length < 7) distance = target;
-                }
-                delta = Math.Clamp(distance, -limits.Start, Math.Max(0, 1e7 - limits.End));
-                DrawGroup(hits, delta * TrackWidth() / doc.Length);
-                ShowDragHud(at.X, 2, $"{delta:+0.00;-0.00;0.00} s");
+                UpdateMove(at);
+                if (dragged) FollowDrag(ContinueMove);
             }
             else
             {
+                if (!dragged && (at - from).Length < 4) return;
+                dragged = true;
                 var box = new Rect(from, at);
                 marquee.Width = Math.Max(1, box.Width); marquee.Height = Math.Max(1, box.Height);
                 Canvas.SetLeft(marquee, box.Left); Canvas.SetTop(marquee, box.Top);
@@ -199,6 +226,7 @@ internal sealed partial class Editor
         filmTracks.PreviewMouseLeftButtonUp += (_, e) =>
         {
             if (hits == null || !filmTracks.IsMouseCaptured || doc == null) return;
+            if (moving) { UpdateMove(e.GetPosition(filmTracks)); EndMove(); }
             hits = null; ReleaseTimelineDrag(filmTracks);
             isTimelineDragging = false; marquee.Visibility = Visibility.Collapsed; HideDragHud();
             if (moving && dragged) MoveGroup(delta);

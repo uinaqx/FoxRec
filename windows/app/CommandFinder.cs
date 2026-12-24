@@ -60,6 +60,8 @@ internal sealed partial class Editor
             Add("split", "在播放头处分割", "Split at playhead", "S", SplitSelection, "切割 cut");
             Add("zoom", "添加缩放运镜", "Add zoom motion", "Z",
                 () => ZoomScreen(new Point(still.ActualWidth / 2, still.ActualHeight / 2), 120), "滚轮 放大 手动 wheel zoom at playhead");
+            if (ExamplePath() != null)
+                Add("practice", "练习拖动和运镜", "Practice moving and zooming", "", OpenPractice, "教程 示例 滚轮 tutorial sample");
             if (!clip.IsGap)
                 Add("place", "移动片段到指定时间", "Move clip to time", "", () => MoveToDialog(Index), "位置 移动片段 拖动 放置 place position");
             if (p.Clips.Any(c => c.IsGap))

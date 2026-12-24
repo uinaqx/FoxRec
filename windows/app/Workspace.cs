@@ -479,7 +479,7 @@ internal sealed partial class Editor
         double t = seek.Value;
         var edges = doc.SnapTimes().Concat(MarkerTimes());
         var near = edges.MinBy(v => Math.Abs(t - v));
-        if (Math.Abs(near - t) < doc.Length * 7 / Math.Max(100, TrackWidth())) seek.Value = near;
+        if (Math.Abs(near - t) < MainSnapRadius(TrackWidth() / doc.Length)) seek.Value = near;
     }
 
     void StageBrush() => LayoutMonitor(SettingsStore.FloatingTransport);
@@ -723,6 +723,13 @@ internal sealed partial class Editor
         return secondaryRates[clip.SourceId] = PreviewTiming.EditRate(path, Tools.Probe(path).Fps);
     }
 
+    double SourceFrame(Clip clip)
+    {
+        var rate = EditRate(clip);
+        if (!double.IsFinite(rate) || rate < 1) rate = 30;
+        return (clip.Frozen ? clip.Speed : 1) / rate;
+    }
+
     void StepFrame(int direction)
     {
         if (doc == null || operation != null) return;
@@ -734,8 +741,7 @@ internal sealed partial class Editor
             int index = doc.Map(Math.Max(0, direction > 0 ? t : t - .0000001)).Index;
             var clip = doc.Clips[index];
             double start = doc.Begin(index);
-            double rate = EditRate(clip);
-            double step = 1 / Math.Max(1, rate * (clip.Frozen ? 1 : clip.Speed));
+            double step = SourceFrame(clip) / clip.Speed;
             t = Math.Clamp(t + direction * step, start, start + clip.Length);
         }
         SetTime(t, select: true);
@@ -1013,7 +1019,11 @@ internal sealed partial class Editor
             options.Add((Text("导入字幕…", "Import captions…"), ImportSrt));
             options.Add((Text("打开导出目录", "Open export folder"), () => FileLocations.OpenFolder(SettingsStore.ExportFolder)));
         }
-        if (ExamplePath() != null) options.Add((Text("打开示例副本", "Try a sample project"), OpenExample));
+        if (ExamplePath() != null)
+        {
+            options.Add((Text("练习拖动和运镜", "Practice moving and zooming"), OpenPractice));
+            options.Add((Text("打开示例副本", "Try a sample project"), OpenExample));
+        }
         options.Add((Text("快捷键速查   Ctrl+/", "Shortcuts   Ctrl+/"), Shortcuts));
         if (doc != null) options.Add((Text("在资源管理器中显示", "Show in Explorer"), () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(doc.Folder) { UseShellExecute = true })));
         Menu(anchor, options);

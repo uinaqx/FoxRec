@@ -34,6 +34,7 @@ internal sealed partial class Editor
     internal static int RunSnapshots(string projectPath, string outDir)
     {
         Directory.CreateDirectory(outDir);
+        using var practice = new SampleWorkspace();
         int exitCode = 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         App.LoadResources(app);
@@ -279,6 +280,26 @@ internal sealed partial class Editor
                 sw.Close();
 
                 await ed.CaptureNewControls(outDir);
+                if (current.Clips.Any(c => !c.Scene.ScreenHidden && !c.Frozen))
+                {
+                    Layout(1400, 872);
+                    var test = MakePractice(current, Path.Combine(practice.Folder, "Practice"), default);
+                    ed.Load(test); await Ready();
+                    if (test.Clips.Count != 1 || test.Effects.Count != 0) throw new InvalidOperationException("Practice needs an uncut shot");
+                    ed.JumpTo(Math.Min(.85, test.Length / 3));
+                    ed.PositionClip(0, .5, follow: true);
+                    ed.ZoomAt(1);
+                    await Ready();
+                    if (!ed.ZoomScreen(new Point(ed.still.ActualWidth * .58, ed.still.ActualHeight * .4), 240) ||
+                        ed.ActiveEffect is not { DirectZoom: true } || !ed.FlushSave(true))
+                        throw new InvalidOperationException("Could not frame the practice clip");
+                    await Task.Delay(450); await Ready();
+                    var saved = Project.Open(test.ProjectFile);
+                    if (saved.Clips is not [{ IsGap: true }, { IsGap: false }] || saved.Effects.Count != 1 ||
+                        Math.Abs(saved.Effects[0].Scene.Zoom - 1.44) > .001 || !ed.inspector.IsVisible)
+                        throw new InvalidOperationException("Missing practice edits");
+                    RenderVisual(surface, 1400, 872, 96, "snap-editor-wheel.png");
+                }
                 File.WriteAllText(Path.Combine(outDir, "locale.txt"), L.English ? "en" : "zh");
                 ed.Close();
             }
@@ -291,6 +312,17 @@ internal sealed partial class Editor
         };
 
         return app.Run();
+    }
+    sealed class SampleWorkspace : IDisposable
+    {
+        readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("FoxRec-example-");
+        internal string Folder => directory.FullName;
+        public void Dispose()
+        {
+            try { directory.Delete(true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 }
 

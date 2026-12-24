@@ -155,6 +155,8 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     [JsonIgnore] public bool Frozen => IsGap || FreezeFrame.HasValue;
     public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;
+    internal bool CanCut(double source, double frame) => frame > .000001 &&
+        source - Start >= frame - .000001 && End - source >= frame - .000001;
     public override string ToString() => $"{Start:0.00} – {End:0.00} s    ·    {Speed:0.##}×";
 }
 public sealed partial class Project
@@ -335,10 +337,10 @@ public sealed partial class Project
         for (int j = 0; j < end; j++) total += Clips[j].Length;
         return total;
     }
-    public void Split(double t)
+    public void Split(double t, double frame = .033)
     {
         var (i, s) = Map(t); var c = Clips[i];
-        if (s - c.Start < .033 || c.End - s < .033) return;
+        if (!c.CanCut(s, frame)) return;
         Clips[i] = c with { End = s }; Clips.Insert(i + 1, c with { Start = s, Scene = c.Scene with { } });
     }
     public (int W, int H) Size(int height)
@@ -346,11 +348,13 @@ public sealed partial class Project
         // A common project crop defines the native canvas. Clip-specific
         // crops are edits inside a stable canvas, never resolution switches.
         double nativeW = Math.Max(2, Width), nativeH = Math.Max(2, Height);
-        if (Clips.Count != 0)
+        // Empty time has no camera aperture of its own. Inserting a lead-in
+        // or extending a title must not reset the whole movie's aspect ratio.
+        if (Clips.Find(static c => !c.IsGap) is { } first)
         {
-            var crop = Composer.SourceCrop(Clips[0].Scene);
+            var crop = Composer.SourceCrop(first.Scene);
             if ((crop.Width < 1 || crop.Height < 1) &&
-                Clips.All(c => Composer.SourceCrop(c.Scene) == crop) &&
+                Clips.All(c => c.IsGap || Composer.SourceCrop(c.Scene) == crop) &&
                 Effects.All(e => e.Kind != EffectKind.Canvas || Composer.SourceCrop(e.Scene) == crop))
             {
                 nativeW = Math.Max(2, nativeW * crop.Width);

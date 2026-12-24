@@ -24,7 +24,7 @@ internal sealed class RecorderIsland : Window
     readonly Func<Window, bool> open;
     readonly Action showLibrary;
     readonly Func<Window, bool>? recent;
-    readonly Action? importVideo, importDog, sample;
+    readonly Action? importVideo, importDog, sample, practice;
     readonly Action openSettings;
     static readonly string[] modes = [.. views.Modes, "camera", "mirror"];
     string mode;
@@ -32,9 +32,10 @@ internal sealed class RecorderIsland : Window
     internal FrameworkElement? QuickSettings => popover is { IsOpen: true } ? popover.Child as FrameworkElement : null;
     bool openingSettings;
     GuidedTour? guide;
-    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null, Func<Window, bool>? recent = null)
+    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null, Func<Window, bool>? recent = null, Action? practice = null)
     {
         this.recent = recent;
+        this.practice = practice;
         this.importVideo = importVideo; this.importDog = importDog; this.sample = sample;
         this.begin = begin; this.open = open; this.showLibrary = showLibrary; this.openSettings = openSettings;
         mode = SettingsStore.ReadPreference(modeFile, views.Modes[0]);
@@ -74,8 +75,8 @@ internal sealed class RecorderIsland : Window
                 Text("每个输入都能单独开启和选设备。录窗口时，系统声音可只选当前应用。",
                     "Choose each device independently. For a window, you can record just its application's audio."), PlacementMode.Top),
             new(save, "folder", Text("设置保存位置", "Set the project folder"),
-                Text("点齿轮设置保存位置和帧率。点「…」打开项目或试用示例，点红色按钮录制。按 F1 重看引导。",
-                    "Use the gear for the project folder and frame rate. Click … to open a project or try a sample. Click red to record. F1 replays this tour."), PlacementMode.Top)
+                Text("点齿轮设置保存位置和帧率。点「…」打开项目或练习拖动和运镜，点红色按钮录制。按 F1 重看引导。",
+                    "Use the gear for the project folder and frame rate. Click … to open a project or practice moving and zooming. Click red to record. F1 replays this tour."), PlacementMode.Top)
         ], remember ? () => SettingsStore.FinishTour(true) : null);
     }
     internal GuidedTour? ActiveGuide => guide;
@@ -318,6 +319,7 @@ internal sealed class RecorderIsland : Window
             AddItem("folder", Text("打开项目…", "Open project…"), () => { if (open(this)) Close(); });
             if (importVideo != null) AddItem("plus", Text("从视频新建项目…", "New from video…"), () => { showLibrary(); Close(); importVideo(); });
             if (importDog != null) AddItem("download", Text("导入 DogSC 工程…", "Import DogSC project…"), () => { showLibrary(); Close(); importDog(); });
+            if (practice != null) AddItem("zoom", Text("练习拖动和运镜", "Practice moving and zooming"), () => { showLibrary(); Close(); practice(); });
             if (sample != null) AddItem("play", Text("打开示例副本", "Try a sample project"), () => { showLibrary(); Close(); sample(); });
             AddItem("pencil", Text("准备提词稿…", "Prepare script…"), () =>
             {
@@ -366,7 +368,8 @@ internal sealed partial class Editor
             if (file.ShowDialog(owner) != true) return false;
             try { if (ReadOrRecover(owner, file.FileName) is not { } p) return false; Show(); Load(p); Activate(); return true; }
             catch (Exception ex) { MessageBox.Show(owner, ex.Message, "FoxRec"); return false; }
-        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample, BrowseRecent);
+        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC,
+            ExamplePath() == null ? null : OpenExample, BrowseRecent, ExamplePath() == null ? null : OpenPractice);
         island.Closed += (_, _) => { island = null; if (!recording && !IsVisible) { if (doc == null) Close(); else { Show(); Activate(); } } };
         var current = island;
         current.Show();

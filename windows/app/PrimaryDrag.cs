@@ -18,14 +18,29 @@ internal sealed partial class Editor
         double source = clip.End - clip.Start;
         return Math.Clamp(source / Math.Max(source / 100, clip.Length + change), .25, 100);
     }
+    static double? SamePicture(Project current, Project restored, double time)
+    {
+        // SourceId alone is ambiguous when the same recording appears twice.
+        var (i, source) = current.Map(time);
+        var before = current.Clips[i];
+        if (before.IsGap || before.Lineage == Guid.Empty) return null;
+        int index = restored.Clips.FindIndex(c => c.Lineage == before.Lineage && c.SourceId == before.SourceId &&
+            !c.IsGap && c.Start <= source && c.End >= source && c.FreezeFrame == before.FreezeFrame);
+        if (index < 0) return null;
+        var after = restored.Clips[index];
+        double result = restored.Begin(index) + (source - after.Start) / after.Speed;
+        return Math.Abs(result - time) > .000001 ? result : null;
+    }
     void ApplyRate(int index, double rate)
     {
         if (doc == null || index < 0 || index >= doc.Clips.Count || doc.Clips[index].IsGap) return;
         rate = Math.Clamp(rate, .25, 100);
         if (Math.Abs(doc.Clips[index].Speed - rate) < .000001) { LayoutPrimaryTrack(); ResetPlacement(); return; }
         double oldLength = doc.Length;
+        var (at, source) = doc.Map(seek.Value);
+        double? anchor = at == index ? doc.Begin(index) + (source - doc.Clips[index].Start) / rate : null;
         ClearSecondarySelection();
-        Change(() => doc.Clips[index] = doc.Clips[index] with { Speed = rate }, index);
+        Change(() => doc.Clips[index] = doc.Clips[index] with { Speed = rate }, index, playhead: anchor);
         KeepTimeScale(oldLength);
         RevealTimelinePosition(seek.Value);
     }
@@ -93,9 +108,10 @@ internal sealed partial class Editor
         {
             var view = clipViews[i];
             bool picked = move.Picked(i);
-            view.Shift.X = (overlay && !picked ? 0 : move.Shift(i)) * pixels;
-            if (doc.Clips[i].IsGap && !picked) view.Card.Opacity = .08;
-            if (picked) { view.Shift.Y = -3; view.Card.Opacity = .87; Panel.SetZIndex(view.Card, 100); }
+            double position = (overlay && !picked ? 0 : move.Shift(i)) * pixels;
+            if (view.Shift.X != position) view.Shift.X = position;
+            if (doc.Clips[i].IsGap && !picked && view.Card.Opacity != .08) view.Card.Opacity = .08;
+            if (picked && view.Shift.Y != -3) { view.Shift.Y = -3; view.Card.Opacity = .87; Panel.SetZIndex(view.Card, 100); }
         }
         if (!overlay && move.Guide is double snap) ShowSnapGuide(snap * pixels);
         else HideSnapGuide();
@@ -124,35 +140,35 @@ internal sealed partial class Editor
         RefreshClipSelectionVisuals();
     }
 
-    void ApplyPlacement(PrimaryPlacement move, double grab = 0)
+    void ApplyPlacement(PrimaryPlacement move, double? grab = null)
     {
         ResetPlacement();
         if (doc == null || !move.Moved || !move.Fits(doc)) return;
         var (order, index) = move.Build();
         double oldLength = doc.Length;
         var block = SelectedPrimary() != null ? group.ToArray() : [];
+        // Keep the picture at the grab point. Arrow-key nudges have no
+        // pointer, so carry the frame the user was looking at instead.
+        double offsetInBlock = grab ?? (seek.Value >= move.Start && seek.Value < move.Start + move.Length
+            ? seek.Value - move.Start : 0);
+        double t = move.Destination + Math.Clamp(offsetInBlock, 0, Math.Max(0, move.Length - .00001));
         ClearSecondarySelection();
         group.UnionWith(block);
-        Change(() => doc.Clips = order, index, keepBlankTime: true);
+        Change(() => doc.Clips = order, index, keepBlankTime: true, playhead: t);
         if (doc.Clips != order) return;
         KeepTimeScale(oldLength);
-        // Keep the same picture under the pointer even when the start of a
-        // long take is now outside the viewport.
-        double t = move.Destination + Math.Clamp(grab, 0, Math.Max(0, move.Length - .00001));
-        SetTime(t);
-        QueueStill(true);
         double x = t / doc.Length * TrackWidth();
         double offset = timelineScroll.HorizontalOffset;
         if (x < offset || x > offset + timelineScroll.ViewportWidth)
             PanTimeline(x - timelineScroll.ViewportWidth / 2);
     }
 
-    void PositionClip(int index, double seconds)
+    void PositionClip(int index, double seconds, bool follow = false)
     {
         if (doc == null || index < 0 || index >= doc.Clips.Count || doc.Clips[index].IsGap) return;
         var proposed = new PrimaryPlacement(doc, index, index, CursorTime);
         proposed.Move(seconds);
-        ApplyPlacement(proposed);
+        ApplyPlacement(proposed, follow ? null : 0);
     }
     void MoveToDialog(int index)
     {
@@ -182,7 +198,7 @@ internal sealed partial class Editor
         dialog.Loaded += (_, _) => { field.Focus(); field.SelectAll(); };
         dialog.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) dialog.Close(); };
         Check();
-        if (dialog.ShowDialog() == true) ApplyPlacement(move);
+        if (dialog.ShowDialog() == true) ApplyPlacement(move, 0);
     }
     void CloseSpaces(bool all)
     {

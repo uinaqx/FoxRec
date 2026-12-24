@@ -21,10 +21,12 @@ Open **Settings → About FoxRec** for a manual release check. Automatic checks 
 
 ## Try the editor
 
-1. Open **… → Try a sample project** on the recording bar. FoxRec creates a copy you can edit. Switch the interface language from **…** if needed.
-2. Press Space to play. Drag the playhead and use `S` to split, `F` to freeze and `Ctrl+Z` to undo.
-3. Point at something in the preview and scroll up. A zoom appears on its own track. Drag the picture to reframe and drag the ends of the zoom to change its duration.
+1. Choose **… → Practice moving and zooming** on the recording bar. This opens a new project with just one clip. Switch the interface language from **…** if needed.
+2. Point at something in the preview and scroll up. A zoom appears on its own track. Drag the picture to reframe and drag the ends of the zoom to change its duration.
+3. Drag the middle of the video to the right to leave a gap. Double-click the gap to close it. Press Space to play, `S` to split, `F` to freeze and `Ctrl+Z` to undo.
 4. Press `Ctrl+E` and export H.264 at 1080p and 30 FPS. To export just part of a take, press `I` and `O` at the range boundaries first.
+
+Choose **… → Try a sample project** to work with subtitles, a custom opening and 3D effects. The first two shots show graphics. The main recording appears in the third and fourth shots. Both practice options leave the bundled example intact.
 
 ## Record a take
 

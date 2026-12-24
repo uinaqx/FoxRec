@@ -50,25 +50,31 @@ internal sealed class PrimaryPlacement
         snaps = targets.Distinct().Order().ToArray();
     }
 
-    internal void Move(double requested, double tolerance = 0)
+    internal static double SnapEdges(double[] targets, double start, double length, double tolerance, out double? guide)
     {
-        if (!double.IsFinite(requested)) throw new ArgumentOutOfRangeException(nameof(requested));
-        double start = Math.Max(0, requested);
-        Guide = null;
+        double? aligned = null;
         double nearest = tolerance, adjusted = start;
         void Snap(double edge)
         {
-            int i = Array.BinarySearch(snaps, edge);
+            int i = Array.BinarySearch(targets, edge);
             if (i < 0) i = ~i;
-            for (int j = Math.Max(0, i - 1); j < Math.Min(snaps.Length, i + 1); j++)
+            for (int j = Math.Max(0, i - 1); j < Math.Min(targets.Length, i + 1); j++)
             {
-                double shift = snaps[j] - edge;
+                double shift = targets[j] - edge;
                 if (start + shift < 0 || Math.Abs(shift) >= nearest) continue;
-                nearest = Math.Abs(shift); adjusted = start + shift; Guide = snaps[j];
+                nearest = Math.Abs(shift); adjusted = start + shift; aligned = targets[j];
             }
         }
-        if (tolerance > 0) { Snap(start); Snap(start + Length); }
-        Destination = adjusted;
+        if (tolerance > 0) { Snap(start); if (length > 0) Snap(start + length); }
+        guide = aligned;
+        return adjusted;
+    }
+
+    internal void Move(double requested, double tolerance = 0)
+    {
+        if (!double.IsFinite(requested)) throw new ArgumentOutOfRangeException(nameof(requested));
+        Destination = SnapEdges(snaps, Math.Max(0, requested), Length, tolerance, out var guide);
+        Guide = guide;
         // Keep every other take at its old position when there is room.
         // Occupied space shifts right, consuming blank space before pushing
         // another clip. This never overwrites, trims, or splits footage.
