@@ -10,6 +10,65 @@ internal static partial class Verification
     static partial void SelectStepRenderer(ref Func<Project, double, int, CancellationToken, int, SKBitmap> renderer)
         => renderer = Media.RenderStepBitmap;
 
+    static void VerifyFrameAudit(string folder, CancellationToken ct)
+    {
+        var input = Path.Combine(folder, "presentation-clock", "screen.mp4");
+        var jitter = FrameAudit.Inspect(input, ct);
+        Check(jitter.Frames == 180 && jitter.Repeats == 0 && jitter.MaximumMs is > 26.76 and < 26.77 &&
+            jitter.P95Ms == 22.5 && jitter.Changes == jitter.Rate && jitter.Longest.Length == 6 &&
+            jitter.Distribution is [{ Count: 89 }, { Count: 89 }, { Count: 1 }] &&
+            Math.Abs(jitter.Longest[0].Start - 178d / 60) < 1e-6 &&
+            !jitter.Diagnostics.Contains("presentation-clock") && !jitter.Diagnostics.Contains("screen.mp4"),
+            "frame audit changed the source clock or disclosed a file name");
+        var hold = Path.Combine(folder, "静止帧 60.mp4");
+        Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i",
+            "nullsrc=s=64x48:r=60:d=1,geq=lum='32+180*between(N,25,25)':cb=128:cr=128",
+            "-c:v", "libx264", "-crf", "0", "-video_track_timescale", "60000", hold], ct);
+        var cfr = FrameAudit.Inspect(hold, ct);
+        string jsonFile = Path.Combine(folder, "帧检查.json");
+        string[] command = ["--inspect-frames", hold, jsonFile];
+        Check(FrameAudit.Run(command) == 0, "frame inspector CLI");
+        var body = File.ReadAllText(jsonFile);
+        using (var report = System.Text.Json.JsonDocument.Parse(body))
+            Check(report.RootElement.GetProperty("adjacentRepeats").GetInt64() == 57 &&
+                report.RootElement.GetProperty("distribution")[0].GetProperty("count").GetInt64() == 59 &&
+                report.RootElement.GetProperty("holds").GetArrayLength() == 3 && !body.Contains(".mp4") &&
+                FrameAudit.Run(command) == 1 && File.ReadAllText(jsonFile) == body, "frame report fields and overwrite protection");
+        Check(cfr.Frames == 60 && cfr.Repeats == 57 && Math.Abs(cfr.Rate - 60) < 1e-9 && cfr.Longest.Length == 3 &&
+            cfr.Longest[0].Frames == 34 && cfr.Longest[1].Frames == 25 && cfr.Longest[2].Frames == 1 &&
+            Math.Abs(cfr.LastEnd - 1) < 1e-6, $"CFR static runs or one-frame flash lost: {cfr.Diagnostics}");
+        const string header = "#hash: SHA256\n#tb 0: 1/1000\n#codec_id 0: rawvideo\n";
+        string Row(int pts, int duration, char hash) => $"0, 0, {pts}, {duration}, 64, {new string(hash, 64)}\n";
+        string one = header + Row(-50, 2100, 'a');
+        var equal = new System.Text.StringBuilder(header.Replace("1/1000", "1/30000"));
+        for (int i = 0; i < 900; ++i) equal.Append(Row(i * 1000, 1000, i % 2 == 0 ? 'a' : 'b'));
+        var ordered = FrameAudit.Parse(new StringReader(equal.ToString()), ct);
+        for (int i = 0; i < 6; i++)
+            Check(ordered.Longest[i].Ticks == 1000 && Math.Abs(ordered.Longest[i].Start - i / 30d) < 1e-9,
+                "equal intervals out of order");
+        var single = FrameAudit.Parse(new StringReader(one), ct);
+        Check(single.Frames == 1 && single.Rate == 0 && single.Repeats == 0 && single.Longest[0].Length == 2.1 && single.Distribution.Length == 0,
+            "single-picture clip");
+        var variable = FrameAudit.Parse(new StringReader(one + Row(2050, 40, 'b')), ct);
+        Check(variable.Frames == 2 && variable.Repeats == 0 && variable.MaximumMs == 2100 &&
+            FrameAudit.Quantile(variable.P95Ms) == "≥1000" && variable.Longest[0].Frames == 1,
+            "VFR hold counted as duplicate images");
+        foreach (var invalid in new[] { header, one + Row(-51, 15, 'a'), one + Row(-50, 20, 'a'),
+            header + Row(0, 1, 'x'), one.Replace("1/1000", "1/0") })
+        {
+            try { FrameAudit.Parse(new StringReader(invalid), ct); throw new IOException("Invalid frame report accepted"); }
+            catch (InvalidDataException) { }
+        }
+        using var cancel = new CancellationTokenSource();
+        try
+        {
+            FrameAudit.Inspect(input, cancel.Token, (_, _) => cancel.Cancel());
+            throw new IOException("Cancelled audit completed");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        Check(FrameAudit.Clock(3599.9999) == "01:00:00.000", "frame audit clock rollover");
+    }
+
     static void VerifyJitteredRecording(string parent, CancellationToken ct)
     {
         string folder = Directory.CreateDirectory(Path.Combine(parent, "presentation-clock")).FullName;

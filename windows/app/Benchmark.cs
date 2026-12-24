@@ -135,6 +135,25 @@ internal static partial class Verification
             frozen.Clips = [clip with { FreezeFrame = 1 }];
             ExportTest("hold", frozen);
             if (sample.Length <= 15) ExportTest("example", sample);
+            // Presentation recording with a sparse screen and an independent
+            // moving pointer. Both versions decode and composite all 180 ticks.
+            string slides = Directory.CreateDirectory(Path.Combine(folder, "lesson")).FullName;
+            Tools.Run(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1440x810:rate=2:duration=3",
+                "-c:v", "libx264", "-crf", "14", "-threads", "2", Path.Combine(slides, "screen.mp4")], ct);
+            File.WriteAllLines(Path.Combine(slides, "pointer.csv"), ["time,x,y,buttons,visible,shape",
+                "0,0.1,0.2,0,1,arrow", "1,0.7,0.3,1,1,arrow", "1.1,0.7,0.3,0,1,hand", "3,0.3,0.8,0,1,arrow"]);
+            var lesson = Project.Create(slides);
+            lesson.Clips = [new(0, 3, 1, new Scene { AutoZoom = false, MockupStyle = "window", Intro = false })];
+            lesson.Ratio = "16:9";
+            using (var compositor = new Composer(lesson))
+            {
+                int frames = 0;
+                var watch = Stopwatch.StartNew();
+                Media.Frames(lesson, lesson.Clips[0], 0, 180, 1920, 1080, 60, compositor, ct, (_, _) => frames++, 0);
+                Check(frames == 180, "incomplete lesson");
+                Log($"Lesson preview {watch.Elapsed.TotalMilliseconds:F1} ms 180 pictures");
+            }
+            ExportTest("lesson", lesson);
             // Use a synthetic camera below both versions' size limits so
             // this comparison isolates decoder continuity, not resolution.
             var dir = Directory.CreateDirectory(Path.Combine(folder, "cuts")).FullName;

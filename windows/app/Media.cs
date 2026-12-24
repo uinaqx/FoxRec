@@ -66,6 +66,8 @@ internal sealed class Decoder : IDisposable
     readonly Timer timeout;
     volatile bool timedOut;
     public SKBitmap Frame { get; private set; }
+    static long nextVersion;
+    internal long PictureVersion { get; private set; }
     ReadAhead? nextPicture;
     bool disposed;
     bool seen, ended, prefetched;
@@ -145,6 +147,7 @@ internal sealed class Decoder : IDisposable
         SKPixmap view;
         Exception? error;
         bool success;
+        internal bool SamePicture { get; private set; }
         internal bool Pending { get; private set; }
 
         internal ReadAhead(Decoder owner)
@@ -161,7 +164,14 @@ internal sealed class Decoder : IDisposable
             {
                 request.WaitOne();
                 if (closing) return;
-                try { success = owner.Read(spare, view); }
+                try
+                {
+                    success = owner.Read(spare, view);
+                    // While this read is outstanding, the displayed buffer is
+                    // immutable. Compare on this thread before releasing the
+                    // current image, without allocating a third source bitmap.
+                    SamePicture = success && view.GetPixelSpan<byte>().SequenceEqual(owner.pixels.GetPixelSpan<byte>());
+                }
                 catch (Exception e) { error = e; }
                 ready.Set();
                 if (error != null || !success) return;
@@ -201,8 +211,10 @@ internal sealed class Decoder : IDisposable
         if (prefetched) prefetched = false;
         else
         {
-            bool ok = nextPicture is { Pending: true } pending ? pending.Take() : Read(Frame, pixels);
+            var pending = nextPicture is { Pending: true } ? nextPicture : null;
+            bool ok = pending?.Take() ?? Read(Frame, pixels);
             if (!ok) { ended = true; return false; }
+            if (pending?.SamePicture != true) PictureVersion = Interlocked.Increment(ref nextVersion);
             seen = true;
         }
         if (readAhead)
@@ -627,7 +639,7 @@ internal static partial class Media
             {
                 if (skipRender?.Invoke(i) == true) continue;
                 var frame = owned ?? acquire!();
-                composer.Draw(frame, screen?.Frame ?? blank!, null, clip, source, clipIndex, renderFps: fps, ct: ct);
+                composer.Draw(frame, screen?.Frame ?? blank!, null, clip, source, clipIndex, renderFps: fps, ct: ct, decoder: screen);
                 visit(frame, i);
                 continue;
             }
@@ -641,7 +653,7 @@ internal static partial class Media
             var cam = show ? reader.Read(camera, cameraTime, cameraSize.W, cameraSize.H, step, ct) : null;
             if (skipRender?.Invoke(i) == true) continue;
             var output = owned ?? acquire!();
-            composer.Draw(output, screen?.Frame ?? blank!, cam, clip, source, clipIndex, renderFps: fps, ct: ct);
+            composer.Draw(output, screen?.Frame ?? blank!, cam, clip, source, clipIndex, renderFps: fps, ct: ct, decoder: screen);
             visit(output, i);
         }
     }

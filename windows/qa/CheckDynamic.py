@@ -96,6 +96,15 @@ def export_review(folder, tools, fps, aligned):
         ])
         ids = [decode_id(data[i:i+16]) for i in range(0, len(data), 16)]
         check(len(ids) == int(video["nb_frames"]), "incomplete export decode")
+        results = folder / f"{mode}-frames.json"
+        subprocess.run([tools.parent / "FoxRec.exe", "--inspect-frames", path, results], timeout=150, check=True)
+        actual = json.loads(results.read_text(encoding="utf-8"))
+        check(actual["version"] == 1 and actual["frames"] == len(ids) and
+              sum(b["count"] for b in actual["distribution"]) == len(ids) - 1 and
+              0 <= actual["adjacentRepeats"] <= sum(a == b for a, b in zip(ids, ids[1:])) and
+              0 < actual["firstToLastSeconds"] < duration and actual["intervalMs"]["maximum"] > 0,
+              "frame inspection disagrees with decoded chart")
+        print(f"PASS {mode} frame inspection, {len(ids)} pictures, {actual['adjacentRepeats']} identical adjacent frames")
         if mode == "constant":
             check(ids == aligned, "fixed-rate output diverged from the preview grid")
         else:

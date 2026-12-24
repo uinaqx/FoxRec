@@ -47,6 +47,7 @@ internal class App : Application
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         if (args.Length > 0 && args[0] is "--voices" or "--narrate") return AudioCreation.Worker(args);
         if (args.Length > 0 && args[0] == "--export") return ExportCommand.Run(args);
+        if (args.Length > 0 && args[0] == "--inspect-frames") return FrameAudit.Run(args);
         if (args is ["--mcp"]) return LocalBridge.RunStdio();
         if (args is ["--benchmark", var project, var destination]) return Verification.Benchmark(project, destination);
         if (args is ["--follow", "zh" or "en"]) return Speech.PromptWorker(args[1]);

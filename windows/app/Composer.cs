@@ -357,7 +357,8 @@ internal sealed partial class Composer : IDisposable
         return (left, top, span, Lerp(from.Tilt, to.Tilt, ease), Lerp(from.TiltY, to.TiltY, ease));
     }
 
-    public void Draw(SKBitmap output, SKBitmap screen, SKBitmap? camera, Clip clip, double source, int clipIndex = -1, bool fastQuality = false, int renderFps = 0, System.Threading.CancellationToken ct = default)
+    public void Draw(SKBitmap output, SKBitmap screen, SKBitmap? camera, Clip clip, double source, int clipIndex = -1, bool fastQuality = false,
+        int renderFps = 0, System.Threading.CancellationToken ct = default, Decoder? decoder = null)
     {
         if (clipIndex < 0) clipIndex = project.Clips.IndexOf(clip);
         var s = SceneAt(clip, source);
@@ -431,12 +432,24 @@ internal sealed partial class Composer : IDisposable
             bool stable = CacheChrome && screenTreatment == null &&
                 opening == OpeningPose.Rest && ReusableChrome(style, projection.IsIdentity && (!s.Intro || project.Opening != null)) &&
                 (style.Shadow > .01 || mockup.Length != 0) && (long)output.Width * output.Height * 4 <= 40 * 1024 * 1024;
-            bool bake = stable && movie == null &&
+            bool fixedBackground = movie == null &&
                 (scaledBg != null || s.Material is not ("cyberDriftGrid" or "starfieldDots" or "auroraFluid"));
+            bool bake = stable && fixedBackground;
+            // Source-attached redactions replace the screen bitmap. Require
+            // the unmodified decoder view and an invariant drawing transform.
+            BaseKey? key = null;
+            if (CacheChrome && fixedBackground && !clip.PrimaryCamera && !blurScene.FocusBlur &&
+                screenTreatment == null && opening == OpeningPose.Rest && projection.IsIdentity &&
+                decoder is { PictureVersion: > 0 } && ReferenceEquals(screen, decoder.Frame) &&
+                output.ColorType == SKColorType.Bgra8888 && output.AlphaType == SKAlphaType.Opaque &&
+                output.RowBytes == output.Width * 4 && output.ByteCount <= 36 * 1024 * 1024)
+                key = new(new(output.Width, output.Height, s.Background, s.Material, s.MaterialScale,
+                    s.MaterialOpacity, s.BackgroundBlur, scaledBg, style, paint.FilterQuality), src, decoder.PictureVersion, s.Grade);
+            bool reuse = TryRestoreBase(canvas, key, out bool saveBase);
             // The centre of an opaque screen replaces the background completely.
             // Avoid copying or scaling those hidden pixels. Keep a conservative
             // inset for rounded corners, anti-aliasing and fractional crop edges.
-            bool cover = CacheChrome && screenTreatment == null && !blurScene.FocusBlur &&
+            bool cover = !reuse && CacheChrome && screenTreatment == null && !blurScene.FocusBlur &&
                 screen.AlphaType == SKAlphaType.Opaque && src.Left >= 0 && src.Top >= 0 &&
                 src.Right <= screen.Width && src.Bottom <= screen.Height && sw > 96 && sh > 96;
             if (cover)
@@ -449,7 +462,7 @@ internal sealed partial class Composer : IDisposable
                     canvas.ClipRect(centre, SKClipOperation.Difference);
                 }
             }
-            Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, bake ? style : null);
+            if (!reuse) Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, bake ? style : null);
             // On a moving background, draw the reusable frame in the same
             // clipped pass. The screen will replace the opaque centre. Wait
             // for a repeated layout before allocating a separate shadow mask.
@@ -458,7 +471,7 @@ internal sealed partial class Composer : IDisposable
             if (cover) canvas.Restore();
             if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
             canvas.Save(); canvas.Concat(ref projection);
-            if (!bake && !separate) DrawChrome(canvas, unit, style);
+            if (!reuse && !bake && !separate) DrawChrome(canvas, unit, style);
             var clipPath = PrimaryClip(box, radius, window && layout.Trim == null);
             canvas.Save();
             if (layout.Trim is { Outer: > 0 } trim && trim.Outer > radius + trim.Bezel)
@@ -487,7 +500,8 @@ internal sealed partial class Composer : IDisposable
                 canvas.ClipPath(focus, SKClipOperation.Intersect, true);
                 canvas.DrawBitmap(screen, src, box, paint); canvas.Restore();
             }
-            else canvas.DrawBitmap(screen, src, box, paint);
+            else if (!reuse) canvas.DrawBitmap(screen, src, box, paint);
+            if (saveBase) SaveBase(canvas, output);
             if (clip.PrimaryCamera)
             {
                 if (!fastQuality) screenRetouch.Apply(canvas, screen, src, box, paint, s.CameraBeauty, sample, clip.SourceId);
@@ -599,6 +613,7 @@ internal sealed partial class Composer : IDisposable
     public void Dispose()
     {
         paint.Dispose(); primaryClip?.Dispose(); activeBackdrop?.Dispose(); shadowCoverage?.Dispose();
+        stationaryScreen?.Dispose();
         fluid?.Dispose(); maskedScreen?.Dispose(); DisposeLayers();
     }
 }

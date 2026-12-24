@@ -157,7 +157,10 @@ internal static partial class Verification
             Pass(VerifyContinuousCorners());
             VerifyReadAhead(Path.Combine(example, "screen.mp4"), ct);
             Pass("two alternating read-ahead buffers, 82 exact frames, two 4-frame cuts, mode changes, EOF and cancellation");
+            Pass(VerifyStationaryScreen(folder, ct));
             VerifyJitteredRecording(folder, ct);
+            VerifyFrameAudit(folder, ct);
+            Pass("decoded frame audit on jittered MP4, CFR duplicates, VFR holds, single frames, corrupt clocks, privacy and cancellation");
             Pass("overlay catch-up retained all 60 requested frames through 120 skipped ticks in one decoder, plus reverse and fractional seeks");
             Pass("40 warm frame steps match cold decodes byte for byte, including backward, off-grid, keyframe and end of track, with a separate 2x cut check");
             Pass("60 FPS jitter, all 180 preview frames, six reverse seeks and all 150 ranged MP4 frames in order");

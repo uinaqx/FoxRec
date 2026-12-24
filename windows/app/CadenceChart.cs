@@ -53,15 +53,18 @@ internal readonly record struct CadenceSpan(int Begin, int End, int Samples, int
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    internal double? EditTime(Project project, Guid id, int fps)
+    internal double? EditTime(Project project, Guid id, int fps) =>
+        SourceToEdit(project, id, Begin / (double)fps, End / (double)fps);
+
+    internal static double? SourceToEdit(Project project, Guid id, double begin, double end)
     {
         double position = 0;
         foreach (var clip in project.Clips)
         {
             if (clip.SourceId == id && !clip.Frozen)
             {
-                double at = Math.Max(clip.Start, Begin / (double)fps);
-                if (at < Math.Min(clip.End, End / (double)fps)) return position + (at - clip.Start) / clip.Speed;
+                double at = Math.Max(clip.Start, begin);
+                if (at < Math.Min(clip.End, end)) return position + (at - clip.Start) / clip.Speed;
             }
             position += clip.Length;
         }

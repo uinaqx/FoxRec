@@ -204,6 +204,11 @@ internal sealed partial class Editor
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         root.Children.Add(scroll);
         var dialog = Dialog(this, Text("录制详情", "Recording details"), root, Math.Min(486, SystemParameters.WorkArea.Width - 24));
+        var inspect = DS.PillButton(Text("逐帧检查原片", "Inspect decoded frames"),
+            () => { dialog.Close(); InspectSourceFrames(id); }, "film", id: "details.inspect");
+        inspect.Margin = new Thickness(0, 0, 0, 10);
+        inspect.ToolTip = Text("解码原片，检查重复帧和时间戳", "Check adjacent repeats and timestamps in the original");
+        rows.Children.Add(inspect);
         if (report.Cadence.Length > 0)
         {
             var chart = new CadenceChart(report.Cadence, report.Fps, span =>

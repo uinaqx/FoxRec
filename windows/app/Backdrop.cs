@@ -123,6 +123,54 @@ internal sealed partial class Composer
     readonly record struct BackdropKey(int Width, int Height, string Color, string? Material,
         double Scale, double Opacity, double Blur, SKBitmap? Wallpaper, Chrome? Frame, SKFilterQuality Filter);
 
+    // Keep one private, already rendered background and screen. Never bake
+    // cursor, camera, subtitles or layers into it. The reader only repeats a
+    // version after comparing every byte of the two decoded frames.
+    readonly record struct BaseKey(BackdropKey Backdrop, SKRect Source, long Version, ColorGrade? Grade);
+    BaseKey? previousBase, savedBase;
+    SKBitmap? stationaryScreen;
+    int unchanged;
+    internal int BaseReuses { get; private set; }
+    internal int BaseCopies { get; private set; }
+
+    bool TryRestoreBase(SKCanvas canvas, BaseKey? key, out bool store)
+    {
+        store = false;
+        if (!key.HasValue || previousBase != key)
+        {
+            previousBase = key;
+            unchanged = 0;
+            return false;
+        }
+        if (savedBase == key && stationaryScreen != null)
+        {
+            canvas.DrawBitmap(stationaryScreen, 0, 0);
+            ++BaseReuses;
+            return true;
+        }
+        // Each pair of frames in a 30-to-60 export can be the same. Avoid
+        // writing a new full-size bitmap for every such short pair.
+        store = ++unchanged >= 2;
+        return false;
+    }
+
+    void SaveBase(SKCanvas canvas, SKBitmap output)
+    {
+        savedBase = null;
+        canvas.Flush();
+        if (stationaryScreen?.Width != output.Width || stationaryScreen.Height != output.Height)
+        {
+            stationaryScreen?.Dispose();
+            stationaryScreen = new SKBitmap(output.Info);
+        }
+        using var target = stationaryScreen.PeekPixels() ?? throw new OutOfMemoryException();
+        output.GetPixelSpan().CopyTo(target.GetPixelSpan<byte>());
+        stationaryScreen.NotifyPixelsChanged();
+        GC.KeepAlive(output);
+        savedBase = previousBase;
+        ++BaseCopies;
+    }
+
     static readonly LinkedList<(BackdropKey Key, SKBitmap Image)> backdrops = new();
     static long backdropBytes;
     SKBitmap? fluid;

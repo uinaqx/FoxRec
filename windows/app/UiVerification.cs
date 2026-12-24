@@ -492,6 +492,7 @@ internal sealed partial class Editor
             try
             {
                 Assert(dialog != null && RecorderIsland.FindButton(dialog, "details.copy") != null, "details dialog");
+                Assert(RecorderIsland.FindButton(dialog!, "details.inspect") != null, "frame inspection in recording details");
                 Assert(RecorderIsland.FindButton(dialog!, "details.worst") != null, "cadence chart and seek");
                 CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "recording-details.png"));
                 ClickUi(dialog, "details.close");
@@ -512,6 +513,31 @@ internal sealed partial class Editor
         finally { foreach (var file in counters) File.Delete(file); }
         if (detailFailure != null) throw detailFailure;
         log("PASS source details, incomplete diagnostics, private path, name and unexpected key exclusion");
+        Assert(FindCommands(FinderCommands(), "逐帧检查").Any(x => x.Id == "inspect.source") &&
+            FindCommands(FinderCommands(), "duplicates").Any(x => x.Id == "inspect.file"), "inspect commands");
+        Assert(CadenceSpan.SourceToEdit(checkTime, Guid.Empty, 2.25, 2.4) == .625 &&
+            CadenceSpan.SourceToEdit(checkTime, Guid.Empty, 4.9, 5.04) == 1 &&
+            CadenceSpan.SourceToEdit(checkTime, Guid.Empty, 3.1, 4.9) == null, "partial trim and retiming for inspected holds");
+        var auditWindow = FrameAuditWindow(Path.Combine(d.Folder, "screen.mp4"), Guid.Empty);
+        auditWindow.Show();
+        try
+        {
+            for (int i = 0; i < 600 && RecorderIsland.FindButton(auditWindow, "audit.close") == null; i++)
+                await Task.Delay(50);
+            auditWindow.UpdateLayout();
+            CaptureUi((FrameworkElement)auditWindow.Content, Path.Combine(output, "frame-inspection.png"));
+            Assert(RecorderIsland.FindButton(auditWindow, "audit.copy") != null, "decoded frame inspection");
+            Assert(Enumerable.Range(0, 6).Any(i => RecorderIsland.FindButton(auditWindow, $"audit.interval.{i}") != null),
+                "source links for in-range frame intervals");
+        }
+        finally { auditWindow.Close(); }
+        var stopAudit = FrameAuditWindow(Path.Combine(d.Folder, "screen.mp4"), null);
+        stopAudit.Show();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (RecorderIsland.FindButton(stopAudit, "audit.cancel") != null) ClickUi(stopAudit, "audit.cancel");
+        else stopAudit.Close();
+        Assert(!stopAudit.IsVisible, "inspection cancellation");
+        log("PASS local frame inspection in both languages, source time links, independent video and cancellation");
         bool wasList = mediaList;
         Click("media.view.list");
         Assert(mediaList, "list mode");

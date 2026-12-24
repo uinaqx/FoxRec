@@ -46,6 +46,8 @@ internal sealed partial class Editor
         {
             Add("capture", "录制详情与帧率", "Recording details and frame rate", "",
                 () => ShowRecordingDetails(p.Clips[Index].SourceId), "掉帧 重复帧 fps 60 lost dropped repeated frames diagnostics");
+            Add("inspect.source", "逐帧检查原片", "Inspect decoded source frames", "",
+                () => InspectSourceFrames(p.Clips[Index].SourceId), "帧率 帧间隔 重复帧 时间戳 60 fps duplicates holds jitter PTS VFR");
             Add("frame", "复制当前帧到剪贴板", "Copy frame to clipboard", "Ctrl+Shift+C", CopyCurrentFrame, "截图 screenshot");
             Add("export", "导出视频", "Export video", "Ctrl+E", () => ExportDialog(), "mp4 HEVC H.264 4k");
             Add("loop", "循环播放选区或片段", "Loop range or clip", "Ctrl+L", ToggleLoop, "repeat");
@@ -97,6 +99,8 @@ internal sealed partial class Editor
         Add("recent", "搜索最近项目", "Search recent projects", "Ctrl+Shift+O", () => BrowseRecent(this));
         Add("new", "新录制", "New recording", "", Record, "录屏 capture");
         Add("import", "从视频新建项目", "Create project from video", "", ImportNewVideo);
+        Add("inspect.file", "逐帧检查视频文件…", "Inspect frames in a video file…", "", InspectOtherVideo,
+            "导出 成片 MP4 MOV 帧率 重复帧 时间戳 fps 60 duplicates holds jitter PTS VFR");
         Add("dogsc", "导入 DogSC 工程", "Import DogSC project", "", PickDogSC);
         Add("settings", "打开设置", "Open settings", "Ctrl+,", OpenSettings, "偏好 preferences");
         Add("keys", "快捷键速查", "Shortcuts", "Ctrl+/", Shortcuts, "keyboard");

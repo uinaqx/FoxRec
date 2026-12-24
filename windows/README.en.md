@@ -42,6 +42,10 @@ Standard recording can use the GPU at original size and exact half size. FoxRec 
 
 Click the timer to compare samples, source updates and submissions. A static slide can produce about five recovery pictures a second while sampling at 60. Press `Ctrl+P` and search for **Recording details** to review per-second changes and jump to a problem interval still present in the main track. Missed deadlines and queue drops are separate. The app cannot recover pictures the source or desktop compositor never delivered. For persistent warnings, try a smaller region or 30 FPS.
 
+Choose **Recording details → Inspect decoded frames** for the original, or press `Ctrl+P` and search for **Inspect frames in a video file** to check a finished MP4 or MOV. FoxRec decodes the first video track locally. It reports adjacent repeats, changes per second, frame intervals and the six longest holds. Click a highlighted time in a source report to revisit the main track. Press Esc to cancel.
+
+Only identical adjacent decoded pictures count as repeats. Static desktops, freeze frames, variable timing and minor changes from lossy compression all affect the results. Compare the scene and the capture counters before attributing a hold to a missed frame. Copied reports omit names and paths.
+
 Wait for the recording timer to start before speaking. FoxRec gives slow input devices time to deliver audio and starts the shared clock at the first complete picture. With new recordings, **Recording details** shows the wait for the first audio packet and the silence inserted at the beginning of each track. An output device that starts playing later can produce legitimate leading silence.
 
 If your microphone disconnects, FoxRec retries the same device and shows a message on the recording bar. A separate alert near the pointer appears only when Windows permits capture exclusion. A gap may remain. Save the take and check the device and permissions if the recording bar reports that microphone recording has stopped.
