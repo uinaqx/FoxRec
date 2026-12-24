@@ -21,7 +21,7 @@ static void writeChart() {
         movie.write(bgra, {}, bgra.size(), pts, (tick + 1) * 10000000LL / fps - pts);
         ++sent;
     }
-    movie.close(sent, ticks * 10000000LL / fps, fps, false, sent, 0, 0);
+    movie.close(sent, ticks * 10000000LL / fps, fps, false, sent, 0, 0, {});
     std::cout << "Sent " << sent << " numbered samples across " << ticks << " ticks.\n";
 }
 
