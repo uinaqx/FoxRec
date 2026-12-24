@@ -21,6 +21,7 @@ internal sealed partial class Editor
     internal static int VerifyUi(Application app, string projectPath, string outDir, bool motion = false)
     {
         if (Directory.Exists(outDir) || !File.Exists(projectPath)) return 2;
+        SettingsStore.TestProfile = true;
         Directory.CreateDirectory(outDir);
         string report = Path.Combine(outDir, "editor.txt");
         void Log(string s) => File.AppendAllText(report, s + Environment.NewLine);
@@ -259,7 +260,8 @@ internal sealed partial class Editor
         Assert(settings.ReplayGuide && !support.IsVisible && !sheet.IsVisible && !settings.IsVisible, "about dialog lifetime");
         log("PASS manual release controls and architecture, draft, preview and malformed tag filtering offline");
         log("PASS daily opt-in, release preview, canonical browser target, local digest mismatch and dismissing about dialogs");
-        var tutorial = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => { });
+        int settingsOpens = 0;
+        var tutorial = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => settingsOpens++);
         tutorial.Show();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         tutorial.StartGuide(false);
@@ -269,6 +271,31 @@ internal sealed partial class Editor
         ClickUi(tutorial.ActiveGuide.Surface!, "tour.back");
         ClickUi(tutorial.ActiveGuide.Surface!, "tour.skip");
         Assert(!tutorial.ActiveGuide.Open, "recorder tour did not close");
+        ClickUi(tutorial, "destination");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var quick = tutorial.QuickSettings ?? throw new Exception("Recorder quick settings did not open");
+        int oldRate = SettingsStore.DefaultFps;
+        foreach (int rate in new[] { oldRate == 30 ? 60 : 30, oldRate })
+        {
+            ClickUi(quick, rate + " FPS");
+            Assert(tutorial.QuickSettings == quick && SettingsStore.DefaultFps == rate, "FPS closed recorder settings");
+        }
+        if (RecorderIsland.FindButton(quick, Text("手动模式", "Manual")) != null)
+        {
+            bool oldMode = SettingsStore.ManualMotionMode;
+            foreach (bool manual in new[] { !oldMode, oldMode })
+            {
+                ClickUi(quick, manual ? Text("手动模式", "Manual") : Text("自动运镜", "Auto motion"));
+                Assert(tutorial.QuickSettings == quick && manual == SettingsStore.ManualMotionMode, "motion closed recorder settings");
+            }
+        }
+        ClickUi(quick, "popover.settings");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert(tutorial.QuickSettings == null && settingsOpens == 1 && tutorial.IsVisible, "menu settings command");
+        ClickUi(tutorial, "recorder.settings");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert(settingsOpens == 2 && tutorial.IsVisible, "gear settings command");
+        log("PASS recorder gear and menu, consecutive frame rate and motion changes with the same popup");
         double center = tutorial.Left + tutorial.ActualWidth / 2;
         for (int step = 0; step < 5; ++step) ClickUi(tutorial, "recorder.source");
         if (SurfaceMotion.Enabled) await Task.Delay(270);

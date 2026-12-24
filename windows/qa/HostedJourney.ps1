@@ -14,6 +14,7 @@ public class AffinityQA {
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback visitor, IntPtr arg);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder label, int length);
     // A full UIA desktop tree walk can hang on an unrelated provider while
     // the recorder bar is being replaced. Query only this process's HWNDs.
@@ -105,6 +106,21 @@ try {
     }
     $app = Start-Process $Exe -PassThru
     $island = Find-Window 'FoxRec'
+    $startHandle = [IntPtr]$island.Current.NativeWindowHandle
+    foreach ($section in 'recording','editor') {
+        Press-Control $island 'recorder.settings'
+        $preferences = Find-Window '设置 · FoxRec'
+        $handle = [IntPtr]$preferences.Current.NativeWindowHandle
+        if ([AffinityQA]::GetWindow($handle,4) -ne $startHandle -or $preferences.Current.IsOffscreen) {
+            throw 'Settings must be visible and owned by the original recorder'
+        }
+        Press-Control $preferences "settings.section.$section"
+        $null = Find-Control $preferences $(if ($section -eq 'editor') { 'settings.workspace.reset' } else { '60 FPS' })
+        $preferences.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+        $null = Wait-For 'return to recorder' { ![AffinityQA]::Titles($app.Id).ContainsKey($handle) -and $island.Current.IsEnabled }
+        if ($island.Current.IsOffscreen -or $app.HasExited) { throw 'Recorder disappeared when closing Settings' }
+    }
+    Write-Host 'PASS launch to settings twice, visible ownership, recording and editing pages and same recorder after close'
     for ($i=0; $i -lt 5; $i++) {
         $source = Find-Control $island 'recorder.source'
         if ($source.Current.Name -eq '窗口') { break }

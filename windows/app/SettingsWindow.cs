@@ -86,6 +86,8 @@ internal static partial class SettingsStore
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.LogCrash("Preferences", e); }
     }
     static AppSettingsData data = Load();
+    // The WPF checks exercise the same controls without writing a user's preferences.
+    internal static bool TestProfile { get; set; }
     static AppSettingsData Load()
     {
         try
@@ -99,6 +101,7 @@ internal static partial class SettingsStore
     }
     static void Save()
     {
+        if (TestProfile) return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -245,7 +248,11 @@ internal sealed partial class SettingsWindow : Window
     {
         this.onChanged = onChanged; this.onNewRecording = onNewRecording;
         Title = Text("设置", "Settings") + " · FoxRec";
-        Owner = owner; WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
+        Owner = owner;
+        // The recorder sits at the bottom of the screen. Center on its monitor,
+        // not over that strip, and keep Settings reachable through Alt+Tab.
+        bool fromRecorder = owner is RecorderIsland;
+        WindowStartupLocation = owner == null || fromRecorder ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
         this.resetWorkspace = resetWorkspace;
         // DogSC uses a 820 × 560 content area and a 200-point navigation rail.
         // Leave room for the native Windows title bar and per-monitor scaling.
@@ -253,7 +260,7 @@ internal sealed partial class SettingsWindow : Window
         Width = Math.Min(836, Math.Max(540, work.Width - 16));
         Height = Math.Min(600, Math.Max(320, work.Height - 16));
         MinWidth = Math.Min(660, Width); MinHeight = Math.Min(395, Height);
-        ShowInTaskbar = false; Background = DS.PanelSurface; FontFamily = App.InterfaceFont;
+        ShowInTaskbar = fromRecorder || owner == null; Background = DS.PanelSurface; FontFamily = App.InterfaceFont;
         Icon = owner?.Icon ?? System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Icon.png"));
         var outer = new DockPanel();
         railScroll.Content = navBar;
@@ -271,7 +278,7 @@ internal sealed partial class SettingsWindow : Window
             rail.Width = ActualWidth >= 760 ? 200 : 164;
             pageCard.Padding = ActualWidth >= 760 ? new Thickness(34, 28, 34, 30) : new Thickness(16, 18, 16, 22);
         };
-        KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) Close(); };
+        KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) { e.Handled = true; Close(); } };
         Render();
     }
 

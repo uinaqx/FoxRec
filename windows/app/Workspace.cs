@@ -155,7 +155,7 @@ internal sealed partial class Editor
         MinHeight = Math.Min(600, SystemParameters.WorkArea.Height);
         UseLayoutRounding = true;
         SizeChanged += (_, _) => ArrangeWorkspace();
-        DpiChanged += (_, _) => Dispatcher.BeginInvoke((Action)ArrangeWorkspace);
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke((Action)(() => { UpdateScreenBudget(); ArrangeWorkspace(); }));
         LocationChanged += (_, _) =>
         {
             if (IsVisible && timelineZoomSlider != null && UpdateScreenBudget()) ArrangeWorkspace();
@@ -902,16 +902,40 @@ internal sealed partial class Editor
         }
     }
 
+    SettingsWindow? openPreferences;
     internal void OpenSettings()
     {
+        if (openPreferences is { } shown)
+        {
+            if (shown.WindowState == WindowState.Minimized) shown.WindowState = WindowState.Normal;
+            shown.Activate();
+            return;
+        }
+        Window? owner = island is { IsVisible: true } ? island : IsVisible ? this : null;
+        try { ShowSettingsFor(owner); }
+        catch (Exception ex) when (interactive && ex is not (OutOfMemoryException or AccessViolationException))
+        {
+            App.LogCrash("Settings", ex);
+            if (owner is { IsVisible: true }) MessageBox.Show(owner, ex.Message, Text("设置", "Settings"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            else Error(ex);
+        }
+        finally
+        {
+            openPreferences = null;
+            if (owner is RecorderIsland { IsVisible: true } recorder) recorder.Activate();
+        }
+    }
+    void ShowSettingsFor(Window? owner)
+    {
         var previousProvider = SettingsStore.AssistantProvider;
-        var sw = new SettingsWindow(IsVisible ? this : null, () =>
+        var sw = openPreferences = new SettingsWindow(owner, () =>
         {
             darkStage = SettingsStore.DarkStage;
             snapEnabled = SettingsStore.TimelineSnap;
             includeSoundLanes = SettingsStore.ShowSoundLanes;
-            RefreshVisibleStrips();
             island?.RefreshFromSettings();
+            if (!IsVisible) return;
+            RefreshVisibleStrips();
             StageBrush(); Chrome();
             if (doc == null) Empty(); else { Inspect(preserveScroll: true); QueueStill(immediate: true); }
         }, Record, () =>
@@ -936,7 +960,7 @@ internal sealed partial class Editor
             }
         }
         if (previousProvider != SettingsStore.AssistantProvider) provider = SettingsStore.AssistantProvider;
-        if (doc != null) RenderSidePanel();
+        if (doc != null && IsVisible) RenderSidePanel();
     }
 
     static void Menu(Button anchor, IEnumerable<(string Name, Action Action)> options)
