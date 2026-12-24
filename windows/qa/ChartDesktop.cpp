@@ -30,7 +30,7 @@ static bool matches(const wchar_t* key, const wchar_t* value) {
 int wmain(int argc, wchar_t** argv) {
     bool extended = argc == 5 || argc == 6;
     const std::wstring duration = argc == 6 ? argv[5] : L"3600";
-    if (duration != L"3600" && duration != L"600") return 2;
+    if (duration != L"3600" && duration != L"600" && !(duration == L"180" && matches(L"FOXREC_QA_RAPID_CHART", L"1"))) return 2;
     if ((!extended && argc != 3) || !matches(L"GITHUB_ACTIONS", L"true") ||
         !matches(L"RUNNER_ENVIRONMENT", L"github-hosted")) return 2;
     const fs::path app = extended ? fs::absolute(argv[1]) : fs::absolute(argv[1]) / L"FoxRec.exe";
