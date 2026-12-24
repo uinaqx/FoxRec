@@ -343,18 +343,30 @@ internal static class DS
         }
         canvas.SizeChanged += (_, _) => Layout();
 
-        bool dragging = false; double dragStartX = 0, dragStartFrac = 0; bool grabbedInBar = false;
+        bool dragging = false, previewed = false; double dragStartX = 0, dragStartFrac = 0; bool grabbedInBar = false;
         long lastPreviewMs = 0;
         void EmitPreview()
         {
+            InspectorValue.Display(track, title, format(current));
             if (onPreview == null) return;
             long now = Environment.TickCount64;
-            if (now - lastPreviewMs >= 28) { lastPreviewMs = now; onPreview(current); }
+            if (now - lastPreviewMs >= 28) { lastPreviewMs = now; previewed = true; onPreview(current); }
         }
-        void CommitIfChanged() { if (Math.Abs(current - value) > 1e-6) { value = current; onCommit(current); } }
+        void CommitIfChanged()
+        {
+            InspectorValue.Display(track, title, format(current), true);
+            if (previewed || Math.Abs(current - value) > 1e-6) { previewed = false; value = current; onCommit(current); }
+        }
+        InspectorValue.Capture(track, () =>
+        {
+            if (!dragging) return;
+            dragging = false; current = value; Layout();
+            InspectorValue.Cancel(track, previewed ? () => onPreview?.Invoke(value) : null);
+            previewed = false;
+        });
         void OpenExactEdit()
         {
-            editBox.Text = current.ToString("0.###", CultureInfo.InvariantCulture);
+            editBox.Text = InspectorValue.Input(current, format);
             valueText.Visibility = Visibility.Collapsed;
             editBox.Visibility = Visibility.Visible;
             editBox.Focus(); editBox.SelectAll();
@@ -362,20 +374,16 @@ internal static class DS
         void CloseExactEdit(bool save)
         {
             if (editBox.Visibility != Visibility.Visible) return;
-            if (save)
-            {
-                string raw = editBox.Text.Trim().Replace("%", "").Replace("×", "").Replace("x", "").Replace("s", "").Replace("°", "").Replace("px", "");
-                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
-                {
-                    if (format(1).Contains('%') && max <= 1.01 && parsed > 1.01) parsed /= 100.0;
-                    current = Snap(parsed);
-                    CommitIfChanged();
-                }
-            }
             editBox.Visibility = Visibility.Collapsed;
             valueText.Visibility = Visibility.Visible;
+            if (save && InspectorValue.TryParse(editBox.Text, format, out double parsed))
+            {
+                current = Snap(parsed);
+                CommitIfChanged();
+            }
             Layout();
         }
+        AutomationProperties.SetName(editBox, title);
         editBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) { CloseExactEdit(true); e.Handled = true; }
@@ -387,7 +395,9 @@ internal static class DS
         {
             if (editBox.Visibility == Visibility.Visible) return;
             if (e.ClickCount >= 2) { OpenExactEdit(); e.Handled = true; return; }
-            track.Focus(); track.CaptureMouse(); dragging = true;
+            track.Focus(); if (!track.CaptureMouse()) return;
+            dragging = true;
+            InspectorValue.Display(track, title, format(current));
             var pt = e.GetPosition(canvas);
             double w = canvas.ActualWidth, travel = Math.Max(w - inset * 2 - minBar, 1);
             double frac = max > min ? (current - min) / (max - min) : 0;
@@ -427,7 +437,7 @@ internal static class DS
             int dir = e.Key is Key.Right or Key.Up ? 1 : e.Key is Key.Left or Key.Down ? -1 : 0;
             if (dir != 0)
             {
-                double delta = (max - min) * (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 0.1 : 0.02) * dir;
+                double delta = (step > 0 ? step : (max - min) * .02) * (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1) * dir;
                 current = Snap(current + delta); Layout(); CommitIfChanged(); e.Handled = true;
             }
             else if (e.Key == Key.Enter) { OpenExactEdit(); e.Handled = true; }
@@ -497,11 +507,50 @@ internal static class DS
         }
         Render();
 
-        bool dragging = false; double startY = 0, startFrac = 0; long lastPreviewMs = 0;
-        void Commit() { if (Math.Abs(current - value) > 1e-6) { value = current; onCommit(current); } }
+        bool dragging = false, previewed = false; double startY = 0, startFrac = 0; long lastPreviewMs = 0;
+        void Commit()
+        {
+            InspectorValue.Display(dialCanvas, title, format(current), true);
+            if (previewed || Math.Abs(current - value) > 1e-6) { previewed = false; value = current; onCommit(current); }
+        }
+        InspectorValue.Capture(dialCanvas, () =>
+        {
+            if (!dragging) return;
+            dragging = false; current = value; Render();
+            InspectorValue.Cancel(dialCanvas, previewed ? () => onPreview?.Invoke(value) : null);
+            previewed = false;
+        });
+        var field = new TextBox { Width = Math.Max(46, box), FontSize = 12, Foreground = PrimaryText, CaretBrush = PrimaryText,
+            HorizontalContentAlignment = HorizontalAlignment.Center, Background = PanelRaised, BorderBrush = Highlight,
+            Visibility = Visibility.Collapsed, MaxLength = 32 };
+        AutomationProperties.SetName(field, title);
+        void BeginEntry()
+        {
+            field.Text = InspectorValue.Input(current, format);
+            readout.Visibility = Visibility.Collapsed; field.Visibility = Visibility.Visible;
+            field.Focus(); field.SelectAll();
+        }
+        void EndEntry(bool save)
+        {
+            if (field.Visibility != Visibility.Visible) return;
+            field.Visibility = Visibility.Collapsed; readout.Visibility = Visibility.Visible;
+            if (!save || !InspectorValue.TryParse(field.Text, format, out double parsed)) return;
+            current = Snap(parsed); Render(); Commit();
+        }
+        readout.Cursor = Cursors.IBeam;
+        readout.MouseLeftButtonDown += (_, e) => { BeginEntry(); e.Handled = true; };
+        field.LostFocus += (_, _) => EndEntry(true);
+        field.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.Escape)) return;
+            e.Handled = true; EndEntry(e.Key == Key.Enter);
+        };
         dialCanvas.MouseLeftButtonDown += (_, e) =>
         {
-            dialCanvas.Focus(); dialCanvas.CaptureMouse(); dragging = true;
+            if (e.ClickCount >= 2) { BeginEntry(); e.Handled = true; return; }
+            dialCanvas.Focus(); if (!dialCanvas.CaptureMouse()) return;
+            dragging = true;
+            InspectorValue.Display(dialCanvas, title, format(current));
             startY = e.GetPosition(dialCanvas).Y;
             startFrac = max > min ? (current - min) / (max - min) : 0;
             e.Handled = true;
@@ -513,7 +562,8 @@ internal static class DS
             double scale = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 0.002 : 0.007;
             current = Snap(min + Math.Clamp(startFrac + dy * scale, 0, 1) * (max - min));
             Render();
-            if (onPreview != null && Environment.TickCount64 - lastPreviewMs >= 28) { lastPreviewMs = Environment.TickCount64; onPreview(current); }
+            InspectorValue.Display(dialCanvas, title, format(current));
+            if (onPreview != null && Environment.TickCount64 - lastPreviewMs >= 28) { lastPreviewMs = Environment.TickCount64; previewed = true; onPreview(current); }
         };
         dialCanvas.MouseLeftButtonUp += (_, _) =>
         {
@@ -529,16 +579,17 @@ internal static class DS
         };
         dialCanvas.KeyDown += (_, e) =>
         {
+            if (e.Key == Key.Enter) { BeginEntry(); e.Handled = true; return; }
             int dir = e.Key is Key.Right or Key.Up ? 1 : e.Key is Key.Left or Key.Down ? -1 : 0;
             if (dir == 0) return;
-            double frac = max > min ? (current - min) / (max - min) : 0;
-            current = Snap(min + Math.Clamp(frac + dir * (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 0.1 : 0.03), 0, 1) * (max - min));
+            current = Snap(current + dir * (step > 0 ? step : (max - min) * .03) * (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1));
             Render(); Commit(); e.Handled = true;
         };
 
         var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
         col.Children.Add(dialCanvas);
         col.Children.Add(readout);
+        col.Children.Add(field);
         col.Children.Add(label);
         return col;
     }
@@ -620,14 +671,29 @@ internal static class DS
             fx = Math.Clamp((pt.X - r.X) / Math.Max(r.Width, 1), 0, 1);
             fy = Math.Clamp((pt.Y - r.Y) / Math.Max(r.Height, 1), 0, 1);
             UpdateVisual(true);
+            InspectorValue.Display(mapFrame, L.Text("焦点", "Focus"), $"{xVal.Text}  ·  {yVal.Text}");
             if (onPreview != null && Environment.TickCount64 - lastPreviewMs >= 28) { lastPreviewMs = Environment.TickCount64; onPreview(Math.Round(fx, 3), Math.Round(fy, 3)); }
         }
-        mapFrame.MouseLeftButtonDown += (_, e) => { dragging = true; mapFrame.CaptureMouse(); Pick(e.GetPosition(overlay)); e.Handled = true; };
+        mapFrame.Focusable = true;
+        mapFrame.MouseLeftButtonDown += (_, e) =>
+        {
+            mapFrame.Focus();
+            if (!mapFrame.CaptureMouse()) return;
+            dragging = true; Pick(e.GetPosition(overlay)); e.Handled = true;
+        };
+        InspectorValue.Capture(mapFrame, () =>
+        {
+            if (!dragging) return;
+            dragging = false; fx = focusX; fy = focusY; UpdateVisual(false);
+            InspectorValue.Cancel(mapFrame);
+        });
         mapFrame.MouseMove += (_, e) => { if (dragging) Pick(e.GetPosition(overlay)); };
         mapFrame.MouseLeftButtonUp += (_, _) =>
         {
             if (!dragging) return;
             dragging = false; mapFrame.ReleaseMouseCapture(); UpdateVisual(false);
+            InspectorValue.Display(mapFrame, L.Text("焦点", "Focus"), $"{xVal.Text}  ·  {yVal.Text}", true);
+            focusX = fx; focusY = fy;
             onCommit(Math.Round(fx, 3), Math.Round(fy, 3));
         };
 
@@ -770,8 +836,19 @@ internal static class DS
                 double d = hypot_dist(pt, nodes[i]);
                 if (d < best) { best = d; activeNode = i; }
             }
-            if (activeNode >= 0) { canvas.CaptureMouse(); Draw(); e.Handled = true; }
+            if (activeNode >= 0)
+            {
+                canvas.Focusable = true; canvas.Focus();
+                if (!canvas.CaptureMouse()) activeNode = -1;
+                Draw(); e.Handled = true;
+            }
         };
+        InspectorValue.Capture(canvas, () =>
+        {
+            if (activeNode < 0) return;
+            activeNode = -1; curEnter = enterDur; curExit = exitDur; curZoom = zoom; Draw();
+            InspectorValue.Cancel(canvas);
+        });
         canvas.MouseMove += (_, e) =>
         {
             if (activeNode < 0) return;
@@ -780,12 +857,17 @@ internal static class DS
             double m = Math.Clamp(Math.Exp(Math.Clamp((p.Bottom - pt.Y) / p.Height, 0, 1) * Math.Log(maxS)), 1.05, maxS);
             if (activeNode == 0) { curEnter = Math.Round(Math.Clamp(t, 0, Math.Min(3, total)), 2); curZoom = Math.Round(m, 2); }
             else if (activeNode == 1) { curExit = Math.Round(Math.Clamp(total - t, 0, Math.Min(3, total)), 2); curZoom = Math.Round(m, 2); }
+            InspectorValue.Display(canvas, activeNode == 0 ? L.Text("进入", "Enter") : L.Text("退出", "Exit"),
+                $"{(activeNode == 0 ? curEnter : curExit):0.##}s  ·  {curZoom:0.##}×");
             Draw();
         };
         canvas.MouseLeftButtonUp += (_, _) =>
         {
             if (activeNode < 0) return;
+            InspectorValue.Display(canvas, activeNode == 0 ? L.Text("进入", "Enter") : L.Text("退出", "Exit"),
+                $"{(activeNode == 0 ? curEnter : curExit):0.##}s  ·  {curZoom:0.##}×", true);
             activeNode = -1; canvas.ReleaseMouseCapture(); Draw();
+            zoom = curZoom; enterDur = curEnter; exitDur = curExit;
             onCommit(curZoom, curEnter, curExit);
         };
         return canvas;
@@ -832,11 +914,30 @@ internal static class DS
             tx = Math.Round(Math.Clamp((pt.X - w / 2) / (w / 2 - 14), -1, 1) * 35);
             ty = Math.Round(Math.Clamp((pt.Y - h / 2) / (h / 2 - 14), -1, 1) * 25);
             Draw();
+            InspectorValue.Display(box, L.Text("倾斜", "Tilt"), readout.Text);
             if (onPreview != null && Environment.TickCount64 - lastPreviewMs >= 28) { lastPreviewMs = Environment.TickCount64; onPreview(tx, ty); }
         }
-        box.MouseLeftButtonDown += (_, e) => { if (e.ClickCount >= 2) { tx = 0; ty = 0; Draw(); onCommit(0, 0); return; } drag = true; box.CaptureMouse(); Move(e.GetPosition(canvas)); };
+        box.Focusable = true;
+        box.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount >= 2) { tiltX = tiltY = tx = ty = 0; Draw(); onCommit(0, 0); return; }
+            box.Focus();
+            if (!box.CaptureMouse()) return;
+            drag = true; Move(e.GetPosition(canvas));
+        };
+        InspectorValue.Capture(box, () =>
+        {
+            if (!drag) return;
+            drag = false; tx = tiltX; ty = tiltY; Draw(); InspectorValue.Cancel(box);
+        });
         box.MouseMove += (_, e) => { if (drag) Move(e.GetPosition(canvas)); };
-        box.MouseLeftButtonUp += (_, _) => { if (!drag) return; drag = false; box.ReleaseMouseCapture(); onCommit(tx, ty); };
+        box.MouseLeftButtonUp += (_, _) =>
+        {
+            if (!drag) return;
+            drag = false; box.ReleaseMouseCapture();
+            InspectorValue.Display(box, L.Text("倾斜", "Tilt"), readout.Text, true);
+            tiltX = tx; tiltY = ty; onCommit(tx, ty);
+        };
 
         var col = new StackPanel();
         col.Children.Add(box);

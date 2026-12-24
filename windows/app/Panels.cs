@@ -52,6 +52,7 @@ internal sealed partial class Editor
 
     void Inspect(bool preserveScroll = false)
     {
+        if (!preserveScroll) HideInspectorValue();
         double savedScroll = preserveScroll ? inspectorScroll.VerticalOffset : 0;
         inspector.Children.Clear(); if (doc == null || Index < 0) return;
         inspectorPreview = null;

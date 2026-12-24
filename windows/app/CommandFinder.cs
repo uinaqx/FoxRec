@@ -76,6 +76,8 @@ internal sealed partial class Editor
             Add("png", "保存当前帧", "Save current frame", "Ctrl+Shift+E", () => ExportDialog("frame"), "导出 图片 PNG export screenshot");
             Add("audio", "导出音频", "Export audio", "", () => ExportDialog("audio"), "M4A");
             Add("source", "导出原始工程", "Export source project", "", () => ExportDialog("source"), "backup 备份");
+            Add("original", "原片快速导出", "Quick original MP4", "", () =>
+                SaveTake(ProjectRecordings(p).First(take => take.Id == p.Clips[Index].SourceId)), "无损 转封装 remux stream copy");
             Add("save", "保存项目", "Save project", "Ctrl+S", () => { if (FlushSave(true)) ShowToast(Text("项目已保存", "Saved")); });
             Add("versions", "项目历史版本", "Project versions", "", RestoreVersion, "历史记录 history");
             Add("tour", "编辑器分步引导", "Editor tour", "F1", GuideEditor);

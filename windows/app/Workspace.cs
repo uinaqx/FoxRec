@@ -70,6 +70,14 @@ internal sealed partial class Editor
 
     static void AnimateDouble(IAnimatable target, DependencyProperty prop, double to, double ms = 150)
     {
+        if (!SystemParameters.ClientAreaAnimation && target is DependencyObject control)
+        {
+            target.BeginAnimation(prop, null);
+            if (target is ScaleTransform) to = 1;
+            if (target is TranslateTransform && prop == TranslateTransform.YProperty) to = 0;
+            control.SetCurrentValue(prop, to);
+            return;
+        }
         var anim = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms))
         {
             EasingFunction = EaseOut,
@@ -124,6 +132,7 @@ internal sealed partial class Editor
     void ShowToast(string message)
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => ShowToast(message)); return; }
+        HideInspectorValue();
         toastText.Text = message;
         toastBorder.Visibility = Visibility.Visible;
         toastBorder.Opacity = 0;

@@ -127,6 +127,11 @@ internal sealed partial class Editor
         await Task.Run(() => VerifyHeldPreview(d));
         log("PASS viewport and DPI preview budget, one bitmap for one hour of freeze, timed masks and captions invalidate hold");
         VerifyFinder(d, output);
+        var originalWindow = OriginalDialog(ProjectRecordings(d).First());
+        originalWindow.Show(); originalWindow.UpdateLayout();
+        CaptureUi((FrameworkElement)originalWindow.Content, Path.Combine(output, "original-mp4.png"));
+        ClickUi(originalWindow, "original.cancel");
+        Assert(!originalWindow.IsVisible && operation == null, "original video cancellation");
         await Ready();
         log("PASS bilingual commands, keyboard selection, direct and relative jumps, marker and caption lookup");
         foreach (string label in new[] { "Trim pauses and add captions", "自动精简停顿并添加双语字幕" })
@@ -614,6 +619,9 @@ internal sealed partial class Editor
         Assert(d.Clips[1].Scene.Background == "#775588" && d.Clips[1].Scene.Zoom == otherZoom, "copy pane without overwriting zoom");
         Undo(); Undo();
         log("PASS apply background across clips without overwriting motion, undo");
+        VerifyInspectorValues(d, output);
+        log("PASS inspector percent, time, pixel and angle units, exact knob entry, preview readout, cancellation and undo");
+        ShowInspector("画面", "背景");
         Click("inspector.back");
         Click("editor.workspace.tool.运镜");
         SetTime(.8, true);

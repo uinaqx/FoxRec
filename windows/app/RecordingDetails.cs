@@ -217,7 +217,10 @@ internal sealed partial class Editor
         }, "paste", id: "details.copy");
         copy.ToolTip = Text("仅复制统计数据，不含素材名称、设备名称和路径", "Only counters and format information. Names and paths are excluded.");
         copy.Margin = new Thickness(0,0,10,0);
+        copy.Width = 145;
         footer.Children.Add(copy);
+        footer.Children.Add(DS.PillButton(Text("原片快速导出…", "Quick original MP4…"),
+            () => { dialog.Close(); SaveTake(source); }, "download", id: "details.original"));
         root.Children.Add(footer);
         dialog.PreviewKeyDown += (_,e) => { if (e.Key == Key.Escape) dialog.Close(); };
         dialog.ShowDialog();

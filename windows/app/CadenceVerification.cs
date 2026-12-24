@@ -31,6 +31,9 @@ internal static partial class Verification
             using var shot = Media.RenderStillBitmap(p, i / 60d, 0, ct);
             Expect(i, shot.GetPixel(32, 32).Red);
         }
+        string original = Path.Combine(folder, "original.mp4");
+        Media.SaveOriginal(p, Guid.Empty, original, false, false, ct, _ => { });
+        Check(CopySignature(input, ct) == CopySignature(original, ct), "VFR MP4 packet or timing changed");
         string output = Path.Combine(folder, "ranged.mp4");
         var selected = new ExportInterval(11 / 60d, 160 / 60d + .005684);
         Check(selected.FrameCount(p, 60) == 150 && new ExportInterval(0, 2).FrameCount(p, 60) == 120,

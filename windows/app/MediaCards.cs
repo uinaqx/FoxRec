@@ -191,6 +191,7 @@ internal sealed partial class Editor
             (Text("添加为无声画中画", "Add as silent overlay"), () => AddRecording(source, true)),
             (Text("将完整录屏追加到主轨", "Append full recording"), () => AddRecording(source, false)),
             (Text("录制详情", "Recording details"), () => ShowRecordingDetails(source.Id)),
+            (Text("原片快速导出…", "Quick original MP4…"), () => SaveTake(source)),
             (Text("重命名录制…", "Rename recording…"), Rename),
             (Text("收藏录屏画面", "Save screen video to library"), SaveVideo),
             (Text("在文件夹中显示", "Show in folder"), () => FileLocations.OpenFolder(folder))

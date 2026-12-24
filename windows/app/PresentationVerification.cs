@@ -3,12 +3,70 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace DogSC;
 
 internal sealed partial class Editor
 {
+    void VerifyInspectorValues(Project project, string output)
+    {
+        static void Expect(string input, Func<double, string> format, double expected)
+        {
+            if (!InspectorValue.TryParse(input, format, out double parsed) || Math.Abs(parsed - expected) > 1e-8)
+                throw new Exception("inspector input " + input);
+        }
+        Expect("85", n => $"{n:P1}", .85);
+        Expect("135％", n => $"{n:P0}", 1.35);
+        Expect("0，5%", n => $"{n:P1}", .005);
+        Expect("12 px", n => $"{n:0}px", 12);
+        Expect("150 ms", n => $"{1000 * n:+0;-0;0} ms", .15);
+        Expect("−0.5秒", n => $"{1000 * n:+0;-0;0} ms", -.5);
+        Expect("1，5倍", n => $"{n:0.#}×", 1.5);
+        Expect("-36度", n => $"{n:0}°", -36);
+        Expect("15%", n => $"{n:0}%", 15);
+        foreach (var input in new[] { "NaN", "-Infinity", "1e680", "", "1.2.3", "4%5" })
+            if (InspectorValue.TryParse(input, n => $"{n:P0}", out _)) throw new Exception("non-number accepted");
+        if (InspectorValue.Input(.0735, n => $"{n:P2}") != "7.35") throw new Exception("exact percent prefill");
+        static T? First<T>(DependencyObject root, string label) where T : FrameworkElement
+        {
+            if (root is T item && AutomationProperties.GetName(item) == label) return item;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
+                if (First<T>(VisualTreeHelper.GetChild(root, i), label) is { } found) return found;
+            return null;
+        }
+        void KeyOn(UIElement target, Key key, RoutedEvent route)
+        {
+            var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, Environment.TickCount, key)
+                { RoutedEvent = route };
+            target.RaiseEvent(input);
+            if (!input.Handled) throw new Exception("value field ignored " + key);
+        }
+        var before = project.Clips[Index].Scene.Padding;
+        int count = undo.Count;
+        ShowInspector("画面", "布局"); UpdateLayout();
+        string name = L.Text("边距", "Padding");
+        var dial = First<Canvas>(inspector, name) ?? throw new Exception("no padding knob");
+        KeyOn(dial, Key.Enter, Keyboard.KeyDownEvent);
+        var field = First<TextBox>(inspector, name) ?? throw new Exception("no knob input");
+        field.Text = before != .19 ? "19%" : "20%";
+        KeyOn(field, Key.Enter, Keyboard.PreviewKeyDownEvent);
+        if (project.Clips[Index].Scene.Padding == before || undo.Count != count + 1 ||
+            !parameterPill.IsVisible || parameterName.Text != name || !parameterValue.Text.EndsWith('%'))
+            throw new Exception("knob exact entry, live readout or undo boundary");
+        UpdateLayout();
+        CaptureUi((FrameworkElement)Content, Path.Combine(output, "inspector-value.png"));
+        Undo();
+        PreviewScene(() => project.Clips[Index].Scene.Padding = .29);
+        if (!CancelValueGesture() || project.Clips[Index].Scene.Padding != before ||
+            parameterPill.Visibility != Visibility.Collapsed || undo.Count != count)
+            throw new Exception("cancel value gesture left a stale preview or history item");
+        GoBack();
+    }
+
     void VerifyFinder(Project project, string output)
     {
         static void Assert(bool value, string message) { if (!value) throw new Exception(message); }

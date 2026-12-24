@@ -23,7 +23,7 @@ internal sealed class GuidedTour(Window owner)
             dc.DrawRoundedRectangle(null, new Pen(DS.Highlight, 2), area, 7, 7);
         }
     }
-    readonly Popup card = new() { AllowsTransparency = true, StaysOpen = true, PopupAnimation = PopupAnimation.Fade };
+    readonly Popup card = new() { AllowsTransparency = true, StaysOpen = true, PopupAnimation = SystemParameters.ClientAreaAnimation ? PopupAnimation.Fade : PopupAnimation.None };
     Step[]? steps;
     Action? done;
     int index;

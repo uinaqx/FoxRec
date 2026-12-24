@@ -192,6 +192,7 @@ internal static partial class Verification
             VerifyLinkedTiming(p);
             Pass("linked camera and screen layouts, independent split IDs, 170 frames of camera, screen and zoom continuity");
             Pass(CheckVersions(p, folder));
+            Pass(VerifyOriginal(p, Guid.Empty, Path.Combine(folder, "原画含音轨.mp4"), true, ct));
             string video = Path.Combine(folder, "素材 test.mp4");
             Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
                 "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
@@ -591,6 +592,7 @@ internal static partial class Verification
             film.Sources[^1].Markers.Add(.4);
             Check(Math.Abs(film.MarkerTimes().Last() - 1.5) < .001, "source markers");
             Check(film.Clips.Count == 2 && File.Exists(film.Track(film.Clips[1], "system.wav")), "video audio extraction");
+            Pass(VerifyOriginal(film, film.Clips[1].SourceId, Path.Combine(folder, "second-original.mp4"), false, ct));
             film.Clips[1] = film.Clips[1] with { Speed = 1.5 };
             film.Freeze(1.1, .4);
             File.Copy(video, Path.Combine(folder, "camera.mp4"));
