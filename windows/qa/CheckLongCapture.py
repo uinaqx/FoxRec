@@ -76,8 +76,8 @@ def check_source_clock(stats, times, pts, count, duration, rapid):
           stats["held"] + stats["updated"] == len(times) and stats["writerDropped"] == 0,
           "source timing counters disagree")
     check(abs(pts[0]) < .001 and 0 < duration - pts[-1] < .35 and
-          abs(duration - stats["seconds"]) < .05, "incomplete source clock endpoints")
-    check(abs((stats["samples"] + stats["missed"]) / rate - stats["seconds"]) < .01,
+          abs(duration - stats["seconds"]) < .00005, "incomplete source clock endpoints")
+    check(abs((stats["samples"] + stats["missed"]) / rate - stats["seconds"]) < .000001,
           "source sample clock drift")
     check(stats["omitted"] > 0, "did not omit redundant samples")
     if not rapid:

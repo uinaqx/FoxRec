@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tune:
-        description: Also measure the D3D11 WARP capture adapter
+        description: Measure alternate timing and encoder settings (60 second trials)
         type: boolean
         required: false
         default: false
@@ -105,26 +105,41 @@ jobs:
           ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
           if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
-      - name: Measure the WARP capture adapter on the same desktop
+      - name: Compare capture interval and encoder delay on the same desktop
         if: inputs.tune
         shell: pwsh
         run: |
           $arch = '${{ matrix.arch }}'
           $src = "$PWD/control/windows/native/capture.cpp"
+          $media = "$PWD/control/windows/native/media.h"
           $original = [IO.File]::ReadAllText($src)
-          $warp = $original.Replace('if (FAILED(createDevice(D3D_DRIVER_TYPE_HARDWARE))) check_hresult(createDevice(D3D_DRIVER_TYPE_WARP));', 'check_hresult(createDevice(D3D_DRIVER_TYPE_WARP));')
-          if ($warp -eq $original) { throw 'Missing test device selection' }
-          [IO.File]::WriteAllText($src, $warp)
-          ./control/windows/native/build.cmd $arch
-          if ($LASTEXITCODE) { throw 'Control compilation failed' }
-          $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
-          $control = "$PWD/control/windows/native/out$part"
-          $dir = "$env:RUNNER_TEMP/control-source"
-          New-Item -Type Directory -Force "$control/tools" | Out-Null
-          Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$control/tools"
-          ./DynamicCapture.exe "$control/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source-cpu
-          if ($LASTEXITCODE) { throw 'Control recording failed' }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$control/tools" --source
+          $sink = [IO.File]::ReadAllText($media)
+          foreach ($variant in 'latency','interval2','immediate') {
+            Write-Host "Variant $variant"
+            $capture = $original
+            $encoder = $sink
+            if ($variant -eq 'latency') {
+              $encoder = $sink.Replace('attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE);','attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE); attr->SetUINT32(MF_LOW_LATENCY,TRUE);')
+            } elseif ($variant -eq 'interval2') {
+              $capture = $original.Replace('60 ? 0ms : 4ms','60 ? 2ms : 4ms')
+            } else {
+              $capture = $original.Replace('if (due - beginCopy >= 20000) context->Flush();','context->Flush();')
+            }
+            if ($capture -eq $original -and $encoder -eq $sink) { throw 'Missing variant' }
+            [IO.File]::WriteAllText($src, $capture)
+            [IO.File]::WriteAllText($media, $encoder)
+            ./control/windows/native/build.cmd $arch
+            if ($LASTEXITCODE) { throw 'Control compilation failed' }
+            $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
+            $control = "$PWD/control/windows/native/out$part"
+            $dir = "$env:RUNNER_TEMP/control-$variant"
+            New-Item -Type Directory -Force "$control/tools" | Out-Null
+            Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$control/tools"
+            ./DynamicCapture.exe "$control/FoxRec.Capture.exe" $dir ${{ matrix.fps }} 60 --source-cpu
+            if ($LASTEXITCODE) { throw 'Control recording failed' }
+            python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 60 "$control/tools" --source
+            if ($LASTEXITCODE) { throw 'Control check failed' }
+          }
       - name: Measure original frame IDs without an encoder
         if: inputs.observe
         shell: pwsh

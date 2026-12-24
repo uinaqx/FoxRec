@@ -153,7 +153,7 @@ def verify(folder, fps, seconds, tools, adaptive=False):
     if "writerDropped" in stats:
         check(stats["writerDropped"] + stats.get("omitted", 0) == stats["samples"] - stats["submitted"] and
               stats["missed"] + stats["samples"] == round(stats["seconds"] * fps), "inconsistent delivery counters")
-        check(abs(stats["seconds"] - span) < .035, "video duration disagrees with the sampling clock")
+        check(abs(stats["seconds"] - span) < .00005, "video duration disagrees with the sampling clock")
         check(stats["resourceSamples"] > 0 and 0 <= stats["cpuPeak"] <= 100 and
               0 <= stats["systemCpuPeak"] <= 100 and stats["peakMiB"] > 0, "bad load statistics")
     fresh = [0.0] + [t for i, t in enumerate(times) if i > 0 and ids[i] > ids[i - 1]] + [span]
@@ -194,7 +194,7 @@ def verify(folder, fps, seconds, tools, adaptive=False):
         stabilized = f"settb=1/6000000,setpts='if(isnan(PREV_OUTPTS),{at},min({at}+{step*5},max(PREV_OUTPTS+{step},{at})))',"
         slots = math.ceil(int(video["duration_ts"]) * Fraction(video["time_base"]) * fps)
         aligned = sample("aligned", stabilized + regular, slots)
-        check(len(aligned) <= round(stats["seconds"] * fps), "phantom frame past the recording clock")
+        check(len(aligned) == slots == round(stats["seconds"] * fps), "missing or extra frame at the end")
         print(f"Tail: {(span-times[-1])*1000:.3f} ms; final presented ID {ids[-1]}, last sampled {aligned[-1]}")
         check(set(aligned) == set(ids), "lost an acquired scene during fixed-rate sampling")
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")

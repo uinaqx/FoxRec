@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <deque>
 #include <exception>
+#include <iomanip>
 
 // Live software encoder for explicitly selected GDI capture and for WGC
 // devices without a usable Media Foundation sink. Keep the recording clock,
@@ -316,7 +317,7 @@ public:
             << ",\"writerDropped\":" << dropped() << ",\"resourceSamples\":" << load.count
             << ",\"cpuPeak\":" << load.cpuPeak / 10. << ",\"systemCpuPeak\":" << load.systemPeak / 10.
             << ",\"peakMiB\":" << load.memoryPeak
-            << ",\"submitted\":" << submitted << ",\"seconds\":" << ticks / 1e7 << "}\n";
+            << ",\"submitted\":" << submitted << ",\"seconds\":" << std::fixed << std::setprecision(7) << ticks / 1e7 << "}\n";
     }
 };
 
