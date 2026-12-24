@@ -28,6 +28,13 @@ inline constexpr bool overlapReadback(int fps, int width, int height) noexcept {
         pixels >= 2560 * 1440 && pixels <= 4096 * 2304;
 }
 
+// ContentSize can already be the new window size while WGC still exposes
+// a clipped texture from the previous pool. Never submit an invalid D3D box.
+inline constexpr bool fitsCaptureTexture(uint32_t width, uint32_t height, int x, int y, int w, int h) noexcept {
+    return x >= 0 && y >= 0 && w > 0 && h > 0 &&
+        int64_t(x) + w <= width && int64_t(y) + h <= height;
+}
+
 // A fixed-rate encoder and the compositor have independent phases. When
 // active motion crosses a sampling boundary, let that presentation arrive
 // before holding the previous image. Don't delay idle sources or add time

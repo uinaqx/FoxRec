@@ -151,16 +151,19 @@ internal sealed partial class Editor
                     compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: hevc, manual: true, sourceTiming: adaptive, halfSize: half);
                 bar.Completed += _ => completed.TrySetResult();
                 bar.Show();
+                void StillRunning(string what)
+                {
+                    if (!completed.Task.IsCompleted) return;
+                    string path = Path.Combine(output, "capture.log");
+                    string detail = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+                    throw new IOException($"{mode} exited ({bar.CaptureExitCode}) before {what}. {detail}");
+                }
                 async Task Until(Func<bool> condition, string what)
                 {
                     var timeout = Stopwatch.StartNew();
                     while (!condition())
                     {
-                        if (completed.Task.IsCompleted)
-                        {
-                            string path = Path.Combine(output, "capture.log");
-                            throw new IOException(File.Exists(path) ? File.ReadAllText(path).Trim() : "Capture exited before " + what);
-                        }
+                        StillRunning(what);
                         if (timeout.Elapsed.TotalSeconds > 20) throw new TimeoutException(what);
                         await Task.Delay(40);
                     }
@@ -183,9 +186,12 @@ internal sealed partial class Editor
                     // and the order of colour changes must not follow it.
                     view.FitWindow(desktopBounds, 1920, 1080);
                     await Task.Delay(520);
+                    StillRunning("resizing to 1080p");
                     view.FitWindow(desktopBounds, width, height);
                     await Task.Delay(520);
+                    StillRunning("returning to 4K");
                 }
+                StillRunning("live status");
                 Require(bar.Statistics is { Available: true, Frames: > 0, MicSamples: 0, SystemSamples: 0 }, "live frame and disabled audio reporting");
                 Require(bar.Statistics is { SourceUpdates: > 0, Missed: >= 0, Dropped: >= 0 } &&
                     bar.Statistics.IsWgc == !mode.StartsWith("gdi", StringComparison.Ordinal), "live source and sampling counters");
@@ -211,6 +217,7 @@ internal sealed partial class Editor
                 ClickUi(bar, "recorder.recording.manual-focus");
                 ClickUi(bar, "recorder.recording.marker");
                 await Task.Delay(670);
+                StillRunning("reading storage counters");
                 Require(bar.Statistics!.FreeMiB > 0, "free space reporting");
                 Log($"Live stats {bar.Statistics.Frames} frames, {bar.Statistics.FreeMiB} MiB free, no inactive audio data");
                 if (mode == "gdi-hevc") bar.SetStopTimer(.12);
@@ -226,6 +233,7 @@ internal sealed partial class Editor
                     ClickUi(bar, "recorder.stop");
                 }
                 await completed.Task.WaitAsync(TimeSpan.FromSeconds(mode == "window" ? 10 : 30));
+                Require(bar.CaptureExitCode == 0 && bar.Statistics == null, "capture completed and released status");
                 if (!view.IsDisposed) view.Close();
                 if (mode == "window")
                 {

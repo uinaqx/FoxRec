@@ -7,6 +7,12 @@
 #include <iostream>
 
 int main() {
+    static_assert(fitsCaptureTexture(3840, 2160, 0, 0, 3840, 2160));
+    static_assert(fitsCaptureTexture(1920, 1080, 320, 180, 1600, 900));
+    static_assert(!fitsCaptureTexture(1920, 1080, 0, 0, 3840, 2160));
+    static_assert(!fitsCaptureTexture(1920, 1080, 320, 181, 1600, 900));
+    static_assert(!fitsCaptureTexture(1920, 1080, -1, 0, 1600, 900));
+    static_assert(!fitsCaptureTexture(1920, 1080, INT32_MAX, 0, 1600, 900));
     static_assert(overlapReadback(60, 3840, 2160) && overlapReadback(60, 1440, 2560));
     static_assert(!overlapReadback(30, 3840, 2160) && !overlapReadback(60, 1920, 1080));
     static_assert(!overlapReadback(60, 5120, 2880) && !overlapReadback(60, -3840, -2160));

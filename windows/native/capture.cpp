@@ -272,15 +272,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
         }
     };
-    if (compatibility) {
-        if (t.window || !t.monitor) throw std::runtime_error("Compatibility mode requires a monitor.");
-        size.Width = originalBounds.right - originalBounds.left;
-        size.Height = originalBounds.bottom - originalBounds.top;
-    } else {
-        if (!GraphicsCaptureSession::IsSupported()) throw std::runtime_error("Windows Graphics Capture unavailable. Select compatibility mode for monitor or region capture.");
-        auto api = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
-        if (t.window) check_hresult(api->CreateForWindow(t.window, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
-        else check_hresult(api->CreateForMonitor(t.monitor, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
+    auto createGraphicsDevice = [&] {
+        device = nullptr;
         auto createDevice = [&](D3D_DRIVER_TYPE type) {
             gpu = nullptr; context = nullptr;
             return D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
@@ -290,6 +283,17 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         winrt::com_ptr<::IInspectable> inspect;
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(gpu.as<IDXGIDevice>().get(), inspect.put()));
         device = inspect.as<IDirect3DDevice>();
+    };
+    if (compatibility) {
+        if (t.window || !t.monitor) throw std::runtime_error("Compatibility mode requires a monitor.");
+        size.Width = originalBounds.right - originalBounds.left;
+        size.Height = originalBounds.bottom - originalBounds.top;
+    } else {
+        if (!GraphicsCaptureSession::IsSupported()) throw std::runtime_error("Windows Graphics Capture unavailable. Select compatibility mode for monitor or region capture.");
+        auto api = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        if (t.window) check_hresult(api->CreateForWindow(t.window, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
+        else check_hresult(api->CreateForMonitor(t.monitor, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
+        createGraphicsDevice();
         size = item.Size();
         pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
         session = pool.CreateCaptureSession(item);
@@ -337,6 +341,15 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         com_ptr<ID3D11Texture2D> tex;
         check_hresult(frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
             ->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void()));
+        D3D11_TEXTURE2D_DESC actual{};
+        tex->GetDesc(&actual);
+        if (!fitsCaptureTexture(actual.Width, actual.Height, t.x, t.y, layout.srcW, layout.srcH) ||
+            actual.SampleDesc.Count != 1 || actual.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
+            tex = nullptr;
+            frame.Close();
+            ++superseded;
+            return false;
+        }
         D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
         stagedTime = frame.SystemRelativeTime().count();
         auto beginCopy = clock100();
@@ -352,6 +365,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         tex = nullptr;
         frame.Close();
         staged = true;
+        return true;
     };
     auto closeGraphics = [&] {
         stopWatching();
@@ -405,6 +419,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     CaptureScheduling schedule;
     auto deadline = clock100() + 80000000;
     bool resumeCapture = false;
+    int deviceRestarts = 0;
     long long delivered = 0, resized = 0;
     auto trace = [&] {
         if (!cadence || frames <= reported) return;
@@ -437,17 +452,23 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             continue;
         }
         if (compatibility && !desktop) desktop = std::make_unique<DesktopCopy>();
+        std::shared_ptr<BYTE> surface;
+        bool fresh = false, waited = false, changed = false;
+        long long sourceTime = -1;
+        long long now, elapsed;
+        try {
         if (resumeCapture) {
             auto current = item.Size();
-            if (current.Width > 1 && current.Height > 1) { size = current; prepare(); }
+            if (current.Width > 1 && current.Height > 1) size = current;
+            prepare();
             pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
             session = pool.CreateCaptureSession(item);
             configureSession(session);
             startGraphics();
             resumeCapture = false;
         }
-        auto now = clock100();
-        auto elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
+        now = clock100();
+        elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
         if (elapsed < nextDue) {
             // Claim the presentation as soon as WGC signals it. Keep one
             // image ahead so it cannot be overwritten by the next repaint.
@@ -470,9 +491,6 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         // Publish the clock only when the first complete frame is available.
         // Reusing the time sampled before a cold BitBlt or GPU map would
         // backdate the epoch into packets already discarded during warm-up.
-        std::shared_ptr<BYTE> surface;
-        bool fresh = false, waited = false, changed = false;
-        long long sourceTime = -1;
         auto acquire = [&] {
             if (early) return std::exchange(early, Direct3D11CaptureFrame{nullptr});
             if (arrival && *arrival) ResetEvent(arrival->get());
@@ -513,11 +531,12 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 // A growing window may have been clipped to the old pool. Drop
                 // that frame, release all surfaces, then request its new size.
                 latest.Close(); latest = nullptr;
-                stopWatching();
+                // Recreate can retain an old-size WGC presentation while a
+                // free-threaded callback is finishing. Give the same item
+                // a fresh pool and session, just as on pause and resume.
+                closeGraphics();
                 ++resized; size = content;
-                prepare();
-                pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
-                watchFrames();
+                resumeCapture = true;
                 continue;
             }
             if (content.Width >= t.x + layout.srcW && content.Height >= t.y + layout.srcH) stage(latest);
@@ -546,10 +565,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                             early = std::move(frame);
                         } else {
                             std::swap(staging, spare);
-                            stage(frame);
-                            queued = true;
-                            ++timing.prefetched;
-                            ++timing.overlapped;
+                            queued = stage(frame);
+                            if (queued) {
+                                ++timing.prefetched;
+                                ++timing.overlapped;
+                            } else std::swap(staging, spare);
                         }
                         break;
                     }
@@ -597,6 +617,28 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             fresh = true;
             if (!take.epoch) take.start(mask, clock100());
             if (movie.followsSource()) sourceTime = timestamp - take.epoch - pausedTotal100.load();
+        }
+        } catch (const winrt::hresult_error& failure) {
+            // Recover only the acquisition device. Never switch to capturing
+            // the full desktop, reset audio, or reopen the encoder.
+            if (!gpu || compatibility || deviceRestarts >= 2 || closed->load()) throw;
+            auto reason = gpu->GetDeviceRemovedReason();
+            if (SUCCEEDED(reason) && failure.code().value != DXGI_ERROR_DEVICE_REMOVED &&
+                failure.code().value != DXGI_ERROR_DEVICE_RESET) throw;
+            ++deviceRestarts;
+            report("Capture device lost (" + std::to_string(reason) + "). Restoring the same source.");
+            try { closeGraphics(); }
+            catch (const winrt::hresult_error&) {
+                notification.revoke();
+                inbox.reset(); early = nullptr; session = nullptr; pool = nullptr;
+            }
+            staged = false; stagedPlanar = false;
+            staging = nullptr; spare = nullptr;
+            overlapAvailable = false;
+            if (compact) { compact.reset(); timing.color.fallback = true; }
+            createGraphicsDevice();
+            resumeCapture = true;
+            continue;
         }
         // Start the clock on the first real frame, never write a black lead-in.
         if (!take.epoch) { Sleep(2); continue; }

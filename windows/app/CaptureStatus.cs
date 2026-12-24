@@ -17,17 +17,19 @@ internal sealed class CaptureStatus : IDisposable
     internal string Name { get; } = @"Local\FoxRec-status-v2-" + Guid.NewGuid().ToString("N");
     readonly MemoryMappedFile mapping;
     readonly MemoryMappedViewAccessor view;
-    internal bool Available => view.ReadInt32(0) == 0x46525831;
-    internal int Frames => Available ? Math.Max(0, view.ReadInt32(4)) : 0;
-    internal int FreeMiB => Available && view.ReadInt32(28) > 0 ? view.ReadInt32(24) : -1;
-    internal int SystemSamples => Available ? view.ReadInt32(16) : 0;
-    internal int MicSamples => Available ? view.ReadInt32(20) : 0;
-    internal bool IsWgc => view.ReadInt32(32) == 1;
-    internal int SourceUpdates => Math.Max(0, view.ReadInt32(36));
-    internal int Missed => Math.Max(0, view.ReadInt32(40));
-    internal int Dropped => Math.Max(0, view.ReadInt32(44));
-    internal bool FollowsSource => view.ReadInt32(60) == 1;
-    internal int Accepted => view.ReadInt32(32) != 0 ? Math.Max(0, view.ReadInt32(56)) : Frames;
+    bool disposed;
+    int Read(long offset) => disposed ? 0 : view.ReadInt32(offset);
+    internal bool Available => Read(0) == 0x46525831;
+    internal int Frames => Available ? Math.Max(0, Read(4)) : 0;
+    internal int FreeMiB => Available && Read(28) > 0 ? Read(24) : -1;
+    internal int SystemSamples => Available ? Read(16) : 0;
+    internal int MicSamples => Available ? Read(20) : 0;
+    internal bool IsWgc => Read(32) == 1;
+    internal int SourceUpdates => Math.Max(0, Read(36));
+    internal int Missed => Math.Max(0, Read(40));
+    internal int Dropped => Math.Max(0, Read(44));
+    internal bool FollowsSource => Read(60) == 1;
+    internal int Accepted => Read(32) != 0 ? Math.Max(0, Read(56)) : Frames;
     int prevFrames, prevUpdates, prevMissed, prevDropped, prevAccepted;
     double previous;
     double? rate, updateRate, sampleRate;
@@ -74,7 +76,12 @@ internal sealed class CaptureStatus : IDisposable
         };
         menu.IsOpen = true;
     }
-    public void Dispose() { view.Dispose(); mapping.Dispose(); }
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        view.Dispose(); mapping.Dispose();
+    }
 
     sealed class Meter
     {
@@ -121,8 +128,8 @@ internal sealed class CaptureStatus : IDisposable
     internal void Update(double seconds, bool paused, double? until)
     {
         if (!Available) return;
-        system?.Update(SystemSamples, view.ReadInt32(8), paused);
-        mic?.Update(MicSamples, view.ReadInt32(12), paused);
+        system?.Update(SystemSamples, Read(8), paused);
+        mic?.Update(MicSamples, Read(12), paused);
         if (paused || seconds < previous || seconds - previous >= 1)
         {
             int samples = Frames, updated = SourceUpdates, missed = Missed, dropped = Dropped, accepted = Accepted;
@@ -156,8 +163,8 @@ internal sealed class CaptureStatus : IDisposable
             Text($"  ·  可用 {space} MB", $"  ·  {space} MB free");
         string left = until is double end ? "  ·  " + Text("剩余 ", "Left ") + Editor.Timecode(Math.Max(0, end - seconds))[..^3] : "";
         string source = updateRate is double fresh ? Text($"  ·  更新 {fresh:0.0}/秒", $"  ·  {fresh:0.0} updates/s") : "";
-        int memory = view.ReadInt32(52);
-        string load = memory > 0 ? $"  ·  CPU {view.ReadInt32(48) / 10d:0.#}%" : "";
+        int memory = Read(52);
+        string load = memory > 0 ? $"  ·  CPU {Read(48) / 10d:0.#}%" : "";
         Report.Text = (FollowsSource ? "VFR  ·  " : "") + fps + source + load + capacity + left;
         Report.ToolTip = Text($"采样 {Frames} 帧，漏采 {Missed} 帧，写入队列丢弃 {Dropped} 帧",
             $"{Frames} sampled, {Missed} missed, {Dropped} dropped in queue") +

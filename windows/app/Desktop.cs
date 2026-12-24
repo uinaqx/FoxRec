@@ -187,7 +187,8 @@ internal sealed class RecordingBar : Window
     readonly CameraMonitor? preview;
     readonly int presentation;
     readonly CaptureStatus? stats;
-    internal CaptureStatus? Statistics => stats;
+    internal CaptureStatus? Statistics => finished ? null : stats;
+    internal int? CaptureExitCode { get; private set; }
     bool spaceWarned;
     double? stopAt;
     bool finished, isPaused, stopPending, acknowledgedPause, affinityOk;
@@ -632,6 +633,7 @@ internal sealed class RecordingBar : Window
     {
         if (capture.HasExited)
         {
+            CaptureExitCode = capture.ExitCode;
             if (presentation != 0) Desktop.RestorePresentation(capture.Id);
             FinishManualFocusSpan();
             focusPollTimer?.Stop();

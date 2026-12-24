@@ -72,6 +72,7 @@ jobs:
         timeout-minutes: 8
         run: ./windows/qa/CheckCharts.ps1
       - name: Drive the standard app via desktop UI Automation
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 5
         shell: powershell
         run: ./windows/qa/HostedJourney.ps1 -Exe "$env:FOXREC_APP/FoxRec.exe" -Output "$env:RUNNER_TEMP/journey"
@@ -86,7 +87,7 @@ jobs:
       - name: Diagnostic reports
         if: failure()
         run: |
-          foreach ($f in 'chart/*/capture.log','chart/*/encoder.log','functional/*/*.log') {
+          foreach ($f in 'chart/*/capture.log','chart/*/encoder.log','window-check/*/capture.log','window-check/*/encoder.log','functional/*/*.log') {
             Get-ChildItem -Path "$env:RUNNER_TEMP/$f" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name; Get-Content -Tail 15 $_ }
           }
           if (Test-Path "$env:LOCALAPPDATA/FoxRec/crash.log") { Get-Content -Tail 60 "$env:LOCALAPPDATA/FoxRec/crash.log" }

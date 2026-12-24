@@ -474,6 +474,10 @@ internal sealed partial class Editor
                 monitor.Report.Text.Contains("5") && monitor.Report.Text.Contains("FPS"), "sample and submission rates conflated");
             monitor.Update(1, true, null);
             Assert(!monitor.Report.Text.Contains("FPS"), "paused rate remained visible");
+            monitor.Dispose();
+            monitor.Update(2, false, null);
+            Assert(!monitor.Available && monitor.Frames == 0 && monitor.FreeMiB == -1 && !monitor.IsWgc &&
+                monitor.Accepted == 0 && monitor.Dropped == 0, "late status callback after recorder exit");
         }
         var health = new CaptureHealth();
         health.Observe(1, 59, 1, 0, 1);
