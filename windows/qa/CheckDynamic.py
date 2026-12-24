@@ -55,6 +55,7 @@ def verify(folder, fps, seconds, tools, adaptive=False):
     check((video["width"], video["height"], video["codec_name"]) == (1920, 1080, "h264"), "wrong video format")
     span = float(video["duration"])
     times = [float(frame["best_effort_timestamp_time"]) for frame in probe["frames"]]
+    print(f"Video timeline {times[:3]} to {times[-3:]} (end {span:.6f} s)")
     check(abs(span - seconds) < .35 and times and times[0] < .1 and abs(span - times[-1]) < .35, "video clock drift")
     check(all(0 < b - a < .5 for a, b in zip(times, times[1:])), "stalled or reversed timestamps")
     chart = subprocess.check_output([

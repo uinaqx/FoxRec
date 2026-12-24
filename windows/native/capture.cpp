@@ -9,6 +9,7 @@
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <iomanip>
+#include <utility>
 using namespace winrt::Windows::Graphics::Capture;
 using namespace winrt::Windows::Graphics::DirectX;
 using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
@@ -140,17 +141,21 @@ class FrameWait {
     winrt::handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                                TIMER_MODIFY_STATE | SYNCHRONIZE)};
 public:
-    void untilNext(long long remaining, HANDLE arrival = nullptr) {
+    bool untilNext(long long remaining, HANDLE arrival = nullptr) {
         if (timer) {
             LARGE_INTEGER delay{};
             // Bound stop and pause response time even for a 30 Hz recording.
             delay.QuadPart = -std::clamp<long long>(remaining, 1, 100000);
             HANDLE waits[]{timer.get(), arrival};
-            if (SetWaitableTimer(timer.get(), &delay, 0, nullptr, nullptr, FALSE) &&
-                WaitForMultipleObjects(arrival ? 2 : 1, waits, FALSE, 30) <= WAIT_OBJECT_0 + 1) return;
+            if (SetWaitableTimer(timer.get(), &delay, 0, nullptr, nullptr, FALSE)) {
+                auto result = WaitForMultipleObjects(arrival ? 2 : 1, waits, FALSE, 30);
+                if (result == WAIT_OBJECT_0) return false;
+                if (arrival && result == WAIT_OBJECT_0 + 1) return true;
+            }
             timer.close();
         }
         if (!arrival) Sleep(static_cast<DWORD>(std::clamp<long long>(remaining / 10000 - 2, 1, 6)));
+        return false;
     }
 };
 
@@ -162,6 +167,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     com_ptr<ID3D11DeviceContext> context;
     IDirect3DDevice device{nullptr};
     Direct3D11CaptureFramePool pool{nullptr};
+    Direct3D11CaptureFrame early{nullptr};
     GraphicsCaptureSession session{nullptr};
     winrt::Windows::Graphics::SizeInt32 size{};
     auto closed = std::make_shared<std::atomic_bool>(false);
@@ -187,10 +193,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         // lands just before the application sampling deadline. Allow nearby
         // updates without changing the requested output rate.
         if constexpr (requires { stream.MinUpdateInterval(8ms); }) {
-            try { stream.MinUpdateInterval(fps == 60 ? 1ms : 14ms); }
+            try { stream.MinUpdateInterval(fps == 60 ? 0ms : 14ms); }
             catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
         }
     };
+    auto buffers = [&] { return fps == 60 && int64_t(size.Width) * size.Height <= 4096 * 2160 ? 4 : 3; };
     if (compatibility) {
         if (t.window || !t.monitor) throw std::runtime_error("Compatibility mode requires a monitor.");
         size.Width = originalBounds.right - originalBounds.left;
@@ -210,7 +217,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(gpu.as<IDXGIDevice>().get(), inspect.put()));
         device = inspect.as<IDirect3DDevice>();
         size = item.Size();
-        pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
+        pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
         session = pool.CreateCaptureSession(item);
         configureSession(session);
         handler = item.Closed(winrt::auto_revoke, [closed](auto&&, auto&&) { *closed = true; });
@@ -243,6 +250,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     prepare();
     auto closeGraphics = [&] {
         notification.revoke();
+        if (early) { early.Close(); early = nullptr; }
         // Only the capture thread touches the immediate context. All mapped
         // frames and temporary textures are out of scope when we get here.
         if (context) { context->ClearState(); context->Flush(); }
@@ -298,7 +306,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         if (resumeCapture) {
             auto current = item.Size();
             if (current.Width > 1 && current.Height > 1) { size = current; prepare(); }
-            pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
+            pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
             session = pool.CreateCaptureSession(item);
             configureSession(session);
             startGraphics();
@@ -307,7 +315,14 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         auto now = clock100();
         auto elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
         if (elapsed < nextDue) {
-            wait.untilNext(nextDue - elapsed);
+            // Claim the presentation as soon as WGC signals it. Keep one
+            // image ahead so it cannot be overwritten by the next repaint.
+            // Memory is bounded even on displays faster than the output.
+            auto wake = arrival && !early ? arrival->get() : nullptr;
+            if (wait.untilNext(nextDue - elapsed, wake)) {
+                early = pool.TryGetNextFrame();
+                if (early) ++timing.prefetched;
+            }
             continue;
         }
         // Publish the clock only when the first complete frame is available.
@@ -317,6 +332,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         bool fresh = false, waited = false, changed = false;
         long long sourceTime = -1;
         auto acquire = [&] {
+            if (early) return std::exchange(early, Direct3D11CaptureFrame{nullptr});
             if (arrival && *arrival) ResetEvent(arrival->get());
             auto frame = pool.TryGetNextFrame();
             if (!frame && arrival && *arrival && take.epoch) {
@@ -340,7 +356,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             fresh = true;
             if (!take.epoch) take.start(mask, clock100());
         } else if (auto latest = acquire()) {
-            for (int i = 0; i < 2; i++) {
+            for (int i = 1; i < buffers(); i++) {
                 if (fps == 60 && take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
                 auto next = pool.TryGetNextFrame();
                 if (!next) break;
@@ -355,7 +371,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 latest.Close(); latest = nullptr;
                 ++resized; size = content;
                 prepare();
-                pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
+                pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
                 continue;
             }
             if (content.Width >= t.x + layout.srcW && content.Height >= t.y + layout.srcH) {
@@ -363,7 +379,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 check_hresult(latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
                     ->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void()));
                 D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
+                const auto rendered = movie.followsSource() ? latest.SystemRelativeTime().count() : 0;
                 context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+                tex = nullptr;
+                latest.Close();
                 D3D11_MAPPED_SUBRESOURCE map{};
                 check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
                 try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
@@ -372,7 +391,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 ++delivered;
                 fresh = true;
                 if (!take.epoch) take.start(mask, clock100());
-                if (movie.followsSource()) sourceTime = latest.SystemRelativeTime().count() - take.epoch - pausedTotal100.load();
+                if (movie.followsSource()) sourceTime = rendered - take.epoch - pausedTotal100.load();
             }
         }
         // Start the clock on the first real frame, never write a black lead-in.

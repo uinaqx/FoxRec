@@ -283,7 +283,7 @@ public:
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"superseded\":" << superseded
             << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
-            << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
+            << ",\"prefetched\":" << timing.prefetched << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
             << ",\"slowWrites\":" << timing.slowWrites << ",\"maxWriteMs\":" << timing.maxWrite / 1e4
             << ",\"writerDropped\":" << dropped() << ",\"resourceSamples\":" << load.count

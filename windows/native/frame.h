@@ -23,7 +23,7 @@ inline int64_t arrivalBudget(int fps, int64_t due, int64_t now, int64_t lastUpda
 }
 
 struct CaptureTiming {
-    int64_t lastUpdate = -1, lateArrivals = 0, held = 0, longestHold = 0;
+    int64_t lastUpdate = -1, lateArrivals = 0, held = 0, longestHold = 0, prefetched = 0;
     int64_t missed = 0, currentHold = 0, slowWrites = 0, maxWrite = 0;
     void sampled(bool fresh, bool waited, int64_t at, int64_t gaps) noexcept {
         missed += gaps;
