@@ -337,7 +337,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
         stagedTime = frame.SystemRelativeTime().count();
         auto beginCopy = clock100();
-        stagedPlanar = compact && layout.srcW == w && layout.srcH == h;
+        stagedPlanar = compact && compact->accepts(layout);
         ID3D11Texture2D* input = stagedPlanar ? compact->image.get() : staging.get();
         context->CopySubresourceRegion(input, 0, 0, 0, 0, tex.get(), 0, &box);
         if (stagedPlanar) compact->convert(context.get());
@@ -362,10 +362,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     };
     CaptureTiming timing;
     ScreenOutput movie(w, h, fps, compatibility, followSource, selectedW, selectedH);
-    if (gpuColor && !halfSize && movie.acceptsNV12() && gpu420::hardware(gpu.get()) &&
-        int64_t(w) * h >= 1280 * 720 && int64_t(w) * h <= 4096 * 2304) {
+    const bool exactScale = !halfSize || (selectedW == w * 2 && selectedH == h * 2);
+    if (gpuColor && exactScale && movie.acceptsNV12() && gpu420::hardware(gpu.get()) &&
+        int64_t(w) * h >= 1280 * 720 && int64_t(selectedW) * selectedH <= 4096 * 2304) {
         try {
-            compact = gpu420::Converter::create(gpu.get(), context.get(), w, h);
+            compact = gpu420::Converter::create(gpu.get(), context.get(), w, h, halfSize);
             if (compact) {
                 timing.color = compact->benchmark(context.get(), staging.get());
                 if (!timing.color.worthUsing(fps)) compact.reset();

@@ -413,16 +413,13 @@ internal sealed partial class SettingsWindow : Window
             ]));
             page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
                 DS.Segmented([(false, Text("原尺寸", "Original size"), (string?)null), (true, Text("宽高减半", "Half size"), null)],
-                    SettingsStore.HalfCapture, v => { SettingsStore.HalfCapture = v; Render(); }, insideTile: true),
+                    SettingsStore.HalfCapture, v => SettingsStore.HalfCapture = v, insideTile: true),
                 DS.InfoNote("display", Text("半尺寸保留整个选区，宽高各减半并取偶数。4K 屏幕可录为 1080p，减少编码负担。摄像头原始尺寸不变。",
                     "Half size keeps the entire selection, halves each dimension and rounds down to even pixels. Capture 4K as 1080p to reduce encoder load. Camera tracks keep their resolution.")),
                 DS.ToggleRow(Text("使用 GPU 转换录制画面颜色", "GPU color conversion for capture"), SettingsStore.GpuCaptureColor,
-                    v => SettingsStore.GpuCaptureColor = v, enabled: !SettingsStore.HalfCapture),
-                DS.InfoNote("info", SettingsStore.HalfCapture
-                    ? Text("半尺寸使用 CPU 缩放并转换颜色，切回原尺寸后恢复上面的选择。",
-                        "At half size the CPU scales and converts the picture. Original size restores your GPU preference.")
-                    : Text("开录前按实际尺寸校验颜色并比较 GPU 和 CPU 耗时。GPU 更快且留足编码时间时才启用，持续变慢会切回 CPU。结果见录制详情。",
-                    "Tests colour and speed at recording size. Uses the GPU only when faster with time to spare. Sustained stalls switch to CPU. See recording details.")),
+                    v => SettingsStore.GpuCaptureColor = v),
+                DS.InfoNote("info", Text("标准录屏可用 GPU 同时缩放和转换颜色。开录前核对颜色并按实际尺寸测速。GPU 更快且留足编码时间时才启用，持续变慢会切回 CPU。结果见录制详情。",
+                    "Standard recording can scale and convert colors on the GPU. FoxRec checks color accuracy and times both paths at recording size. Sustained stalls switch to CPU. See recording details.")),
                 DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),
                 DS.Segmented(CameraMonitor.Shapes(), SettingsStore.CameraShape, v =>
                 { SettingsStore.CameraShape = v; Render(); }, insideTile: true),

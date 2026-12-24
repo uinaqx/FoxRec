@@ -224,9 +224,9 @@ internal static class DS
     }
 
     static readonly Brush ToggleOff = Appearance.Pair("#22000000", "#45FFFFFF");
-    public static FrameworkElement ToggleRow(string title, bool value, Action<bool> onChanged, bool enabled = true)
+    public static FrameworkElement ToggleRow(string title, bool value, Action<bool> onChanged)
     {
-        var dock = new DockPanel { MinHeight = 30, IsEnabled = enabled, Opacity = enabled ? 1 : .58 };
+        var dock = new DockPanel { MinHeight = 30 };
         var check = new CheckBox
         {
             IsChecked = value, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,

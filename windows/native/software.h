@@ -266,11 +266,13 @@ public:
 
     bool acceptsNV12() const noexcept { return nv12; }
     bool update(const FrameLayout& layout, const BYTE* pixels, size_t pitch, bool compact = false) {
-        if (compact && (!nv12 || layout.srcW != layout.width || layout.srcH != layout.height || pitch < size_t(layout.width)))
+        const bool original = layout.srcW == layout.width && layout.srcH == layout.height;
+        const bool halved = layout.srcW == layout.width * 2 && layout.srcH == layout.height * 2;
+        if (compact && (!nv12 || (!original && !halved) || pitch < size_t(layout.width)))
             throw std::runtime_error("Invalid GPU conversion dimensions");
         const auto area = static_cast<DWORD>(layout.width * layout.height);
         const auto bytes = nv12 ? area * 3 / 2 : area * 4;
-        if (software || (nv12 && (layout.width != layout.srcW || layout.height != layout.srcH))) {
+        if (!compact && (software || (nv12 && !original))) {
             fallback.resize(area * 4);
             layout.copy(fallback.data(), pixels, pitch);
             if (software) return true;

@@ -19,8 +19,18 @@ inline constexpr char kernel[] = R"hlsl(
 Texture2D<float4> frame : register(t0);
 RWByteAddressBuffer planes : register(u0);
 
-int3 color(uint x, uint y) {
+int3 pixel(uint x, uint y) {
     return int3(round(frame.Load(int3(x, y, 0)).rgb * 255.0));
+}
+int3 color(uint x, uint y) {
+#ifdef HALF_SIZE
+    // Match FrameLayout::halfRow even at half-integer ties. A bilinear
+    // sampler could round twice or use adapter-specific interpolation.
+    uint u = x * 2, v = y * 2;
+    return (pixel(u,v) + pixel(u+1,v) + pixel(u,v+1) + pixel(u+1,v+1) + 2) >> 2;
+#else
+    return pixel(x,y);
+#endif
 }
 uint luma(int3 p) {
     return 16 + ((47*p.r + 157*p.g + 16*p.b + 128) >> 8);
@@ -38,6 +48,9 @@ uint row(int3 a, int3 b, int3 c, int3 d) {
 void main(uint3 thread : SV_DispatchThreadID) {
     uint w, h;
     frame.GetDimensions(w,h);
+#ifdef HALF_SIZE
+    w /= 2u; h /= 2u;
+#endif
     uint x = thread.x * 4, y = thread.y * 2;
     if (x >= w || y >= h) return;
     // Every surface is even-sized. Pad the last pair for UAV alignment,
@@ -64,7 +77,7 @@ inline bool hardware(ID3D11Device* device) noexcept {
         !(info.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && !(info.Flags & DXGI_ADAPTER_FLAG_REMOTE);
 }
 
-inline com_ptr<ID3D11ComputeShader> compile(ID3D11Device* device) {
+inline com_ptr<ID3D11ComputeShader> compile(ID3D11Device* device, bool halfSize = false) {
     struct Module {
         HMODULE value = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         ~Module() { if (value) FreeLibrary(value); }
@@ -73,7 +86,8 @@ inline com_ptr<ID3D11ComputeShader> compile(ID3D11Device* device) {
     auto compiler = reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(module.value, "D3DCompile"));
     if (!compiler) throw winrt::hresult_error(E_NOINTERFACE);
     com_ptr<ID3DBlob> blob, diagnostics;
-    auto hr = compiler(kernel, sizeof(kernel) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0",
+    const D3D_SHADER_MACRO macros[]{{"HALF_SIZE", "1"}, {nullptr, nullptr}};
+    auto hr = compiler(kernel, sizeof(kernel) - 1, nullptr, halfSize ? macros : nullptr, nullptr, "main", "cs_5_0",
                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.put(), diagnostics.put());
     if (FAILED(hr) && diagnostics)
         throw winrt::hresult_error(hr, winrt::to_hstring(static_cast<const char*>(diagnostics->GetBufferPointer())));
@@ -84,19 +98,21 @@ inline com_ptr<ID3D11ComputeShader> compile(ID3D11Device* device) {
 }
 
 struct Converter {
-    UINT width, height, stride;
+    UINT width, height, stride, inputWidth, inputHeight;
     com_ptr<ID3D11ComputeShader> shader;
     com_ptr<ID3D11Texture2D> image;
     com_ptr<ID3D11ShaderResourceView> color;
     com_ptr<ID3D11Buffer> planes, staging;
     com_ptr<ID3D11UnorderedAccessView> view;
 
-    Converter(ID3D11Device* device, const com_ptr<ID3D11ComputeShader>& program, UINT w, UINT h)
-        : width(w), height(h), stride((w + 3u) & ~3u), shader(program) {
-        if (w < 2 || h < 2 || w > 16384 || h > 16384 || ((w | h) & 1) || !shader)
+    Converter(ID3D11Device* device, const com_ptr<ID3D11ComputeShader>& program, UINT w, UINT h, bool halfSize = false)
+        : width(w), height(h), stride((w + 3u) & ~3u),
+          inputWidth(halfSize ? w * 2 : w), inputHeight(halfSize ? h * 2 : h), shader(program) {
+        const UINT limit = halfSize ? 8192 : 16384;
+        if (w < 2 || h < 2 || w > limit || h > limit || ((w | h) & 1) || !shader)
             throw winrt::hresult_invalid_argument();
         D3D11_TEXTURE2D_DESC desc{};
-        desc.Width = w; desc.Height = h; desc.MipLevels = 1; desc.ArraySize = 1;
+        desc.Width = inputWidth; desc.Height = inputHeight; desc.MipLevels = 1; desc.ArraySize = 1;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -119,6 +135,11 @@ struct Converter {
         check_hresult(device->CreateBuffer(&target, nullptr, staging.put()));
     }
 
+    bool accepts(const FrameLayout& layout) const noexcept {
+        return layout.srcW == int(inputWidth) && layout.srcH == int(inputHeight) &&
+               layout.width == int(width) && layout.height == int(height);
+    }
+
     void convert(ID3D11DeviceContext* context) const noexcept {
         ID3D11ShaderResourceView* input = color.get();
         ID3D11UnorderedAccessView* output = view.get();
@@ -136,13 +157,20 @@ struct Converter {
     // Test on the actual selected adapter before trusting its conversion.
     // Alternating alpha confirms that the X channel is ignored.
     bool verify(ID3D11DeviceContext* context, uint32_t seed = 123) const {
-        std::vector<uint8_t> pixels(width * height * 4), expected(width * height * 3 / 2);
+        std::vector<uint8_t> pixels(inputWidth * inputHeight * 4), expected(width * height * 3 / 2);
         for (auto& channel : pixels) {
             seed = seed * 1664525u + 1013904223u;
             channel = static_cast<uint8_t>(seed >> 24);
         }
+        context->UpdateSubresource(image.get(), 0, nullptr, pixels.data(), inputWidth * 4, 0);
+        if (inputWidth != width) {
+            FrameLayout layout;
+            layout.reset(inputWidth, inputHeight, width, height);
+            std::vector<BYTE> scaled(width * height * 4);
+            layout.copy(scaled.data(), pixels.data(), inputWidth * 4);
+            pixels.swap(scaled);
+        }
         planar::convert<true>(pixels.data(), width, height, expected.data());
-        context->UpdateSubresource(image.get(), 0, nullptr, pixels.data(), width * 4, 0);
         convert(context);
         D3D11_MAPPED_SUBRESOURCE map{};
         check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
@@ -155,19 +183,36 @@ struct Converter {
 
     ColorBudget benchmark(ID3D11DeviceContext* context, ID3D11Texture2D* cpuStaging) const {
         // No desktop content is read. Warm both paths at the final resolution
-        // before publishing the recording epoch. The private image starts as a
-        // BGRA test pattern, reused as scratch space after it is uploaded.
-        std::vector<uint8_t> scratch(size_t(width) * height * 4, 0x53);
-        context->UpdateSubresource(image.get(), 0, nullptr, scratch.data(), width * 4, 0);
+        // before publishing the recording epoch. Include a full input copy
+        // for both paths, as well as all scaling, mapping and output copies.
+        com_ptr<ID3D11Device> device;
+        image->GetDevice(device.put());
+        D3D11_TEXTURE2D_DESC desc{};
+        image->GetDesc(&desc);
+        com_ptr<ID3D11Texture2D> pattern;
+        check_hresult(device->CreateTexture2D(&desc, nullptr, pattern.put()));
+        cpuStaging->GetDesc(&desc);
+        if (desc.Width != inputWidth || desc.Height != inputHeight || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
+            throw winrt::hresult_invalid_argument();
+        std::vector<uint8_t> scratch(size_t(inputWidth) * inputHeight * 4, 0x53);
+        std::vector<BYTE> scaled(inputWidth == width ? 0 : width * height * 4);
+        FrameLayout layout;
+        if (!scaled.empty()) layout.reset(inputWidth, inputHeight, width, height);
+        context->UpdateSubresource(pattern.get(), 0, nullptr, scratch.data(), inputWidth * 4, 0);
         auto measure = [&](bool useGpu) {
             const auto start = std::chrono::steady_clock::now();
             ID3D11Resource* resource = cpuStaging;
+            context->CopyResource(useGpu ? image.get() : cpuStaging, pattern.get());
             if (useGpu) { convert(context); resource = staging.get(); }
-            else context->CopyResource(cpuStaging, image.get());
             D3D11_MAPPED_SUBRESOURCE map{};
             check_hresult(context->Map(resource, 0, D3D11_MAP_READ, 0, &map));
             if (useGpu) std::memcpy(scratch.data(), map.pData, size_t(stride) * height * 3 / 2);
-            else planar::convert<true>(static_cast<const BYTE*>(map.pData), width, height, scratch.data(), map.RowPitch);
+            else if (scaled.empty())
+                planar::convert<true>(static_cast<const BYTE*>(map.pData), width, height, scratch.data(), map.RowPitch);
+            else {
+                layout.copy(scaled.data(), static_cast<const BYTE*>(map.pData), map.RowPitch);
+                planar::convert<true>(scaled.data(), width, height, scratch.data());
+            }
             context->Unmap(resource, 0);
             using Ticks = std::chrono::duration<int64_t, std::ratio<1,10000000>>;
             return std::chrono::duration_cast<Ticks>(std::chrono::steady_clock::now() - start).count();
@@ -179,10 +224,10 @@ struct Converter {
         return {cpu, gpu};
     }
 
-    static std::unique_ptr<Converter> create(ID3D11Device* device, ID3D11DeviceContext* context, UINT w, UINT h) {
-        auto program = compile(device);
-        if (!Converter(device, program, 66, 18).verify(context)) return {};
-        return std::make_unique<Converter>(device, program, w, h);
+    static std::unique_ptr<Converter> create(ID3D11Device* device, ID3D11DeviceContext* context, UINT w, UINT h, bool halfSize = false) {
+        auto program = compile(device, halfSize);
+        if (!Converter(device, program, 66, 18, halfSize).verify(context)) return {};
+        return std::make_unique<Converter>(device, program, w, h, halfSize);
     }
 };
 } // namespace gpu420
