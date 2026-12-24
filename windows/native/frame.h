@@ -13,6 +13,35 @@ inline bool keepCaptureFrame(int fps, int64_t now, int64_t timestamp) noexcept {
     return fps == 60 && timestamp > 0 && timestamp <= now && now - timestamp <= 333333;
 }
 
+// A fixed-rate encoder and the compositor have independent phases. When
+// active motion crosses a sampling boundary, let that presentation arrive
+// before holding the previous image. Don't delay idle sources or add time
+// on every frame. All quantities are in 100 ns units.
+inline int64_t arrivalBudget(int fps, int64_t due, int64_t now, int64_t lastUpdate) noexcept {
+    if (fps != 60 || lastUpdate < 0 || now < lastUpdate || now - lastUpdate > 500000) return 0;
+    return std::clamp<int64_t>(60000 - (now - due), 0, 60000);
+}
+
+struct CaptureTiming {
+    int64_t lastUpdate = -1, lateArrivals = 0, held = 0, longestHold = 0;
+    int64_t missed = 0, currentHold = 0, slowWrites = 0, maxWrite = 0;
+    void sampled(bool fresh, bool waited, int64_t at, int64_t gaps) noexcept {
+        missed += gaps;
+        if (fresh) {
+            lastUpdate = at;
+            currentHold = 0;
+            if (waited) ++lateArrivals;
+        } else {
+            ++held;
+            longestHold = std::max(longestHold, ++currentHold);
+        }
+    }
+    void writeTime(int64_t duration, int fps) noexcept {
+        maxWrite = std::max(maxWrite, duration);
+        if (duration * fps > 10000000) ++slowWrites;
+    }
+};
+
 // A WGC window can change size mid-recording. Keep the writer's dimensions
 // stable and use exactly the same letterbox for the pixels and pointer track.
 struct FrameLayout {
@@ -44,7 +73,11 @@ struct FrameLayout {
     double x(double px) const { return (left + px * drawW / srcW) / width; }
     double y(double py) const { return (top + py * drawH / srcH) / height; }
 
-    void copy(uint8_t* dst, const uint8_t* src, size_t pitch) const {
+    void copy(uint8_t* dst, const uint8_t* src, size_t pitch) const noexcept {
+        if (srcW == width && srcH == height && pitch == size_t(width) * 4) {
+            std::memcpy(dst, src, pitch * height);
+            return;
+        }
         if (drawW != width || drawH != height)
             std::memset(dst, 0, size_t(width) * height * 4);
         for (int row = 0; row < drawH; ++row) {

@@ -12,6 +12,21 @@ int main() {
     assert(!keepCaptureFrame(60, 1000000, 1000001));
     assert(!keepCaptureFrame(60, 1000000, 0));
     assert(!keepCaptureFrame(30, 1000000, 833333));
+    assert(arrivalBudget(60, 166666, 166666, 0) == 60000);
+    assert(arrivalBudget(60, 166666, 206666, 0) == 20000);
+    assert(!arrivalBudget(60, 166666, 226666, 0));
+    assert(!arrivalBudget(60, 1500000, 1500000, 500000));
+    assert(!arrivalBudget(30, 333333, 333333, 0));
+    CaptureTiming timing;
+    assert(!arrivalBudget(60, 0, 0, timing.lastUpdate));
+    timing.sampled(true, false, 0, 0);
+    timing.sampled(false, true, 180000, 0);
+    timing.sampled(false, true, 360000, 0);
+    timing.sampled(true, true, 660000, 1);
+    timing.sampled(false, false, 830000, 0);
+    timing.writeTime(120000, 60); timing.writeTime(170000, 60);
+    assert(timing.held == 3 && timing.longestHold == 2 && timing.lastUpdate == 660000 &&
+        timing.lateArrivals == 1 && timing.missed == 1 && timing.slowWrites == 1 && timing.maxWrite == 170000);
     FrameLayout frame;
     frame.reset(2, 2, 2, 2);
     const uint8_t samples[]{0,0,0,255, 255,0,0,255, 16,16,16,16,
@@ -19,6 +34,9 @@ int main() {
     uint8_t output[2 * 2 * 4]{};
     frame.copy(output, samples, 12);
     assert(!std::memcmp(output, samples, 8) && !std::memcmp(output + 8, samples + 12, 8));
+    uint8_t tight[17]{};
+    frame.copy(tight, output, 8);
+    assert(!std::memcmp(output, tight, 16) && tight[16] == 0);
     frame.reset(2, 2, 8, 4);
     uint8_t scaled[8 * 4 * 4]{};
     frame.copy(scaled, samples, 12);

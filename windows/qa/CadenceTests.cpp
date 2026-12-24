@@ -5,6 +5,8 @@
 static void writeChart() {
     constexpr int width = 640, height = 360, fps = 30, ticks = 600;
     ScreenOutput movie(width, height, fps, false);
+    FrameLayout layout;
+    layout.reset(width, height, width, height);
     std::vector<BYTE> bgra(width * height * 4, 255);
     int sent = 0;
     for (int tick = 0; tick < ticks; ++tick) {
@@ -18,7 +20,8 @@ static void writeChart() {
         for (int y = 1; y < height; ++y)
             std::memcpy(bgra.data() + y * width * 4, bgra.data(), width * 4);
         const auto pts = tick * 10000000LL / fps;
-        movie.write(bgra, {}, bgra.size(), pts, (tick + 1) * 10000000LL / fps - pts);
+        movie.update(layout, bgra.data(), width * 4);
+        movie.write({}, pts, (tick + 1) * 10000000LL / fps - pts);
         ++sent;
     }
     movie.close(sent, ticks * 10000000LL / fps, fps, false, sent, 0, 0, {});

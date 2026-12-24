@@ -140,16 +140,17 @@ class FrameWait {
     winrt::handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                                TIMER_MODIFY_STATE | SYNCHRONIZE)};
 public:
-    void untilNext(long long remaining) {
+    void untilNext(long long remaining, HANDLE arrival = nullptr) {
         if (timer) {
             LARGE_INTEGER delay{};
             // Bound stop and pause response time even for a 30 Hz recording.
             delay.QuadPart = -std::clamp<long long>(remaining, 1, 100000);
+            HANDLE waits[]{timer.get(), arrival};
             if (SetWaitableTimer(timer.get(), &delay, 0, nullptr, nullptr, FALSE) &&
-                WaitForSingleObject(timer.get(), 30) == WAIT_OBJECT_0) return;
+                WaitForMultipleObjects(arrival ? 2 : 1, waits, FALSE, 30) <= WAIT_OBJECT_0 + 1) return;
             timer.close();
         }
-        Sleep(static_cast<DWORD>(std::clamp<long long>(remaining / 10000 - 2, 1, 6)));
+        if (!arrival) Sleep(static_cast<DWORD>(std::clamp<long long>(remaining / 10000 - 2, 1, 6)));
     }
 };
 
@@ -165,6 +166,20 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     winrt::Windows::Graphics::SizeInt32 size{};
     auto closed = std::make_shared<std::atomic_bool>(false);
     GraphicsCaptureItem::Closed_revoker handler;
+    // The free-threaded event must not access the immediate D3D context.
+    // Its only job is to wake the capture loop. In-flight callbacks keep
+    // their event alive independently of a pause, resize or shutdown.
+    std::shared_ptr<winrt::handle> arrival;
+    Direct3D11CaptureFramePool::FrameArrived_revoker notification;
+    if (fps == 60 && !compatibility) arrival = std::make_shared<winrt::handle>(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    auto startGraphics = [&] {
+        if (arrival && *arrival) {
+            notification = pool.FrameArrived(winrt::auto_revoke, [arrival](auto&&, auto&&) noexcept {
+                SetEvent(arrival->get());
+            });
+        }
+        session.StartCapture();
+    };
     RECT originalBounds = t.bounds();
     auto configureSession = [fps](const auto& stream) {
         stream.IsCursorCaptureEnabled(false);
@@ -227,6 +242,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     };
     prepare();
     auto closeGraphics = [&] {
+        notification.revoke();
         // Only the capture thread touches the immediate context. All mapped
         // frames and temporary textures are out of scope when we get here.
         if (context) { context->ClearState(); context->Flush(); }
@@ -245,13 +261,12 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     ScreenOutput movie(w, h, fps, compatibility);
     std::ofstream csv(folder / L"pointer.csv");
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
-    const size_t byteCount = static_cast<size_t>(w) * h * 4;
-    std::vector<BYTE> pixels(compatibility ? 0 : byteCount);
     FrameWait wait;
     Take take;
+    CaptureTiming timing;
     take.prepareAudio(mask, parent);
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
-    if (session) session.StartCapture();
+    if (session) startGraphics();
     auto deadline = clock100() + 80000000;
     bool resumeCapture = false;
     long long delivered = 0, resized = 0, superseded = 0;
@@ -266,6 +281,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             // Drop the old DC while paused. Any in-flight encoder writes
             // retain their own DIBs via shared ownership.
             desktop.reset();
+            timing.lastUpdate = -1;
+            timing.currentHold = 0;
             if (pool && !resumeCapture) {
                 // No frame from the pause interval may become the first
                 // frame after resume. Static windows do not send another
@@ -283,7 +300,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
             session = pool.CreateCaptureSession(item);
             configureSession(session);
-            session.StartCapture();
+            startGraphics();
             resumeCapture = false;
         }
         auto now = clock100();
@@ -296,14 +313,31 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         // Reusing the time sampled before a cold BitBlt or GPU map would
         // backdate the epoch into packets already discarded during warm-up.
         std::shared_ptr<BYTE> surface;
+        bool fresh = false, waited = false;
+        auto acquire = [&] {
+            if (arrival && *arrival) ResetEvent(arrival->get());
+            auto frame = pool.TryGetNextFrame();
+            if (!frame && arrival && *arrival && take.epoch) {
+                auto budget = arrivalBudget(fps, nextDue, elapsed, timing.lastUpdate);
+                if (budget > 0) {
+                    wait.untilNext(budget, arrival->get());
+                    waited = true;
+                    frame = pool.TryGetNextFrame();
+                    now = clock100();
+                    elapsed = now - take.epoch - pausedTotal100.load();
+                }
+            }
+            return frame;
+        };
         if (desktop) {
             auto bounds = t.bounds();
             if (!EqualRect(&originalBounds, &bounds)) {
                 report("Monitor layout changed. Recording stopped and saved."); break;
             }
             surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h, checks);
+            fresh = true;
             if (!take.epoch) take.start(mask, clock100());
-        } else if (auto latest = pool.TryGetNextFrame()) {
+        } else if (auto latest = acquire()) {
             for (int i = 0; i < 2; i++) {
                 if (fps == 60 && take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
                 auto next = pool.TryGetNextFrame();
@@ -330,9 +364,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
                 D3D11_MAPPED_SUBRESOURCE map{};
                 check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
-                layout.copy(pixels.data(), static_cast<const BYTE*>(map.pData), map.RowPitch);
+                try { movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
+                catch (...) { context->Unmap(staging.get(), 0); throw; }
                 context->Unmap(staging.get(), 0);
                 ++delivered;
+                fresh = true;
                 if (!take.epoch) take.start(mask, clock100());
             }
         }
@@ -341,7 +377,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         auto frame = std::max(frames, elapsed * fps / 10000000);
         long long pts = frame * 10000000 / fps;
         nextDue = (frame + 1) * 10000000 / fps;
-        movie.write(pixels, std::move(surface), byteCount, pts, nextDue - pts);
+        timing.sampled(fresh, waited, elapsed, frame - frames);
+        auto beforeWrite = clock100();
+        movie.write(std::move(surface), pts, nextDue - pts);
+        timing.writeTime(clock100() - beforeWrite, fps);
         ++samples;
         liveStatus.frame();
         if (!frames) signalReady(take.epoch, w, h);
@@ -374,7 +413,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     // A delayed service reply must not hold the last video fragment open.
     take.stop();
     csv.close();
-    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks);
+    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks, timing);
     handler.revoke();
     staging = nullptr;
     closeGraphics();

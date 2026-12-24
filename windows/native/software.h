@@ -177,6 +177,11 @@ public:
 class ScreenOutput {
     std::unique_ptr<Movie> movie;
     std::unique_ptr<SoftwareEncoder> software;
+    // Keep the last complete WGC image alive for a static source. Samples
+    // handed to the sink can outlive WriteSample. Never overwrite a published
+    // image, even when the next update has the same dimensions.
+    com_ptr<IMFMediaBuffer> image;
+    std::vector<BYTE> fallback;
 public:
     ScreenOutput(int w, int h, int fps, bool compatibility) {
         if (!compatibility) {
@@ -192,22 +197,31 @@ public:
         software = std::make_unique<SoftwareEncoder>(w, h, fps, useHevc);
     }
 
-    void write(const std::vector<BYTE>& pixels, std::shared_ptr<BYTE> surface, size_t bytes, long long pts, long long duration) {
-        if (software) { software->write(pixels.data(), bytes, pts, std::move(surface)); return; }
+    void update(const FrameLayout& layout, const BYTE* pixels, size_t pitch) {
+        const auto bytes = static_cast<DWORD>(layout.width * layout.height * 4ULL);
+        if (software) {
+            fallback.resize(bytes);
+            layout.copy(fallback.data(), pixels, pitch);
+            return;
+        }
         com_ptr<IMFMediaBuffer> buffer;
-        check_hresult(MFCreateMemoryBuffer(static_cast<DWORD>(pixels.size()), buffer.put()));
+        check_hresult(MFCreateMemoryBuffer(bytes, buffer.put()));
         BYTE* dest = nullptr;
         check_hresult(buffer->Lock(&dest, nullptr, nullptr));
-        memcpy(dest, pixels.data(), pixels.size());
+        layout.copy(dest, pixels, pitch);
         check_hresult(buffer->Unlock());
-        check_hresult(buffer->SetCurrentLength(static_cast<DWORD>(pixels.size())));
+        check_hresult(buffer->SetCurrentLength(bytes));
+        image = std::move(buffer);
+    }
+    void write(std::shared_ptr<BYTE> surface, long long pts, long long duration) {
+        if (software) { software->write(fallback.data(), fallback.size(), pts, std::move(surface)); return; }
         com_ptr<IMFSample> sample;
         check_hresult(MFCreateSample(sample.put()));
-        check_hresult(sample->AddBuffer(buffer.get()));
+        check_hresult(sample->AddBuffer(image.get()));
         movie->write(sample.get(), pts, duration);
     }
     void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded,
-               const desktop_sample::Statistics& checks) {
+               const desktop_sample::Statistics& checks, const CaptureTiming& timing = {}) {
         if (movie) movie->close(samples > 0);
         auto submitted = software && samples ? software->close() : samples;
         if (samples) std::ofstream(folder / L"capture-stats.json")
@@ -217,6 +231,9 @@ public:
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"superseded\":" << superseded
             << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
+            << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
+            << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
+            << ",\"slowWrites\":" << timing.slowWrites << ",\"maxWriteMs\":" << timing.maxWrite / 1e4
             << ",\"submitted\":" << submitted << ",\"seconds\":" << ticks / 1e7 << "}\n";
     }
 };
