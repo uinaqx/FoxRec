@@ -58,6 +58,12 @@ internal sealed partial class Editor
         var points = microphone ? d.MicrophoneAnchors : d.CameraAnchors;
         var anchors = points.Where(a => a.SourceId == clip.SourceId).ToList();
         string title = microphone ? Text("麦克风多点校准", "Microphone sync points") : Text("多点音画校准", "Camera sync points");
+        bool open = syncTarget == (clip.SourceId, microphone);
+        var lane = DS.PillButton(open ? Text("关闭同步轨", "Close sync lane") :
+            microphone ? Text("编辑麦克风同步轨", "Edit mic sync lane") : Text("编辑摄像头同步轨", "Edit camera sync lane"),
+            () => ToggleSyncLane(clip, microphone), "waveform", id: microphone ? "sync.microphone" : "sync.camera");
+        lane.Margin = new Thickness(0, 0, 0, 8);
+        inspector.Children.Add(lane);
         inspector.Children.Add(DS.Disclosure(title, Text($"{anchors.Count} 个", $"{anchors.Count} points"), () =>
         {
             var items = new StackPanel();
@@ -79,7 +85,14 @@ internal sealed partial class Editor
                 var remove = Tool("trash", Text("移除校准点", "Remove point"), _ => CommitScene(() => points.Remove(anchor), true));
                 DockPanel.SetDock(remove, Dock.Right); row.Children.Add(remove);
                 row.Children.Add(DS.BarSlider(Timecode(anchor.Time), anchor.Offset, Math.Min(-2, anchor.Offset), Math.Max(2, anchor.Offset), .005,
-                    v => $"{v * 1000:+0;-0;0} ms", v => CommitScene(() => d.SetAnchor(anchor.SourceId, anchor.Time, v, microphone), true)));
+                    v => $"{v * 1000:+0;-0;0} ms", v =>
+                    {
+                        if (operation != null || doc != d || Math.Abs(v - anchor.Offset) < .000001) return;
+                        int index = d.Clips.FindIndex(c => ReferenceEquals(c, clip));
+                        CommitScene(() => d.SetAnchor(anchor.SourceId, anchor.Time, v, microphone), true);
+                        if (index >= 0 && anchor.Time >= clip.Start && anchor.Time < clip.End)
+                            AuditionSync(d.Begin(index) + (anchor.Time - clip.Start) / clip.Speed);
+                    }));
                 items.Children.Add(row);
             }
             return items;

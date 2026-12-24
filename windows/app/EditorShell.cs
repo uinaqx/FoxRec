@@ -332,6 +332,13 @@ internal sealed partial class Editor
     internal static StackPanel ShortcutList(string query = "")
     {
         var panel = new StackPanel();
+        void Group(string title)
+        {
+            if (query.Length > 0) return;
+            var heading = DS.Text(title, 13, DS.PrimaryText, FontWeights.SemiBold);
+            heading.Margin = new Thickness(0, panel.Children.Count == 0 ? 4 : 16, 0, 6);
+            panel.Children.Add(heading);
+        }
         void Row(string keys, string label)
         {
             if (!(label + " " + keys.Replace(" ", "")).Contains(query.Replace(" ", ""), StringComparison.OrdinalIgnoreCase)) return;
@@ -344,28 +351,36 @@ internal sealed partial class Editor
             name.TextWrapping = TextWrapping.Wrap;
             row.Children.Add(key); row.Children.Add(name); panel.Children.Add(row);
         }
+        Group(Text("播放与浏览", "Playback and navigation"));
+        Row("Space", Text("播放或暂停", "Play or pause"));
+        Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));
         Row("Ctrl + P", Text("搜索命令、标记和字幕，或跳至时间", "Find commands, markers, captions or jump to time"));
         Row("Ctrl + Shift + F", Text("显示或隐藏预览统计", "Show or hide preview stats"));
-        Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
-        Row("Ctrl + Shift + O", Text("搜索最近项目", "Search recent projects"));
-        Row("V / B", Text("选择、切割工具", "Select, blade tools"));
+        Row("F11  ·  Esc", Text("进入、退出全屏预览", "Full-screen preview, exit"));
+        Row("Ctrl + L", Text("循环播放选区或当前片段", "Loop range or current clip"));
+        Row(Text("Ctrl + 滚轮或双指捏合", "Ctrl + wheel or pinch"), Text("缩放时间线并保持指针位置", "Zoom at the pointer"));
         Row("M  ·  [ / ]", Text("添加、跳转标记", "Add or navigate markers"));
         Row("Ctrl + ＋ / − / 0", Text("时间线缩放、适应", "Timeline zoom and fit"));
-        Row("Ctrl + " + Text("单击 / 框选", "click / drag"), Text("跨轨多选", "Select across tracks"));
-        Row("Shift + " + Text("单击", "click"), Text("连续选择主片段", "Select consecutive main clips"));
-        Row(Text("悬停剪切点", "Hover at cut"), Text("合并片段或还原缺口", "Join clips or restore a cut"));
-        Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
+        Group(Text("项目与导出", "Projects and export"));
+        Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
+        Row("Ctrl + Shift + O", Text("搜索最近项目", "Search recent projects"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
-        Row("Ctrl + L", Text("循环播放选区或当前片段", "Loop range or current clip"));
         Row("Alt + X", Text("导出选中主片段范围", "Export selected main clip range"));
         Row("Ctrl + Alt + L / I", Text("显示或隐藏侧栏、导入录屏", "Toggle sidebar, import recording"));
         Row("Ctrl + [", Text("返回全片设置", "Back to project settings"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
         Row("Ctrl + Shift + C", Text("复制当前帧到剪贴板", "Copy current frame to clipboard"));
+        Group(Text("剪辑和轨道", "Editing and tracks"));
+        Row("A · V / B", Text("选择、切割工具", "Select, blade tools"));
+        Row("Ctrl + " + Text("单击 / 框选", "click / drag"), Text("跨轨多选", "Select across tracks"));
+        Row("Shift + " + Text("单击", "click"), Text("连续选择主片段", "Select consecutive main clips"));
+        Row(Text("悬停剪切点", "Hover at cut"), Text("合并片段或还原缺口", "Join clips or restore a cut"));
+        Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
         Row("K", Text("添加或移除画面关键帧", "Add or remove a layer keyframe"));
-        Row("F11  ·  Esc", Text("进入、退出全屏预览", "Full-screen preview, exit"));
-        Row("Space", Text("播放或暂停", "Play or pause"));
-        Row("← / →   ·   Shift + ← / →", Text("前后 1 帧或 5 帧", "Step 1 or 5 frames"));
+        Row(Text("双击同步轨", "Double-click sync lane"), Text("添加摄像头或麦克风校准点", "Add camera or microphone sync point"));
+        Row("↑ / ↓  ·  Shift + ↑ / ↓", Text("校准点提前或延后 5 / 50 ms", "Nudge sync by 5 or 50 ms"));
+        Row("Enter  ·  Esc", Text("同步轨加点或试听，关闭同步轨", "Insert or audition a point, close sync lane"));
+        Row(Text("拖动效果轨空白处", "Drag empty effect lane"), Text("创建缩放或运动片段", "Create a zoom or motion clip"));
         Row("S   ·   F", Text("分割、定格", "Split, freeze"));
         Row("Q / W", Text("修剪左侧或右侧，主轨自动合拢", "Trim left or right, ripple on main"));
         Row("Alt + " + Text("单击", "click"), Text("在指针处分割主片段", "Split main clip at pointer"));
@@ -377,6 +392,9 @@ internal sealed partial class Editor
         Row("Ctrl + C / V", Text("复制片段、粘贴片段或图片", "Copy clip, paste clip or image"));
         Row("Ctrl + Shift + V", Text("仅粘贴属性", "Paste properties only"));
         Row("Ctrl + Z / Y", Text("撤销、重做", "Undo, redo"));
+        Group(Text("通用与录制", "General and recording"));
+        Row("Ctrl + ,", Text("设置", "Settings"));
+        Row(Text("双击分栏柄", "Double-click divider"), Text("恢复面板默认尺寸", "Reset pane size"));
         Row("Ctrl + K", Text("剪辑助手", "Editing assistant"));
         Row("Ctrl + Alt + M / P / S", Text("录制标记、暂停、停止", "Recording marker, pause, stop"));
         Row("F1", Text("分步引导", "Guided tour"));

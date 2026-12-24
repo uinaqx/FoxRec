@@ -50,6 +50,11 @@ internal sealed partial class Editor
             Add("export", "导出视频", "Export video", "Ctrl+E", () => ExportDialog(), "mp4 HEVC H.264 4k");
             Add("loop", "循环播放选区或片段", "Loop range or clip", "Ctrl+L", ToggleLoop, "repeat");
             Add("stats", "显示或隐藏预览统计", "Show or hide preview stats", "Ctrl+Shift+F", TogglePreviewStats, "跳帧 fps wpf");
+            var clip = p.Clips[Index];
+            if (!clip.Frozen && !clip.PrimaryCamera && System.IO.File.Exists(p.Track(clip, "camera.mp4")))
+                Add("sync.camera", "摄像头同步轨", "Camera sync lane", "", () => ToggleSyncLane(clip, false), "口型 drift lip sync");
+            if (!clip.Frozen && System.IO.File.Exists(p.Track(clip, "mic.wav")))
+                Add("sync.mic", "麦克风同步轨", "Microphone sync lane", "", () => ToggleSyncLane(clip, true), "声音 延迟 drift audio");
             Add("split", "在播放头处分割", "Split at playhead", "S", SplitSelection, "切割 cut");
             Add("zoom", "添加缩放运镜", "Add zoom motion", "", () => AddEffect(EffectKind.Motion));
             if (p.FrontVideo(seek.Value) != null)

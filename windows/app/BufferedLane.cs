@@ -178,6 +178,7 @@ internal sealed partial class Editor
 
     void RefreshBufferedLanes()
     {
+        syncLane?.InvalidateVisual();
         if (isTimelineDragging) return;
         foreach (var (lane, _) in laneLayouts)
             if (lane is BufferedLane { Buffered: true } row)

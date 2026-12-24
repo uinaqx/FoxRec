@@ -688,6 +688,9 @@ internal sealed partial class Editor
             File.Copy(d.Media, mockCamera);
             Media.ClearCache(d.Folder);
         }
+        await VerifySyncTrack(output, d);
+        await Ready(true);
+        log("PASS camera and microphone sync lanes, source clock across repeats and freezes, offset audition, return and cancellation");
         InsertLayout(LayoutPreset.Split(false), true);
         var linked = ActiveEffect ?? throw new Exception("linked camera selection");
         var partner = d.Partner(linked) ?? throw new Exception("layout missing screen motion");

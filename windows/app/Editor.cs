@@ -273,6 +273,7 @@ internal sealed partial class Editor : Window
         selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
         FlushTracks();
         doc = p; selectedClipIndex = 0;
+        syncTarget = null; syncSelection = null; syncLane = null;
         ResetPreviewStats();
         ReadTrackPresentation(p);
         blade = rangeTool = false; EditTools(); Gutter();
@@ -858,7 +859,7 @@ internal sealed partial class Editor : Window
             ScheduleSave();
             undo.Push(before); redo.Clear();
             UpdateChromeState(rebuildHud: false);
-            if (ActiveEffect != null || tabKey == "运镜") DrawLanes();
+            if (ActiveEffect != null || tabKey == "运镜" || syncTarget != null) DrawLanes();
             if (tabKey == "声音")
             {
                 foreach (var view in clipViews) view.Thumb.Tag = null;
@@ -989,7 +990,7 @@ internal sealed partial class Editor : Window
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null) MarkRange(e.Key == Key.I);
         else if (!ctrl && e.Key == Key.M) AddMarker();
         else if (!ctrl && e.Key is Key.OemOpenBrackets or Key.OemCloseBrackets) MoveToMarker(e.Key == Key.OemOpenBrackets ? -1 : 1);
-        else if (!ctrl && e.Key is Key.B or Key.V) ChooseTimelineTool(e.Key == Key.B ? "cut" : "select");
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.A or Key.B or Key.V) ChooseTimelineTool(e.Key == Key.B ? "cut" : "select");
         else if (ctrl && e.Key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract)
             ZoomAt(timelineZoom * (e.Key is Key.OemPlus or Key.Add ? 1.5 : 1 / 1.5));
         else if (ctrl && e.Key == Key.D0) ZoomAt(1);

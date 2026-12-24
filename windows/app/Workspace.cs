@@ -259,7 +259,25 @@ internal sealed partial class Editor
         };
         primaryTrack.MouseLeave += (_, _) => HideJunction();
 
-        // Smooth wheel zoom (Ctrl+Wheel) and horizontal scroll (Wheel) on timeline!
+        // Use the gesture centre in viewport coordinates, as for Ctrl+wheel.
+        // Leave vertical scrolling and single-pointer editing to the lane.
+        timelineScroll.IsManipulationEnabled = true;
+        timelineScroll.ManipulationStarting += (_, e) =>
+        {
+            e.ManipulationContainer = timelineScroll;
+            e.Mode = ManipulationModes.Scale;
+            e.IsSingleTouchEnabled = false;
+            e.Handled = true;
+        };
+        timelineScroll.ManipulationDelta += (_, e) =>
+        {
+            if (doc == null || operation != null || timelineDrag != null) { e.Complete(); return; }
+            var scale = e.DeltaManipulation.Scale;
+            double change = Math.Sqrt(Math.Abs(scale.X * scale.Y));
+            if (double.IsFinite(change) && change > .01 && Math.Abs(change - 1) > .0001)
+                ZoomAt(timelineZoom * change, Math.Clamp(e.ManipulationOrigin.X, 0, timelineScroll.ViewportWidth));
+            e.Handled = true;
+        };
         timelineScroll.PreviewMouseWheel += (_, e) =>
         {
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))

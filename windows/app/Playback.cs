@@ -56,7 +56,7 @@ internal sealed partial class Editor
     {
         EndSkim();
         StopPreviewStats();
-        bool wasPlaying = playing; playing = false; reviewLoop = null;
+        bool wasPlaying = playing; playing = false; reviewLoop = null; syncAudition = null;
         playback?.Cancel(); playback = null; CloseAudio();
         if (wasPlaying && refreshUi)
         {
@@ -165,7 +165,8 @@ internal sealed partial class Editor
         PlayAt(SettingsStore.PreviewFps, new ExportInterval(a, b));
     }
 
-    async void PlayAt(int requestedFps, ExportInterval? cycle = null)
+    double? syncAudition;
+    async void PlayAt(int requestedFps, ExportInterval? cycle = null, double? returnTo = null)
     {
         if (doc == null || operation != null) return;
         EndSkim();
@@ -177,7 +178,9 @@ internal sealed partial class Editor
         using var src = new CancellationTokenSource();
         var ct = src.Token;
         playback = src;
-        reviewLoop = cycle; reviewPasses = 0;
+        bool repeat = cycle != null && returnTo == null;
+        syncAudition = returnTo;
+        reviewLoop = repeat ? cycle : null; reviewPasses = 0;
         playing = true;
         layerOutline.Visibility = Visibility.Collapsed;
         HideQuickEditor();
@@ -213,7 +216,7 @@ internal sealed partial class Editor
             // Every enqueued frame holds one of these buffers. There is no
             // per-frame allocation on the large object heap during playback.
             using var available = new BlockingCollection<SKBitmap>();
-            bool retain = cycle != null && count <= 120 && (long)count * byteCount <= 48 * 1024 * 1024;
+            bool retain = repeat && count <= 120 && (long)count * byteCount <= 48 * 1024 * 1024;
             var saved = retain ? new List<PreviewFrame>(count) : null;
             int capacity = retain ? count : Math.Clamp(36 * 1024 * 1024 / byteCount, 2, 12);
             var pool = new List<SKBitmap>(capacity);
@@ -226,7 +229,7 @@ internal sealed partial class Editor
             }
             var queue = Channel.CreateUnbounded<PreviewFrame>(new() { SingleReader = true, SingleWriter = true });
             using var clock = new PreviewTiming(ct);
-            var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, count, cycle != null, retain,
+            var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, count, repeat, retain,
                 queue.Writer, available, clock, ct));
             try
             {
@@ -333,7 +336,7 @@ internal sealed partial class Editor
                     finally { if (!retain) available.Add(frame.Bitmap); }
                 }
                 await clock.Until(stop - start);
-                if (!ct.IsCancellationRequested && ReferenceEquals(doc, p)) SetTime(p.Length, false);
+                if (!ct.IsCancellationRequested && ReferenceEquals(doc, p)) SetTime(returnTo ?? p.Length, false);
             }
             finally
             {
@@ -344,6 +347,13 @@ internal sealed partial class Editor
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e) { if (ReferenceEquals(playback, src)) ShowToast(e.Message); }
-        finally { if (ReferenceEquals(playback, src)) PausePlayer(); }
+        finally
+        {
+            if (ReferenceEquals(playback, src))
+            {
+                PausePlayer();
+                if (returnTo != null && ReferenceEquals(doc, p)) QueueStill(true);
+            }
+        }
     }
 }

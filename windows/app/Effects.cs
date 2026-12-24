@@ -302,6 +302,7 @@ internal sealed partial class Editor
         double duration = Math.Max(0.001, doc.Length);
         double trackW = TrackWidth();
 
+        DrawSyncLane(doc, trackW);
         var kindsToShow = new List<(EffectKind Kind, bool ThreeD, bool Video)>();
         foreach (var type in Enum.GetValues<EffectKind>())
         {
