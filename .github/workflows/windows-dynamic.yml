@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tune:
-        description: Measure alternate timing and encoder settings (60 second trials)
+        description: Measure ARM64 staging and update intervals in both orders
         type: boolean
         required: false
         default: false
@@ -30,17 +30,12 @@ jobs:
       fail-fast: false
       matrix:
         fps: ${{ fromJSON(inputs.focus_60 && '[60]' || '[30,60]') }}
-        arch: [x64, arm64]
-        include:
-          - arch: x64
-            runner: windows-2025
-          - arch: arm64
-            runner: windows-11-arm
+        arch: ${{ fromJSON(inputs.tune && '["arm64"]' || '["x64","arm64"]') }}
     name: 1080p ${{ matrix.fps }} fps target on ${{ matrix.arch }}
     env:
       FOXREC_TEST_OBSERVER: ${{ inputs.observe }}
       DURATION: ${{ inputs.seconds || 60 }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -82,6 +77,7 @@ jobs:
         shell: pwsh
         run: ./Gpu420Tests.exe
       - name: Measure the prior recorder on the same desktop
+        if: ${{ !inputs.tune }}
         shell: pwsh
         run: |
           $dir = "$env:RUNNER_TEMP/reference-window"
@@ -89,6 +85,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Reference recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:REFERENCE_BIN/tools"
       - name: Capture only the synthetic 1920 x 1080 window
+        if: ${{ !inputs.tune }}
         shell: pwsh
         run: |
           $dir = "$env:RUNNER_TEMP/motion-window"
@@ -99,45 +96,41 @@ jobs:
           }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools"
       - name: Verify source timestamps and skip identical content
+        if: ${{ !inputs.tune }}
         shell: pwsh
         run: |
           $dir = "$env:RUNNER_TEMP/motion-source"
           ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
           if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
-      - name: Compare capture interval and encoder delay on the same desktop
+      - name: Compare staging and WGC interval in alternating order on one host
         if: inputs.tune
         shell: pwsh
         run: |
           $arch = '${{ matrix.arch }}'
           $src = "$PWD/control/windows/native/capture.cpp"
-          $media = "$PWD/control/windows/native/media.h"
           $original = [IO.File]::ReadAllText($src)
-          $sink = [IO.File]::ReadAllText($media)
-          foreach ($variant in 'latency','interval2','immediate') {
-            Write-Host "Variant $variant"
+          $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
+          $control = "$PWD/control/windows/native/out$part"
+          Copy-Item "$env:CAPTURE_BIN/FoxRec.Capture.exe" "$env:CAPTURE_BIN/default.exe"
+          foreach ($variant in 'both','interval2','immediate') {
             $capture = $original
-            $encoder = $sink
-            if ($variant -eq 'latency') {
-              $encoder = $sink.Replace('attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE);','attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE); attr->SetUINT32(MF_LOW_LATENCY,TRUE);')
-            } elseif ($variant -eq 'interval2') {
-              $capture = $original.Replace('60 ? 0ms : 4ms','60 ? 2ms : 4ms')
-            } else {
-              $capture = $original.Replace('if (due - beginCopy >= 20000) context->Flush();','context->Flush();')
-            }
-            if ($capture -eq $original -and $encoder -eq $sink) { throw 'Missing variant' }
+            if ($variant -ne 'immediate') { $capture = $capture.Replace('60 ? 0ms : 4ms','60 ? 2ms : 4ms') }
+            if ($variant -ne 'interval2') { $capture = $capture.Replace('if (due - beginCopy >= 20000) context->Flush();','context->Flush();') }
+            if ($capture -eq $original) { throw 'Missing variant' }
             [IO.File]::WriteAllText($src, $capture)
-            [IO.File]::WriteAllText($media, $encoder)
             ./control/windows/native/build.cmd $arch
             if ($LASTEXITCODE) { throw 'Control compilation failed' }
-            $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
-            $control = "$PWD/control/windows/native/out$part"
-            $dir = "$env:RUNNER_TEMP/control-$variant"
-            New-Item -Type Directory -Force "$control/tools" | Out-Null
-            Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$control/tools"
-            ./DynamicCapture.exe "$control/FoxRec.Capture.exe" $dir ${{ matrix.fps }} 60 --source-cpu
+            Copy-Item "$control/FoxRec.Capture.exe" "$env:CAPTURE_BIN/$variant.exe"
+          }
+          $trial = 0
+          foreach ($variant in 'default','both','interval2','immediate','immediate','interval2','both','default') {
+            $trial++
+            Write-Host "Variant $trial $variant"
+            $dir = "$env:RUNNER_TEMP/control-$trial"
+            ./DynamicCapture.exe "$env:CAPTURE_BIN/$variant.exe" $dir 60 60 --source-cpu
             if ($LASTEXITCODE) { throw 'Control recording failed' }
-            python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 60 "$control/tools" --source
+            python windows/qa/CheckDynamic.py $dir 60 60 "$env:CAPTURE_BIN/tools" --source
             if ($LASTEXITCODE) { throw 'Control check failed' }
           }
       - name: Measure original frame IDs without an encoder
