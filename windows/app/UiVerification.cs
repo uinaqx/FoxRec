@@ -125,6 +125,9 @@ internal sealed partial class Editor
         VerifyDirectZoom(d, output);
         await Ready(true);
         log("PASS direct canvas wheel, pointer focus and visible first frame, one undo per burst, retiming, last frame, hidden lane and independent 3D");
+        VerifyFreePlacement(d, output);
+        await Ready(true);
+        log("PASS free placement, 400 offsets, moving one long clip, linked timing, stable pixel scale, pan past end, gaps, save, undo and redo");
         Assert(PreviewTiming.Fit((3840, 2160), 1080, 600, 60) == (1152, 648) &&
             PreviewTiming.Fit((3840, 2160), 3840, 2160, 60) == (1600, 900) &&
             PreviewTiming.Fit((2160, 3840), 2160, 3840, 30) == (1080, 1920) &&
@@ -1480,8 +1483,9 @@ internal sealed partial class Editor
             RecorderIsland.FindButton(timelineLeftTools, "timeline.undo") != null, "icon-only timeline controls");
         ZoomAt(1); UpdateLayout();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        Assert(timelineScroll.ScrollableWidth < .51 && timelineScroll.HorizontalOffset < .51 &&
-            Math.Abs(filmTracks.Width - TrackWidth()) < .51, "fit must include scrollbar and show both ends");
+        Assert(timelineScroll.ScrollableWidth > timelineScroll.ViewportWidth * .5 && timelineScroll.HorizontalOffset < .51 &&
+            TrackWidth() < timelineScroll.ViewportWidth && Math.Abs(primaryTrack.Width - TrackWidth()) < .51 &&
+            Math.Abs(filmTracks.Width - TimelineWidth()) < .51, "fit shows both ends and retains room to pan past the last clip");
         Assert(timelineLeftTools.TranslatePoint(new Point(timelineLeftTools.ActualWidth, 0), timelineTopBar).X <=
             timelineCenterMode.TranslatePoint(new Point(), timelineTopBar).X + .5 &&
             timelineCenterMode.TranslatePoint(new Point(timelineCenterMode.ActualWidth, 0), timelineTopBar).X <=

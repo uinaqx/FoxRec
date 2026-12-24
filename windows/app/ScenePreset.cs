@@ -119,7 +119,7 @@ internal static class ScenePreset
         foreach (int i in targets)
         {
             var clip = project.Clips[i];
-            project.Clips[i] = clip with { Scene = ApplyLook(clip.Scene, look) };
+            if (!clip.IsGap) project.Clips[i] = clip with { Scene = ApplyLook(clip.Scene, look) };
         }
     }
 }

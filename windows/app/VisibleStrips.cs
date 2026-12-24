@@ -116,7 +116,7 @@ internal sealed partial class Editor
             var image = clipViews[i].Thumb;
             double x = Canvas.GetLeft(card) + 1;
             int full = Math.Max(2, (int)Math.Ceiling(card.Width - 2));
-            if (x >= right + 192 || x + full <= left - 192)
+            if (clip.IsGap || x >= right + 192 || x + full <= left - 192)
             {
                 if (image.Source != null) { image.Source = null; image.Tag = null; }
                 continue;

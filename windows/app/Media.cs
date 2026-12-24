@@ -504,7 +504,7 @@ internal static partial class Media
         var (i, clip, input, t, sample, cameraLead) = Locate(p, timeline);
         var (w, h) = p.Size(height);
         SKBitmap? scr, cam;
-        if (p.SceneAt(clip, t).ScreenHidden && !File.Exists(p.Track(clip, "camera.mp4")))
+        if (clip.IsGap || p.SceneAt(clip, t).ScreenHidden && !File.Exists(p.Track(clip, "camera.mp4")))
         { scr = new SKBitmap(2, 2); cam = null; }
         else if (!TryCopyCachedPair(p, clip, input, sample, cameraLead, w, h, out scr, out cam, fastQuality) || scr == null) return false;
         using (scr) using (cam)
@@ -539,7 +539,7 @@ internal static partial class Media
     {
         var (i, clip, input, t, sample, cameraLead) = Locate(p, timeline);
         var (w, h) = p.Size(height);
-        bool hasCamera = File.Exists(p.Track(clip, "camera.mp4"));
+        bool hasCamera = !clip.IsGap && File.Exists(p.Track(clip, "camera.mp4"));
         var (scr, cam) = p.SceneAt(clip, t).ScreenHidden && !hasCamera
             ? (new SKBitmap(2, 2), (SKBitmap?)null)
             : DecodeSourceCached(input, clip, sample, cameraLead, w, h, hasCamera ? CameraDemand.For(p, clip, w, h) : default, ct, direction);
@@ -610,7 +610,7 @@ internal static partial class Media
         var input = p.ForSource(clip);
         var (sw, sh) = SourceSize(input, clip, width, height);
         double at = Math.Clamp(clip.Sample(start), 0, Math.Max(0, input.Duration - .00001));
-        bool hide = clip.Scene.ScreenHidden && !p.Effects.Any(e => e.Kind == EffectKind.Canvas && e.Group == clip.Group && !e.Scene.ScreenHidden);
+        bool hide = clip.IsGap || clip.Scene.ScreenHidden && !p.Effects.Any(e => e.Kind == EffectKind.Canvas && e.Group == clip.Group && !e.Scene.ScreenHidden);
         using var blank = hide ? new SKBitmap(2, 2) : null;
         if (hide || clip.Frozen) sequence?.CloseScreen();
         using var local = !hide && (sequence == null || clip.Frozen) ?
@@ -618,7 +618,7 @@ internal static partial class Media
         var screen = hide ? null : local ?? sequence!.Get(input.Media, at, sw, sh, fps / clip.Speed, count, ct);
         var camera = Path.Combine(input.Folder, "camera.mp4");
         var offset = Offset(input);
-        var cameraInfo = File.Exists(camera) ? Tools.Probe(camera, ct) : default;
+        var cameraInfo = !clip.IsGap && File.Exists(camera) ? Tools.Probe(camera, ct) : default;
         using var localCamera = sequence == null ? new CameraSequence() : null;
         var reader = sequence?.Camera ?? localCamera!;
         var cameraSize = cameraInfo.Seconds > 0

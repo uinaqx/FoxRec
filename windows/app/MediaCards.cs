@@ -162,7 +162,7 @@ internal sealed partial class Editor
     {
         var preview = PreviewHolder("film");
         sourcePictures[source.Id] = preview;
-        var clip = d.Clips.FirstOrDefault(c => c.SourceId == source.Id);
+        var clip = d.Clips.FirstOrDefault(c => !c.IsGap && c.SourceId == source.Id);
         string folder = d.SourceFolder(source.Id);
         string file = Path.Combine(folder, "screen.mp4");
         if (clip != null) RefreshRecordingPicture(d.ForSource(clip), source.Id);

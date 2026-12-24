@@ -32,6 +32,7 @@ internal sealed partial class Editor
     void ReleaseTimelineDrag(UIElement owner)
     {
         if (timelineDrag?.Owner != owner) return;
+        StopEdgePan();
         timelineDrag = null;
         owner.LostMouseCapture -= LostTimelineMouse;
         if (owner.IsMouseCaptured) owner.ReleaseMouseCapture();

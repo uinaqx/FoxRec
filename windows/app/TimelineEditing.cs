@@ -82,7 +82,7 @@ internal sealed partial class Editor
         if (doc == null) return;
         if (copiedGroup != null) { PasteGroup(); return; }
         if (copiedEffect != null) { PasteEffects(false); return; }
-        double at = seek.Value;
+        double at = CursorTime;
         if (copiedClip != null)
         {
             ClearSecondarySelection();
@@ -160,6 +160,8 @@ internal sealed partial class Editor
     void FreezeSelection()
     {
         if (doc == null) return;
+        if (future.HasValue) { CommitEmptyTime(); return; }
+        if (doc.Clips[doc.Map(seek.Value).Index].IsGap && ActiveLayer == null) return;
         if (ActiveLayer is { Kind: "video", Frozen: false } video)
         {
             if (seek.Value < video.Start || seek.Value > video.End) return;

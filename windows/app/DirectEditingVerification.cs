@@ -10,6 +10,107 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
+    void VerifyFreePlacement(Project d, string output)
+    {
+        static void Check(bool ok, string label)
+        {
+            if (!ok) throw new Exception("Free placement " + label);
+        }
+        var saved = d.Snapshot();
+        var view = TrackState("test");
+        var selected = Index;
+        double time = seek.Value;
+        try
+        {
+            Clip Take(double length) => new(0, length, 1, new Scene { AutoZoom = false }) { Group = Guid.NewGuid() };
+            var a = Take(4); var b = Take(2); var c = Take(1);
+            var space = new Project { Clips = [a, b, Project.Gap(2), c] };
+            var first = new PrimaryPlacement(space, 0, 0, 0);
+            first.Move(.02);
+            Check(Math.Abs(first.Destination - .02) < 1e-8 && first.Guide == null, "snap off");
+            first.Move(.03, .04);
+            Check(!first.Moved && first.Guide == 0, "nearby snap");
+            first.Move(.041, .04);
+            Check(first.Moved && first.Guide == null, "released magnet");
+            first.Move(1);
+            var shifted = first.Build();
+            Check(shifted.Index == 1 && Math.Abs(first.Shift(1) - 1) < 1e-8 && first.Shift(3) == 0 &&
+                shifted.Clips is [{ IsGap: true }, _, _, { IsGap: true }, _] &&
+                shifted.Clips[1] == a && shifted.Clips[2] == b && shifted.Clips[4] == c, "push without overwrite and consume room");
+            first.Move(6.001, .01);
+            var after = first.Build();
+            Check(first.Destination == 6 && after.Clips[1] == b && after.Clips[2] == a && after.Clips[3] == c, "swap order by position");
+            var pair = new PrimaryPlacement(space, 0, 1, 3);
+            pair.Move(12);
+            Check(pair.Build().Clips is [{ IsGap: true }, _, { IsGap: true }, _, _] && pair.Shift(0) == 12 && pair.Shift(1) == 12, "selected block");
+            var rng = new Random(91);
+            for (int n = 0; n < 400; ++n)
+            {
+                int index = new[] { 0, 1, 3 }[rng.Next(3)];
+                var m = new PrimaryPlacement(space, index, index, 0);
+                double at = rng.NextDouble() * 20;
+                m.Move(at);
+                var (order, slot) = m.Build();
+                Check(order[slot].Lineage == space.Clips[index].Lineage && Math.Abs(order.Take(slot).Sum(x => x.Length) - at) < .00001 &&
+                    order.All(x => x.Length > 0) && order.Where(x => !x.IsGap).Select(x => x.Lineage).ToHashSet().SetEquals(new[] { a.Lineage, b.Lineage, c.Lineage }) &&
+                    Math.Abs(order.Where(x => !x.IsGap).Sum(x => x.Length) - 7) < .000001, "duration and exact grab position");
+            }
+
+            d.Opening = null; d.Layers.Clear(); d.Captions.Clear(); d.Effects.Clear();
+            var clip = Take(d.Duration);
+            d.Clips = [clip];
+            d.Captions.Add(new(.25, .75, "follows the recording"));
+            d.Layers.Add(new() { Kind = "title", Start = .1, End = .6, Text = "Attached" });
+            d.Effects.Add(new() { Kind = EffectKind.Motion, Group = clip.Group, Start = .1, End = 1,
+                Scene = new Scene { Zoom = 2, AutoZoom = false } });
+            ClearSecondarySelection(); overview = true;
+            Refresh(0); ZoomAt(1); UpdateLayout();
+            double oldPixels = TrackWidth() / d.Length, oldLength = d.Length;
+            int history = undo.Count;
+            PanTimeline(timelineScroll.ViewportWidth * .35); UpdateLayout();
+            Check(timelineScroll.HorizontalOffset > 20, "horizontal travel at fit");
+            SeekTimeline(d.Length + .7, false);
+            Check(future == d.Length + .7 && emptyMonitor.IsVisible && playheadShift.X > TrackWidth() &&
+                d.Length == oldLength && undo.Count == history, "travel past end must not affect export");
+            CommitEmptyTime(); UpdateLayout();
+            Check(d.Clips is [_, { IsGap: true }] && Math.Abs(d.Length - oldLength - .7) < 1e-6 && future == null, "explicit extension");
+            Undo(); ZoomAt(1); UpdateLayout();
+            Check(d.Length == oldLength && d.Clips.Count == 1, "extension undo");
+            var placement = new PrimaryPlacement(d, 0, 0, 0);
+            placement.Move(1.25);
+            ApplyPlacement(placement, .3);
+            UpdateLayout();
+            Check(d.Clips is [{ IsGap: true }, { IsGap: false }] && Index == 1 &&
+                d.Clips[1].Lineage == clip.Lineage && Math.Abs(d.Begin(1) - 1.25) < .00001 &&
+                Math.Abs(d.Length - oldLength - 1.25) < .00001 && Math.Abs(TrackWidth() / d.Length - oldPixels) < .3 &&
+                Math.Abs(seek.Value - 1.55) < 1e-6 && !d.CanRemove(1), "single clip, offset and stable scale");
+            Check(clipViews[0].Thumb.Source == null && d.Captions.Single().Start == 1.5 &&
+                Math.Abs(d.Layers.Single().Start - 1.35) < .00001 && d.Effects.Single().Start == .1 &&
+                d.EffectAt(EffectKind.Motion, d.Map(1.6).Source, clip.Group) != null, "secondary timing");
+            CaptureUi((FrameworkElement)Content, Path.Combine(output, "free-placement.png"));
+            Check(FlushSave(true) && Project.Open(d.ProjectFile).Clips[0] is { IsGap: true }, "save and reopen");
+            var hostile = d.Snapshot();
+            hostile.Clips[0] = hostile.Clips[0] with { Scene = new Scene { Background = "#FF0000", CameraHidden = false } };
+            hostile.Effects.Add(new() { Kind = EffectKind.Canvas, Group = hostile.Clips[0].Group, Start = 0, End = 1, Scene = new() });
+            using (var black = Media.RenderStillBitmap(hostile, .4, 180, default))
+            {
+                var pixel = black.GetPixel(black.Width / 2, black.Height / 2);
+                Check(pixel.Red + pixel.Green + pixel.Blue <= 2, "gap revealed a source after style change");
+            }
+            Undo(); Check(d.Clips.Count == 1 && d.Length == oldLength && d.Captions.Single().Start == .25, "move undo");
+            Redo(); Check(d.Clips.Count == 2 && d.Begin(1) == 1.25, "move redo");
+            SetTime(.3, true);
+            ClickUi(this, "timeline.gap.close");
+            Check(d.Clips.Count == 1 && d.Clips[0].Lineage == clip.Lineage && d.Length == oldLength, "close gap");
+        }
+        finally
+        {
+            d.Restore(saved); undo.Clear(); redo.Clear();
+            ApplyTrackPresentation(view);
+            ClearSecondarySelection(); overview = true; Refresh(selected); SetTime(time, true); FlushSave(true);
+        }
+    }
+
     void VerifyDirectZoom(Project d, string output)
     {
         static void Check(bool ok, string label)

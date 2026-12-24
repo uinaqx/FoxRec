@@ -137,6 +137,7 @@ internal sealed partial class Editor : Window
         PrepareWorkspace();
         seek.ValueChanged += (_, _) =>
         {
+            if (!syncing) ClearFuture();
             if (selectedLayer != null) RefreshPoseInspector();
             if (syncing || doc == null) return;
             PausePlayer();
@@ -309,8 +310,8 @@ internal sealed partial class Editor : Window
         MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
     internal void NotifyError(string message) => ShowToast(message);
-    void SetTime(double t, bool select = false) { syncing = true; seek.Value = Math.Clamp(t, 0, seek.Maximum); syncing = false; if (select) SelectAt(t); Clock(); }
-    void Clock() { time.Text = Timecode(seek.Value); PositionHead(); if (!playing) updateOverlayFocus?.Invoke(); }
+    void SetTime(double t, bool select = false) { ClearFuture(); syncing = true; seek.Value = Math.Clamp(t, 0, seek.Maximum); syncing = false; if (select) SelectAt(t); Clock(); }
+    void Clock() { time.Text = Timecode(CursorTime); PositionHead(); if (!playing) updateOverlayFocus?.Invoke(); }
 
     void SelectAt(double t)
     {
@@ -360,17 +361,19 @@ internal sealed partial class Editor : Window
         Panel.SetZIndex(dropLine, 120);
 
         double clipHead = 0;
+        int numbered = 0;
         for (int idx = 0; idx < doc.Clips.Count; idx++)
         {
             int clipIdx = idx;
             var c = doc.Clips[idx];
+            int number = c.IsGap ? 0 : ++numbered;
             double leftX = clipHead / totalLen * trackW;
             clipHead += c.Length;
             double clipW = SegmentWidth(c.Length / totalLen * trackW);
 
             var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false,
                 HorizontalAlignment = HorizontalAlignment.Left };
-            string badgeTxt = c.Frozen ? Text($"定格 {c.Length:0.0}s", $"Hold {c.Length:0.0}s") : c.Speed != 1 ? $"{c.Length:0.0}s · {c.Speed:0.##}×" : $"{c.Length:0.0}s";
+            string badgeTxt = c.IsGap ? Timecode(c.Length) : c.Frozen ? Text($"定格 {c.Length:0.0}s", $"Hold {c.Length:0.0}s") : c.Speed != 1 ? $"{c.Length:0.0}s · {c.Speed:0.##}×" : $"{c.Length:0.0}s";
             var badge = new TextBlock { Text = badgeTxt, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
             var badgePill = new Border
             {
@@ -402,7 +405,7 @@ internal sealed partial class Editor : Window
                 Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(4),
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
                 IsHitTestVisible = false,
-                Child = DS.Text(Text($"第 {clipIdx + 1} 段", $"Clip {clipIdx + 1}"), 9.5, Brushes.White, FontWeights.SemiBold)
+                Child = DS.Text(c.IsGap ? Text("空白", "Gap") : Text($"第 {number} 段", $"Clip {number}"), 9.5, Brushes.White, FontWeights.SemiBold)
             };
             void FitLabels(double width)
             {
@@ -425,28 +428,37 @@ internal sealed partial class Editor : Window
             tg.Children.Add(shift);
 
             var inner = new Border { CornerRadius = new CornerRadius(6.5), ClipToBounds = true, Child = grid };
-            var card = new Border
+            var card = new TimelineCard
             {
                 Width = clipW, Height = 48, CornerRadius = new CornerRadius(7.5),
                 Background = SwiftViews.ColorBrush("#EEF0F3"), BorderBrush = DS.Hairline, BorderThickness = new Thickness(0.9),
-                Cursor = Cursors.Hand, ToolTip = Text($"第 {clipIdx + 1} 段", $"Clip {clipIdx + 1}") +
+                Cursor = Cursors.Hand, ToolTip = Text($"第 {number} 段", $"Clip {number}") +
                     $"  ·  {Timecode(c.Start)} – {Timecode(c.End)}   {c.Speed:0.##}×", Child = inner,
                 RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
             };
             Canvas.SetLeft(card, leftX + 1);
             Canvas.SetTop(card, 3);
 
-            // Direct manipulation: click to select & scrub, edge-drag to trim Start/End, middle-drag to reorder with lift + sibling parting!
-            int dragMode = 0; // 0=none, 1=reorder, 2=trimLeft, 3=trimRight
+            NameClip(card, c, clipIdx);
+            int dragMode = 0; // 0 idle, 1 move, 2 trim left, 3 trim right
             double startMouseX = 0, origStart = 0, origEnd = 0;
             bool dragged = false, lifted = false;
-            int targetInsert = -1, lastTargetInsert = -1;
+            PrimaryPlacement? placement = null;
+            double pixels = 1;
             bool OverSecondary(MouseEventArgs e)
             {
                 var point = e.GetPosition(filmTracks);
                 double y = e.GetPosition(primaryTrack).Y;
-                return (y > primaryTrack.ActualHeight + 6 || y < -6) && point.Y >= 24 &&
+                return !c.IsGap && doc.CanRemove(clipIdx) && doc.Length + .000001 >= c.Length * 2 &&
+                    (y > primaryTrack.ActualHeight + 16 || y < -16) && point.Y >= 24 &&
                     point.Y < filmTracks.ActualHeight && point.X >= 0 && point.X <= filmTracks.ActualWidth;
+            }
+
+            void UpdatePlacement()
+            {
+                if (doc == null || dragMode != 1 || placement == null) return;
+                double mouse = Mouse.GetPosition(primaryTrack).X;
+                PreviewPlacement(placement, mouse - startMouseX, pixels, mouse, dropLine, false);
             }
 
             card.MouseEnter += (_, _) =>
@@ -478,7 +490,7 @@ internal sealed partial class Editor : Window
                 }
                 double curX = e.GetPosition(primaryTrack).X;
                 double dx = curX - startMouseX;
-                if (Math.Abs(dx) > 5 || dragMode == 1 && doc.Clips.Count > 1 && OverSecondary(e)) dragged = true;
+                if (Math.Abs(dx) >= 2.5 || dragMode == 1 && OverSecondary(e)) dragged = true;
                 if (!dragged) return;
                 double w = Math.Max(1, TrackWidth());
                 var curClip = doc.Clips[clipIdx];
@@ -495,7 +507,7 @@ internal sealed partial class Editor : Window
                         card.Effect = DS.SoftShadow(10, 3, 0.16);
                     }
                     double dtSrc = (dx / w) * totalLen * curClip.Speed;
-                    double snapTol = totalLen * 8 / Math.Max(100, w);
+                    double snapTol = totalLen * 4 / Math.Max(100, w);
                     bool snapped = false;
                     double snapPx = 0;
 
@@ -551,86 +563,19 @@ internal sealed partial class Editor : Window
                         RenderScrubPreview();
                     }
                 }
-                else if (dragMode == 1 && doc.Clips.Count > 1)
+                else if (dragMode == 1)
                 {
-                    // Auto-scroll timeline viewport when dragging near left/right edges while zoomed in
-                    if (timelineScroll.ScrollableWidth > 0.5)
-                    {
-                        double vpX = e.GetPosition(timelineScroll).X;
-                        if (vpX < 42)
-                            timelineScroll.ScrollToHorizontalOffset(Math.Max(0, timelineScroll.HorizontalOffset - 18));
-                        else if (vpX > timelineScroll.ActualWidth - 42)
-                            timelineScroll.ScrollToHorizontalOffset(Math.Min(timelineScroll.ScrollableWidth, timelineScroll.HorizontalOffset + 18));
-                        curX = e.GetPosition(primaryTrack).X;
-                    }
-                    double clampedMouseX = Math.Clamp(curX, 0, w);
-
                     if (!lifted)
                     {
-                        lifted = true;
-                        isTimelineDragging = true;
+                        lifted = isTimelineDragging = true;
                         hoverGuide.Visibility = Visibility.Collapsed;
-                        Panel.SetZIndex(card, 100);
-                        card.Effect = DS.SoftShadow(18, 6, 0.28);
-                        card.Opacity = 0.88;
                         card.BorderBrush = DS.Highlight;
-                        card.BorderThickness = new Thickness(2.0);
-                        // Compact long clips into a sleek floating preview card centered on cursor so target slots stay visible
-                        double compactScaleX = clipW > 110 ? 110.0 / clipW : 1.035;
-                        AnimateDouble(scale, ScaleTransform.ScaleXProperty, compactScaleX, 130);
-                        AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.04, 130);
-                        AnimateDouble(shift, TranslateTransform.YProperty, -4.0, 130);
+                        card.BorderThickness = new Thickness(2);
+                        placement = new PrimaryPlacement(doc, clipIdx, clipIdx, seek.Value);
                     }
-
-                    // Keep the dragged preview card centered directly under the mouse cursor
-                    shift.BeginAnimation(TranslateTransform.XProperty, null);
-                    shift.X = clampedMouseX - (leftX + 1 + clipW / 2.0);
-
-                    // Determine insertion slot directly from mouse cursor X (effortless for both long and short clips!)
-                    targetInsert = doc.Clips.Count;
-                    double dropX = w - 2;
-                    double slot = 0;
-                    for (int k = 0; k < doc.Clips.Count; k++)
-                    {
-                        double b = slot / totalLen * w;
-                        slot += doc.Clips[k].Length;
-                        double mid = b + (doc.Clips[k].Length / totalLen * w) / 2;
-                        if (clampedMouseX < mid) { targetInsert = k; dropX = b; break; }
-                    }
-                    int dest = targetInsert > clipIdx ? targetInsert - 1 : targetInsert;
-                    if (targetInsert != lastTargetInsert)
-                    {
-                        lastTargetInsert = targetInsert;
-                        for (int k = 0; k < clipViews.Count; k++)
-                        {
-                            if (k == clipIdx) continue;
-                            double siblingShift = 0;
-                            if (dest != clipIdx)
-                            {
-                                if (k < targetInsert) siblingShift = -5;
-                                else siblingShift = 5;
-                            }
-                            AnimateDouble(clipViews[k].Shift, TranslateTransform.XProperty, siblingShift, 150);
-                        }
-                        if (dest != clipIdx)
-                        {
-                            Canvas.SetLeft(dropLine, Math.Clamp(dropX - 1.5, 0, w - 3));
-                            dropLine.Visibility = Visibility.Visible;
-                        }
-                        else
-                        {
-                            dropLine.Visibility = Visibility.Collapsed;
-                        }
-                    }
-                    string hudLabel = dest != clipIdx
-                        ? Text($"插入到 #{dest + 1}", $"Insert at #{dest + 1}")
-                        : Text($"保持 #{clipIdx + 1}", $"Keep #{clipIdx + 1}");
-                    if (OverSecondary(e))
-                    {
-                        dropLine.Visibility = Visibility.Collapsed;
-                        hudLabel = Text("移至叠加轨", "Move to overlay");
-                    }
-                    ShowDragHud(Math.Clamp(clampedMouseX, 0, w), 2, hudLabel);
+                    bool demote = OverSecondary(e);
+                    if (demote) StopEdgePan(); else FollowDrag(UpdatePlacement);
+                    PreviewPlacement(placement!, dx, pixels, curX, dropLine, demote);
                 }
             };
 
@@ -641,7 +586,11 @@ internal sealed partial class Editor : Window
                 if (rangeTool) { BeginRange(e); e.Handled = true; return; }
                 if (Keyboard.Modifiers == ModifierKeys.Shift) { e.Handled = true; SelectClipRange(clipIdx); return; }
                 HideJunction();
-                PausePlayer();
+                PausePlayer(); ClearFuture();
+                if (c.IsGap && e.ClickCount == 2)
+                {
+                    selectedClipIndex = clipIdx; CloseSpaces(false); e.Handled = true; return;
+                }
                 // Zoom and resize update existing cards without rebuilding
                 // their handlers. Start the gesture from today's geometry.
                 clipW = card.Width;
@@ -649,14 +598,18 @@ internal sealed partial class Editor : Window
                 double lx = e.GetPosition(card).X;
                 double edge = Math.Min(9, card.ActualWidth * 0.25);
                 dragMode = lx <= edge ? 2 : lx >= card.ActualWidth - edge ? 3 : 1;
+                if (c.IsGap && dragMode == 1) dragMode = 3;
+                pixels = Math.Max(1, TrackWidth()) / totalLen;
                 startMouseX = e.GetPosition(primaryTrack).X;
                 origStart = doc.Clips[clipIdx].Start;
                 origEnd = doc.Clips[clipIdx].End;
-                dragged = false; lifted = false; targetInsert = -1; lastTargetInsert = -1;
+                dragged = false; lifted = false; placement = null;
                 var original = doc.Clips[clipIdx];
                 BeginTimelineDrag(card, () =>
                 {
                     dragMode = 0;
+                    placement = null;
+                    ResetPlacement();
                     dropLine.Visibility = Visibility.Collapsed;
                     if (clipIdx < doc.Clips.Count && doc.Clips[clipIdx].Lineage == original.Lineage)
                         doc.Clips[clipIdx] = original;
@@ -668,6 +621,15 @@ internal sealed partial class Editor : Window
             {
                 if (dragMode == 0 || doc == null || clipIdx >= doc.Clips.Count) return;
                 int mode = dragMode;
+                // A short flick can arrive as a down/up pair with no intermediate move.
+                double releaseX = e.GetPosition(primaryTrack).X;
+                double distance = releaseX - startMouseX;
+                if (mode == 1 && (dragged || Math.Abs(distance) >= 2.5))
+                {
+                    dragged = true;
+                    placement ??= new PrimaryPlacement(doc, clipIdx, clipIdx, seek.Value);
+                    placement.Move(placement.Start + distance / pixels, ShouldSnap ? 4 / pixels : 0);
+                }
                 dragMode = 0; isTimelineDragging = false;
                 ReleaseTimelineDrag(card);
                 dropLine.Visibility = Visibility.Collapsed;
@@ -681,38 +643,17 @@ internal sealed partial class Editor : Window
                     doc.Clips[clipIdx] = trimmed with { Start = origStart, End = origEnd };
                     Change(() => doc.Clips[clipIdx] = trimmed, clipIdx);
                 }
-                else if (dragged && mode == 1 && targetInsert >= 0 && doc.Clips.Count > 1)
+                else if (dragged && mode == 1 && placement != null)
                 {
-                    int dest = targetInsert > clipIdx ? targetInsert - 1 : targetInsert;
-                    card.Effect = null;
-                    card.Opacity = 1;
-                    Panel.SetZIndex(card, 0);
+                    var move = placement;
+                    placement = null;
                     if (OverSecondary(e))
                     {
-                        double at = doc.Begin(clipIdx) + (e.GetPosition(primaryTrack).X - startMouseX) / TrackWidth() * doc.Length;
-                        if (doc.Length + .000001 < doc.Clips[clipIdx].Length * 2) RebuildPrimaryTrack();
-                        Demote(clipIdx, at);
+                        ResetPlacement();
+                        Demote(clipIdx, move.Destination);
                         return;
                     }
-                    if (dest != clipIdx)
-                    {
-                        Change(() =>
-                        {
-                            var item = doc.Clips[clipIdx];
-                            doc.Clips.RemoveAt(clipIdx);
-                            doc.Clips.Insert(Math.Clamp(dest, 0, doc.Clips.Count), item);
-                        }, Math.Clamp(dest, 0, doc.Clips.Count - 1));
-                    }
-                    else
-                    {
-                        AnimateDouble(scale, ScaleTransform.ScaleXProperty, 1.0, 140);
-                        AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.0, 140);
-                        AnimateDouble(shift, TranslateTransform.XProperty, 0, 150);
-                        AnimateDouble(shift, TranslateTransform.YProperty, 0, 140);
-                        for (int k = 0; k < clipViews.Count; k++)
-                            if (k != clipIdx) AnimateDouble(clipViews[k].Shift, TranslateTransform.XProperty, 0, 150);
-                        RefreshClipSelectionVisuals();
-                    }
+                    ApplyPlacement(move, (startMouseX - leftX) / pixels);
                 }
                 else
                 {
@@ -735,6 +676,14 @@ internal sealed partial class Editor : Window
                 selectedClipIndex = clipIdx; ClearSecondarySelection(); RefreshClipSelectionVisuals(); DrawLanes();
                 var menu = new ContextMenu();
                 void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
+                if (c.IsGap)
+                {
+                    AddM(Text("合拢这段空白", "Close this gap"), () => CloseSpaces(false));
+                    AddM(Text("合拢全部空白", "Close all gaps"), () => CloseSpaces(true));
+                    menu.IsOpen = true; Inspect(); e.Handled = true; return;
+                }
+                AddM(Text("移到播放头", "Move to playhead"), () => PositionClip(clipIdx, CursorTime));
+                AddM(Text("移动到指定时间…", "Move to time…"), () => MoveToDialog(clipIdx));
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
                 AddM(Text("在播放头处定格 (F)", "Freeze at playhead (F)"), FreezeSelection);
                 AddM(Text("在播放头插入黑场", "Insert black at playhead"), () => _ = InsertSolid());
@@ -745,7 +694,7 @@ internal sealed partial class Editor : Window
                         string side = edge == clipIdx ? Text("左侧", "Left") : Text("右侧", "Right");
                         AddM(side + " · " + JunctionLabel(repair), () => RepairCut(repair));
                     }
-                if (doc.Clips.Count > 1) AddM(Text("移至叠加轨", "Move to overlay"), () => Demote(clipIdx));
+                if (doc.CanRemove(clipIdx)) AddM(Text("移至叠加轨", "Move to overlay"), () => Demote(clipIdx));
                 AddM(Text("复制片段", "Copy clip"), CopySelection);
                 if (copiedClip != null) AddM(Text("粘贴片段", "Paste clip"), PasteSelection);
                 if (clipIdx > 0) AddM(Text("向左移动", "Move left"), () => Move(-1));
@@ -760,7 +709,7 @@ internal sealed partial class Editor : Window
                 menu.Items.Add(spd);
                 AddM(Text("复制效果", "Copy effects"), CopyEffects);
                 if (copied != null) AddM(Text("粘贴效果", "Paste effects"), () => PasteEffects(false));
-                if (doc.Clips.Count > 1) AddM(Text("删除片段", "Delete clip"), Delete);
+                if (doc.CanRemove(clipIdx)) AddM(Text("删除片段", "Delete clip"), Delete);
                 menu.IsOpen = true;
                 e.Handled = true;
             };
@@ -794,6 +743,7 @@ internal sealed partial class Editor : Window
     void Refresh(int? selected = null, bool structural = true)
     {
         if (doc == null) return;
+        ClearFuture();
         syncing = true;
         seek.Maximum = doc.Length; seek.IsMoveToPointEnabled = true;
         int i = selected.HasValue ? Math.Clamp(selected.Value, 0, doc.Clips.Count - 1) : doc.Map(seek.Value).Index;
@@ -804,7 +754,7 @@ internal sealed partial class Editor : Window
         if (structural)
         {
             RebuildPrimaryTrack();
-            System.Windows.Automation.AutomationProperties.SetItemStatus(seek, Text($"主轨 {doc.Clips.Count} 段", $"{doc.Clips.Count} main clips"));
+            System.Windows.Automation.AutomationProperties.SetItemStatus(seek, Text($"主轨 {doc.MaterialCount} 段", $"{doc.MaterialCount} main clips"));
             ResizeFilm();
             LoadThumbsIfNeeded();
         }
@@ -871,7 +821,7 @@ internal sealed partial class Editor : Window
     }
 
     // Structural edit (split, trim, delete, reorder, speed, effect add/move/trim/delete)
-    void Change(Action edit, int? selected = null, bool retime = true)
+    void Change(Action edit, int? selected = null, bool retime = true, bool keepBlankTime = false)
     {
         if (doc == null || Index < 0 || operation != null) return;
         try
@@ -883,7 +833,8 @@ internal sealed partial class Editor : Window
             try
             {
                 edit();
-                if (retime) doc.ReconcileTiming(old);
+                if (keepBlankTime) doc.PlacePrimary(doc.Clips, old);
+                else if (retime) doc.ReconcileTiming(old);
                 doc.CompleteEdit();
                 if (before.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson))) return;
             }
@@ -909,14 +860,18 @@ internal sealed partial class Editor : Window
             assistantMessage = Text("已撤销这次助手修改。", "Assistant changes undone.");
         }
         to.Push(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)); from.Pop();
+        double oldLength = doc.Length;
+        bool preserveScale = doc.Clips.Any(c => c.IsGap) || old.Clips.Any(c => c.IsGap);
         doc.Restore(old); ClearSecondarySelection();
         Title = doc.DisplayTitle + " · FoxRec";
-        ScheduleSave(); Refresh(structural: true); return true;
+        ScheduleSave(); Refresh(structural: true);
+        if (preserveScale) KeepTimeScale(oldLength);
+        return true;
     }
 
     void Trim(bool start) { if (doc == null || Index < 0) return; var c = doc.Clips[Index]; var (i, s) = doc.Map(seek.Value); if (i != Index || s - c.Start < .034 || c.End - s < .034) return; Change(() => doc.Clips[Index] = start ? c with { Start = s } : c with { End = s }, Index); }
     void Move(int d) { if (doc == null || Index < 0 || Index + d < 0 || Index + d >= doc.Clips.Count) return; int i = Index; Change(() => { (doc.Clips[i], doc.Clips[i + d]) = (doc.Clips[i + d], doc.Clips[i]); }, i + d); }
-    void Delete() { if (DeleteSecondary()) return; if (doc != null && ActiveEffect is { } effect) { Change(() => { doc.Effects.Remove(effect); selectedEffect = null; }); return; } if (doc == null || Index < 0 || doc.Clips.Count <= 1) return; int i = Index; Change(() => doc.Clips.RemoveAt(i), Math.Min(i, doc.Clips.Count - 2)); }
+    void Delete() { if (DeleteSecondary()) return; if (doc != null && ActiveEffect is { } effect) { Change(() => { doc.Effects.Remove(effect); selectedEffect = null; }); return; } if (doc == null || Index < 0 || !doc.CanRemove(Index)) return; if (doc.Clips[Index].IsGap) { CloseSpaces(false); return; } int i = Index; Change(() => doc.Clips.RemoveAt(i), Math.Min(i, doc.Clips.Count - 2)); }
 
     void Keys(object sender, KeyEventArgs e)
     {
@@ -929,6 +884,13 @@ internal sealed partial class Editor : Window
         if (cropSurface != null) return;
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
+        if (future != null && Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Escape or Key.Enter or Key.Delete or Key.D)
+        {
+            if (e.Key == Key.Enter) CommitEmptyTime();
+            else { ClearFuture(); JumpTo(seek.Maximum); }
+            e.Handled = true;
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.S or Key.Q or Key.W)
         {
             if (!e.IsRepeat) TimelineEdit(e.Key);
@@ -954,6 +916,9 @@ internal sealed partial class Editor : Window
         else if (ctrl && e.Key == Key.OemOpenBrackets && doc != null) GoBack();
         else if (e.Key == Key.System && e.SystemKey is Key.Left or Key.Right && CanMoveGroup())
             MoveGroup((e.SystemKey == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));
+        else if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Left or Key.Right && doc != null &&
+            Index >= 0 && group.Count == 0 && ActiveEffect == null && ActiveCue == null && ActiveLayer == null)
+            PositionClip(Index, doc.Begin(Index) + (key == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));
         else if (chosenAssets.Count > 0 && e.Key == Key.Delete && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
             SetInBin(chosenAssets, false);
         else if (ctrl && e.Key == Key.A && sidePanel.IsKeyboardFocusWithin && sideMode == "media")

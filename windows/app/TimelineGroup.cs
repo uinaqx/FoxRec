@@ -239,7 +239,7 @@ internal sealed partial class Editor
     void DeleteGroup()
     {
         if (doc is not { } d || group.Count == 0) return;
-        if (d.Clips.All(c => Selected(Part.Clip, c.Lineage)))
+        if (d.Clips.All(c => c.IsGap || Selected(Part.Clip, c.Lineage)))
         { ShowToast(Text("请至少保留一段主轨素材", "Keep at least one main clip.")); return; }
         Change(() =>
         {

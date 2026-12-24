@@ -169,6 +169,7 @@ internal sealed partial class Editor
     async void PlayAt(int requestedFps, ExportInterval? cycle = null, double? returnTo = null, int? previewHeight = null)
     {
         if (previewSleeping || doc == null || operation != null) return;
+        ClearFuture();
         EndCanvasTransition();
         EndSkim();
         if (playing) { PausePlayer(); return; }

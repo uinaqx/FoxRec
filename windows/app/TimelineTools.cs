@@ -121,6 +121,10 @@ internal sealed partial class Editor
                 }, 0, retime: false);
             })
         };
+        if (Index >= 0 && !doc.Clips[Index].IsGap)
+            options.Insert(0, (Text("移动到指定时间…", "Move to time…"), () => MoveToDialog(Index)));
+        if (doc.Clips.Any(c => c.IsGap))
+            options.Insert(0, (Text("合拢全部空白", "Close all gaps"), () => CloseSpaces(true)));
         Menu(anchor, options);
     }
 
@@ -150,9 +154,11 @@ internal sealed partial class Editor
     void ZoomAt(double scale, double? pivot = null)
     {
         scale = Math.Clamp(scale, 1, MaxZoom);
+        bool fit = scale == 1 && pivot == null;
+        if (fit) { ClearFuture(); extraPixels = 0; }
         double viewport = timelineScroll.ViewportWidth;
         double left = timelineScroll.HorizontalOffset;
-        double head = doc != null ? seek.Value * TrackWidth() / doc.Length - left : 0;
+        double head = doc != null ? CursorTime * TrackWidth() / doc.Length - left : 0;
         double anchor = pivot ?? (head >= 0 && head <= viewport ? head : viewport / 2);
         double ratio = (left + anchor) / TrackWidth();
         timelineZoom = scale;
@@ -162,7 +168,8 @@ internal sealed partial class Editor
         if (timelineZoomSlider != null && Math.Abs(timelineZoomSlider.Value - value) > .00001)
             timelineZoomSlider.Value = value;
         ResizeFilm();
-        timelineScroll.ScrollToHorizontalOffset(Math.Max(0, ratio * TrackWidth() - anchor));
+        if (fit) timelineScroll.ScrollToHorizontalOffset(0);
+        else PanTimeline(Math.Max(0, ratio * TrackWidth() - anchor));
     }
 
     double rulerOrigin = double.NaN;
@@ -177,22 +184,23 @@ internal sealed partial class Editor
         // Only construct ticks near the viewport. Zooming a long take to
         // frame-level detail should not allocate thousands of WPF controls.
         double left = Math.Max(0, rulerOrigin - visible * .55);
-        double right = Math.Min(width, rulerOrigin + visible * 1.55);
+        double right = Math.Min(TimelineWidth(), rulerOrigin + visible * 1.55);
         double raw = length * 78 / width;
         double mag = Math.Pow(10, Math.Floor(Math.Log10(Math.Max(raw, .01))));
         double norm = raw / mag;
         double step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
         double dx = step * .5 / length * width;
-        double last = Math.Min(right, width);
+        double last = right;
         for (int i = (int)Math.Floor(left / dx); i * dx <= last + 1e-6; i++)
         {
-            double x = Math.Min(width - 1, i * dx);
+            double x = i * dx;
             bool major = i % 2 == 0;
             if (major)
             {
                 double t = i * step / 2;
                 var text = step < .1 ? Timecode(t) : RulerTime(t, step < 1);
                 var value = DS.Text(text, 10, DS.TertiaryText);
+                if (x > width) value.Opacity = .72;
                 value.IsHitTestVisible = false;
                 Canvas.SetLeft(value, x + 3); Canvas.SetTop(value, 3); ruler.Children.Add(value);
             }

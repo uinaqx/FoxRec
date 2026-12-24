@@ -145,7 +145,9 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     public Layer? OverlayOrigin { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PlainInsert { get; init; }
-    [JsonIgnore] public bool Frozen => FreezeFrame.HasValue;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsGap { get; init; }
+    [JsonIgnore] public bool Frozen => IsGap || FreezeFrame.HasValue;
     public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;
     public override string ToString() => $"{Start:0.00} – {End:0.00} s    ·    {Speed:0.##}×";
@@ -176,6 +178,7 @@ public sealed partial class Project
     public List<EffectSpan> Effects { get; set; } = [];
     public Scene SceneAt(Clip clip, double source)
     {
+        if (clip.IsGap) return GapScene();
         var scene = clip.Scene;
         foreach (var e in Effects) if (clip.Group == e.Group && source >= e.Start && source < e.End) scene = e.Apply(scene);
         return scene;

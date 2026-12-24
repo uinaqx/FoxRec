@@ -108,7 +108,7 @@ internal sealed partial class Composer
         return groups!.GetValueOrDefault(id);
     }
 
-    internal Scene SceneAt(Clip clip, double source) => project.Effects.Count < 24
+    internal Scene SceneAt(Clip clip, double source) => clip.IsGap || project.Effects.Count < 24
         ? project.SceneAt(clip, source)
         : Group(clip.Group)?.At(clip.Scene, source) ?? clip.Scene;
 }

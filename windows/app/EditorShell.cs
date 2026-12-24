@@ -226,15 +226,16 @@ internal sealed partial class Editor
         var heading = DS.Text(Text("全片设置", "Project settings"), 20, DS.PrimaryText, FontWeights.SemiBold);
         heading.Margin = new Thickness(2, 8, 0, 2);
         inspector.Children.Add(heading);
+        int number = doc.MaterialNumber(Index), total = doc.MaterialCount;
         var detail = DS.Text(doc.Clips.Count == 1 ? Text("当前为整段录制", "One recording") :
-            Text($"当前为第 {Index + 1} 段，共 {doc.Clips.Count} 段", $"Clip {Index + 1} of {doc.Clips.Count}"), 11.5, DS.TertiaryText);
+            Text($"当前为第 {number} 段，共 {total} 段", $"Clip {number} of {total}"), 11.5, DS.TertiaryText);
         detail.Margin = new Thickness(2, 0, 2, 8);
         inspector.Children.Add(detail);
         if (doc.Clips.Count > 1)
         {
             var segment = new StackPanel();
             var header = new DockPanel { Margin = new Thickness(0, 1, 0, 6) };
-            header.Children.Add(DS.Text(Text($"第 {Index + 1} 段", $"Clip {Index + 1}"), 12.5, DS.PrimaryText, FontWeights.SemiBold));
+            header.Children.Add(DS.Text(Text($"第 {number} 段", $"Clip {number}"), 12.5, DS.PrimaryText, FontWeights.SemiBold));
             var interval = DS.Text($"{Timecode(doc.Begin(Index))} – {Timecode(doc.Begin(Index) + c.Length)}", 11, DS.SecondaryText);
             header.Children.Add(new Viewbox { Child = interval, HorizontalAlignment = HorizontalAlignment.Right,
                 StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(5, 0, 0, 0) });
@@ -319,7 +320,7 @@ internal sealed partial class Editor
     {
         var back = DS.PillButton(Text("全片设置", "Project settings"), GoBack, "chevronLeft", id: "inspector.back");
         back.HorizontalAlignment = HorizontalAlignment.Left; back.Margin = new Thickness(0, 4, 0, 8);
-        if (doc?.Clips.Count > 1 && ActiveLayer == null && ActiveCue == null && tabKey != "开场")
+        if (doc?.MaterialCount > 1 && ActiveLayer == null && ActiveCue == null && tabKey != "开场")
         {
             var bar = new DockPanel { LastChildFill = false };
             var apply = DS.PillButton(Text("应用到全片", "Apply to all"), ApplyPane, id: "inspector.applyAll");
@@ -360,10 +361,11 @@ internal sealed partial class Editor
             for (int i = 0; i < doc.Clips.Count; i++)
             {
                 var clip = doc.Clips[i];
+                if (clip.IsGap) continue;
                 doc.Clips[i] = clip with { Scene = CopyTo(clip.Scene) };
             }
         }, retime: false);
-        ShowToast(Text($"已将{pane}设置应用到 {doc.Clips.Count} 段，保留独立效果", $"Applied {SwiftViews.Local(pane)} to {doc.Clips.Count} clips. Separate effects kept."));
+        ShowToast(Text($"已将{pane}设置应用到 {doc.MaterialCount} 段，保留独立效果", $"Applied {SwiftViews.Local(pane)} to {doc.MaterialCount} clips. Separate effects kept."));
     }
     static readonly Lazy<FontFamily?> KeyFont = new(() => Fonts.SystemFontFamilies
         .FirstOrDefault(f => f.Source.Equals("Consolas", StringComparison.OrdinalIgnoreCase)));
@@ -423,6 +425,9 @@ internal sealed partial class Editor
         Row("F11  ·  Esc", "进入、退出全屏预览", "Full-screen preview, exit");
         Row("Ctrl + L", "循环播放选区或当前片段", "Loop range or current clip");
         Row(Text("Ctrl + 滚轮或双指捏合", "Ctrl + wheel or pinch"), "缩放时间线并保持指针位置", "Zoom at the pointer");
+        Row(Text("中键拖动 · Shift + 滚轮", "Middle drag · Shift + wheel"), "横向移动时间线，可越过片尾", "Pan the timeline, including past the end");
+        Row(Text("双击空白", "Double-click empty space"), "片尾外延长时间线，片段之间合拢空白", "Extend past the end or close an existing gap");
+        Row(Text("拖动主轨 · Alt + ← / →", "Drag clip · Alt + ← / →"), "自由摆放片段或微调一帧，右键可输入时间", "Place a clip or nudge one frame. Right-click to type a time.");
         Row(Text("画面上滚轮 · Z", "Canvas wheel · Z"), "直接添加缩放，拖动画面调整焦点，滚回原大移除本段", "Zoom at the pointer or center. Drag to reframe. Scroll back to 1× to remove.");
         Row("M  ·  [ / ]", "添加、跳转标记", "Add or navigate markers");
         Row("Ctrl + ＋ / − / 0", "时间线缩放、适应", "Timeline zoom and fit");

@@ -39,6 +39,61 @@ public class AffinityQA {
         });
     }
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr window, out uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Point { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, int data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref Point p);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr keys, IntPtr position);
+    static bool Aim(IntPtr window, int x, int y) {
+        Point current;
+        if (!SetCursorPos(x,y)) return false;
+        System.Threading.Thread.Sleep(35);
+        return GetCursorPos(out current) && current.X == x && current.Y == y &&
+            GetAncestor(WindowFromPoint(current), 2) == window;
+    }
+    static void Post(IntPtr window, uint message, int keys, int x, int y) {
+        var p = new Point { X = x, Y = y };
+        if (message != 0x20A && !ScreenToClient(window, ref p)) throw new Exception("Missing chart editor");
+        var location = new IntPtr((p.X & 65535) | (p.Y << 16));
+        if (!PostMessage(window, message, new IntPtr(keys), location)) throw new Exception("Could not target editor");
+    }
+    // Dedicated hosted VM only. On a covered/non-input desktop, target the
+    // exact editor HWND with the same native messages, never another window.
+    public static string Gesture(uint process, IntPtr window, int x, int y, int dx, int wheel, bool middle) {
+        uint id;
+        GetWindowThreadProcessId(window, out id);
+        if (id != process || !IsWindowVisible(window)) throw new Exception("Not the chart editor");
+        SetForegroundWindow(window);
+        System.Threading.Thread.Sleep(100);
+        bool physical = Aim(window, x, y);
+        if (wheel != 0) {
+            if (physical) mouse_event(0x800, 0, 0, wheel, UIntPtr.Zero);
+            else { Post(window, 0x200, 0, x, y); Post(window, 0x20A, wheel << 16, x, y); }
+        } else {
+            int held = middle ? 16 : 1;
+            if (physical) mouse_event(middle ? 32u : 2u, 0, 0, 0, UIntPtr.Zero);
+            else { Post(window, 0x200, 0, x, y); Post(window, middle ? 0x207u : 0x201u, held, x, y); }
+            try {
+                for (int i = 1; i <= 6; i++) {
+                    System.Threading.Thread.Sleep(60);
+                    if (physical) {
+                        if (!Aim(window, x + dx * i / 6, y)) throw new Exception("Gesture left the chart editor");
+                    }
+                    else Post(window, 0x200, held, x + dx * i / 6, y);
+                }
+                System.Threading.Thread.Sleep(80);
+            } finally {
+                if (physical) mouse_event(middle ? 64u : 4u, 0, 0, 0, UIntPtr.Zero);
+                else Post(window, middle ? 0x208u : 0x202u, 0, x + dx, y);
+            }
+        }
+        return physical ? "desktop mouse" : "targeted window messages";
+    }
 }
 "@
 $bin = Split-Path -Parent (Resolve-Path -LiteralPath $Exe).ProviderPath
@@ -94,7 +149,7 @@ function Press-Control($Root,[string]$Key,[switch]$ByName) {
 }
 try {
     $projects = Join-Path $Output '录屏 project'
-    $settings = @{ ProjectsFolder=$projects; DefaultSystemAudio=$false; DefaultCamera=$false; DefaultMicrophone=$false; PreviewHeight=360 }
+    $settings = @{ ProjectsFolder=$projects; DefaultSystemAudio=$false; DefaultCamera=$false; DefaultMicrophone=$false; PreviewHeight=360; EditorTourSeen=$true; TimelineSnap=$false }
     [IO.File]::WriteAllText("$profileDir/settings.json", ($settings | ConvertTo-Json))
     [IO.File]::WriteAllText("$profileDir/language",'zh')
     [IO.File]::WriteAllText("$profileDir/recorder.mode",'display')
@@ -186,6 +241,63 @@ try {
     }
     $range.SetValue(1)
     $null = Wait-For 'playhead at split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
+    $editorHandle = [IntPtr]$editor.Current.NativeWindowHandle
+    function Surface([string]$Key) {
+        $control = Find-Control $editor $Key
+        Wait-For "$Key layout" {
+            $r = $control.Current.BoundingRectangle
+            if (!$r.IsEmpty -and $r.Width -gt 30 -and $r.Height -gt 15) { return $r }
+        }
+    }
+    $canvas = Surface 'editor.preview'
+    $x = [int]($canvas.Left + $canvas.Width * .62)
+    $y = [int]($canvas.Top + $canvas.Height * .44)
+    $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,0,120,$false)
+    Write-Host "Zooming from overview using $inputMode at $x $y"
+    $null = Wait-For 'wheel zoom without selecting or splitting' {
+        $p = Read-Project
+        $lens = @($p.Effects | Where-Object { $_.DirectZoom -and $_.Start -le 1 -and $_.End -gt 1 })
+        $p.Clips.Count -eq 1 -and $lens.Count -eq 1 -and $lens[0].Scene.Zoom -gt 1.1 -and
+            !$lens[0].Scene.AutoZoom -and $lens[0].Scene.FocusX -gt .53 -and $lens[0].Scene.FocusX -lt .95
+    }
+    Press-Control $editor 'timeline.undo'
+    $null = Wait-For 'undo direct zoom' { @((Read-Project).Effects | Where-Object DirectZoom).Count -eq 0 }
+    Press-Control $editor 'inspector.back'
+    Write-Host "PASS direct canvas wheel at 1 second, pointer focus, one clip, no split, saved zoom and undo with $inputMode"
+    foreach ($magnet in $false,$true) {
+        if ($magnet) { Press-Control $editor 'timeline.snap' }
+        $clip = Surface 'timeline.clip.0'
+        $x = [int]($clip.Left + $clip.Width * .24)
+        $y = [int]($clip.Top + $clip.Height / 2)
+        $dx = [int]($clip.Width * .23)
+        $distance = $duration * $dx / ($clip.Width + 2)
+        $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$false)
+        Write-Host "Dragging the only clip $dx px by $inputMode, expecting $distance seconds, snap $magnet"
+        $null = Wait-For 'single clip moved with a gap' {
+            $c = (Read-Project).Clips
+            $c.Count -eq 2 -and $c[0].IsGap -and [Math]::Abs($c[0].End - $distance) -lt .06 -and
+                !$c[1].IsGap -and $c[1].Start -eq 0 -and [Math]::Abs($c[1].End - $duration) -lt .001
+        }
+        $after = Surface 'timeline.clip.1'
+        if ([Math]::Abs($after.Left - $clip.Left - $dx) -gt 6) { throw "Card moved $($after.Left - $clip.Left) px instead of $dx" }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'single clip restored' {
+            (Read-Project).Clips.Count -eq 1 -and [Math]::Abs($range.Current.Maximum - $duration) -lt .001
+        }
+        Write-Host "PASS moving the only clip $dx px, exact source bounds, stable scale, snap $magnet and undo with $inputMode"
+    }
+    Press-Control $editor 'timeline.snap'
+    $clip = Surface 'timeline.clip.0'
+    $x = [int]($clip.Left + $clip.Width * .64)
+    $dx = [int]($clip.Width * -.21)
+    $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$true)
+    $null = Wait-For 'pan beyond end at fit' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
+    Press-Control $editor 'timeline.fit'
+    $null = Wait-For 'back to fit' { [Math]::Abs((Surface 'timeline.clip.0').Left - $clip.Left) -lt 3 }
+    if ((Read-Project).Clips.Count -ne 1 -or [Math]::Abs($range.Current.Maximum - $duration) -gt .001) { throw 'Pan changed duration' }
+    Write-Host "PASS pan beyond final clip without changing export duration and fit with $inputMode"
+    $range.SetValue(1)
+    $null = Wait-For 'playhead restored before split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
     Write-Host "Editing at $($range.Current.Value) / $duration seconds"
     Press-Control $editor '分割'
     $null = Wait-For 'split displayed' { $seek.Current.ItemStatus -eq '主轨 2 段' }

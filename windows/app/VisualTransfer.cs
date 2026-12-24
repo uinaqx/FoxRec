@@ -253,7 +253,7 @@ internal sealed partial class Editor
     void Demote(int index, double? at = null)
     {
         if (doc == null || operation != null || index < 0 || index >= doc.Clips.Count) return;
-        if (doc.Length + .000001 < doc.Clips[index].Length * 2 || doc.Clips.Count == 1)
+        if (doc.Clips[index].IsGap || !doc.CanRemove(index) || doc.Length + .000001 < doc.Clips[index].Length * 2)
         {
             ShowToast(Text("剩余主轨不够长，请先缩短片段或追加视频。", "Trim this clip or add footage to the main track first."));
             return;

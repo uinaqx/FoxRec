@@ -94,7 +94,7 @@ internal sealed partial class Editor
     void ShowSnapGuide(double x)
     {
         snapGuide.Height = Math.Max(60, filmTracks.ActualHeight);
-        Canvas.SetLeft(snapGuide, Math.Clamp(x - 0.8, 0, Math.Max(0, TrackWidth() - 2)));
+        Canvas.SetLeft(snapGuide, Math.Clamp(x - 0.8, 0, Math.Max(0, TimelineWidth() - 2)));
         Canvas.SetTop(snapGuide, 0);
         snapGuide.Visibility = Visibility.Visible;
     }
@@ -107,7 +107,7 @@ internal sealed partial class Editor
         dragHudPill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double pillW = dragHudPill.DesiredSize.Width;
         double left = timelineScroll.HorizontalOffset + 4;
-        double maxLeft = Math.Max(left, Math.Min(TrackWidth(), timelineScroll.HorizontalOffset + timelineScroll.ViewportWidth) - pillW - 4);
+        double maxLeft = Math.Max(left, Math.Min(TimelineWidth(), timelineScroll.HorizontalOffset + timelineScroll.ViewportWidth) - pillW - 4);
         Canvas.SetLeft(dragHudPill, Math.Clamp(x - pillW / 2, left, maxLeft));
         Canvas.SetTop(dragHudPill, Math.Max(2, y));
         dragHudPill.Visibility = Visibility.Visible;
@@ -235,6 +235,8 @@ internal sealed partial class Editor
         playheadOverlay.Children.Add(headCap);
 
         var rulerLayer = new Grid();
+        primaryTrack.HorizontalAlignment = attachedTracks.HorizontalAlignment = effectLanes.HorizontalAlignment =
+            lowerTracks.HorizontalAlignment = seek.HorizontalAlignment = HorizontalAlignment.Left;
         rulerLayer.Children.Add(ruler);
         rulerLayer.Children.Add(seek);
         var rows = new StackPanel();
@@ -256,10 +258,12 @@ internal sealed partial class Editor
         Panel.SetZIndex(playheadOverlay, 190);
         Panel.SetZIndex(timelineOverlay, 200);
 
+        filmTracks.Children.Add(openTime);
         filmTracks.Children.Add(rows);
         filmTracks.Children.Add(playheadOverlay);
         filmTracks.Children.Add(timelineOverlay);
         timelineScroll.Content = filmTracks;
+        ConnectTimelineNavigation();
 
         filmTracks.MouseMove += (_, e) =>
         {
@@ -294,15 +298,16 @@ internal sealed partial class Editor
         };
         timelineScroll.PreviewMouseWheel += (_, e) =>
         {
+            if (timelineDrag != null) { e.Handled = true; return; }
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             {
                 double factor = e.Delta > 0 ? 1.25 : 1 / 1.25;
                 ZoomAt(timelineZoom * factor, RulerPosition(e));
                 e.Handled = true;
             }
-            else if (timelineZoom > 1.01 && (timelineScroll.ScrollableHeight < 1 || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
+            else if (timelineScroll.ScrollableHeight < 1 || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
             {
-                timelineScroll.ScrollToHorizontalOffset(timelineScroll.HorizontalOffset - e.Delta * 0.7);
+                PanTimeline(timelineScroll.HorizontalOffset - e.Delta * 0.7);
                 e.Handled = true;
             }
         };
@@ -315,10 +320,10 @@ internal sealed partial class Editor
             // SizeChanged can run before WPF reserves the vertical scrollbar.
             // Always use the settled viewport, including after adding a lane.
             if (doc != null && e.ViewportWidthChange != 0 && timelineScroll.ViewportWidth > 40 &&
-                Math.Abs(filmTracks.Width - TrackWidth()) > .5)
+                Math.Abs(primaryTrack.Width - TrackWidth()) > .5)
             {
                 ResizeFilm();
-                if (timelineZoom <= 1) timelineScroll.ScrollToHorizontalOffset(0);
+                if (timelineZoom <= 1 && timelineScroll.HorizontalOffset < 1) timelineScroll.ScrollToHorizontalOffset(0);
             }
             if (skimTarget.HasValue && filmTracks.IsMouseOver && (e.HorizontalChange != 0 || e.ExtentWidthChange != 0))
                 HoverTimeline(Mouse.GetPosition(filmTracks).X);
@@ -348,6 +353,7 @@ internal sealed partial class Editor
         timelineScroll.ScrollChanged += (_, e) =>
         {
             UpdateTimelineScrollbar();
+            UpdateZoomButtons();
             if (e.HorizontalChange != 0 || e.ViewportWidthChange != 0) RefreshVisibleStrips();
         };
 
@@ -427,7 +433,7 @@ internal sealed partial class Editor
                 BeginRange(e); e.Handled = true; return;
             }
             PausePlayer();
-            if (!BeginTimelineDrag(ruler, () => { })) return;
+            if (!BeginTimelineDrag(ruler, ClearFuture)) return;
             isTimelineDragging = true; hoverGuide.Visibility = Visibility.Collapsed;
             Scrub(e, true); e.Handled = true;
         };
@@ -438,8 +444,7 @@ internal sealed partial class Editor
             {
                 selectingRange = false; ReleaseTimelineDrag(ruler);
                 HideDragHud(); HideSnapGuide();
-                SnapPlayhead();
-                QueueStill(immediate: true);
+                if (future == null) { SnapPlayhead(); QueueStill(immediate: true); }
             }
         };
         void Scrub(MouseEventArgs e, bool forcePreview)
@@ -447,10 +452,14 @@ internal sealed partial class Editor
             if (doc != null && ruler.ActualWidth > 0)
             {
                 double x = Math.Clamp(e.GetPosition(ruler).X, 0, ruler.ActualWidth);
-                double t = x / ruler.ActualWidth * doc.Length;
-                SetTime(t, select: true);
+                double t = OutputAt(x);
+                SeekTimeline(t, forcePreview);
                 ShowDragHud(x, 2, Timecode(t));
-                RenderScrubPreview(forcePreview);
+                FollowDrag(() =>
+                {
+                    double at = Math.Clamp(Mouse.GetPosition(ruler).X, 0, ruler.ActualWidth);
+                    SeekTimeline(OutputAt(at), false); ShowDragHud(at, 2, Timecode(OutputAt(at)));
+                });
             }
         }
     }
@@ -495,9 +504,7 @@ internal sealed partial class Editor
     {
         HideJunction();
         if (doc == null) return;
-        double width = TrackWidth();
-        filmTracks.Width = width;
-        primaryTrack.Width = width;
+        SetTimelineWidth();
         LayoutPrimaryTrack();
         LayoutEffectLanes();
         PositionSplitFeedback();
@@ -538,9 +545,9 @@ internal sealed partial class Editor
         // seek.Maximum follows the edited duration. Don't sum the entire
         // timeline on each preview tick or mouse movement.
         double fraction = doc == null || seek.Maximum <= 0 ? 0 : Math.Clamp(seek.Value / seek.Maximum, 0, 1);
-        double x = Math.Max(0, (w - 2) * fraction);
+        double x = future is double tail && seek.Maximum > 0 ? tail / seek.Maximum * w : Math.Max(0, (w - 2) * fraction);
         playheadShift.X = Math.Max(0, x - 5);
-        if (playing && timelineZoom > 1 && timelineScroll.ViewportWidth > 0)
+        if (playing && timelineScroll.ViewportWidth > 0)
         {
             double left = timelineScroll.HorizontalOffset;
             if (x < left || x > left + timelineScroll.ViewportWidth - 8)
@@ -1094,7 +1101,7 @@ internal sealed partial class Editor
 
     void UpdateZoomButtons()
     {
-        if (timelineFit != null) timelineFit.IsEnabled = timelineZoom > 1.01;
+        if (timelineFit != null) timelineFit.IsEnabled = timelineZoom > 1.01 || timelineScroll.HorizontalOffset > .5 || future != null;
         if (timelineMinus != null) timelineMinus.IsEnabled = timelineZoom > 1;
         if (timelinePlus != null) timelinePlus.IsEnabled = timelineZoom < MaxZoom;
         if (timelineZoomSlider != null) timelineZoomSlider.ToolTip = $"{timelineZoom:P0}";

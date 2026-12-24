@@ -32,6 +32,7 @@ internal sealed partial class Editor
         var surface = new Grid();
         surface.Children.Add(still);
         ConnectCanvasTransition(surface);
+        surface.Children.Add(emptyMonitor);
         surface.Children.Add(skimPicture);
         surface.Children.Add(StatisticsPanel());
         PrepareValuePill(surface);
@@ -70,6 +71,12 @@ internal sealed partial class Editor
             EndSkim();
             hoverGuide.Visibility = Visibility.Collapsed;
             if (!isTimelineDragging) HideDragHud();
+            if (doc != null && x > TrackWidth() && !isTimelineDragging && (ruler.IsMouseOver || openTime.IsMouseOver))
+            {
+                hoverGuide.Height = Math.Max(60, filmTracks.ActualHeight);
+                hoverGuideShift.X = x; hoverGuide.Visibility = Visibility.Visible;
+                ShowDragHud(x, 2, Timecode(OutputAt(x)));
+            }
             return;
         }
         bool skim = MaySkim;

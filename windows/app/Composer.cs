@@ -366,7 +366,8 @@ internal sealed partial class Composer : IDisposable
         double timeline = ClipStart(clipIndex) + (source - clip.Start) / clip.Speed;
         Scene? previousCamera = null;
         double cameraProgress = 1, cardAspect = 0;
-        if (renderFps > 0 && project.SmoothCuts && clipIndex > 0)
+        if (clip.IsGap) camera = null;
+        if (renderFps > 0 && project.SmoothCuts && clipIndex > 0 && !clip.IsGap && !project.Clips[clipIndex - 1].IsGap)
         {
             s = CutStyle(clipIndex, (source - clip.Start) / clip.Speed, s, camera != null, out previousCamera, out cameraProgress);
             if (!string.IsNullOrEmpty(s.MockupStyle)) cardAspect = CardAspect(clipIndex, timeline);

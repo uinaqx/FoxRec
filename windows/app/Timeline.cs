@@ -243,6 +243,7 @@ public sealed partial class Project
 
     public int InsertAt(double time, Clip insert)
     {
+        if (time > Length) ExtendTo(time);
         time = Math.Clamp(time, 0, Length);
         var (i, source) = Map(time);
         var clip = Clips[i];
@@ -304,7 +305,7 @@ public sealed partial class Project
             if (right < c.Length - .00001) kept.Add(c with { Start = c.Start + right * c.Speed, Scene = c.Scene with { } });
             head += c.Length;
         }
-        if (kept.Count == 0) return false;
+        if (kept.Count == 0 || kept.All(c => c.IsGap)) return false;
         Clips = kept; return true;
     }
 
@@ -321,6 +322,8 @@ public sealed partial class Project
         for (int i = 0; i < Clips.Count; ++i)
         {
             var clip = Clips[i];
+            if (clip.IsGap)
+                Clips[i] = clip = clip with { Scene = GapScene(), PrimaryCamera = false, FreezeFrame = 0, PlainInsert = true, OverlayOrigin = null };
             if (clip.Lineage != Guid.Empty && seen.Add(clip.Lineage)) continue;
             var key = Guid.NewGuid();
             Clips[i] = clip with { Lineage = key }; seen.Add(key);
@@ -335,7 +338,7 @@ public sealed partial class Project
         public double Map(double time) => Target + (time - From) * Rate;
     }
 
-    public void ReconcileTiming(Project old)
+    public void ReconcileTiming(Project old, bool keepBlankTime = false)
     {
         if (old.Captions.Count == 0 && old.Layers.Count == 0) return;
         if (Clips.Count == old.Clips.Count && Clips.Zip(old.Clips).All(pair =>
@@ -349,6 +352,7 @@ public sealed partial class Project
         {
             foreach (var (was, at) in prior[c.Lineage].OrderBy(p => p.c.Start))
             {
+                if (keepBlankTime && was.IsGap) continue;
                 double lo = Math.Max(was.Start, c.Start), hi = Math.Min(was.End, c.End);
                 if (lo >= hi) continue;
                 var segment = new Slice(at + (lo - was.Start) / was.Speed, at + (hi - was.Start) / was.Speed,
@@ -359,6 +363,12 @@ public sealed partial class Project
                 else mapping.Add(segment);
             }
             newHead += c.Length;
+        }
+        if (keepBlankTime)
+        {
+            foreach (var (was, at) in prior.SelectMany(group => group))
+                if (was.IsGap) mapping.Add(new(at, at + was.Length, at, 1));
+            mapping.Sort((a, b) => a.Target.CompareTo(b.Target));
         }
         var captions = new List<Caption>();
         var layers = new List<Layer>();

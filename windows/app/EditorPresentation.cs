@@ -129,6 +129,8 @@ internal sealed partial class Editor
     }
     void ApplyTrackPresentation(TrackPresentation? view)
     {
+        extraPixels = 0;
+        ClearFuture();
         timelineZoom = view != null && double.IsFinite(view.Zoom) ? Math.Clamp(view.Zoom, 1, MaxZoom) : 1;
         hiddenRows.Clear(); foldedTracks.Clear();
         foreach (string key in view?.Hidden ?? [])

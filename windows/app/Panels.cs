@@ -60,6 +60,7 @@ internal sealed partial class Editor
         if (group.Count != 0) { GroupInspector(); return; }
         if (ActiveLayer is { } layer) { tabStrip.Content = null; InspectLayer(layer); return; }
         if (ActiveCue is { } cue) { tabStrip.Content = null; InspectCaption(cue); return; }
+        if (doc.Clips[Index].IsGap && ActiveEffect == null) { InspectSpace(doc.Clips[Index]); return; }
         if (overview && ActiveEffect == null) { InspectorOverview(doc.Clips[Index]); return; }
         RefreshTabStrip();
         InspectorBackButton();
@@ -74,7 +75,7 @@ internal sealed partial class Editor
             {
                 "开场" => Text("全片", "Project"),
                 "运镜" => Text(s.MotionMode == "screen3D" ? "屏幕 3D" : "缩放", s.MotionMode == "screen3D" ? "Screen 3D" : "Zoom"),
-                _ => doc.Clips.Count == 1 ? Text("全片", "Project") : Text($"第 {Index + 1} 段", $"Clip {Index + 1}")
+                _ => doc.Clips.Count == 1 ? Text("全片", "Project") : Text($"第 {doc.MaterialNumber(Index)} 段", $"Clip {doc.MaterialNumber(Index)}")
             };
 
         inspector.Children.Add(DS.InspectorHeader(SwiftViews.Local(tabKey), scopeLabel));
