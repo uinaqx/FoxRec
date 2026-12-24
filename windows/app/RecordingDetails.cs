@@ -82,7 +82,17 @@ internal sealed class RecordingDetails
                 stats.Add((Text("画面时序", "Frame timing"), adaptive
                     ? Text("跟随源画面 · VFR", "Source timing · VFR") : Text("固定采样", "Fixed sampling")));
                 if (adaptive && Counter("checkpoints", out long checkpoints))
+                {
                     stats.Add((Text("省去重复帧 / 恢复帧", "Omitted / recovery frames"), $"{omitted} / {checkpoints}"));
+                    if (Counter("updated", out long updates) && Counter("identical", out long identical) &&
+                        updates >= identical && updates - identical + checkpoints == submitted)
+                    {
+                        long pictures = updates - identical;
+                        stats.Add((Text("内容帧 / 每秒变化", "Content frames / changes per second"),
+                            $"{pictures} / {Math.Max(0, pictures - 1) / duration:0.00}"));
+                        stats.Add((Text("相同更新 / 未更新", "Identical / no update"), $"{identical} / {Math.Max(0, samples - updates)}"));
+                    }
+                }
                 stats.Add((Text("漏采 / 写入队列丢弃", "Missed / queue drops"), $"{skipped} / {lost}"));
                 if (Counter("targetFps", out var rate) && rate is 30 or 60 && skipped + lost <= int.MaxValue)
                 {

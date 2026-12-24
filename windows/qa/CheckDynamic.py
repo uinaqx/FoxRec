@@ -4,6 +4,7 @@ from collections import Counter
 from itertools import groupby
 import json
 import math
+from fractions import Fraction
 from pathlib import Path
 import subprocess
 import sys
@@ -90,7 +91,7 @@ def verify(folder, fps, seconds, tools, adaptive=False):
           f"missed slots {due - len(pointer)}")
     probe = json.loads(subprocess.check_output([
         tools / "ffprobe.exe", "-v", "error", "-show_entries",
-        "stream=width,height,duration,time_base,codec_name:frame=best_effort_timestamp_time", "-of", "json", path
+        "stream=width,height,duration,duration_ts,time_base,codec_name:frame=best_effort_timestamp_time", "-of", "json", path
     ]))
     check(len(probe["streams"]) == 1, "unexpected stream")
     video = probe["streams"][0]
@@ -191,7 +192,9 @@ def verify(folder, fps, seconds, tools, adaptive=False):
         step = 6000000 // fps
         at = f"(round((PTS+0)/{step})*{step}-0)"
         stabilized = f"settb=1/6000000,setpts='if(isnan(PREV_OUTPTS),{at},min({at}+{step*5},max(PREV_OUTPTS+{step},{at})))',"
-        aligned = sample("aligned", stabilized + regular, math.ceil(span * fps - .0000001))
+        slots = math.ceil(int(video["duration_ts"]) * Fraction(video["time_base"]) * fps)
+        aligned = sample("aligned", stabilized + regular, slots)
+        check(len(aligned) <= round(stats["seconds"] * fps), "phantom frame past the recording clock")
         print(f"Tail: {(span-times[-1])*1000:.3f} ms; final presented ID {ids[-1]}, last sampled {aligned[-1]}")
         check(set(aligned) == set(ids), "lost an acquired scene during fixed-rate sampling")
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")

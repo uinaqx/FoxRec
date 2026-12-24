@@ -30,7 +30,7 @@ internal sealed class CaptureStatus : IDisposable
     internal int Accepted => view.ReadInt32(32) != 0 ? Math.Max(0, view.ReadInt32(56)) : Frames;
     int prevFrames, prevUpdates, prevMissed, prevDropped, prevAccepted;
     double previous;
-    double? rate, updateRate;
+    double? rate, updateRate, sampleRate;
     readonly CaptureHealth health = new();
     readonly Button warning;
     Meter? system, mic;
@@ -130,8 +130,11 @@ internal sealed class CaptureStatus : IDisposable
             if (!paused && duration >= 1 && samples >= prevFrames && missed >= prevMissed && dropped >= prevDropped)
             {
                 rate = Math.Max(0, accepted - prevAccepted) / duration;
+                sampleRate = (samples - prevFrames) / duration;
                 updateRate = IsWgc ? Math.Max(0, updated - prevUpdates) / duration : null;
-                health.Observe(duration, Math.Max(0, accepted - prevAccepted + dropped - prevDropped),
+                // A successful poll with unchanged pixels counts towards
+                // capture health even though VFR omits the encoded copy.
+                health.Observe(duration, samples - prevFrames,
                     missed - prevMissed, dropped - prevDropped, missed + dropped);
                 warning.Visibility = health.Current == null ? Visibility.Collapsed : Visibility.Visible;
                 if (health.Current is { } issue)
@@ -140,13 +143,15 @@ internal sealed class CaptureStatus : IDisposable
                     AutomationProperties.SetHelpText(warning, (string)warning.ToolTip);
                 }
             }
-            else { health.Pause(); rate = updateRate = null; }
+            else { health.Pause(); rate = updateRate = sampleRate = null; }
             previous = seconds; prevFrames = samples; prevUpdates = updated; prevMissed = missed; prevDropped = dropped;
             prevAccepted = accepted;
         }
         if (!Visible) return;
         int space = FreeMiB;
         string fps = paused ? Text("已暂停", "Paused") : rate is double value ? $"{value:0.0} FPS" : Text("准备中", "Starting");
+        if (!paused && FollowsSource && rate is double sent && sampleRate is double sampled)
+            fps = Text($"采样 {sampled:0.0} · 写入 {sent:0.0} FPS", $"Sampled {sampled:0.0} · Sent {sent:0.0} FPS");
         string capacity = space < 0 ? "" : space >= 1024 ? Text($"  ·  可用 {space / 1024d:0.0} GB", $"  ·  {space / 1024d:0.0} GB free") :
             Text($"  ·  可用 {space} MB", $"  ·  {space} MB free");
         string left = until is double end ? "  ·  " + Text("剩余 ", "Left ") + Editor.Timecode(Math.Max(0, end - seconds))[..^3] : "";

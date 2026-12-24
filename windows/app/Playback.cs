@@ -193,7 +193,7 @@ internal sealed partial class Editor
             previewTarget = fps;
             double start = cycle?.Start ?? (seek.Value >= snap.Length - 1.0 / fps ? 0 : seek.Value);
             double stop = cycle?.End ?? snap.Length;
-            int count = Math.Max(1, (int)Math.Ceiling((stop - start) * fps - .0000001));
+            int count = ExportInterval.CoveringFrames(stop - start, fps);
             var (width, height) = snap.Size(SettingsStore.PreviewHeight);
             if (SettingsStore.PreviewHeight == -1)
             {
@@ -327,11 +327,7 @@ internal sealed partial class Editor
                             else if (mixed) SyncAudio(cycle == null ? start + tick : tick, false);
                             SetTime(start + tick);
                             n = Math.Max(n, Math.Min(frame.Copies - 1, (int)(clock.Elapsed * fps) - frame.Number));
-                            if (observingPreview)
-                            {
-                                previewCounts!.Hold(frame.Number + n);
-                                RefreshPreviewStats(false);
-                            }
+                            if (showPreviewStats) SubmitPreview(frame.Number + n, holding: true);
                         }
                     }
                     finally { if (!retain) available.Add(frame.Bitmap); }

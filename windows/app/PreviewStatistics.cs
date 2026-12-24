@@ -34,7 +34,8 @@ internal sealed class PreviewCounts
 
     internal void Hold(int through)
     {
-        if (next is not long expected || through < expected) return;
+        long expected = next ?? through;
+        if (through < expected) return;
         Held += through + 1 - expected;
         next = through + 1L;
     }
@@ -98,7 +99,7 @@ internal sealed partial class Editor
         observingPreview = false;
         if (showPreviewStats) RefreshPreviewStats(true);
     }
-    void SubmitPreview(int number)
+    void SubmitPreview(int number, bool holding = false)
     {
         if (!observingPreview)
         {
@@ -108,7 +109,7 @@ internal sealed partial class Editor
             reportUpdated = 0;
             CompositionTarget.Rendering += ObservePreview;
         }
-        previewCounts!.Submit(number);
+        if (holding) previewCounts!.Hold(number); else previewCounts!.Submit(number);
         RefreshPreviewStats(false);
     }
     void ObservePreview(object? sender, EventArgs args)

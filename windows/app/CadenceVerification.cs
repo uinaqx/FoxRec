@@ -50,6 +50,18 @@ internal static partial class Verification
         var selected = new ExportInterval(11 / 60d, 160 / 60d + .005684);
         Check(selected.FrameCount(p, 60) == 150 && new ExportInterval(0, 2).FrameCount(p, 60) == 120,
             "lost a 5.684 ms final presentation or extended an exact cut");
+        Check(new ExportInterval(0, 1.016667).FrameCount(p, 60) == 61 &&
+            ExportInterval.CoveringFrames(180.016667, 60) == 10801 &&
+            ExportInterval.CoveringFrames(3600.016667, 60) == 216001 &&
+            ExportInterval.CoveringFrames(1.016684, 60) == 62, "six-decimal duration added a phantom tail");
+        string exact = Directory.CreateDirectory(Path.Combine(folder, "exact")).FullName;
+        File.Copy(Path.Combine(folder, "capture-stats.json"), Path.Combine(exact, "capture-stats.json"));
+        string shortTake = Path.Combine(exact, "screen.mp4");
+        Tools.Run(["-v", "error", "-nostdin", "-i", input, "-frames:v", "61", "-an",
+            "-c:v", "libx264", "-r", "60", "-video_track_timescale", "60000", shortTake], ct);
+        double precise = Tools.Probe(shortTake, ct).Seconds;
+        Check(Math.Abs(precise - 61 / 60d) < .0000001 && ExportInterval.CoveringFrames(precise, 60) == 61,
+            $"MP4 track endpoint rounded to {precise:R}");
         Media.ExportWithProfile(p, output, 0, 60, false, ExportProfile.Default, ct, _ => { }, selected);
         using var movie = new Decoder(output, 0, 128, 72, 60, ct);
         for (int i = 11; i < 161; ++i)

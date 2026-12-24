@@ -16,8 +16,8 @@ internal sealed class CaptureHealth
         internal string[] Lines => [
             Text($"最近 {Duration:0.0} 秒漏采 {Missed} 帧，写入队列丢弃 {Dropped} 帧",
                 $"Last {Duration:0.0} s · {Missed} missed at capture, {Dropped} dropped in queue"),
-            Text($"同期接收 {Accepted} 帧 · 丢帧比例 {Fraction:P1}",
-                $"{Accepted} frames accepted · {Fraction:P1} lost"),
+            Text($"同期有效采样 {Accepted} 次 · 丢帧比例 {Fraction:P1}",
+                $"{Accepted} successful samples · {Fraction:P1} lost"),
             Text($"本次录制累计漏采或丢弃 {Total} 帧", $"{Total} missed or dropped in this recording"),
             Text("静止画面不触发提示。这些计数与录音无关。",
                 "Static images do not trigger this warning. Audio is separate."),

@@ -268,7 +268,7 @@ internal sealed class Imports : IDisposable
     internal static (int Width, int Height, double Duration, bool Audio, bool CanRemux, double Fps) Inspect(string path, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using var probe = Tools.Start("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height,codec_name,pix_fmt,avg_frame_rate,sample_aspect_ratio,start_time,field_order:stream_side_data=rotation:stream_tags=rotate:format=duration", "-of", "json", path], output: true);
+        using var probe = Tools.Start("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height,codec_name,pix_fmt,avg_frame_rate,sample_aspect_ratio,start_time,field_order,duration_ts,time_base:stream_side_data=rotation:stream_tags=rotate:format=duration", "-of", "json", path], output: true);
         using var reg = ct.Register(() => Tools.Kill(probe));
         var err = probe.StandardError.ReadToEndAsync();
         var data = probe.StandardOutput.ReadToEnd();
@@ -277,7 +277,7 @@ internal sealed class Imports : IDisposable
         if (probe.ExitCode != 0) throw new IOException(err.GetAwaiter().GetResult());
         using var json = JsonDocument.Parse(data);
         int w = 0, h = 0; bool audio = false, remux = false;
-        double fps = 30;
+        double fps = 30, videoDuration = 0;
         static double Ratio(string? value, char separator, double fallback)
         {
             if (value?.Split(separator) is [var x, var y] &&
@@ -306,6 +306,10 @@ internal sealed class Imports : IDisposable
                     (!s.TryGetProperty("tags", out var tags) || !tags.TryGetProperty("rotate", out _)) &&
                     (!s.TryGetProperty("side_data_list", out var side) || !side.EnumerateArray().Any(item => item.TryGetProperty("rotation", out _)));
                 if (s.TryGetProperty("avg_frame_rate", out var rate)) fps = Ratio(rate.GetString(), '/', 30);
+                if (s.TryGetProperty("duration_ts", out var ticks) && ticks.ValueKind == JsonValueKind.Number &&
+                    ticks.TryGetInt64(out long stamp) && stamp > 0 &&
+                    s.TryGetProperty("time_base", out var unit) && unit.ValueKind == JsonValueKind.String)
+                    videoDuration = stamp * Ratio(unit.GetString(), '/', 0);
                 // FFmpeg autorotates phone footage before filtering. Use
                 // display dimensions everywhere we place those decoded frames.
                 if (s.TryGetProperty("sample_aspect_ratio", out var pixelRatio))
@@ -327,6 +331,11 @@ internal sealed class Imports : IDisposable
         if (!json.RootElement.GetProperty("format").TryGetProperty("duration", out var len) ||
             !double.TryParse(len.GetString(), System.Globalization.CultureInfo.InvariantCulture, out double duration) || duration is not (> 0 and < 1e8))
             throw new InvalidDataException("Unknown media duration");
+        // MP4's container clock can round a 1/60 second endpoint up to the
+        // next millisecond. The video-only recording has a finer track clock.
+        // Keep other imports and containers with audio on their original span.
+        if (!audio && videoDuration > 0 && Math.Abs(videoDuration - duration) < .002 &&
+            PreviewTiming.CaptureRate(path) != null) duration = videoDuration;
         return (w, h, duration, audio, remux, fps);
     }
 

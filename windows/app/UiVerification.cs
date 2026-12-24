@@ -371,6 +371,23 @@ internal sealed partial class Editor
             """{"source":"gdi","writer":"ffmpeg","targetFps":30,"samples":300,"submitted":300,"seconds":10,"desktopRetries":7,"desktopChangedOnRetry":3}""");
         var compatibilityReport = new RecordingDetails(counterRoot, ProjectRecordings(d).First());
         Assert(compatibilityReport.Summary.Contains("GDI") && compatibilityReport.Summary.Contains("7 / 3"), "desktop retry diagnostics");
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
+            """{"source":"wgc","writer":"media-foundation","pixelFormat":"nv12","targetFps":60,"timing":"source","seconds":10,"samples":600,"submitted":60,"updated":80,"identical":32,"omitted":540,"checkpoints":12,"missed":0,"writerDropped":0}""");
+        var variable = new RecordingDetails(counterRoot, ProjectRecordings(d).First());
+        Assert(variable.Summary.Contains("540 / 12") && variable.Summary.Contains("48 / ") && variable.Summary.Contains("32 / 520"),
+            "source updates, idle checkpoints and content pictures");
+        using (var monitor = new CaptureStatus { Visible = true })
+        using (var status = MemoryMappedFile.OpenExisting(monitor.Name))
+        using (var map = status.CreateViewAccessor())
+        {
+            map.Write(0, 0x46525831); map.Write(32, 1); map.Write(60, 1);
+            map.Write(4, 60); map.Write(36, 1); map.Write(56, 5);
+            monitor.Update(1, false, null);
+            Assert(monitor.Report.Text.Contains("VFR") && monitor.Report.Text.Contains("60") &&
+                monitor.Report.Text.Contains("5") && monitor.Report.Text.Contains("FPS"), "sample and submission rates conflated");
+            monitor.Update(1, true, null);
+            Assert(!monitor.Report.Text.Contains("FPS"), "paused rate remained visible");
+        }
         var health = new CaptureHealth();
         health.Observe(1, 59, 1, 0, 1);
         Assert(health.Current == null, "isolated missed tick");
@@ -1103,6 +1120,9 @@ internal sealed partial class Editor
         Assert(Math.Abs(d.Captions[0].Start - originalStart) < .00001 && d.Layers.Single().Id == layerId, "group undo");
         log("PASS cross-track marquee bounds, nudge, copy, delete and undo");
         var checkFrames = new PreviewCounts();
+        var midHold = new PreviewCounts();
+        midHold.Hold(31); midHold.Hold(37); midHold.Submit(38);
+        Assert(midHold.Held == 7 && midHold.Submitted == 1 && midHold.Skipped == 0, "started statistics inside a hold");
         checkFrames.Submit(0); checkFrames.Submit(1);
         checkFrames.Observe(TimeSpan.Zero); checkFrames.Observe(TimeSpan.FromMilliseconds(16));
         checkFrames.Submit(4); checkFrames.Observe(TimeSpan.FromMilliseconds(16));
