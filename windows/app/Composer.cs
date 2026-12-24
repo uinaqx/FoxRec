@@ -25,6 +25,24 @@ internal sealed partial class Composer : IDisposable
         return track;
     }
     readonly SKPaint paint = new() { IsAntialias = true, FilterQuality = SKFilterQuality.Medium };
+    SKPath? primaryClip;
+    (SKRect Box, float Radius, bool FlatTop) primaryClipKey;
+    SKPath PrimaryClip(SKRect box, float radius, bool flatTop)
+    {
+        var key = (box, radius, flatTop);
+        if (primaryClip != null && primaryClipKey == key) return primaryClip;
+        primaryClip ??= new SKPath();
+        primaryClip.Rewind();
+        if (flatTop)
+        {
+            using var corners = new SKRoundRect();
+            corners.SetRectRadii(box, [new(0, 0), new(0, 0), new(radius, radius), new(radius, radius)]);
+            primaryClip.AddRoundRect(corners);
+        }
+        else primaryClip.AddRoundRect(box, radius, radius);
+        primaryClipKey = key;
+        return primaryClip;
+    }
 
     public Composer(Project p) { project = p; }
     VideoInsetTrack? videoInsets;
@@ -349,7 +367,6 @@ internal sealed partial class Composer : IDisposable
     {
         if (clipIndex < 0) clipIndex = project.Clips.IndexOf(clip);
         var s = SceneAt(clip, source);
-        var pointer = Pointer(clip);
         double sample = clip.Sample(source);
         double timeline = ClipStart(clipIndex) + (source - clip.Start) / clip.Speed;
         paint.FilterQuality = fastQuality ? SKFilterQuality.Low : SKFilterQuality.Medium;
@@ -381,8 +398,16 @@ internal sealed partial class Composer : IDisposable
             double alpha = opening.Opacity * (1 - treatment.HideScreen);
             if (clip.PrimaryCamera) alpha *= s.CameraOpacity * (1 - treatment.HideCamera);
             using var screenTreatment = TreatmentPaint(alpha, treatment.ScreenBlur, unit);
+            var spatialGroup = Group(clip.Group);
+            int spatialIndex = spatialGroup?.ActiveSpatial(source) ?? -1;
+            var blurScene = spatialIndex >= 0 && spatialGroup!.Spatial[spatialIndex].Scene.FocusBlur
+                ? spatialGroup.Spatial[spatialIndex].Scene : s;
+            var pointer = Pointer(clip);
             var (_, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
-            var (p, rotation) = pointer.Display(sample + s.CursorOffset, s);
+            // A hidden cursor can still steer the camera or the sharp spot.
+            // Skip only the sprite's spring and tilt when no one needs them.
+            var (p, rotation) = s.Cursor == "Hidden" && !blurScene.FocusBlur
+                ? (default(CursorSample), 0d) : pointer.Display(sample + s.CursorOffset, s);
             var smooth = pointer.SmoothCursorAt(sample + s.CursorOffset);
             var (x, y, span, camTiltX, camTiltY) = EvaluateCamera(clip, clipIndex, source, s, auto, focusX, focusY, smooth.X, smooth.Y);
 
@@ -406,10 +431,6 @@ internal sealed partial class Composer : IDisposable
             float sw = box.Width, sh = box.Height;
             string title = mockup.StartsWith("browser", StringComparison.Ordinal) ? s.BrowserAddress ?? s.FrameTitle : s.FrameTitle;
             var style = new Chrome(layout, s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0, title);
-            var spatialGroup = Group(clip.Group);
-            int spatialIndex = spatialGroup?.ActiveSpatial(source) ?? -1;
-            var blurScene = spatialIndex >= 0 && spatialGroup!.Spatial[spatialIndex].Scene.FocusBlur
-                ? spatialGroup.Spatial[spatialIndex].Scene : s;
             var src = SKRect.Create((crop.Left + (float)x * crop.Width) * screen.Width, (crop.Top + (float)y * crop.Height) * screen.Height,
                 (float)span * crop.Width * screen.Width, (float)span * crop.Height * screen.Height);
             bool bake = CacheChrome && movie == null && screenTreatment == null &&
@@ -437,14 +458,7 @@ internal sealed partial class Composer : IDisposable
             if (screenTreatment != null) canvas.SaveLayer(screenTreatment);
             canvas.Save(); canvas.Concat(ref projection);
             if (!bake) DrawChrome(canvas, unit, style);
-            using var clipPath = new SKPath();
-            if (window && layout.Trim == null)
-            {
-                using var rrect = new SKRoundRect();
-                rrect.SetRectRadii(box, [new(0, 0), new(0, 0), new(radius, radius), new(radius, radius)]);
-                clipPath.AddRoundRect(rrect);
-            }
-            else clipPath.AddRoundRect(box, radius, radius);
+            var clipPath = PrimaryClip(box, radius, window && layout.Trim == null);
             canvas.Save();
             if (layout.Trim is { Outer: > 0 } trim && trim.Outer > radius + trim.Bezel)
             {
@@ -577,5 +591,9 @@ internal sealed partial class Composer : IDisposable
         DrawCaptions(canvas, output.Width, output.Height, timeline);
         canvas.Flush();
     }
-    public void Dispose() { paint.Dispose(); fluid?.Dispose(); maskedScreen?.Dispose(); DisposeLayers(); }
+    public void Dispose()
+    {
+        paint.Dispose(); primaryClip?.Dispose(); activeBackdrop?.Dispose();
+        fluid?.Dispose(); maskedScreen?.Dispose(); DisposeLayers();
+    }
 }

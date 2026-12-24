@@ -166,7 +166,7 @@ internal sealed partial class Editor
     }
 
     double? syncAudition;
-    async void PlayAt(int requestedFps, ExportInterval? cycle = null, double? returnTo = null)
+    async void PlayAt(int requestedFps, ExportInterval? cycle = null, double? returnTo = null, int? previewHeight = null)
     {
         if (doc == null || operation != null) return;
         EndCanvasTransition();
@@ -194,8 +194,9 @@ internal sealed partial class Editor
             double start = cycle?.Start ?? (seek.Value >= snap.Length - 1.0 / fps ? 0 : seek.Value);
             double stop = cycle?.End ?? snap.Length;
             int count = ExportInterval.CoveringFrames(stop - start, fps);
-            var (width, height) = snap.Size(SettingsStore.PreviewHeight);
-            if (SettingsStore.PreviewHeight == -1)
+            int selectedHeight = previewHeight ?? SettingsStore.PreviewHeight;
+            var (width, height) = snap.Size(selectedHeight);
+            if (selectedHeight == -1)
             {
                 var monitor = reviewDisplay ?? still;
                 var dpi = VisualTreeHelper.GetDpi(monitor);

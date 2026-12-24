@@ -88,6 +88,8 @@ internal sealed partial class Composer
     static readonly LinkedList<(BackdropKey Key, SKBitmap Image)> backdrops = new();
     static long backdropBytes;
     SKBitmap? fluid;
+    BackdropKey lastBackdrop;
+    SKBitmap? activeBackdrop;
 
     static void ClearBackdrops()
     {
@@ -184,8 +186,20 @@ internal sealed partial class Composer
         var key = new BackdropKey(w, h, scene.Background, scene.Material, scene.MaterialScale,
             scene.MaterialOpacity, scene.BackgroundBlur, image, frame,
             image != null && sigma > .01f ? paint.FilterQuality : SKFilterQuality.None);
-        using var hit = FindBackdrop(key);
-        if (hit != null) { canvas.DrawBitmap(hit, 0, 0); return; }
+        // A playback or export owns one immutable view. Avoid taking the
+        // shared cache lock, moving an LRU node and allocating a Skia handle
+        // on every frame of an unchanged scene. The shared cache can evict
+        // its own reference while this draw is still in flight.
+        if (activeBackdrop != null && lastBackdrop == key)
+        {
+            canvas.DrawBitmap(activeBackdrop, 0, 0);
+            return;
+        }
+        activeBackdrop?.Dispose();
+        activeBackdrop = null;
+        lastBackdrop = key;
+        activeBackdrop = FindBackdrop(key);
+        if (activeBackdrop != null) { canvas.DrawBitmap(activeBackdrop, 0, 0); return; }
         using var result = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
         using (var c = new SKCanvas(result))
         {
@@ -199,6 +213,7 @@ internal sealed partial class Composer
         }
         result.SetImmutable();
         AddBackdrop(key, result);
-        canvas.DrawBitmap(result, 0, 0);
+        activeBackdrop = result.SharePixels();
+        canvas.DrawBitmap(activeBackdrop, 0, 0);
     }
 }

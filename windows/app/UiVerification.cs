@@ -1206,6 +1206,26 @@ internal sealed partial class Editor
             launchMs >= 0 && runningMs > 0, "preview accounting");
         log($"PASS WPF {measured.PixelWidth}x{measured.PixelHeight}, from Play to first frame {launchMs:F1} ms, " +
             $"{runningMs:F1} ms active, {1000 * previewCounts.Submitted / runningMs:F2} updates/s");
+        foreach (int testHeight in new[] { 720, 1080 })
+        {
+            SetTime(.4);
+            requestedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            PlayAt(60, previewHeight: testHeight);
+            for (int n = 0; n < 800 && playing && seek.Value < 2.1; ++n) await Task.Delay(25);
+            var frame = previewBitmap!;
+            Assert(seek.Value >= 2.1 && (frame.PixelWidth, frame.PixelHeight) == d.Size(testHeight) && observingPreview,
+                $"forced {testHeight}p preview stalled");
+            launchMs = System.Diagnostics.Stopwatch.GetElapsedTime(requestedAt, previewBegan).TotalMilliseconds;
+            runningMs = System.Diagnostics.Stopwatch.GetElapsedTime(previewBegan).TotalMilliseconds;
+            PausePlayer();
+            var live = previewCounts!;
+            Assert(live.Submitted > 0 && live.Submitted + live.Held + live.Skipped >= 103 &&
+                live.Submitted == live.Observed + live.Unconfirmed && runningMs > 0, "full resolution preview accounting");
+            log($"PASS WPF {frame.PixelWidth}x{frame.PixelHeight}, 60 target, {live.Submitted} submitted, {live.Observed} callbacks, " +
+                $"{live.Unconfirmed} unconfirmed, {live.Skipped} skipped, {live.Held} held, reused audio, " +
+                $"{launchMs:F1} ms first frame, {runningMs:F1} ms active, {1000 * live.Submitted / runningMs:F2} updates/s");
+            await Ready();
+        }
         TogglePreviewStats();
         Assert(!observingPreview && previewCounts == null && !previewReport.IsVisible, "preview stats did not turn off");
         log("PASS playback advanced to " + Timecode(seek.Value) + " at a 60 FPS target");

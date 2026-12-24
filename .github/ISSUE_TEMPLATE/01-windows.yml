@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: FoxRec 版本 / Version
-      placeholder: 0.4.0
+      placeholder: 0.5.0
     validations:
       required: true
   - type: dropdown
@@ -25,7 +25,7 @@ body:
     id: windows
     attributes:
       label: 系统版本、显卡和缩放比例 / Windows build, GPU and scaling
-      description: 多屏时可以分别写出每台显示器的分辨率和缩放比例。List each screen if the problem involves multiple displays.
+      description: 多屏时请分别说明分辨率、刷新率和缩放比例。Include resolution, refresh rate and scaling for each display involved.
   - type: dropdown
     id: mode
     attributes:
@@ -36,6 +36,7 @@ body:
         - 显示器或区域 / Screen or area
         - 窗口或投屏 / Window or mirrored device
         - GDI 兼容模式 / Compatibility mode
+        - 漏采、重复帧或音画不同步 / Missing frames, repeated images or sync
         - 摄像头或提词器 / Camera or prompter
         - 麦克风或系统声音 / Microphone or system audio
         - 剪辑或预览 / Editing or playback
@@ -54,9 +55,9 @@ body:
     id: reproduce
     attributes:
       label: 复现步骤和发生频率 / Steps and frequency
-      description: 录制问题可以补充时长、帧率、是否暂停及启用的设备。For capture issues include duration, frame rate, pauses and active inputs.
+      description: 请注明发生在原片、编辑器预览还是导出文件。录制问题可补充帧率、跟随源画面或固定采样、时长、暂停与启用的设备。Specify original, preview or export, target FPS, source or fixed timing, duration, pauses and enabled inputs.
   - type: textarea
     id: data
     attributes:
       label: 可选诊断信息 / Optional diagnostics
-      description: 可以在素材卡的「录制详情」中复制技术摘要。You can copy the technical summary from Recording details on the media card.
+      description: Ctrl+P 搜索录制详情，复制技术摘要。预览问题可用 Ctrl+Shift+F 记录统计数字，无需上传视频。Use Ctrl+P to find Recording details and copy diagnostics. For preview issues, include the numbers shown by Ctrl+Shift+F.
