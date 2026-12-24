@@ -6,7 +6,8 @@ Add-Type -AssemblyName System.Windows.Forms
 if ($ConfirmClosure) {
  # This simple target does not need a GPU. Keep first presentation
  # independent of WPF hardware initialization on disposable VMs.
- [Windows.Media.RenderOptions]::ProcessRenderMode = [Windows.Interop.RenderMode]::SoftwareOnly
+ Add-Type -AssemblyName PresentationCore
+ [System.Windows.Media.RenderOptions]::ProcessRenderMode = [System.Windows.Interop.RenderMode]::SoftwareOnly
  Write-Output 'WPF loaded'
 }
 $null=New-Item -ItemType Directory -Force $Folder
