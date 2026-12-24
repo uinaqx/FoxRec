@@ -34,6 +34,10 @@ function Check-Payload {
     if ($info.DisplayVersion -ne $expectedVersion -or [IO.Path]::GetFullPath($info.InstallLocation) -ne [IO.Path]::GetFullPath($app) -or
         !(Test-Path -LiteralPath $shortcut) -or !(Test-Path -LiteralPath "$app/Uninstall.exe")) { throw 'Invalid Start menu or uninstall registration' }
     if ((Get-Item "$app/FoxRec.exe").VersionInfo.FileVersion -ne "$expectedVersion.0") { throw 'Mismatched program version' }
+    foreach ($guide in '交接.md', '验收记录.md', 'Demo/说明.md', 'guide/foxrec-sound.png', 'guide/foxrec-sound-en.png') {
+        if (!(Test-Path -LiteralPath (Join-Path $app $guide) -PathType Leaf)) { throw "Missing installed guide $guide" }
+    }
+    Confirm-Check 'PASS Chinese document names and both offline guide screenshots'
     foreach ($line in $checksums) {
         if ($line -notmatch '^([a-f0-9]{64})  ((?:Demo|FoxRec-win-[a-z0-9]+)/.+)$') { throw "Invalid file manifest entry $line" }
         $sha = $Matches[1]

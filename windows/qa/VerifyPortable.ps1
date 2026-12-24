@@ -30,5 +30,16 @@ foreach ($doc in Get-ChildItem -LiteralPath $dir -File -Filter '*.md') {
 }
 if (!$checked) { throw 'No offline documentation links found' }
 "PASS $checked local documentation links in the extracted package"
+if ($compact) {
+    # The Windows extraction is the reference for setup. A manifest made on
+    # the packaging host would also accept any filenames it decoded wrongly.
+    $files = foreach ($item in Get-ChildItem -LiteralPath $extract -File -Force -Recurse) {
+        $path = [IO.Path]::GetRelativePath($extract, $item.FullName).Replace('\', '/')
+        $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $item.FullName).Hash.ToLowerInvariant()
+        "$digest  $path"
+    }
+    [IO.File]::WriteAllText("$env:RUNNER_TEMP/payload.sha256", ($files -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    "Recorded $($files.Count) original filenames and hashes from the Windows ZIP extraction"
+}
 "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
 & "$dir/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional" -CameraReference "$PSScriptRoot/fixtures/astronaut.png"

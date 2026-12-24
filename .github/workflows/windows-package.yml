@@ -36,6 +36,13 @@ jobs:
           dotnet-version: 10.0.405
       - name: Build and test from a clean ZIP extraction
         run: ./windows/qa/VerifyPortable.ps1 -Arch ${{ matrix.arch }} -Model ${{ matrix.model }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.model == 'base'
+        with:
+          name: files-${{ matrix.arch }}
+          path: ${{ runner.temp }}/payload.sha256
+          if-no-files-found: error
+          retention-days: 1
       - name: Test HTML transparency and editing
         run: ./windows/qa/CheckMotion.ps1
       - name: Verify the camera preview with the bundled video
@@ -90,6 +97,10 @@ jobs:
         with:
           name: dist-portable-${{ matrix.arch }}-base
           path: archives
+      - uses: actions/download-artifact@v5
+        with:
+          name: files-${{ matrix.arch }}
+          path: setup
       - name: Verify and extract NSIS
         run: bash windows/qa/PrepareNSIS.sh
       - name: Build setup from the tested portable files
@@ -98,9 +109,10 @@ jobs:
         run: |
           set -euo pipefail
           export LC_ALL=C.UTF-8
-          unzip -q "archives/FoxRec-Windows-$ARCH-compact.zip" -d stage
-          mkdir setup
-          (cd stage && find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum) > setup/payload.sha256
+          pwsh -NoProfile -Command "[IO.Compression.ZipFile]::ExtractToDirectory('archives/FoxRec-Windows-$ARCH-compact.zip', 'stage', [Text.Encoding]::UTF8)"
+          (cd stage && find . -type f -printf '%P\0' | xargs -0 sha256sum | sort) > "$RUNNER_TEMP/staged.sha256"
+          sort setup/payload.sha256 | diff -u - "$RUNNER_TEMP/staged.sha256"
+          echo "Verified all staged filenames and contents against the Windows extraction."
           pwsh -NoProfile -File windows/build-installer.ps1 -Arch "$ARCH" -Stage stage -Output "$PWD/setup/FoxRec-Windows-$ARCH-compact-Setup.exe"
       - uses: actions/upload-artifact@v4
         with:
@@ -108,12 +120,6 @@ jobs:
           path: setup/FoxRec-*
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: files-${{ matrix.arch }}
-          path: setup/payload.sha256
-          if-no-files-found: error
           retention-days: 1
   install:
     name: Install, upgrade and uninstall on ${{ matrix.arch }}
