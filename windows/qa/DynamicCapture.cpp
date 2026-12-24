@@ -117,7 +117,7 @@ static void draw(Presentation& scene, int frame, int fps) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 5 && !(argc == 6 && (std::wstring_view(argv[5]) == L"--source" || std::wstring_view(argv[5]) == L"--source-cpu"))) return 2;
+    if (argc != 5 && !(argc == 6 && std::wstring_view(argv[5]) == L"--source")) return 2;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     PROCESS_INFORMATION pi{};
     fs::path folder;
@@ -154,7 +154,7 @@ int wmain(int argc, wchar_t** argv) {
         auto cmd = L"\"" + app.wstring() + L"\" \"" + folder.wstring() + L"\" window " +
             std::to_wstring(reinterpret_cast<uintptr_t>(window)) + L" 0 0 0 0 " + std::to_wstring(fps) +
             L" 0 " + std::to_wstring(GetCurrentProcessId());
-        if (argc == 6) cmd += std::wstring(L" \"\" \"\" \"\" h264 0 \"\" \"\" 0 ") + (argv[5] + 2);
+        if (argc == 6) cmd += L" \"\" \"\" \"\" h264 0 \"\" \"\" 0 source";
         STARTUPINFOW launch{sizeof(launch)};
         if (!CreateProcessW(app.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
                 app.parent_path().c_str(), &launch, &pi)) throw std::runtime_error("Cannot launch recorder");

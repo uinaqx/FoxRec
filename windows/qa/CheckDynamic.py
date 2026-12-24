@@ -64,7 +64,54 @@ def check_chart_detail(tools, path, fps, ids):
     check(avg < 5 and max(means) < 12, "moving chart detail degraded")
 
 
-def verify(folder, fps, seconds, tools, adaptive=False):
+def export_review(folder, tools, fps, aligned):
+    """Compare raw chart IDs to complete constant and variable-rate exports."""
+    duration = len(aligned) / fps
+    project = folder / "project.foxrec"
+    scene = {"AutoZoom": False, "Cursor": "Hidden", "Padding": 0, "Radius": 0, "Shadow": False}
+    take = {"Version": 1, "Width": 1920, "Height": 1080, "Duration": duration, "Ratio": "Source",
+            "Clips": [{"Start": 0, "End": duration, "Speed": 1, "Scene": scene}]}
+    with project.open("x", encoding="utf-8") as f:
+        json.dump(take, f)
+    expected = list(dict.fromkeys(aligned))
+    report = []
+    for mode in ("constant", "variable"):
+        path = folder / f"{mode}.mp4"
+        args = [tools.parent / "FoxRec.exe", "--export", project, path, "1080", str(fps), "h264", "standard"]
+        if mode == "variable":
+            args.append("--vfr")
+        subprocess.run(args, timeout=150, check=True)
+        probe = subprocess.check_output([
+            tools / "ffprobe.exe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "stream=width,height,duration_ts,time_base,nb_frames", "-of", "json", path
+        ])
+        video = json.loads(probe)["streams"][0]
+        check((video["width"], video["height"]) == (1920, 1080), "editor resized the chart")
+        check(int(video["duration_ts"]) * Fraction(video["time_base"]) * fps == len(aligned),
+              "editor changed the end time")
+        data = subprocess.check_output([
+            tools / "ffmpeg.exe", "-v", "error", "-nostdin", "-xerror", "-i", path, "-an",
+            "-vf", "crop=1920:60:0:510,scale=16:1:flags=neighbor,format=gray",
+            "-fps_mode", "passthrough", "-f", "rawvideo", "-"
+        ])
+        ids = [decode_id(data[i:i+16]) for i in range(0, len(data), 16)]
+        check(len(ids) == int(video["nb_frames"]), "incomplete export decode")
+        if mode == "constant":
+            check(ids == aligned, "fixed-rate output diverged from the preview grid")
+        else:
+            # When the compositor has stopped updating for 200 ms, the
+            # recorder can write a recovery sample. Lossy H.264 decoding
+            # can make such a sample differ outside the chart identifier.
+            check([key for key, _ in groupby(ids)] == expected, "VFR dropped or invented content")
+            check(len(ids) <= len(aligned), "VFR extended the movie")
+        summary = (f"PASS moving WGC to {mode} MP4 through FoxRec CLI, {len(ids)} frames, "
+                   f"all {len(expected)} unique IDs in order, {duration:.6f} s, {len(aligned)} output ticks")
+        print(summary)
+        report.append(summary)
+    (folder / "delivery.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+
+
+def verify(folder, fps, seconds, tools, adaptive=False, editor=False):
     path = folder / "screen.mp4"
     stats = json.loads((folder / "capture-stats.json").read_text())
     print(stats)
@@ -197,6 +244,8 @@ def verify(folder, fps, seconds, tools, adaptive=False):
         check(len(aligned) == slots == round(stats["seconds"] * fps), "missing or extra frame at the end")
         print(f"Tail: {(span-times[-1])*1000:.3f} ms; final presented ID {ids[-1]}, last sampled {aligned[-1]}")
         check(set(aligned) == set(ids), "lost an acquired scene during fixed-rate sampling")
+        if editor:
+            export_review(folder, tools, fps, aligned)
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")
     if stats.get("pixelFormat") == "nv12":
         check_chart_detail(tools, path, fps, ids)
@@ -222,4 +271,5 @@ if __name__ == "__main__":
     if sys.argv[4] == "--observe":
         observe(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))
     else:
-        verify(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]), "--source" in sys.argv[5:])
+        verify(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]),
+               "--source" in sys.argv[5:], "--editor" in sys.argv[5:])

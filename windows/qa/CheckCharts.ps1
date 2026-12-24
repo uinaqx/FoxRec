@@ -36,7 +36,7 @@ function Test-FullHD([string]$source, [bool]$adaptive) {
     if ($inputTimes.Count -ne $stats.samples -or $stats.submitted -gt $stats.samples -or $stats.submitted -lt $minimum -or
         [Math]::Abs($inputTimes[-1] - [double]$video.duration) -ge .22) { throw 'Capture and cursor samples do not agree' }
     if ($pts.Count -lt $stats.submitted -or $pts.Count -gt $expected -or $pts[0] -gt .1 -or $maximum -ge .5 -or
-        [Math]::Abs([double]$video.duration - [double]$stats.seconds) -gt .035 -or [Math]::Abs([double]$video.duration - $pts[-1]) -ge .25) {
+        [Math]::Abs([double]$video.duration - [double]$stats.seconds) -gt .00005 -or [Math]::Abs([double]$video.duration - $pts[-1]) -ge .25) {
         throw "Incomplete or stalled recording: $($stats.submitted) submitted, $($pts.Count) decoded, $expected ticks, $maximum s max gap"
     }
     if ($adaptive) {
@@ -70,3 +70,14 @@ function Test-FullHD([string]$source, [bool]$adaptive) {
 }
 Test-FullHD 'window-1080-60' $false
 Test-FullHD 'window-1080-source-60' $true
+
+# Use the extracted recorder and the actual export CLI, not just a copy of
+# the sampler. Only the synthetic chart is visible to this capture helper.
+& ./windows/qa/BuildChecks.cmd $env:RUNNER_ARCH moving-only
+if ($LASTEXITCODE) { throw 'Could not build the moving test window' }
+$moving = "$env:RUNNER_TEMP/moving-edit"
+./DynamicCapture.exe "$env:FOXREC_APP/FoxRec.Capture.exe" $moving 60 15 --source
+if ($LASTEXITCODE) { throw "Moving capture failed ($LASTEXITCODE)" }
+python -B ./windows/qa/CheckDynamic.py $moving 60 15 "$env:FOXREC_APP/tools" --source --editor
+if ($LASTEXITCODE) { throw 'Moving capture to editor verification failed' }
+Get-Content -LiteralPath "$moving/delivery.txt" | Add-Content -LiteralPath "$env:RUNNER_TEMP/$root/window-1080-source-60/test.txt"
