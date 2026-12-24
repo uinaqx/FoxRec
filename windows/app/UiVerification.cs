@@ -626,6 +626,19 @@ internal sealed partial class Editor
         AddRecording(ProjectRecordings(d).First(), true);
         await Ready();
         Assert(ActiveLayer is { Kind: "video" } take && d.LayerFile(take) == d.Media, "linked recording layer");
+        void CheckMaskTarget(Layer item)
+        {
+            foreach (int angle in new[] { 0, 27, -40 })
+            {
+                var rotated = item with { Rotation = angle, Radius = .85, CornerPixels = null };
+                var path = VideoTarget(rotated)!;
+                var r = path.Bounds;
+                Assert(r.Width > 30 && r.Height > 24 && path.FillContains(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2)) &&
+                    !path.FillContains(new Point(r.Left + .5, r.Top + .5)), "transparent video corner accepted " + angle);
+            }
+        }
+        CheckMaskTarget(ActiveLayer!);
+        Assert(videoOutline.IsVisible && selectionBox.Visibility == Visibility.Collapsed, "video selection path missing");
         Assert(Media.TryFastStill(d, seek.Value, SettingsStore.PreviewHeight) != null, "overlay cache failed");
         Capture("recording-overlay");
         double overlayAt = seek.Value;
@@ -637,6 +650,8 @@ internal sealed partial class Editor
             "overlay zoom lane and manual focus");
         SetTime(overlayAt + .93, true); QueueStill(true); await Ready();
         Assert(LayerRect(d.Layers.Single()).Width > beforeZoom.Width * 1.4, "overlay zoom handle did not follow card");
+        CheckMaskTarget(d.Layers.Single());
+        log("PASS video outline and hit test exclude transparent corners at three rotations, before and after zoom");
         inspectorScroll.ScrollToTop(); UpdateLayout(); Capture("video-zoom");
         Click(Text("主画面", "Screen"));
         Assert(ActiveEffect is { IsVideoZoom: false }, "switch zoom to recording");

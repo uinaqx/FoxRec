@@ -28,8 +28,6 @@ internal sealed partial class Editor
         Scene? target = null;
         Layer? layer = null;
         bool moved = false;
-        static bool Near(Point p, double x, double y, double w, double h) =>
-            Math.Abs(p.X - x) < w / 2 && Math.Abs(p.Y - y) < h / 2;
         Point Unit(MouseEventArgs e)
         {
             var cursor = e.GetPosition(still);
@@ -95,7 +93,10 @@ internal sealed partial class Editor
                 if (Composer.SlotAt(doc, seek.Value) is { } slot && pose.Opacity > .001)
                 {
                     var frame = Composer.CameraFrame(doc, seek.Value, (float)still.ActualWidth, (float)still.ActualHeight, pose, camera);
-                    if (frame.Box.Contains((float)position.X, (float)position.Y))
+                    using var aperture = ContinuousCorners.Create(frame.Box, frame.Radius, frame.Decoration < .99999f);
+                    if (frame.Angle != 0)
+                        aperture.Transform(SkiaSharp.SKMatrix.CreateRotationDegrees(frame.Angle, frame.Box.MidX, frame.Box.MidY));
+                    if (aperture.Contains((float)position.X, (float)position.Y))
                     {
                         SelectLayer(slot.Layer);
                         e.Handled = true;
@@ -107,18 +108,20 @@ internal sealed partial class Editor
                 {
                     var entry = opening.At(primaryAsCamera ? "screen" : "camera", opening.Participants(doc), seek.Value);
                     pose = pose with { Box = entry.Move(pose.Box, (float)still.ActualWidth, (float)still.ActualHeight),
+                        Radius = pose.Radius * (float)entry.Scale,
                         Opacity = pose.Opacity * (float)entry.Opacity };
                 }
                 cameraX = pose.Box.MidX / Math.Max(1, still.ActualWidth);
                 cameraY = pose.Box.MidY / Math.Max(1, still.ActualHeight);
-                hitCamera = pose.Opacity > .001 && Near(pt, cameraX, cameraY, pose.Box.Width / Math.Max(1, still.ActualWidth),
-                    pose.Box.Height / Math.Max(1, still.ActualHeight));
+                using var cameraPath = ContinuousCorners.Create(pose.Box, pose.Radius);
+                hitCamera = pose.Opacity > .001 && cameraPath.Contains((float)position.X, (float)position.Y);
             }
             foreach (var item in doc.Layers.AsEnumerable().Reverse())
             {
                 if (item.Kind == "audio" || seek.Value < item.Start || seek.Value >= item.End || hitCamera && (item.BehindCamera || item.SourceAttached)) continue;
                 var box = LayerRect(item);
                 if (!box.Contains(position)) continue;
+                if (item.Kind == "video" && VideoTarget(item) is { } shape && !shape.FillContains(position)) continue;
                 layer = item;
                 if (item.Id != selectedLayer) SelectLayer(item);
                 if (e.ClickCount == 2 && item.Kind == "title") { EditLayerText(item); return; }

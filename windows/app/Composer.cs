@@ -33,13 +33,7 @@ internal sealed partial class Composer : IDisposable
         if (primaryClip != null && primaryClipKey == key) return primaryClip;
         primaryClip ??= new SKPath();
         primaryClip.Rewind();
-        if (flatTop)
-        {
-            using var corners = new SKRoundRect();
-            corners.SetRectRadii(box, [new(0, 0), new(0, 0), new(radius, radius), new(radius, radius)]);
-            primaryClip.AddRoundRect(corners);
-        }
-        else primaryClip.AddRoundRect(box, radius, radius);
+        ContinuousCorners.Append(primaryClip, box, radius, flatTop);
         primaryClipKey = key;
         return primaryClip;
     }
@@ -462,8 +456,8 @@ internal sealed partial class Composer : IDisposable
             canvas.Save();
             if (layout.Trim is { Outer: > 0 } trim && trim.Outer > radius + trim.Bezel)
             {
-                using var outside = new SKRoundRect(frameBox, trim.Outer);
-                canvas.ClipRoundRect(outside, SKClipOperation.Intersect, true);
+                using var outside = ContinuousCorners.Create(frameBox, trim.Outer);
+                canvas.ClipPath(outside, SKClipOperation.Intersect, true);
             }
             canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
             float px = box.Left + (float)((p.X * screen.Width - src.Left) / src.Width) * sw;
@@ -530,7 +524,7 @@ internal sealed partial class Composer : IDisposable
                 using var bp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = (float)(s.BorderWidth * opening.Scale) * unit / 600f,
                     Color = bc.WithAlpha((byte)Math.Round(255 * Math.Clamp(s.BorderOpacity, 0, 1))), IsAntialias = true };
                 float outside = layout.Trim?.Outer ?? radius;
-                canvas.DrawRoundRect(frameBox, outside, outside, bp);
+                ContinuousCorners.Draw(canvas, frameBox, outside, bp);
             }
             canvas.Restore();
             if (screenTreatment != null) canvas.Restore();
@@ -548,14 +542,18 @@ internal sealed partial class Composer : IDisposable
             if (frame.Angle != 0) canvas.RotateDegrees(frame.Angle, r.MidX, r.MidY);
             using var opacity = TreatmentPaint(pose.Opacity * cameraOpening.Opacity * (1 - treatment.HideCamera), treatment.CameraBlur, unit);
             if (opacity != null) canvas.SaveLayer(opacity);
-            using var mask = new SKPath(); mask.AddRoundRect(r, camRadius, camRadius);
+            // HTML apertures use CSS circular arcs. Keep them on the same
+            // geometry as the authored transparent foreground.
+            using var mask = ContinuousCorners.Create(r, camRadius, frame.Decoration < .99999f);
             bool insetDecoration = r.Width < w - .001 || r.Height < h - .001;
             if (insetDecoration && s.CameraShadow > 0 && frame.Decoration > 0)
             {
                 using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .014f));
                 using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(200 * frame.Decoration * Math.Clamp(s.CameraShadow, 0, 1))), IsAntialias = true };
-                var shadowBox = r; shadowBox.Offset(0, unit * .01f);
-                canvas.DrawRoundRect(shadowBox, camRadius, camRadius, shadow);
+                canvas.Save();
+                canvas.Translate(0, unit * .01f);
+                canvas.DrawPath(mask, shadow);
+                canvas.Restore();
             }
             canvas.Save(); canvas.ClipPath(mask, SKClipOperation.Intersect, true);
             if (s.CameraMirror) { canvas.Translate(r.MidX, 0); canvas.Scale(-1, 1); canvas.Translate(-r.MidX, 0); }
@@ -572,7 +570,7 @@ internal sealed partial class Composer : IDisposable
             {
                 using var border = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke,
                     StrokeWidth = (float)Math.Clamp(s.CameraBorder, 0, 24) * frame.Decoration * unit / 1000 };
-                canvas.DrawRoundRect(r, camRadius, camRadius, border);
+                canvas.DrawPath(mask, border);
             }
             if (opacity != null) canvas.Restore();
         }

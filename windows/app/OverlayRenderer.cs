@@ -227,6 +227,15 @@ internal sealed partial class Composer
         project.Opening is { Enabled: true } opening && opening.Included.Contains("stickers")
         ? Entrance("stickers", time) : null;
 
+    internal static float LayerRadius(Layer layer, SKRect rect, float unit, float originalWidth)
+    {
+        float limit = Math.Min(rect.Width, rect.Height) * .5f;
+        if (layer.Shape == "circle") return limit;
+        if (layer.CornerPixels is double px)
+            return (float)Math.Clamp(px * unit * (originalWidth > 0 ? rect.Width / originalWidth : 1), 0, limit);
+        return limit * (float)Math.Clamp(layer.Radius, 0, 1);
+    }
+
     readonly Dictionary<Guid, CameraRetouch> overlayRetouch = new();
     void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct,
         Clip clip, double source)
@@ -248,11 +257,10 @@ internal sealed partial class Composer
             float alpha = (float)(measured.Opacity * measured.Reveal);
             var rect = measured.Box;
             float width = rect.Width, height = rect.Height;
-            float radius = Math.Min(width, height) * .5f * (layer.Shape == "circle" ? 1 : (float)Math.Clamp(layer.Radius, 0, 1));
             float unit = Math.Min(w, h) / 1080;
-            if (layer.CornerPixels is double px && layer.Shape != "circle")
-                radius = (float)Math.Clamp(px * unit * (originalWidth > 0 ? width / originalWidth : 1), 0, Math.Min(width, height) * .5);
-            using var path = new SKPath(); path.AddRoundRect(rect, radius, radius);
+            float radius = LayerRadius(layer, rect, unit, originalWidth);
+            // Preserve the coverage of existing privacy masks and CSS art.
+            using var path = ContinuousCorners.Create(rect, radius, layer.Kind != "video");
             if (layer.Kind is "spotlight" or "blur" or "pixelate") { Mask(canvas, output, rect, path, layer, alpha); continue; }
             using var restore = new SKAutoCanvasRestore(canvas);
             if (measured.Rotation != 0) canvas.RotateDegrees((float)measured.Rotation, rect.MidX, rect.MidY);
@@ -296,8 +304,10 @@ internal sealed partial class Composer
                 using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(.2f, (float)layer.ShadowRadius * unit));
                 using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(255 * alpha *
                     Math.Clamp(layer.ShadowOpacity, 0, 1))), IsAntialias = true };
-                var under = rect; under.Offset((float)layer.ShadowOffsetX * unit, (float)layer.ShadowOffsetY * unit);
-                canvas.DrawRoundRect(under, radius, radius, shadow);
+                canvas.Save();
+                canvas.Translate((float)layer.ShadowOffsetX * unit, (float)layer.ShadowOffsetY * unit);
+                canvas.DrawPath(path, shadow);
+                canvas.Restore();
             }
             using var imagePaint = new SKPaint { FilterQuality = paint.FilterQuality, Color = SKColors.White.WithAlpha((byte)(alpha * 255)), IsAntialias = true };
             canvas.Save();

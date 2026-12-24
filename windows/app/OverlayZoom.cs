@@ -102,6 +102,18 @@ internal sealed partial class Composer
         var (index, source) = project.Map(time);
         return ZoomVideo(metrics, item, asset, project.Clips[index], source, time, width, height).Bounds;
     }
+
+    internal SKPath VideoOutline(Layer item, double time, int width, int height)
+    {
+        var asset = project.AssetById(item.AssetId);
+        var original = MeasureLayer(item, asset, time, width, height);
+        var (index, source) = project.Map(time);
+        var active = ZoomVideo(original, item, asset, project.Clips[index], source, time, width, height);
+        var r = active.Box;
+        var path = ContinuousCorners.Create(r, LayerRadius(item, r, Math.Min(width, height) / 1080f, original.Box.Width));
+        if (active.Rotation != 0) path.Transform(SKMatrix.CreateRotationDegrees((float)active.Rotation, r.MidX, r.MidY));
+        return path;
+    }
 }
 
 internal sealed partial class Editor

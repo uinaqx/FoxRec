@@ -53,8 +53,7 @@ internal sealed partial class Composer
     {
         bool dark = key.EndsWith("Dark", StringComparison.Ordinal);
         bool browser = key.StartsWith("browser", StringComparison.Ordinal);
-        using var path = new SKPath();
-        path.AddRoundRect(outer, radius, radius);
+        using var path = ContinuousCorners.Create(outer, radius);
         canvas.Save(); canvas.ClipPath(path, SKClipOperation.Intersect, true);
         using var fill = new SKPaint { Color = dark ? new SKColor(47, 48, 52) : new SKColor(244, 244, 243), IsAntialias = true };
         canvas.DrawRect(SKRect.Create(outer.Left, outer.Top, outer.Width, height), fill);
@@ -85,7 +84,7 @@ internal sealed partial class Composer
         {
             fill.Color = dark ? new SKColor(68, 69, 73) : SKColors.White;
             var address = SKRect.Create(outer.MidX - outer.Width * .27f, center - height * .29f, outer.Width * .54f, height * .58f);
-            canvas.DrawRoundRect(address, height * .15f, height * .15f, fill);
+            ContinuousCorners.Draw(canvas, address, height * .15f, fill);
         }
         if (!string.IsNullOrWhiteSpace(title))
         {

@@ -6,6 +6,49 @@ namespace DogSC;
 
 internal static partial class Verification
 {
+    static string VerifyContinuousCorners()
+    {
+        // Check Skia's actual winding, independent of the cubic fit. Evaluate
+        // DogSC's analytic distance at the measured outline for every blend.
+        var box = SKRect.Create(1024, 640);
+        double maximum = 0;
+        int tested = 0;
+        for (int i = -3; i <= 100; i++)
+        {
+            float radius = i < 0 ? (i + 4) * 68 : 320 * (.85f + .0015f * i);
+            using var path = ContinuousCorners.Create(box, radius);
+            double blend = Math.Clamp((radius / 320d - .85) / .15, 0, 1);
+            double e = (1 - blend) * Math.Min(1.5 * radius, 320) + blend * radius;
+            for (int j = 0; j < 90; ++j)
+            {
+                var (s, c) = Math.SinCos((j + .5) * Math.PI / 180);
+                double lo = 0, hi = 1.5;
+                for (int k = 0; k < 19; ++k)
+                {
+                    double mid = (lo + hi) / 2;
+                    if (path.Contains((float)(box.Right - e + e * c * mid), (float)(box.Bottom - e + e * s * mid)))
+                        lo = mid;
+                    else hi = mid;
+                }
+                double r = (lo + hi) / 2, x = c * r, y = s * r;
+                double continuous = (Math.Pow(x, 3.2) + Math.Pow(y, 3.2) - 1) /
+                    (3.2 * Math.Sqrt(Math.Pow(x, 4.4) + Math.Pow(y, 4.4)));
+                maximum = Math.Max(maximum, e * Math.Abs((1 - blend) * continuous + blend * (r - 1)));
+                ++tested;
+            }
+        }
+        Check(maximum < .18, $"continuous corner distance {maximum:F5}");
+        using var circle = ContinuousCorners.Create(SKRect.Create(256, 256), 128);
+        using var css = ContinuousCorners.Create(box, 128, true);
+        using var top = new SKPath();
+        ContinuousCorners.Append(top, box, 128, flatTop: true);
+        Check(circle.Contains(128, .5f) && !circle.Contains(20, 20) &&
+            css.Contains(40, 40) && !css.Contains(30, 30) &&
+            top.Contains(1, 1) && top.Contains(1023, 1) && !top.Contains(1, 639) && !top.Contains(1023, 639),
+            "circle, HTML aperture or square top edge");
+        return $"continuous corners, {tested} analytic contour checks at 1024x640, worst distance {maximum:F4} px, circle, CSS and flat top";
+    }
+
     static void VerifyPixelPipe()
     {
         // A width that exercises both the SIMD kernel and the scalar tail.
