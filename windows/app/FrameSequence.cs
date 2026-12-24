@@ -31,8 +31,8 @@ internal static partial class Media
         }
     }
 
-    // Keep the primary decoder alive across adjacent cuts of the same take.
-    // A gap, speed change, hold, source change or size change starts a new one.
+    // Keep the primary decoder alive across adjacent cuts and short exact
+    // gaps. Seek for a speed change, hold, fractional cut or different take.
     internal sealed class FrameSequence : IDisposable
     {
         Decoder? decoder;
@@ -42,8 +42,10 @@ internal static partial class Media
 
         internal Decoder Get(string path, double at, int w, int h, double fps, int count, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             if (decoder == null || !string.Equals(file, path, StringComparison.OrdinalIgnoreCase) ||
-                decoder.Frame.Width != w || decoder.Frame.Height != h || Math.Abs(rate - fps) > 1e-7 || Math.Abs(at - next) > .000001)
+                decoder.Frame.Width != w || decoder.Frame.Height != h || Math.Abs(rate - fps) > 1e-7 ||
+                Math.Abs(at - next) > .000001 && !decoder.CrossGap(at - next, rate))
             {
                 CloseScreen();
                 decoder = new Decoder(path, at, w, h, fps, ct);

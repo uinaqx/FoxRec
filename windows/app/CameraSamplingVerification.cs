@@ -71,12 +71,32 @@ internal static partial class Verification
             Check(Math.Abs(slow.GetPixel(80, 150).Red - (16 + (15 + i / 40) * 3) * 255d / 219) < 4, "slow camera timing");
         }
         Check(stream.Camera.Opened == 6, "slow ramp reopened the decoder");
+        using (var skip = new Media.FrameSequence())
+        using (var reference = new Decoder(camera, 0, 320, 180, 30, ct))
+        {
+            Decoder? initial = null;
+            for (int i = 0; i < 60; ++i)
+            {
+                Check(reference.Next(), "missing numbered gap fixture");
+                if (i % 5 >= 3) continue;
+                var screen = skip.Get(camera, i / 30d, 320, 180, 30, 1, ct);
+                initial ??= screen;
+                var keptCamera = skip.Camera.Read(camera, i / 30d, 320, 180, 1 / 30d, ct);
+                Check(initial == screen && screen.Next() && skip.Camera.Opened == 1 &&
+                    reference.Frame.GetPixelSpan().SequenceEqual(screen.Frame.GetPixelSpan()) &&
+                    reference.Frame.GetPixelSpan().SequenceEqual(keptCamera.GetPixelSpan()), "trimmed picture at " + i);
+            }
+            Check(!initial!.CrossGap(1.5 / 30, 30) && !initial.CrossGap(-1 / 30d, 30) &&
+                !initial.CrossGap(99 / 30d, 30), "unsupported gap accepted");
+            Check(!initial.CrossGap(6 / 30d, 30) && !initial.Next(), "cut crossed EOF and exposed an old picture");
+            Check(skip.Get(camera, .1, 320, 180, 30, 1, ct) != initial, "reverse jump shared decoder");
+        }
         var file = Path.Combine(root, "camera-export.mp4");
         Media.Export(p, file, 180, 30, false, ct, _ => { });
         using var movie = new Decoder(file, 0, 320, 180, 30, ct);
         for (int i = 0; i < 60; ++i)
             Check(movie.Next() && Contrast(movie.Frame) > 180 &&
                 Math.Abs(movie.Frame.GetPixel(80, 150).Red - (16 + i * 3) * 255d / 219) < 8, $"camera output frame {i}");
-        return $"60 adjacent camera clips with one decoder in {watch.ElapsedMilliseconds} ms, minimum 1px contrast {lowest}/255, hold, seek, speed, crop, resolution and export";
+        return $"60 adjacent camera clips with one decoder in {watch.ElapsedMilliseconds} ms, minimum 1px contrast {lowest}/255, hold, seek, speed, crop, resolution, 36 exact screen and camera pictures across 11 gaps and export";
     }
 }

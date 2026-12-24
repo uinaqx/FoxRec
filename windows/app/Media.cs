@@ -66,7 +66,7 @@ internal sealed class Decoder : IDisposable
     readonly Timer timeout;
     volatile bool timedOut;
     public SKBitmap Frame { get; }
-    bool seen, ended;
+    bool seen, ended, prefetched;
     readonly CancellationToken token;
 
     // WGC can deliver successive 60 Hz presentations 15.625 ms apart. A
@@ -108,9 +108,25 @@ internal sealed class Decoder : IDisposable
         errors = process.StandardError.ReadToEndAsync(); reg = ct.Register(() => Tools.Kill(process));
         timeout = new Timer(_ => { timedOut = true; Tools.Kill(process); });
     }
+    // Reading a short, frame-aligned gap is cheaper than restarting FFmpeg
+    // at a keyframe. Bound the cost by both picture count and pipe traffic.
+    // Require the first *kept* picture before reporting success. An EOF in
+    // the gap must never leave a cut picture available to the compositor.
+    internal bool CrossGap(double interval, double fps)
+    {
+        if (prefetched || ended || !seen || interval <= 0 || !double.IsFinite(interval * fps)) return false;
+        double frames = Math.Round(interval * fps);
+        if (frames is < 1 or > 12 || frames * Frame.ByteCount > 32L * 1024 * 1024 ||
+            Math.Abs(frames / fps - interval) > .0000001) return false;
+        for (int i = 0; i <= (int)frames; i++)
+            if (!Next()) return false;
+        return prefetched = true;
+    }
+
     public bool Next()
     {
         token.ThrowIfCancellationRequested();
+        if (prefetched) { prefetched = false; return true; }
         if (ended) return false;
         // The decoder owns both the bitmap and its writable view until Dispose.
         // Read directly into it. An incomplete frame must never reach the renderer.

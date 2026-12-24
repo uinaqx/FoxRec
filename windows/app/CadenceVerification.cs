@@ -31,6 +31,18 @@ internal static partial class Verification
             using var shot = Media.RenderStillBitmap(p, i / 60d, 0, ct);
             Expect(i, shot.GetPixel(32, 32).Red);
         }
+        using (var sequence = new Media.FrameSequence())
+        {
+            Decoder? first = null;
+            foreach (int i in new[] { 12, 14, 19, 24, 32, 34, 47, 58, 62, 71 })
+            {
+                var stream = sequence.Get(input, i / 60d, 128, 72, 60, 1, ct);
+                first ??= stream;
+                Check(first == stream && stream.Next(), "failed to reuse decoder through exact 60 Hz edits");
+                Expect(i, stream.Frame.GetPixel(32, 32).Red);
+            }
+            Check(sequence.Get(input, 74.5 / 60d, 128, 72, 60, 1, ct) != first, "fractional jump retained wrong phase");
+        }
         string original = Path.Combine(folder, "original.mp4");
         Media.SaveOriginal(p, Guid.Empty, original, false, false, ct, _ => { });
         Check(CopySignature(input, ct) == CopySignature(original, ct), "VFR MP4 packet or timing changed");

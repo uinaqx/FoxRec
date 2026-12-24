@@ -111,6 +111,11 @@ internal static partial class Verification
             interview.Clips = Enumerable.Range(0, 20).Select(i => new Clip(i / 10d, (i + 1) / 10d, 1,
                 new Scene { ScreenHidden = true, CameraFullscreen = true, CameraIntro = false, Intro = false })).ToList();
             ExportTest("camera-cuts", interview);
+            // Twelve three-frame clips with two deleted frames between
+            // each pair, affecting both the screen and the camera decoder.
+            interview.Clips = Enumerable.Range(0, 12).Select(i => new Clip(i * 5d / 30, (i * 5 + 3d) / 30, 1,
+                new Scene { AutoZoom = false, CameraIntro = false, Intro = false, CameraSize = .3 })).ToList();
+            ExportTest("jump-cuts", interview);
             Log("PASS");
             return 0;
         }

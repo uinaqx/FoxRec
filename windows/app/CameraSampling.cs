@@ -67,7 +67,14 @@ internal static partial class Media
             double fps = step == 0 ? 30 : Math.Clamp(1 / step, .1, 480);
             bool restart = reader == null || !string.Equals(file, path, StringComparison.OrdinalIgnoreCase) ||
                 reader.Frame.Width != width || reader.Frame.Height != height ||
-                Math.Abs(time - last - step) > .000001 || stride != step || step > 10;
+                stride != step || step > 10;
+            if (!restart && Math.Abs(time - last - step) > .000001)
+            {
+                if (step > 0 && Math.Abs(1 / fps - step) < .0000001 &&
+                    reader!.CrossGap(time - decodedAt - step, fps))
+                    decodedAt = time - step;
+                else restart = true;
+            }
             if (restart)
             {
                 Dispose();
