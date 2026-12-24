@@ -100,6 +100,7 @@ int wmain(int argc, wchar_t** argv) {
     const bool rapid = GetEnvironmentVariableW(L"FOXREC_QA_RAPID_CHART", nullptr, 0) != 0 &&
         GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) != 0;
     if (rapid) colorPeriod = scale / 8;
+    const bool highRate = GetEnvironmentVariableW(L"FOXREC_QA_60", nullptr, 0) != 0;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
@@ -137,8 +138,9 @@ int wmain(int argc, wchar_t** argv) {
         LONG systemPeak = 0, micPeak = 0;
         auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + (wgc ? L"\" monitor " : L"\" desktop ") +
             std::to_wstring(reinterpret_cast<uintptr_t>(display)) + L" " + std::to_wstring(x) + L" " +
-            std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId()) +
-            L" \"\" \"\" \"\" h264 0 \"\" " + statusName;
+            std::to_wstring(y) + L" 640 360 " + (highRate ? L"60 " : L"30 ") +
+            (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId()) +
+            L" \"\" \"\" \"\" h264 0 \"\" " + statusName + (wgc && highRate ? L" 720 source" : L"");
         STARTUPINFOW start{sizeof(start)};
         if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                 nullptr, app.parent_path().c_str(), &start, &process)) throw std::runtime_error("Could not launch recorder");

@@ -41,7 +41,25 @@ def check_presentations(stats, times, pts, count, duration):
         print(f"Verified complete {rate} fps timeline with {count - submitted} filled ticks")
 
 
-def check_chart_grid(pixels, count):
+def check_source_clock(stats, times, pts, count, duration, rapid):
+    rate = stats["targetFps"]
+    check(stats["writer"] == "media-foundation" and stats["timing"] == "source" and
+          stats["pixelFormat"] == "nv12", "unexpected source timing path")
+    check(count == len(pts) == stats["submitted"] == stats["updated"] - stats["identical"] + stats["checkpoints"],
+          "source pictures lost or duplicated by the encoder")
+    check(count + stats["omitted"] == stats["samples"] == len(times) and
+          stats["held"] + stats["updated"] == len(times) and stats["writerDropped"] == 0,
+          "source timing counters disagree")
+    check(abs(pts[0]) < .001 and 0 < duration - pts[-1] < .35 and
+          abs(duration - stats["seconds"]) < .05, "incomplete source clock endpoints")
+    check(abs((stats["samples"] + stats["missed"]) / rate - stats["seconds"]) < .01,
+          "source sample clock drift")
+    check(stats["omitted"] > 0 and (rapid or stats["checkpoints"] > 0), "did not omit static frames")
+    print(f"Source clock: {len(times)} samples, {count} decoded, {stats['omitted']} omitted, "
+          f"{stats['checkpoints']} checkpoints, {stats['missed']} missed ticks")
+
+
+def check_chart_grid(pixels, count, rate=30):
     """Look across each frame, not just at its averaged center pixel."""
     width, height = 12, 10
     stride = width * height * 3
@@ -57,12 +75,12 @@ def check_chart_grid(pixels, count):
         if "G" in cells and "B" in cells:
             split.append(index)
         if ("R" in cells or "?" in cells or "G" in cells and "B" in cells) and len(split) + len(invalid) <= 12:
-            print(f"Frame {index} at {index/30:.4f} s: " + "/".join(cells[n:n+width] for n in range(0, len(cells), width)))
+            print(f"Frame {index} at {index/rate:.4f} s: " + "/".join(cells[n:n+width] for n in range(0, len(cells), width)))
     print(f"Chart grid: {count} frames, {width*height} cells/frame, {len(split)} split, {len(invalid)} unexpected")
     check(not split and not invalid, "mixed or unexpected colors in the presented chart")
 
 
-def verify(folder, seconds, tools=None, rapid=False):
+def verify(folder, seconds, tools=None, rapid=False, rate=30):
     probe = str(tools / "ffprobe.exe") if tools else "ffprobe"
     decode = str(tools / "ffmpeg.exe") if tools else "ffmpeg"
     movie = str(folder / "screen.mp4")
@@ -86,7 +104,8 @@ def verify(folder, seconds, tools=None, rapid=False):
     check(len(metadata) == 1, "expected only screen, no audio")
     stream = metadata[0]
     check((stream["width"], stream["height"], stats["targetFps"], stream["codec_name"]) ==
-          (640, 360, 30, "h264"), "stream format")
+          (640, 360, rate, "h264"), "stream format")
+    adaptive = rate == 60 and stats["source"] == "wgc"
     # Use the actual timestamps even when Media Foundation fills gaps.
     variable = stats.get("writer") == "media-foundation"
     if variable:
@@ -97,10 +116,11 @@ def verify(folder, seconds, tools=None, rapid=False):
         pts = [float(line.split(",")[0]) for line in pts_output.splitlines() if line and line[0].isdigit()]
         gaps = [b - a for a, b in zip(pts, pts[1:])]
         check(pts and gaps and min(gaps) > 0 and max(gaps) < .5, "non-monotonic or stalled video")
-        check(abs(float(Fraction(stream["avg_frame_rate"])) - 30) < .3, "unexpected average frame rate")
+        if not adaptive:
+            check(abs(float(Fraction(stream["avg_frame_rate"])) - rate) < .3, "unexpected average frame rate")
         print(f"Media Foundation max presentation gap {max(gaps):.4f} s")
     else:
-        check(stream["avg_frame_rate"] == "30/1", "software encoder rate")
+        check(stream["avg_frame_rate"] == f"{rate}/1", "software encoder rate")
     duration = float(stream["duration"])
     check(abs(duration - seconds) < 0.25, "video drift or pause leakage")
     # Each decoded frame has a solid-color center. No red frames should be
@@ -111,10 +131,13 @@ def verify(folder, seconds, tools=None, rapid=False):
     ])
     count = len(pixels) // 3
     check(len(pixels) == count * 3, "partial frame")
-    if variable:
+    if adaptive:
+        check(variable, "unexpected fallback to fixed rate")
+        check_source_clock(stats, times, pts, count, duration, rapid)
+    elif variable:
         check_presentations(stats, times, pts, count, duration)
     else:
-        check(abs(count / 30 - duration) < 0.034, "incomplete decode")
+        check(abs(count / rate - duration) <= 1 / rate + .001, "incomplete decode")
     if stats.get("source") == "gdi":
         if "desktopRetries" in stats or "desktopChangedOnRetry" in stats:
             retries, changed = stats["desktopRetries"], stats["desktopChangedOnRetry"]
@@ -125,13 +148,13 @@ def verify(folder, seconds, tools=None, rapid=False):
             "-vf", "crop=576:240:32:60,scale=12:10:flags=area,format=rgb24",
             "-fps_mode", "passthrough", "-f", "rawvideo", "-"
         ])
-        check_chart_grid(grid, count)
+        check_chart_grid(grid, count, rate)
     switches, green = [], False
     for frame in range(count):
         r, g, b = pixels[frame * 3: frame * 3 + 3]
         check(r < 110 and abs(g - b) > 65, f"unexpected or paused color at frame {frame}: {r, g, b}")
         if (g > b) != green:
-            switches.append(pts[frame] if variable else frame / 30)
+            switches.append(pts[frame] if variable else frame / rate)
             green = not green
     expected = [i / 8 for i in range(1, seconds * 8)] if rapid else list(range(5, seconds, 5))
     # Finishing just beyond a 5 s boundary can record the first changed frame.
@@ -152,6 +175,7 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--seconds", type=int, default=1800)
     parser.add_argument("--tools", type=Path, help="Windows directory containing ffmpeg.exe and ffprobe.exe")
-    parser.add_argument("--rapid", action="store_true", help="check the hosted eight-changes-per-second GDI fixture")
+    parser.add_argument("--rapid", action="store_true", help="check the hosted eight-changes-per-second fixture")
+    parser.add_argument("--fps60", action="store_true", help="expect 60 Hz, with source-timed WGC")
     options = parser.parse_args()
-    verify(options.folder, options.seconds, options.tools, options.rapid)
+    verify(options.folder, options.seconds, options.tools, options.rapid, 60 if options.fps60 else 30)
