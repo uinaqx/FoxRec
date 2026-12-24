@@ -187,6 +187,7 @@ internal static partial class Verification
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             VerifyFrameCache(p);
             Pass("54 cached versus direct pixel renders plus 54 translucent, title, shadow, bezel, wallpaper reload, color and animation");
+            Pass("72 opaque projected renders, perspective, corners and rotated crop match uncached pixels");
             VerifyScreenMotion(p);
             Pass("independent zoom and 3D, projection, parallax, transitions, indexed hit tests and freeze");
             VerifyLinkedTiming(p);

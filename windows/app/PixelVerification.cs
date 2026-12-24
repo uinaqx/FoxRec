@@ -96,6 +96,26 @@ internal static partial class Verification
                     Check(fast.GetPixelSpan().SequenceEqual(direct.GetPixelSpan()), $"incorrect alpha over background {i} at {time}");
                 }
             }
+            var plane = new Clip(0, 4, 1, basis with { BorderWidth = 3, Radius = .17 });
+            p.Clips = [plane];
+            using var projected = new Composer(p);
+            using var unbaked = new Composer(p) { CacheChrome = false };
+            for (int i = 0; i < 24; ++i)
+            {
+                plane.Scene.FrozenScreen = ScreenPose.Target(new Scene
+                {
+                    Tilt = -25 + i * 2, TiltY = 15 - i, Roll = i % 4 == 0 ? 97 : -14 + i,
+                    Perspective = .7 + (i % 4) / 3d, Zoom = .8 + i % 7 / 10d
+                }, i % 3 / 2d, i % 5 / 4d);
+                for (int repeat = 0; repeat < 3; ++repeat)
+                {
+                    screen.Erase(repeat == 1 ? SKColors.Gold : SKColors.Teal);
+                    fast.Erase(SKColors.Red); direct.Erase(SKColors.Green);
+                    projected.Draw(fast, screen, null, plane, .5, 0);
+                    unbaked.Draw(direct, screen, null, plane, .5, 0);
+                    Check(fast.GetPixelSpan().SequenceEqual(direct.GetPixelSpan()), $"projected backdrop mismatch at pose {i}, sample {repeat}");
+                }
+            }
         }
         finally { File.Delete(path); }
     }

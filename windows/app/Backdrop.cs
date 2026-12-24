@@ -8,6 +8,33 @@ internal sealed partial class Composer
 {
     internal bool CacheChrome { get; init; } = true;
     readonly record struct Chrome(Geometry Shape, double Shadow, string Title);
+    Chrome? previousChrome;
+
+    // A resting tilted card has the same frame, shadow and homography on
+    // every sample, even when its contents are moving. Wait for two matching
+    // poses before admitting it so an animation cannot evict stable pictures.
+    bool ReusableChrome(Chrome style, bool stationary)
+    {
+        bool match = stationary || previousChrome == style;
+        previousChrome = style;
+        return match;
+    }
+
+    static SKRect CoveredCore(SKRect box, float radius, SKMatrix projection)
+    {
+        float inset = MathF.Ceiling(.3f * radius) + 3;
+        float x0 = MathF.Ceiling(box.Left + inset), y0 = MathF.Ceiling(box.Top + inset);
+        float x1 = MathF.Floor(box.Right - inset), y1 = MathF.Floor(box.Bottom - inset);
+        if (x0 >= x1 || y0 >= y1) return SKRect.Empty;
+        if (projection.IsIdentity) return new(x0, y0, x1, y1);
+        // Take an inner axis-aligned rectangle, never the bounding box of
+        // the perspective quad. Inverted or highly rotated edges may leave
+        // no suitable interior in this orientation, in which case draw all.
+        var a = projection.MapPoint(x0, y0); var b = projection.MapPoint(x1, y0);
+        var c = projection.MapPoint(x1, y1); var d = projection.MapPoint(x0, y1);
+        return new SKRect(MathF.Ceiling(Math.Max(a.X, d.X)) + 2, MathF.Ceiling(Math.Max(a.Y, b.Y)) + 2,
+            MathF.Floor(Math.Min(b.X, c.X)) - 2, MathF.Floor(Math.Min(c.Y, d.Y)) - 2);
+    }
 
     // Draw the parts behind the screen image. A static shadow, bezel and
     // title bar depend on the layout but never on screen, camera or cursor
@@ -144,7 +171,12 @@ internal sealed partial class Composer
         using (var c = new SKCanvas(result))
         {
             Rasterize(c);
-            if (frame is { } style) DrawChrome(c, Math.Min(w, h), style);
+            if (frame is { } style)
+            {
+                var projection = style.Shape.Projection;
+                if (!projection.IsIdentity) c.Concat(ref projection);
+                DrawChrome(c, Math.Min(w, h), style);
+            }
         }
         result.SetImmutable();
         AddBackdrop(key, result);

@@ -401,22 +401,20 @@ internal sealed partial class Composer : IDisposable
                 ? spatialGroup.Spatial[spatialIndex].Scene : s;
             var src = SKRect.Create((crop.Left + (float)x * crop.Width) * screen.Width, (crop.Top + (float)y * crop.Height) * screen.Height,
                 (float)span * crop.Width * screen.Width, (float)span * crop.Height * screen.Height);
-            bool bake = CacheChrome && movie == null && screenTreatment == null && projection.IsIdentity &&
-                opening == OpeningPose.Rest && (!s.Intro || project.Opening != null) &&
+            bool bake = CacheChrome && movie == null && screenTreatment == null &&
+                opening == OpeningPose.Rest && ReusableChrome(style, projection.IsIdentity && (!s.Intro || project.Opening != null)) &&
                 (style.Shadow > .01 || mockup.Length != 0) && (long)output.Width * output.Height * 4 <= 40 * 1024 * 1024 &&
                 (scaledBg != null || s.Material is not ("cyberDriftGrid" or "starfieldDots" or "auroraFluid"));
             // The centre of an opaque screen replaces the background completely.
             // Avoid copying or scaling those hidden pixels. Keep a conservative
             // inset for rounded corners, anti-aliasing and fractional crop edges.
-            bool cover = CacheChrome && screenTreatment == null && projection.IsIdentity && !blurScene.FocusBlur &&
+            bool cover = CacheChrome && screenTreatment == null && !blurScene.FocusBlur &&
                 screen.AlphaType == SKAlphaType.Opaque && src.Left >= 0 && src.Top >= 0 &&
                 src.Right <= screen.Width && src.Bottom <= screen.Height && sw > 96 && sh > 96;
             if (cover)
             {
-                float inset = MathF.Ceiling(.3f * radius) + 3;
-                var centre = new SKRect(MathF.Ceiling(box.Left + inset), MathF.Ceiling(box.Top + inset),
-                    MathF.Floor(box.Right - inset), MathF.Floor(box.Bottom - inset));
-                if ((centre.Width <= 0 || centre.Height <= 0) || centre.Width * centre.Height < w * h * .16f) cover = false;
+                var centre = CoveredCore(box, radius, projection);
+                if (!(centre.Width > 0 && centre.Height > 0 && centre.Width * centre.Height >= w * h * .16f)) cover = false;
                 else
                 {
                     canvas.Save();
