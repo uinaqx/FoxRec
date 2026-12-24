@@ -7,7 +7,7 @@ import sys
 import unittest
 
 from CheckDynamic import decode_id
-from CheckLongCapture import check, check_presentations
+from CheckLongCapture import check, check_chart_grid, check_presentations
 
 
 ticks = 600
@@ -39,6 +39,15 @@ def verify(folder, tools):
 
 
 class TimingTests(unittest.TestCase):
+    def test_partial_desktop(self):
+        blue, green = bytes([35, 65, 210]), bytes([35, 210, 65])
+        check_chart_grid(blue * 120 + green * 120 + blue * 120, 3)
+        for broken in (blue * 60 + green * 60, (green * 6 + blue * 6) * 10,
+                       green * 119 + bytes([245, 35, 35]),
+                       blue * 119 + bytes([42, 154, 129]), blue * 119):
+            with self.assertRaises(ValueError):
+                check_chart_grid(broken, 1)
+
     def test_preserved_and_filled(self):
         for pts in (times, full):
             check_presentations(stats, times, pts, len(pts), 20)

@@ -62,6 +62,11 @@ internal sealed class RecordingDetails
                 (Text("画面更新 / 尺寸变化", "Source updates / resizes"), $"{Number(video, "updated"):0} / {Number(video, "resizes"):0}"),
                 (Text("有效时长", "Active time"), $"{duration:0.000} {seconds}")
             ]));
+            if (backend == "GDI" && video.TryGetProperty("desktopRetries", out var count) &&
+                count.ValueKind == JsonValueKind.Number && count.TryGetInt64(out var retries) && retries >= 0 && retries <= Number(video, "samples") &&
+                video.TryGetProperty("desktopChangedOnRetry", out var fresh) && fresh.ValueKind == JsonValueKind.Number &&
+                fresh.TryGetInt64(out var changed) && changed >= 0 && changed <= retries)
+                Sections[^1].Rows.Add((Text("桌面重读 / 采样点变化", "Desktop retries / changed samples"), $"{retries} / {changed}"));
         }
         foreach (var (name, title) in new[] { ("mic", Text("麦克风", "Microphone")), ("system", Text("系统声", "System audio")) })
         {

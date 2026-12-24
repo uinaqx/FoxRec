@@ -115,7 +115,11 @@ def verify(folder, seconds, tools=None, rapid=False):
         check_presentations(stats, times, pts, count, duration)
     else:
         check(abs(count / 30 - duration) < 0.034, "incomplete decode")
-    if rapid:
+    if stats.get("source") == "gdi":
+        if "desktopRetries" in stats or "desktopChangedOnRetry" in stats:
+            retries, changed = stats["desktopRetries"], stats["desktopChangedOnRetry"]
+            check(0 <= changed <= retries <= (count + 2) // 3, "desktop retry counts")
+            print(f"Desktop: {retries} repeat copies, {changed} with changed samples")
         grid = subprocess.check_output([
             decode, "-nostdin", "-v", "error", "-xerror", "-i", movie, "-an",
             "-vf", "crop=576:240:32:60,scale=12:10:flags=area,format=rgb24",

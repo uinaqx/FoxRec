@@ -280,6 +280,10 @@ internal sealed partial class Editor
         Assert(report.Sections.Count == 3 && report.Summary.Contains("WGC") && report.Summary.Contains("599 / 600") &&
             report.Summary.Contains("2003 ms") && report.Summary.Contains("5 ms") &&
             !report.Summary.Contains("private") && !report.Summary.Contains("report-secret"), "recording details allowlist");
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
+            """{"source":"gdi","writer":"ffmpeg","targetFps":30,"samples":300,"submitted":300,"seconds":10,"desktopRetries":7,"desktopChangedOnRetry":3}""");
+        var compatibilityReport = new RecordingDetails(counterRoot, ProjectRecordings(d).First());
+        Assert(compatibilityReport.Summary.Contains("GDI") && compatibilityReport.Summary.Contains("7 / 3"), "desktop retry diagnostics");
         Exception? detailFailure = null;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {

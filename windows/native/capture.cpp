@@ -205,6 +205,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     if (w < 2 || h < 2 || w > 16384 || h > 16384 || t.x < 0 || t.y < 0 || t.x > size.Width - w || t.y > size.Height - h)
         throw std::runtime_error("Invalid source rectangle");
 
+    desktop_sample::Statistics checks;
     std::unique_ptr<DesktopCopy> desktop;
     if (compatibility) desktop = std::make_unique<DesktopCopy>();
     FrameLayout layout;
@@ -285,7 +286,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             if (!EqualRect(&originalBounds, &bounds)) {
                 report("Monitor layout changed. Recording stopped and saved."); break;
             }
-            surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h);
+            surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h, checks);
             if (!take.epoch) take.start(mask, clock100());
         } else if (auto latest = pool.TryGetNextFrame()) {
             for (int i = 0; i < 2; i++) {
@@ -357,7 +358,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     if (session) session.Close();
     if (pool) pool.Close();
     csv.close();
-    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded);
+    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks);
     if (closed->load()) report("Capture source closed. Recording saved.");
     if (!frames) throw std::runtime_error("No screen frames were recorded.");
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "media.h"
+#include "desktop_sample.h"
 #include "raw_stream.h"
 #include "planar.h"
 #include <condition_variable>
@@ -205,7 +206,8 @@ public:
         check_hresult(sample->AddBuffer(buffer.get()));
         movie->write(sample.get(), pts, duration);
     }
-    void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded) {
+    void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded,
+               const desktop_sample::Statistics& checks) {
         if (movie) movie->close(samples > 0);
         auto submitted = software && samples ? software->close() : samples;
         if (samples) std::ofstream(folder / L"capture-stats.json")
@@ -214,6 +216,7 @@ public:
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"superseded\":" << superseded
+            << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
             << ",\"submitted\":" << submitted << ",\"seconds\":" << ticks / 1e7 << "}\n";
     }
 };
@@ -222,6 +225,7 @@ public:
 // backend is never used when a single window is the intended source.
 class DesktopCopy {
     HDC screen{}, memory{};
+    desktop_sample::Continuity continuity;
     struct Surface {
         HBITMAP bitmap;
         std::shared_ptr<BYTE> pixels;
@@ -252,11 +256,13 @@ public:
             throw std::runtime_error("Cannot initialize Windows desktop capture.");
         }
     }
-    std::shared_ptr<BYTE> capture(int x, int y, int w, int h) {
+    std::shared_ptr<BYTE> capture(int x, int y, int w, int h, desktop_sample::Statistics& checks) {
         auto& surface = acquire(w, h);
         auto old = SelectObject(memory, surface.bitmap);
-        if (!old) throw std::runtime_error("Cannot select capture surface.");
-        bool ok = BitBlt(memory, 0, 0, w, h, screen, x, y, SRCCOPY) && GdiFlush();
+        if (!old || old == HGDI_ERROR) throw std::runtime_error("Cannot select capture surface.");
+        bool ok = continuity.read(surface.pixels.get(), w, h, checks, [&] {
+            return BitBlt(memory, 0, 0, w, h, screen, x, y, SRCCOPY) && GdiFlush();
+        });
         SelectObject(memory, old);
         if (!ok) throw std::runtime_error("Desktop copy failed. Check the selected monitor.");
         return surface.pixels;

@@ -1,11 +1,74 @@
 #include "../native/raw_stream.h"
 #include "../native/planar.h"
+#include "../native/desktop_sample.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
 
+static void checkDesktopCopies() {
+    using namespace desktop_sample;
+    constexpr int w = 96, h = 64;
+    std::array<uint8_t, w * h * 4> image;
+    auto fill = [&](auto region) {
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            size_t i = (size_t(y) * w + x) * 4;
+            bool changed = region(x, y);
+            image[i] = static_cast<uint8_t>((x * 3 + y) % 109 + (changed ? 135 : 0));
+            image[i + 1] = static_cast<uint8_t>((x * y) % 73);
+            image[i + 2] = static_cast<uint8_t>(y * 2);
+            image[i + 3] = 0;
+        }
+    };
+    auto source = [&](bool changed) { fill([=](int, int) { return changed; }); return true; };
+    // Both directions, either scan orientation, every partition of the
+    // sampling grid. A complete incoming scene needs just one copy.
+    for (bool horizontal : {true, false}) for (bool reverse : {true, false}) {
+        for (int n = 1; n < 16; ++n) {
+            Continuity sequence;
+            Statistics stats;
+            assert(sequence.read(image.data(), w, h, stats, [&] { return source(false); }));
+            int calls = 0;
+            bool ok = sequence.read(image.data(), w, h, stats, [&] {
+                if (++calls == 2) return source(true);
+                fill([&](int x, int y) { return reverse != (horizontal ? y < h * n / 16 : x < w * n / 16); });
+                return true;
+            });
+            assert(ok && calls == 2 && stats.retries == 1 && stats.changed == 1);
+            auto actual = image;
+            source(true);
+            assert(image == actual);
+        }
+    }
+    Continuity sequence;
+    Statistics stats;
+    assert(sequence.read(image.data(), w, h, stats, [&] { return source(false); }));
+    assert(sequence.read(image.data(), w, h, stats, [&] { return source(true); }));
+    assert(sequence.read(image.data(), w, h, stats, [&] {
+        for (size_t i = 3; i < image.size(); i += 4) image[i] = 255;
+        return true;
+    }));
+    assert(sequence.read(image.data(), w, h, stats, [&] {
+        fill([](int x, int y) { return x > 12 || y > 8; });
+        return true;
+    }));
+    assert(stats.retries == 0);
+    auto split = [&] { fill([](int, int y) { return y >= h / 2; }); return true; };
+    assert(sequence.read(image.data(), w, h, stats, split));
+    assert(stats.retries == 1 && stats.changed == 0); // Genuine two-panel content is unchanged.
+    for (int n = 0; n < 8; n++) assert(sequence.read(image.data(), w, h, stats, split));
+    assert(stats.retries == 1);
+    int attempts = 0;
+    const bool succeeded = sequence.read(image.data(), w, h, stats, [&] { return ++attempts == 1 && source(true); });
+    assert(!succeeded && attempts == 2);
+    std::array<uint8_t, 16> tiny{};
+    assert(sequence.read(tiny.data(), 2, 2, stats, [] { return true; }));
+    assert(!sequence.read(tiny.data(), 2, 2, stats, [] { return false; }));
+    std::cout << "PASS desktop copy boundaries in both directions, complete frames, stable split, small crop and retry failure\n";
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
+    checkDesktopCopies();
     // Compare the SIMD and scalar paths for every channel, including
     // non-8-aligned widths and chroma samples at the right edge.
     for (int w = 2; w <= 132; w += 2) {
