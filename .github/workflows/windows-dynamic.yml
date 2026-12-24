@@ -55,7 +55,7 @@ jobs:
         if: inputs.tune
         with:
           persist-credentials: false
-          ref: adaccf4f0ea910abf1a3c7d602808ba933561bd5
+          ref: ${{ github.sha }}
           path: control
       - name: Compile the native recorder and moving chart
         shell: pwsh

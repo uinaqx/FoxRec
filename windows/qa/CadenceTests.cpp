@@ -79,7 +79,7 @@ static void testPresentation() {
 
 // Exercise the production MF sink without touching the desktop. Four absent
 // ticks make CFR filling reproducible even when the runner is otherwise idle.
-static void writeChart(bool source, bool mixed = false, bool delayed = false) {
+static void writeChart(bool source, bool mixed = false, bool delayed = false, bool halfTick = false) {
     const int width = mixed ? 642 : 640;
     constexpr int height = 360, ticks = 600;
     const int fps = source || delayed ? 60 : 30;
@@ -103,7 +103,7 @@ static void writeChart(bool source, bool mixed = false, bool delayed = false) {
         if (!source && !delayed && (tick == 72 || tick == 183 || tick == 184 || tick == 509)) continue;
         // Duplicate every second input image. Also hold a still in the
         // middle and at the very end, spanning several recovery checkpoints.
-        int id = source ? ((tick >= 96 && tick < 267) ? 96 : std::min(548, tick / 2 * 2)) : tick;
+        int id = source && !halfTick ? ((tick >= 96 && tick < 267) ? 96 : std::min(548, tick / 2 * 2)) : tick;
         const int gray = id ^ (id >> 1);
         for (int x = 0; x < width; ++x) {
             const int cell = x / (width / 16);
@@ -124,7 +124,8 @@ static void writeChart(bool source, bool mixed = false, bool delayed = false) {
             changed = movie.update(layout, static_cast<const BYTE*>(map.pData), gpu->stride, true);
             context->Unmap(gpu->staging.get(), 0);
         } else changed = movie.update(layout, bgra.data(), width * 4);
-        movie.write({}, pts, (tick + 1) * 10000000LL / fps - pts, changed, pts - (tick % 7) * 1000);
+        auto delivery = halfTick ? (tick * 64LL / fps) * 156250 : pts - (tick % 7) * 1000;
+        movie.write({}, pts, (tick + 1) * 10000000LL / fps - pts, changed, delivery);
         ++sent;
     }
     CaptureTiming timing; timing.missed = ticks - sent;
@@ -151,6 +152,9 @@ int wmain(int argc, wchar_t** argv) {
         folder = folder.parent_path() / L"delayed";
         fs::create_directory(folder);
         writeChart(false, false, true);
+        folder = folder.parent_path() / L"half-tick";
+        fs::create_directory(folder);
+        writeChart(true, false, false, true);
         check_hresult(MFShutdown());
         winrt::uninit_apartment();
         return 0;

@@ -16,6 +16,20 @@ int main() {
     assert(cadence.advance(false, 2666666, 166666, -1));
     assert(cadence.checkpoints == 1 && cadence.admitted == 5 && cadence.adjusted == 2);
     for (int fps : {30, 60}) {
+        // Emulate one hour of 64 Hz WGC timestamps on each muxer grid.
+        for (int timescale : {30000, 60000, 90000}) {
+            int64_t units = 0, rawUnits = 0;
+            for (int i = 0; i < 3600 * fps; ++i) {
+                auto start = (i * 64LL / fps) * 156250, end = ((i + 1) * 64LL / fps) * 156250;
+                auto a = SourceClock::muxTime(start), b = SourceClock::muxTime(end);
+                assert(std::abs(a - start) <= 167 && b > a);
+                units += ((b - a) * timescale + 5000000) / 10000000;
+                rawUnits += ((end - start) * timescale + 5000000) / 10000000;
+                assert(std::abs(units * 10000000 / timescale - end) <= 168);
+            }
+            assert(units == 3600 * timescale);
+            if (timescale == 60000 && fps == 60) assert(rawUnits - units == 100800);
+        }
         SourceClock variable;
         for (int i = 0; i < 200000; ++i) {
             auto t = i * 10000000LL / fps, end = (i + 1) * 10000000LL / fps;

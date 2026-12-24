@@ -90,12 +90,13 @@ def verify(folder, fps, seconds, tools, adaptive=False):
           f"missed slots {due - len(pointer)}")
     probe = json.loads(subprocess.check_output([
         tools / "ffprobe.exe", "-v", "error", "-show_entries",
-        "stream=width,height,duration,codec_name:frame=best_effort_timestamp_time", "-of", "json", path
+        "stream=width,height,duration,time_base,codec_name:frame=best_effort_timestamp_time", "-of", "json", path
     ]))
     check(len(probe["streams"]) == 1, "unexpected stream")
     video = probe["streams"][0]
     check((video["width"], video["height"], video["codec_name"]) == (1920, 1080, "h264"), "wrong video format")
     span = float(video["duration"])
+    print(f"Track time base {video['time_base']}, clock difference {(span - stats.get('seconds', span)) * 1000:+.3f} ms")
     times = [float(frame["best_effort_timestamp_time"]) for frame in probe["frames"]]
     print(f"Video timeline {times[:3]} to {times[-3:]} (end {span:.6f} s)")
     check(abs(span - seconds) < .35 and times and times[0] < .1 and abs(span - times[-1]) < .35, "video clock drift")

@@ -37,7 +37,7 @@ def verify(folder, tools, adaptive=False):
         check(all(report[k] == v for k, v in stats.items()), "unexpected test input")
     probe = json.loads(subprocess.check_output([
         tools / "ffprobe.exe", "-v", "error", "-show_entries",
-        "stream=duration:frame=best_effort_timestamp_time", "-of", "json", movie
+        "stream=duration,time_base:frame=best_effort_timestamp_time", "-of", "json", movie
     ]))
     duration = float(probe["streams"][0]["duration"])
     pts = [float(row["best_effort_timestamp_time"]) for row in probe["frames"]]
@@ -46,6 +46,13 @@ def verify(folder, tools, adaptive=False):
         "-vf", "scale=16:1:flags=neighbor,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"
     ])
     ids = [decode_id(pixels[i:i + 16]) for i in range(0, len(pixels), 16)]
+    if folder.name == "half-tick":
+        check(ids == list(range(600)) and len(pts) == 600, "missing or repeated half-tick picture")
+        maximum = max(abs(t - (i * 64 // 60) / 64) for i, t in enumerate(pts))
+        print(f"64 Hz presentations, time base {probe['streams'][0]['time_base']}, "
+              f"duration {duration:.6f} s, maximum PTS error {maximum * 1e6:.1f} us")
+        check(abs(duration - 10) < .00005 and maximum < .00005, "cumulative half-tick rounding drift")
+        return
     if adaptive:
         expected = [96 if 96 <= i < 267 else min(548, i // 2 * 2) for i in range(600)]
         changes = [key for key, _ in groupby(expected)]
@@ -101,6 +108,7 @@ if __name__ == "__main__":
         verify(Path(sys.argv[1]), Path(sys.argv[2]))
         verify(Path(sys.argv[1]) / "source", Path(sys.argv[2]), adaptive=True)
         verify(Path(sys.argv[1]) / "delayed", Path(sys.argv[2]))
+        verify(Path(sys.argv[1]) / "half-tick", Path(sys.argv[2]), adaptive=True)
         verify(Path(sys.argv[1]) / "gpu", Path(sys.argv[2]), adaptive=True)
     else:
         unittest.main()

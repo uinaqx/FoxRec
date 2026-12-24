@@ -8,6 +8,15 @@
 // advances a fragmented recording. Times are active QPC ticks (100 ns).
 struct SourceClock {
     static constexpr int64_t checkpoint = 2000000; // 200 ms
+    // The fragmented MP4 sink rounds sample durations in track units. With
+    // a 60 kHz track, 15.625 ms is 937.5 units. Rounding each duration up
+    // adds a half tick almost every frame. Round absolute endpoints to a
+    // grid shared by 30/60/90 kHz, then subtract. One rounded end is exactly
+    // the next start. The timestamp error stays below 17 microseconds.
+    static constexpr int64_t muxTime(int64_t ticks) noexcept {
+        const auto rest = ticks % 1000;
+        return ticks - rest + (((rest * 3 + 500) / 1000) * 1000 + 1) / 3;
+    }
     int64_t last = -1, admitted = 0, checkpoints = 0, adjusted = 0;
     bool advance(bool changed, int64_t tick, int64_t duration, int64_t source) noexcept {
         if (last < 0) {

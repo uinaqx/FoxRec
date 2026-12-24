@@ -197,7 +197,9 @@ class ScreenOutput {
         com_ptr<IMFSample> sample;
         check_hresult(MFCreateSample(sample.put()));
         check_hresult(sample->AddBuffer(buffer));
-        movie->write(sample.get(), pts, duration);
+        const auto start = SourceClock::muxTime(pts);
+        const auto end = SourceClock::muxTime(pts + duration);
+        movie->write(sample.get(), start, end - start);
     }
 public:
     ScreenOutput(int w, int h, int fps, bool compatibility, bool followSource = false) {
