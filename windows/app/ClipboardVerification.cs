@@ -16,6 +16,17 @@ internal sealed partial class Editor
         var p = doc!;
         int assets = p.Assets.Count, layers = p.Layers.Count, clips = p.Clips.Count;
         // Do not inspect or replace the actual clipboard during self-tests.
+        var snapshot = p.Snapshot();
+        double at = seek.Value;
+        var output = await Task.Run(() => FrameForClipboard(snapshot, at, default));
+        using (var decoded = SKBitmap.Decode(output.Png))
+        {
+            if (snapshot.Size(0) != (decoded.Width, decoded.Height) || !output.Image.IsFrozen)
+                throw new Exception("Copied frame is not native size");
+            var raw = new byte[decoded.ByteCount];
+            output.Image.CopyPixels(raw, decoded.RowBytes, 0);
+            if (!decoded.GetPixelSpan().SequenceEqual(raw)) throw new Exception("Clipboard bitmap and PNG differ");
+        }
         var simulated = new DataObject();
         using var payload = new MemoryStream();
         byte[] pixels = [0,0,0,0, 0,0,255,255, 0,255,0,128, 255,0,0,255];

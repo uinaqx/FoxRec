@@ -26,6 +26,7 @@ internal sealed class PreviewAudio : IAsyncDisposable
     readonly DirectoryInfo folder;
     readonly Project project;
     readonly double duration;
+    readonly double? repeatFrom;
     readonly CancellationTokenSource cancel;
     readonly CancellationToken token;
     Task<Window>? preparing;
@@ -35,10 +36,11 @@ internal sealed class PreviewAudio : IAsyncDisposable
     internal double End => current?.Region.End ?? 0;
     internal string Location => folder.FullName;
 
-    internal PreviewAudio(Project p, double playhead, CancellationToken ct)
+    internal PreviewAudio(Project p, double playhead, CancellationToken ct, double? loopEnd = null)
     {
         folder = Directory.CreateTempSubdirectory("FoxRec-preview-");
-        project = p; duration = p.Length;
+        project = p; duration = loopEnd ?? p.Length;
+        repeatFrom = loopEnd == null ? null : playhead;
         cancel = CancellationTokenSource.CreateLinkedTokenSource(ct); token = cancel.Token;
         preparing = Prepare(Range(playhead, duration, true));
     }
@@ -97,7 +99,8 @@ internal sealed class PreviewAudio : IAsyncDisposable
         var prepared = await preparing;
         token.ThrowIfCancellationRequested();
         Release(current); current = prepared; started = false;
-        preparing = End < duration - .000001 ? Prepare(Range(End, duration, false)) : null;
+        preparing = End < duration - .000001 ? Prepare(Range(End, duration, false)) :
+            repeatFrom is { } start ? Prepare(Range(start, duration, true)) : null;
     }
     internal void Sync(double time, bool force)
     {

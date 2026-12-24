@@ -97,10 +97,13 @@ internal sealed partial class Editor
         {
             (Text("在播放头处分割    S", "Split at playhead    S"), SplitSelection),
             (Text("定格帧    F", "Freeze frame    F"), FreezeSelection),
+            (Text("复制当前帧    Ctrl+Shift+C", "Copy current frame    Ctrl+Shift+C"), CopyCurrentFrame),
             (Text("在播放头插入黑场", "Insert black at playhead"), () => _ = InsertSolid()),
             (Text("插入色卡…", "Insert colour card…"), SolidDialog),
             (Text("设置入点    I", "Mark in    I"), () => MarkRange(true)),
             (Text("设置出点    O", "Mark out    O"), () => MarkRange(false)),
+            (reviewLoop == null ? Text("循环播放选区或片段    Ctrl+L", "Loop range or clip    Ctrl+L") :
+                Text("停止循环    Ctrl+L", "Stop loop    Ctrl+L"), ToggleLoop),
             (Text("修剪左侧", "Trim left"), () => Trim(true)),
             (Text("修剪右侧", "Trim right"), () => Trim(false)),
             (Text("复制效果", "Copy effects"), CopyEffects),

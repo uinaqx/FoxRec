@@ -931,6 +931,19 @@ internal sealed partial class Editor
         SetTime(.61, true); await Task.Delay(180);
         Assert(!playing && Math.Abs(seek.Value - .61) < .001, "a cancelled player moved the playhead");
         log("PASS playback across cuts, repeated stop/start and cancellation isolation");
+        rangeStart = Math.Max(0, cutAt - .08); rangeEnd = Math.Min(d.Length, cutAt + .08);
+        SetTime(rangeStart);
+        Click("preview.loop");
+        for (int i = 0; i < 320 && playing && reviewPasses < 3; i++)
+        {
+            Assert(seek.Value >= rangeStart - .0001 && seek.Value < rangeEnd + .0001, "loop left selected range");
+            await Task.Delay(25);
+        }
+        Assert(reviewPasses >= 3 && playing && reviewLoop != null, "loop preview did not repeat");
+        Click("preview.loop");
+        Assert(!playing && reviewLoop == null && Range != null, "loop cancellation lost selection");
+        ClearRange(); SetTime(.61, true);
+        log("PASS three review passes across a cut, selection limits and stop without clearing I/O");
         var oldMarkers = d.Markers;
         d.Markers = [d.Clips[0].Start + d.Clips[0].Length * d.Clips[0].Speed * .45];
         Exception? dialogFailure = null;

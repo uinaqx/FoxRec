@@ -553,6 +553,14 @@ internal sealed partial class Editor
                 (Text("定格帧", "Freeze frame"), FreezeSelection)
             ]));
             stageHudRow.Children.Add(addBtn);
+            var loop = Tool("refresh", Text("循环播放选区或当前片段", "Loop range or current clip") + " · Ctrl+L", _ => ToggleLoop());
+            AutomationProperties.SetAutomationId(loop, "preview.loop");
+            if (reviewLoop is { } interval)
+            {
+                loop.Content = views.Icon("refresh", 16, DS.Highlight);
+                loop.ToolTip = Text("停止循环", "Stop loop") + $"  {Timecode(interval.Start)} – {Timecode(interval.End)}";
+            }
+            stageHudRow.Children.Add(loop);
             var full = Tool("expand", Text("全屏预览", "Full-screen preview") + " · F11", _ => FullScreenReview());
             AutomationProperties.SetAutomationId(full, "preview.full");
             stageHudRow.Children.Add(full);

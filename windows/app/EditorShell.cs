@@ -354,10 +354,12 @@ internal sealed partial class Editor
         Row(Text("悬停剪切点", "Hover at cut"), Text("合并片段或还原缺口", "Join clips or restore a cut"));
         Row("Ctrl + D", Text("复制一组到其末尾", "Duplicate group at its end"));
         Row("I / O", Text("标记导出入点、出点", "Set in and out points"));
+        Row("Ctrl + L", Text("循环播放选区或当前片段", "Loop range or current clip"));
         Row("Alt + X", Text("导出选中主片段范围", "Export selected main clip range"));
         Row("Ctrl + Alt + L / I", Text("显示或隐藏侧栏、导入录屏", "Toggle sidebar, import recording"));
         Row("Ctrl + [", Text("返回全片设置", "Back to project settings"));
         Row("Ctrl + Shift + E", Text("保存当前帧", "Save current frame"));
+        Row("Ctrl + Shift + C", Text("复制当前帧到剪贴板", "Copy current frame to clipboard"));
         Row("K", Text("添加或移除画面关键帧", "Add or remove a layer keyframe"));
         Row("F11  ·  Esc", Text("进入、退出全屏预览", "Full-screen preview, exit"));
         Row("Space", Text("播放或暂停", "Play or pause"));

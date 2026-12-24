@@ -20,6 +20,50 @@ internal sealed partial class Editor
     uint? timelineCopySequence;
     void MarkTimelineCopy() => timelineCopySequence = GetClipboardSequenceNumber();
 
+    static (BitmapSource Image, byte[] Png) FrameForClipboard(Project project, double at, CancellationToken ct)
+    {
+        at = Math.Clamp(at, 0, Math.Max(0, project.Length - .00001));
+        Media.ValidateMedia(project, false, new(at, Math.Min(project.Length, at + .000001)));
+        using var frame = Media.RenderStillBitmap(project, at, 0, ct);
+        using var image = SkiaSharp.SKImage.FromBitmap(frame);
+        using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100) ?? throw new IOException("PNG encoding failed");
+        ct.ThrowIfCancellationRequested();
+        var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, System.Windows.Media.PixelFormats.Bgra32,
+            null, frame.GetPixels(), frame.ByteCount, frame.RowBytes);
+        bitmap.Freeze();
+        return (bitmap, png.ToArray());
+    }
+
+    async void CopyCurrentFrame()
+    {
+        if (doc == null || operation != null) return;
+        PausePlayer();
+        var snap = doc.Snapshot(); double at = seek.Value;
+        uint sequence = GetClipboardSequenceNumber();
+        using var cancel = operation = new CancellationTokenSource();
+        try
+        {
+            var frame = await Task.Run(() => FrameForClipboard(snap, at, cancel.Token), cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            if (sequence != GetClipboardSequenceNumber())
+            {
+                ShowToast(Text("剪贴板内容已更改，保留最新复制的内容。", "Clipboard changed. Kept the newer copy."));
+                return;
+            }
+            using var stream = new MemoryStream(frame.Png, writable: false);
+            var data = new DataObject();
+            data.SetImage(frame.Image);
+            data.SetData("PNG", stream, false);
+            Clipboard.SetDataObject(data, true);
+            timelineCopySequence = null;
+            ShowToast(Text("已复制当前帧", "Frame copied") + $"  ·  {frame.Image.PixelWidth} × {frame.Image.PixelHeight}");
+        }
+        catch (OperationCanceledException) { }
+        catch (ExternalException) { ShowToast(Text("剪贴板正忙，请稍后重试。", "Clipboard busy. Try again.")); }
+        catch (Exception ex) { ShowToast(ex.Message); }
+        finally { if (ReferenceEquals(operation, cancel)) operation = null; }
+    }
+
     void PasteCommand(bool pictureOnly = false)
     {
         if (doc == null || operation != null) return;

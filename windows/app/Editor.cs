@@ -927,7 +927,9 @@ internal sealed partial class Editor : Window
         if (e.Key == Key.F11) { e.Handled = true; FullScreenReview(); return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.X && doc != null)
+        if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.L && doc != null)
+        { if (!e.IsRepeat) ToggleLoop(); }
+        else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.X && doc != null)
             ExportDialog(selectedClips: true);
         else if (Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Control) && key == Key.L) ToggleSidebar();
         else if (Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Control) && key == Key.I && doc != null) AppendRecording();
@@ -953,6 +955,8 @@ internal sealed partial class Editor : Window
             double at = GroupExtent(doc, group).End;
             CopyGroup(); SetTime(at); PasteGroup();
         }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.C && doc != null)
+        { if (!e.IsRepeat) CopyCurrentFrame(); }
         else if (ctrl && e.Key == Key.C && doc != null && Index >= 0) CopySelection();
         else if (ctrl && e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) PasteEffects(true);
         else if (ctrl && e.Key == Key.V)
