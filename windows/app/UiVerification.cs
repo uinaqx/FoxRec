@@ -1103,6 +1103,11 @@ internal sealed partial class CameraMonitor
     // Exercise the public shared-memory layout without requesting a camera.
     internal static void CheckFrameProtocol()
     {
+        if (Bubble("circle", 16 / 9d, 1) != (240, 240, 120) ||
+            Bubble("roundedSquare", .75, .5) != (120, 120, 21) ||
+            Bubble("sourceAspect", 16 / 9d, 1) is not (288, 162, _) ||
+            Bubble("sourceAspect", .75, 1) is not (216, 288, _))
+            throw new Exception("Floating camera aperture");
         using var monitor = new CameraMonitor();
         using var writer = MemoryMappedFile.OpenExisting(monitor.Name, MemoryMappedFileRights.Write);
         using var view = writer.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Write);

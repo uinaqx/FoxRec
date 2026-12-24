@@ -32,6 +32,9 @@ internal sealed partial class AppSettingsData
     public bool TimelineSkimming { get; set; }
     public CameraProfile? Studio { get; set; }
     public bool ShowCameraPreview { get; set; } = true;
+    public string CameraShape { get; set; } = "circle";
+    public bool HideDesktopIcons { get; set; }
+    public bool HideTaskbar { get; set; }
     public bool Countdown { get; set; }
     public bool EditImmediately { get; set; }
     public bool CaptureHevc { get; set; }
@@ -163,6 +166,9 @@ internal static partial class SettingsStore
     public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
     public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
     public static bool ShowCameraPreview { get => data.ShowCameraPreview; set { data.ShowCameraPreview = value; Save(); } }
+    public static string CameraShape { get => data.CameraShape is "roundedSquare" or "sourceAspect" ? data.CameraShape : "circle"; set { data.CameraShape = value; Save(); } }
+    public static bool HideDesktopIcons { get => data.HideDesktopIcons; set { data.HideDesktopIcons = value; Save(); } }
+    public static bool HideTaskbar { get => data.HideTaskbar; set { data.HideTaskbar = value; Save(); } }
     public static bool EditImmediately { get => data.EditImmediately; set { data.EditImmediately = value; Save(); } }
     public static bool Countdown { get => data.Countdown; set { data.Countdown = value; Save(); } }
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
@@ -371,6 +377,10 @@ internal sealed partial class SettingsWindow : Window
             ]));
             page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
                 DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),
+                DS.Segmented(CameraMonitor.Shapes(), SettingsStore.CameraShape, v =>
+                { SettingsStore.CameraShape = v; Render(); }, insideTile: true),
+                DS.Text(Text("拖动预览可移动，滚轮可缩放。原始摄像头画面保持完整。",
+                    "Drag to move or scroll to resize. The full camera source is preserved."), 11.5, DS.SecondaryText),
                 DS.ToggleRow(Text("录完直接进入编辑器", "Go straight to editing"), SettingsStore.EditImmediately, v => SettingsStore.EditImmediately = v),
                 DS.ToggleRow(Text("开始前倒计时 3 秒", "3-second countdown"), SettingsStore.Countdown, v => SettingsStore.Countdown = v),
                 DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", (string?)null)],
@@ -378,6 +388,12 @@ internal sealed partial class SettingsWindow : Window
                 SettingsStore.CaptureHevc
                     ? DS.ToggleRow(Text("窗口录制节省空间", "Smaller window recordings"), SettingsStore.CompactWindow, v => SettingsStore.CompactWindow = v)
                     : DS.Text(Text("H.264 兼容性更好。HEVC 不可用时会尝试 H.264。", "Falls back to H.264 if HEVC setup fails."), 11, DS.SecondaryText)
+            ]));
+            page.Children.Add(DS.Section(Text("桌面整理", "Clean desktop"), [
+                DS.ToggleRow(Text("录制时隐藏桌面图标", "Hide desktop icons while recording"), SettingsStore.HideDesktopIcons, v => SettingsStore.HideDesktopIcons = v),
+                DS.ToggleRow(Text("录制时隐藏任务栏", "Hide taskbars while recording"), SettingsStore.HideTaskbar, v => SettingsStore.HideTaskbar = v),
+                DS.InfoNote("display", Text("录制显示器或区域时临时隐藏所有显示器上的相应项目，录制结束后恢复。窗口和纯摄像头录制不受影响。",
+                    "Monitor and area recording hide these items on all displays until the recording ends. Window and camera-only capture leave them visible."))
             ]));
             page.Children.Add(DS.Section(Text("显示器和区域采集", "Monitor and region capture"), [
                 DS.Segmented([(false, Text("标准", "Standard"), (string?)null), (true, Text("兼容模式", "Compatibility"), (string?)null)],

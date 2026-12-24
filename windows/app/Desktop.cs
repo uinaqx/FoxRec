@@ -28,6 +28,11 @@ internal static class Desktop
     [DllImport("user32")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32")] static extern IntPtr GetShellWindow();
+    [DllImport("user32")] static extern bool EnumChildWindows(IntPtr parent, WindowCallback fn, IntPtr p);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr GetProp(IntPtr hwnd, string name);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr RemoveProp(IntPtr hwnd, string name);
+    [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
     [DllImport("dwmapi", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmWindowBounds(IntPtr hwnd, int attr, out Rect bounds, int size);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd, out Rect r);
@@ -39,6 +44,32 @@ internal static class Desktop
     [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32")] public static extern short GetAsyncKeyState(int vKey);
     public sealed record Source(string Name, string Kind, IntPtr Handle, Rect Bounds, uint ProcessId = 0) { public override string ToString() => Name; }
+
+    // Normally the recorder restores its own windows, including when the
+    // editor exits first. Repair an interrupted helper without ever showing
+    // an item that was hidden before the user started recording.
+    internal static void RestorePresentation(int helperId)
+    {
+        const string marker = "FoxRec.Presentation.Owner.v1";
+        var desktop = GetShellWindow();
+        if (desktop == IntPtr.Zero || GetWindowThreadProcessId(desktop, out uint shell) == 0) return;
+        bool Restore(IntPtr hwnd, IntPtr arg)
+        {
+            if (GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid == shell &&
+                GetProp(hwnd, marker).ToInt64() == helperId && ShowWindowAsync(hwnd, 8))
+                RemoveProp(hwnd, marker);
+            return true;
+        }
+        EnumWindows((hwnd, _) =>
+        {
+            if (GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid == shell)
+            {
+                Restore(hwnd, IntPtr.Zero);
+                EnumChildWindows(hwnd, Restore, IntPtr.Zero);
+            }
+            return true;
+        }, IntPtr.Zero);
+    }
 
     // All coordinates are physical pixels. A window may span two displays
     // without falling off screen, or cross a gap in an L-shaped desktop.
@@ -152,6 +183,7 @@ internal sealed class RecordingBar : Window
     readonly string? micTrack;
     readonly Desktop.Source target;
     readonly CameraMonitor? preview;
+    readonly int presentation;
     readonly CaptureStatus? stats;
     internal CaptureStatus? Statistics => stats;
     bool spaceWarned;
@@ -284,6 +316,9 @@ internal sealed class RecordingBar : Window
         psi.ArgumentList.Add(stats?.Name ?? "");
         psi.ArgumentList.Add((mask & 4) != 0 ? SettingsStore.Studio.Height.ToString() : "0");
         psi.ArgumentList.Add(backend is "monitor" or "window" && (sourceTiming ?? SettingsStore.SourceTiming) ? "source" : "fixed");
+        presentation = source.Kind == "monitor"
+            ? (SettingsStore.HideDesktopIcons ? 1 : 0) | (SettingsStore.HideTaskbar ? 2 : 0) : 0;
+        psi.ArgumentList.Add(presentation.ToString());
         try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
         catch { preview?.Dispose(); stats?.Dispose(); throw; }
         if (preview != null && SettingsStore.ShowCameraPreview)
@@ -371,6 +406,14 @@ internal sealed class RecordingBar : Window
                 else if (!preview.Show(target)) Warn(L.Text("无法排除摄像头预览。", "Cannot exclude camera preview."));
             };
             menu.Items.Add(toggle);
+            var shapeMenu = new MenuItem { Header = L.Text("预览形状", "Preview shape") };
+            foreach (var shape in CameraMonitor.Shapes())
+            {
+                var choice = new MenuItem { Header = shape.Label, IsChecked = SettingsStore.CameraShape == shape.Value };
+                choice.Click += (_, _) => { SettingsStore.CameraShape = shape.Value; preview.FitOverlay(); };
+                shapeMenu.Items.Add(choice);
+            }
+            menu.Items.Add(shapeMenu);
         }
         menu.Opened += (_, _) =>
         {
@@ -571,6 +614,7 @@ internal sealed class RecordingBar : Window
     {
         if (capture.HasExited)
         {
+            if (presentation != 0) Desktop.RestorePresentation(capture.Id);
             FinishManualFocusSpan();
             focusPollTimer?.Stop();
             timer.Stop(); finished = true;

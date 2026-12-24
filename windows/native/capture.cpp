@@ -3,6 +3,7 @@
 #include "status.h"
 #include "software.h"
 #include "resume.h"
+#include "presentation.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
@@ -167,7 +168,7 @@ struct CaptureScheduling {
     ~CaptureScheduling() { if (handle) AvRevertMmThreadCharacteristics(handle); }
 };
 
-void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource) {
+void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource, unsigned presentation) {
     DWORD originalPID = 0;
     if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
     GraphicsCaptureItem item{nullptr};
@@ -299,6 +300,12 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     CaptureTiming timing;
     CaptureResources resources;
     take.prepareAudio(mask, parent);
+    Presentation desktopItems;
+    if (t.monitor && parent && presentation > 0 && presentation <= 3) {
+        if (!desktopItems.begin(presentation))
+            report("Explorer could not hide all requested desktop items.");
+        DwmFlush();
+    }
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
     if (session) startGraphics();
     CaptureScheduling schedule;
@@ -502,7 +509,7 @@ int wmain(int argc, wchar_t** argv) {
     bool devices = argc == 2 && std::wstring(argv[1]) == L"--devices";
     demoPreview = argc == 7 && std::wstring_view(argv[1]) == L"--demo-preview";
     previewOnly = demoPreview || (argc == 7 && std::wstring_view(argv[1]) == L"--camera-preview");
-    if (!devices && !previewOnly && (argc < 10 || argc > 20)) return 2;
+    if (!devices && !previewOnly && (argc < 10 || argc > 21)) return 2;
     if (!devices && !previewOnly) folder = argv[1];
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -541,7 +548,7 @@ int wmain(int argc, wchar_t** argv) {
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
         else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop",
-                    argc >= 20 && std::wstring_view(argv[19]) == L"source");
+                    argc >= 20 && std::wstring_view(argv[19]) == L"source", argc >= 21 ? _wtoi(argv[20]) : 0);
         SetThreadExecutionState(ES_CONTINUOUS);
         MFShutdown();
         return 0;

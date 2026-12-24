@@ -1,4 +1,39 @@
 #include "../native/software.h"
+#include "../native/presentation.h"
+
+// Exercise window lifetime on two private off-screen windows. Never enumerate
+// or change the runner's real desktop, taskbars or Explorer preferences.
+static void testPresentation() {
+    auto create = [] {
+        return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"Presentation test",
+            WS_POPUP, -20000, -20000, 60, 40, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    };
+    HWND original = create(), hidden = create();
+    if (!original || !hidden) throw std::runtime_error("Unable to start visibility fixture");
+    ShowWindow(original, SW_SHOWNA);
+    auto pump = [] {
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    };
+    for (bool abort : {false, true}) {
+        try {
+            Presentation session;
+            session.hide(original);
+            session.hide(hidden);
+            pump();
+            if (IsWindowVisible(original) || IsWindowVisible(hidden)) throw std::runtime_error("Visibility change failed");
+            if (abort) throw 1;
+        } catch (int) {}
+        pump();
+        if (!IsWindowVisible(original) || IsWindowVisible(hidden) || GetPropW(original, L"FoxRec.Presentation.Owner.v1"))
+            throw std::runtime_error("Incorrect restored visibility");
+    }
+    DestroyWindow(original); DestroyWindow(hidden);
+    std::cout << "PASS visibility on normal and exceptional exits, pre-hidden item unchanged\n";
+}
 
 // Exercise the production MF sink without touching the desktop. Four absent
 // ticks make CFR filling reproducible even when the runner is otherwise idle.
@@ -39,6 +74,7 @@ int wmain(int argc, wchar_t** argv) {
         folder = fs::absolute(argv[1]);
         if (!fs::create_directories(folder)) return 2;
         winrt::init_apartment();
+        testPresentation();
         check_hresult(MFStartup(MF_VERSION));
         writeChart(false);
         folder /= L"source";
