@@ -228,7 +228,7 @@ internal sealed partial class Editor
                 double lo = Math.Max(clip.Start, partner.Start), hi = Math.Min(clip.End, partner.End);
                 if (hi <= lo) continue;
                 Canvas.SetLeft(bar, (begin + (lo - clip.Start) / clip.Speed) / duration * width);
-                bar.Width = Math.Max(22, (hi - lo) / clip.Speed / duration * width);
+                bar.Width = Math.Max(1, (hi - lo) / clip.Speed / duration * width);
             }
     }
 

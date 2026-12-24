@@ -147,6 +147,42 @@ internal sealed partial class Editor
         return (midpoint, left, right);
     }
 
+    // Snap visible edges and centres, including rotated and cropped items.
+    // The returned guide is in display pixels, not the layer's local space.
+    internal static (double Center, double Guide)? AlignVisual(
+        IEnumerable<(double A, double B)> peers, double center, double half, double extent)
+    {
+        if (extent < 1 || half <= 0 || !double.IsFinite(center)) return null;
+        double best = 5.00001, target = center, guide = center;
+        void Try(double from, double to)
+        {
+            double delta = to - from;
+            if (to < 0 || to > extent || Math.Abs(delta) >= best || center + delta < 0 || center + delta > extent) return;
+            best = Math.Abs(delta); target = center + delta; guide = to;
+        }
+        Try(center, extent / 2); Try(center - half, 0); Try(center + half, extent);
+        foreach (var (a, b) in peers)
+        {
+            Try(center, (a + b) / 2);
+            Try(center - half, a); Try(center + half, b);
+            Try(center - half, b); Try(center + half, a);
+        }
+        return best > 5 ? null : (target, guide);
+    }
+
+    void ContrastGuide(double x1, double y1, double x2, double y2, bool dotted)
+    {
+        void Stroke(Brush color, double thickness, bool dashes)
+        {
+            var line = new Line { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2,
+                Stroke = color, StrokeThickness = thickness, IsHitTestVisible = false };
+            if (dashes) line.StrokeDashArray = new DoubleCollection { 4, 2 };
+            canvasGuides.Children.Add(line);
+        }
+        Stroke(SwiftViews.ColorBrush("#B5121212"), 3, false);
+        Stroke(Brushes.White, 1.2, dotted);
+    }
+
     double? SnapSpacing(Layer current, double value, bool vertical, Point origin)
     {
         if (doc == null) return null;
@@ -154,19 +190,22 @@ internal sealed partial class Editor
         if (box.IsEmpty) return null;
         double extent = vertical ? still.ActualWidth : still.ActualHeight;
         double half = (vertical ? box.Width : box.Height) / 2;
-        var peers = doc.Layers.Where(l => l.Id != current.Id && l.Kind != "audio" &&
-            l.Start <= seek.Value && l.End > seek.Value).Select(LayerRect).Where(b => !b.IsEmpty)
-            .Select(b => vertical ? (b.Left, b.Right) : (b.Top, b.Bottom));
-        if (EvenGap(peers, value * extent, half, extent) is not { } gap) return null;
+        var peers = doc.Layers.Where(l => l.Id != current.Id && l.Kind is "image" or "video" or "html" or "title" &&
+            l.Start <= seek.Value && l.End > seek.Value && l.Pose(seek.Value).Opacity > 0)
+            .Select(LayerRect).Where(b => !b.IsEmpty)
+            .Select(b => vertical ? (b.Left, b.Right) : (b.Top, b.Bottom)).ToArray();
+        if (EvenGap(peers, value * extent, half, extent) is not { } gap)
+        {
+            if (AlignVisual(peers, value * extent, half, extent) is not { } aligned) return null;
+            double x = origin.X + (vertical ? aligned.Guide : 0), y = origin.Y + (vertical ? 0 : aligned.Guide);
+            ContrastGuide(x, y, x + (vertical ? 0 : still.ActualWidth), y + (vertical ? still.ActualHeight : 0), false);
+            return Math.Clamp(aligned.Center / extent, 0, 1);
+        }
         double cross = vertical ? (box.Top + box.Bottom) / 2 : (box.Left + box.Right) / 2;
         void Rule(double a, double b)
         {
-            canvasGuides.Children.Add(new Line
-            {
-                X1 = origin.X + (vertical ? a : cross), X2 = origin.X + (vertical ? b : cross),
-                Y1 = origin.Y + (vertical ? cross : a), Y2 = origin.Y + (vertical ? cross : b),
-                StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 2, 2 }, Stroke = DS.Highlight
-            });
+            ContrastGuide(origin.X + (vertical ? a : cross), origin.Y + (vertical ? cross : a),
+                origin.X + (vertical ? b : cross), origin.Y + (vertical ? cross : b), true);
             var tag = new Border { Background = DS.Highlight, CornerRadius = new CornerRadius(4), Padding = new Thickness(4, 1, 4, 1),
                 Child = DS.Text($"{(b-a) / extent:P1}", 10, Brushes.White) };
             Canvas.SetLeft(tag, origin.X + (vertical ? (a + b) / 2 - 18 : cross + 4));

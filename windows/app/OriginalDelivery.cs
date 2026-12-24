@@ -56,18 +56,24 @@ internal static partial class Media
             args.AddRange(["-c:v", "copy", "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", temp]);
             using (var process = Tools.Start("ffmpeg", args, output: true))
             using (ct.Register(() => Tools.Kill(process)))
+            using (var activity = new ExportActivity(process, temp))
             {
                 var errors = process.StandardError.ReadToEndAsync();
                 try
                 {
+                    long through = 0;
                     while (process.StandardOutput.ReadLine() is { } line)
                     {
                         if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
-                            long.TryParse(line.AsSpan(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var us))
+                            long.TryParse(line.AsSpan(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var us) && us > through)
+                        {
+                            through = us;
+                            activity.Pulse();
                             progress(Math.Clamp(us / (take.Duration * 1e6), 0, .98));
+                        }
                     }
                     process.WaitForExit();
-                    ct.ThrowIfCancellationRequested();
+                    activity.ThrowIfExpired(ct);
                     if (process.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
                 }
                 finally { if (!process.HasExited) Tools.FinishWriter(process); }

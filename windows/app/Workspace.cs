@@ -237,6 +237,7 @@ internal sealed partial class Editor
         ConnectDragCancellation();
         timelineOverlay.Children.Add(hoverGuide);
         timelineOverlay.Children.Add(snapGuide);
+        InstallSplitFeedback();
         timelineOverlay.Children.Add(dragHudPill);
         Panel.SetZIndex(playheadOverlay, 190);
         Panel.SetZIndex(timelineOverlay, 200);
@@ -465,6 +466,7 @@ internal sealed partial class Editor
         primaryTrack.Width = width;
         LayoutPrimaryTrack();
         LayoutEffectLanes();
+        PositionSplitFeedback();
 
         RebuildRuler();
         DrawRange();

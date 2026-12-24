@@ -287,7 +287,7 @@ internal sealed partial class Editor
             {
                 Canvas.SetLeft(bar.Pill, bar.Begin / duration * lw);
                 double pixels = (bar.End - bar.Begin) / duration * lw;
-                bar.Pill.Width = lane is BufferedLane ? Math.Max(12, pixels - 2) : Math.Max(22, pixels);
+                bar.Pill.Width = lane is BufferedLane ? SegmentWidth(pixels) : Math.Max(1, pixels);
             }
         }
     }
@@ -467,7 +467,7 @@ internal sealed partial class Editor
                     tg.Children.Add(shift);
 
                     double pxLeft = start / duration * trackW;
-                    double pxWidth = Math.Max(22, (end - start) / duration * trackW);
+                    double pxWidth = Math.Max(1, (end - start) / duration * trackW);
                     var pill = new Border
                     {
                         Height = 26, Width = pxWidth, CornerRadius = new CornerRadius(7.5), Background = fill,
@@ -476,6 +476,12 @@ internal sealed partial class Editor
                         Child = inner, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
                     };
                     AutomationProperties.SetName(pill, SpanTitle(span));
+                    pill.ClipToBounds = true;
+                    pill.SizeChanged += (_, _) =>
+                    {
+                        lg.Visibility = rg.Visibility = selectedEffect == span.Id && pill.ActualWidth >= 22
+                            ? Visibility.Visible : Visibility.Collapsed;
+                    };
                     Canvas.SetLeft(pill, pxLeft);
                     Canvas.SetTop(pill, 3);
 
@@ -492,7 +498,7 @@ internal sealed partial class Editor
                         {
                             pill.BorderThickness = new Thickness(1.4);
                             lg.Opacity = rg.Opacity = 0.72;
-                            lg.Visibility = rg.Visibility = Visibility.Visible;
+                            lg.Visibility = rg.Visibility = pill.ActualWidth >= 22 ? Visibility.Visible : Visibility.Collapsed;
                         }
                     };
                     pill.MouseLeave += (_, _) =>
@@ -501,7 +507,7 @@ internal sealed partial class Editor
                         bool curSel = selectedEffect == capturedSpan.Id;
                         pill.BorderThickness = new Thickness(curSel ? 2.0 : 0.9);
                         lg.Opacity = rg.Opacity = 1.0;
-                        lg.Visibility = rg.Visibility = curSel ? Visibility.Visible : Visibility.Collapsed;
+                        lg.Visibility = rg.Visibility = curSel && pill.ActualWidth >= 22 ? Visibility.Visible : Visibility.Collapsed;
                     };
 
                     double TrySnapSrc(double src, double tolSrc, out double snappedOutX, out bool snapped)
@@ -608,7 +614,7 @@ internal sealed partial class Editor
                         double nb = begin + (Math.Max(capturedClip.Start, capturedSpan.Start) - capturedClip.Start) / capturedClip.Speed;
                         double neOut = begin + (Math.Min(capturedClip.End, capturedSpan.End) - capturedClip.Start) / capturedClip.Speed;
                         double newLeftPx = nb / duration * lw;
-                        double newWidthPx = Math.Max(22, (neOut - nb) / duration * lw);
+                        double newWidthPx = Math.Max(1, (neOut - nb) / duration * lw);
 
                         if (dragMode == 1)
                         {
@@ -632,6 +638,7 @@ internal sealed partial class Editor
                         double edge = Math.Min(9, pill.ActualWidth * 0.25);
                         dragMode = lx <= edge ? 2 : lx >= pill.ActualWidth - edge ? 3 : 1;
                         dragStartX = e.GetPosition(lane).X; origStart = capturedSpan.Start; origEnd = capturedSpan.End;
+                        pxLeft = Canvas.GetLeft(pill);
                         timing = new TimeEdit(doc, capturedClip, capturedSpan);
                         moved = false; lifted = false;
                         PausePlayer();
@@ -708,7 +715,7 @@ internal sealed partial class Editor
                     var (fill, border, ink) = TrackColors(kind, proxySpan.Scene);
                     string title = SpanTitle(proxySpan);
                     double pxLeft = start / duration * trackW;
-                    double pxWidth = Math.Max(22, (end - start) / duration * trackW);
+                    double pxWidth = Math.Max(1, (end - start) / duration * trackW);
                     var label = new TextBlock
                     {
                         Text = title, FontSize = 11, FontWeight = FontWeights.Medium,

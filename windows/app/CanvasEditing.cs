@@ -22,7 +22,7 @@ internal sealed partial class Editor
         Point? anchor = null;
         string? mode = null;
         double baseX = 0, baseY = 0;
-        double resizeStart = 1;
+        double resizeStart = 1, offsetX = 0, offsetY = 0;
         Point resizeCenter = new();
         SkiaSharp.SKMatrix? toSource = null;
         Scene? target = null;
@@ -43,21 +43,16 @@ internal sealed partial class Editor
             if (mode == "layer" && layer != null && SnapSpacing(layer, value, vertical, corner) is double even) return even;
             double size = vertical ? w : h;
             var targets = new List<double> { .5, .1, .9, 1d / 3, 2d / 3 };
-            if (doc != null) targets.AddRange(doc.Layers.Where(l => l.Id != selectedLayer && l.Kind != "audio" &&
-                l.Start <= seek.Value && l.End > seek.Value).Select(l => vertical ? l.X : l.Y));
+            if (mode != "layer" && doc != null) targets.AddRange(doc.Layers.Where(l => l.Id != selectedLayer && l.Kind != "audio" &&
+                l.Start <= seek.Value && l.End > seek.Value).Select(l => vertical ? l.Pose(seek.Value).X : l.Pose(seek.Value).Y));
             double closest = targets.MinBy(x => Math.Abs(x - value));
             if (Math.Abs(closest - value) * size > 5) return value;
-            var line = new Line
-            {
-                X1 = corner.X + (vertical ? closest * w : 0), X2 = corner.X + (vertical ? closest * w : w),
-                Y1 = corner.Y + (vertical ? 0 : closest * h), Y2 = corner.Y + (vertical ? h : closest * h),
-                Stroke = DS.Highlight, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 5, 3 }
-            };
-            canvasGuides.Children.Add(line);
+            double x = corner.X + (vertical ? closest * w : 0), y = corner.Y + (vertical ? 0 : closest * h);
+            ContrastGuide(x, y, x + (vertical ? 0 : w), y + (vertical ? h : 0), true);
             var distance = DS.Text($"{closest * 100:0.#}%  ·  {(1 - closest) * 100:0.#}%", 10.5, Brushes.White, FontWeights.Medium);
             var tag = new Border { Background = DS.Highlight, Padding = new Thickness(6, 2, 6, 2), CornerRadius = new CornerRadius(4), Child = distance };
-            Canvas.SetLeft(tag, Math.Max(0, Math.Min(line.X1 + 4, corner.X + w - 88)));
-            Canvas.SetTop(tag, Math.Max(0, Math.Min(line.Y1 + 5, corner.Y + h - 22)));
+            Canvas.SetLeft(tag, Math.Max(0, Math.Min(x + 4, corner.X + w - 88)));
+            Canvas.SetTop(tag, Math.Max(0, Math.Min(y + 5, corner.Y + h - 22)));
             canvasGuides.Children.Add(tag);
             return closest;
         }
@@ -68,7 +63,7 @@ internal sealed partial class Editor
             PausePlayer();
             var pt = Unit(e);
             var (index, t) = doc.Map(seek.Value); var clip = doc.Clips[index];
-            mode = null; target = null; layer = null; toSource = null; moved = false;
+            mode = null; target = null; layer = null; toSource = null; moved = false; offsetX = offsetY = 0;
             var position = e.GetPosition(still);
             if (CaptionRect(position) is { } subtitle)
             {
@@ -135,6 +130,13 @@ internal sealed partial class Editor
                 mode = "layer";
                 baseX = (box.Left + box.Right) / (2 * Math.Max(1, still.ActualWidth));
                 baseY = (box.Top + box.Bottom) / (2 * Math.Max(1, still.ActualHeight));
+                if (item.Kind == "video" && doc.Effects.Any(effect => effect.IsVideoZoom))
+                {
+                    var original = Composer.MeasureLayer(item, doc.AssetById(item.AssetId), seek.Value,
+                        (float)still.ActualWidth, (float)still.ActualHeight).Box;
+                    offsetX = baseX - original.MidX / still.ActualWidth;
+                    offsetY = baseY - original.MidY / still.ActualHeight;
+                }
                 if (item.SourceAttached)
                 {
                     using var composer = new Composer(doc);
@@ -201,7 +203,8 @@ internal sealed partial class Editor
             if (mode != "pan" && toSource == null) { x = Snap(x, true); y = Snap(y, false); }
             PreviewScene(() =>
             {
-                if (mode == "layer" && layer != null) layer.SetPose(layer.Pose(seek.Value) with { X = x, Y = y });
+                if (mode == "layer" && layer != null) layer.SetPose(layer.Pose(seek.Value) with
+                    { X = Math.Clamp(x - offsetX, 0, 1), Y = Math.Clamp(y - offsetY, 0, 1) });
                 if (mode == "camera" && target != null) { target.CameraX = x; target.CameraY = y; }
                 if (mode == "pan" && target != null)
                 {
@@ -213,9 +216,18 @@ internal sealed partial class Editor
                 {
                     var s = EnsureMotionEffectForEdit().Scene;
                     s.FollowCursor = s.AutoZoom = false; s.FocusX = x; s.FocusY = y;
-                    if (s.Zoom <= 1) s.Zoom = 1.4;
+                    if (!s.MovesCard && s.Zoom <= 1) s.Zoom = 1.4;
                 }
             });
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || anchor == null || !still.IsMouseCaptured) return;
+            bool edited = moved;
+            moved = false;
+            still.ReleaseMouseCapture();
+            if (edited) CancelValueGesture();
+            e.Handled = true;
         };
         still.LostMouseCapture += (_, _) =>
         {
@@ -255,7 +267,8 @@ internal sealed partial class Editor
                 }, true);
             }
             else if (tabKey == "运镜" && !overview)
-                CommitScene(() => { var s = EnsureMotionEffectForEdit().Scene; s.Zoom = Math.Clamp(s.Zoom * factor, 1, 6); }, true);
+                CommitScene(() => { var s = EnsureMotionEffectForEdit().Scene;
+                    s.Zoom = s.MovesCard ? Math.Clamp(s.Zoom * factor, .2, 4) : Math.Clamp(s.Zoom * factor, 1, 6); }, true);
             else return;
             e.Handled = true;
         };

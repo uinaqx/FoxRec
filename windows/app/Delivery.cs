@@ -174,20 +174,24 @@ internal static partial class Media
     static void EncodePipe(Project p, List<string> args, int w, int h, double start, int total, int fps,
         CancellationToken ct, Action<double> progress, PixelPipe? pixels = null)
     {
+        // In particular, a static movie sends one picture and asks FFmpeg
+        // to hold it. Continue monitoring output even after stdin closes.
         using var encoder = Tools.Start("ffmpeg", args, input: true);
         using var reg = ct.Register(() => Tools.Kill(encoder));
+        using var activity = new ExportActivity(encoder, args[^1]);
         var errors = encoder.StandardError.ReadToEndAsync();
         try
         {
-            StreamFrames(p, encoder.StandardInput.BaseStream, w, h, start, total, fps, ct, progress, pixels);
+            StreamFrames(p, encoder.StandardInput.BaseStream, w, h, start, total, fps, ct,
+                value => { activity.Pulse(); progress(value); }, pixels);
             encoder.StandardInput.Close();
             encoder.WaitForExit();
-            ct.ThrowIfCancellationRequested();
+            activity.ThrowIfExpired(ct);
             if (encoder.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
         }
         catch (IOException e)
         {
-            ct.ThrowIfCancellationRequested();
+            activity.ThrowIfExpired(ct);
             if (!encoder.WaitForExit(500)) throw;
             var detail = errors.GetAwaiter().GetResult();
             if (string.IsNullOrWhiteSpace(detail)) throw;

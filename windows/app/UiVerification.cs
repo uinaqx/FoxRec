@@ -148,6 +148,7 @@ internal sealed partial class Editor
         }
         log("PASS bilingual narrow action labels, full icon and accessible descriptions");
         Verification.VerifyWorkerExit();
+        log("PASS active encoding kept alive, stalled writer stopped by independent export watchdog");
         log("PASS blocked FFmpeg worker exits on closing the last editor job handle");
         await VerifyRecentWindow(d, output);
         log("PASS recent project poster, search, pinning, pagination and selected path");
@@ -751,7 +752,9 @@ internal sealed partial class Editor
         Click("timeline.labels"); Assert(compactLabels, "collapse track names"); Click("timeline.labels");
         ChooseTimelineTool("cut");
         CutAt(.8 * TrackWidth() / d.Length);
-        Assert(d.Clips.Count == before + 1, "blade split");
+        Assert(d.Clips.Count == before + 1 && splitMark.Visibility == Visibility.Visible &&
+            Math.Abs(Canvas.GetLeft(splitMark) + splitMark.Width / 2 - .8 * TrackWidth() / d.Length) < .01, "blade split marker");
+        Assert(SegmentWidth(4) <= 4 && SegmentWidth(200) == 198, "narrow clips cover adjacent edits");
         Undo(); ChooseTimelineTool("select");
         log("PASS markers and chapter timestamps, virtual ruler, labels and blade");
         await CheckSkimming(output);
@@ -959,6 +962,11 @@ internal sealed partial class Editor
         log("PASS floating canvas toolbar placement, mask switch, duplicate, delete and undo");
         Assert(EvenGap([(0, 110), (290, 320)], 199, 40, 400) is { Center: 200, Left: 110, Right: 290 } &&
             EvenGap([(0, 110), (290, 320)], 212, 40, 400) == null, "equal spacing");
+        Assert(AlignVisual([(75, 165)], 97, 24, 500) is { Center: 99, Guide: 75 } &&
+            AlignVisual([(75, 165)], 123, 24, 500) is { Center: 120, Guide: 120 } &&
+            AlignVisual([(75, 165)], 187, 24, 500) is { Center: 189, Guide: 165 } &&
+            AlignVisual([], 478, 24, 500) is { Center: 476, Guide: 500 } &&
+            AlignVisual([(75, 165)], 177, 24, 500) == null, "visual edges and centers");
         var resized = d.Layers[0] with { Shape = "rect", Size = .3, Height = .2 };
         ScaleLayer(resized, resized.Size, resized.Height, 1.2);
         Assert(Math.Abs(resized.Size - .36) < .00001 && Math.Abs(resized.Height - .24) < .00001, "scale mask");

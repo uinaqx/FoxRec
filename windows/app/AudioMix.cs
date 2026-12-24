@@ -262,7 +262,7 @@ internal static class AudioMix
                 args.AddRange(["-c:a", "aac", "-b:a", ExportProfile.AudioRate.ToString(), "-movflags", "+faststart"]);
             else args.AddRange(["-c:a", "pcm_s16le", "-rf64", "auto"]);
             args.Add(single ? output : file);
-            Run(args, ct);
+            ExportActivity.EncodeAudio(args, ct);
             if (single) return;
             parts.Add($"file '{name}'");
             first = stop; head = end;
@@ -277,6 +277,6 @@ internal static class AudioMix
         if (output.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
             encode.AddRange(["-c:a", "pcm_s16le", "-rf64", "auto"]);
         else encode.AddRange(["-c:a", "aac", "-b:a", ExportProfile.AudioRate.ToString(), "-movflags", "+faststart"]);
-        encode.Add(output); Run(encode, ct);
+        encode.Add(output); ExportActivity.EncodeAudio(encode, ct);
     }
 }

@@ -119,6 +119,12 @@ internal sealed partial class Editor
     void SplitSelection() => SplitSelection(seek.Value);
     void SplitSelection(double t)
     {
+        string previous = revision;
+        SplitAtTime(t);
+        if (previous != revision && doc != null) ShowSplit(t);
+    }
+    void SplitAtTime(double t)
+    {
         if (doc == null) return;
         if (ActiveLayer is { } layer)
         {
@@ -265,7 +271,7 @@ internal sealed partial class Editor
                     CornerRadius = new CornerRadius(5), Padding = new Thickness(7, 0, 7, 0),
                     Child = item?.Kind == "audio" ? AudioStrip(label, d, item, (int)((end - start) / duration * TrackWidth())) : label,
                     Height = 26, Background = fill, BorderThickness = new Thickness(selected ? 1.6 : 0),
-                    BorderBrush = DS.Highlight, Width = Math.Max(12, (end - start) / duration * TrackWidth() - 2),
+                    BorderBrush = DS.Highlight, Width = SegmentWidth((end - start) / duration * TrackWidth()), ClipToBounds = true,
                     ToolTip = $"{title}\n{Timecode(start)} – {Timecode(end)}", Cursor = Cursors.Hand
                 };
                 if (item is { Keys.Length: > 0, Frozen: false })
@@ -360,7 +366,7 @@ internal sealed partial class Editor
                         a = Math.Clamp(left, 0, Math.Max(0, duration - (end - start))); b = a + end - start;
                     }
                     Canvas.SetLeft(pill, a / duration * TrackWidth());
-                    pill.Width = Math.Max(12, (b - a) / duration * TrackWidth() - 2);
+                    pill.Width = SegmentWidth((b - a) / duration * TrackWidth());
                     pill.BorderThickness = new Thickness(1.6);
                     ShowDragHud(x, 2, OverPrimary(e) ? Text("移至主轨", "Move to main track") : $"{Timecode(a)} – {Timecode(b)}");
                 };

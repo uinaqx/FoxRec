@@ -325,7 +325,7 @@ internal sealed partial class Editor : Window
             card.BorderBrush = sel ? DS.Highlight : DS.Hairline;
             card.BorderThickness = new Thickness(sel ? 2.0 : 0.9);
             lg.Opacity = rg.Opacity = sel ? 1.0 : 0.7;
-            lg.Visibility = rg.Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
+            lg.Visibility = rg.Visibility = sel && card.Width >= 26 ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -354,7 +354,7 @@ internal sealed partial class Editor : Window
             var c = doc.Clips[idx];
             double leftX = clipHead / totalLen * trackW;
             clipHead += c.Length;
-            double clipW = Math.Max(14, c.Length / totalLen * trackW - 2);
+            double clipW = SegmentWidth(c.Length / totalLen * trackW);
 
             var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false,
                 HorizontalAlignment = HorizontalAlignment.Left };
@@ -406,6 +406,8 @@ internal sealed partial class Editor : Window
             {
                 badgePill.Visibility = width > 52 ? Visibility.Visible : Visibility.Hidden;
                 segmentBadge.Visibility = width >= (c.Speed == 1 && !c.Frozen ? 111 : 155) ? Visibility.Visible : Visibility.Hidden;
+                bool selected = group.Count == 0 && clipIdx == Index && selectedEffect == null && selectedLayer == null && selectedCue == null;
+                leftGrip.Visibility = rightGrip.Visibility = selected && width >= 22 ? Visibility.Visible : Visibility.Collapsed;
             }
             FitLabels(clipW);
             grid.SizeChanged += (_, e) => FitLabels(e.NewSize.Width);
@@ -453,7 +455,7 @@ internal sealed partial class Editor : Window
                 {
                     card.BorderBrush = SwiftViews.ColorBrush("#9CA3AF");
                     leftGrip.Opacity = rightGrip.Opacity = 0.65;
-                    leftGrip.Visibility = rightGrip.Visibility = Visibility.Visible;
+                    leftGrip.Visibility = rightGrip.Visibility = card.ActualWidth >= 26 ? Visibility.Visible : Visibility.Collapsed;
                 }
             };
             card.MouseLeave += (_, _) =>
@@ -511,7 +513,7 @@ internal sealed partial class Editor : Window
                         }
                         if (snapped) ShowSnapGuide(snapPx); else HideSnapGuide();
                         doc.Clips[clipIdx] = curClip with { Start = ns };
-                        double newW = Math.Max(14, doc.Clips[clipIdx].Length / totalLen * w - 2);
+                        double newW = SegmentWidth(doc.Clips[clipIdx].Length / totalLen * w);
                         double deltaW = clipW - newW;
                         double newLeft = leftX + 1 + deltaW;
                         Canvas.SetLeft(card, newLeft);
@@ -538,7 +540,7 @@ internal sealed partial class Editor : Window
                         }
                         if (snapped) ShowSnapGuide(snapPx); else HideSnapGuide();
                         doc.Clips[clipIdx] = curClip with { End = ne };
-                        double newW = Math.Max(14, doc.Clips[clipIdx].Length / totalLen * w - 2);
+                        double newW = SegmentWidth(doc.Clips[clipIdx].Length / totalLen * w);
                         card.Width = newW;
                         badge.Text = curClip.Speed != 1 ? $"{doc.Clips[clipIdx].Length:0.0}s · {curClip.Speed:0.##}×" : $"{doc.Clips[clipIdx].Length:0.0}s";
                         double outT = Math.Max(0, doc.Begin(clipIdx) + doc.Clips[clipIdx].Length - 0.02);
@@ -638,6 +640,10 @@ internal sealed partial class Editor : Window
                 if (Keyboard.Modifiers == ModifierKeys.Shift) { e.Handled = true; SelectClipRange(clipIdx); return; }
                 HideJunction();
                 PausePlayer();
+                // Zoom and resize update existing cards without rebuilding
+                // their handlers. Start the gesture from today's geometry.
+                clipW = card.Width;
+                leftX = Canvas.GetLeft(card) - 1;
                 double lx = e.GetPosition(card).X;
                 double edge = Math.Min(9, card.ActualWidth * 0.25);
                 dragMode = lx <= edge ? 2 : lx >= card.ActualWidth - edge ? 3 : 1;
@@ -775,7 +781,7 @@ internal sealed partial class Editor : Window
         {
             double x = begin / total * w;
             begin += doc.Clips[i].Length;
-            double cw = Math.Max(14, doc.Clips[i].Length / total * w - 2);
+            double cw = SegmentWidth(doc.Clips[i].Length / total * w);
             Canvas.SetLeft(clipViews[i].Card, x + 1);
             clipViews[i].Card.Width = cw;
         }
