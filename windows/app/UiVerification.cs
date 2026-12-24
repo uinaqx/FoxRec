@@ -118,6 +118,8 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        VerifyAreaPicker(output);
+        log("PASS physical pixel entry, scaled display coordinates, linked width and height, edge resizing, presets, Space and Escape");
         VerifyPresentation(d);
         Assert(PreviewTiming.Fit((3840, 2160), 1080, 600, 60) == (1152, 648) &&
             PreviewTiming.Fit((3840, 2160), 3840, 2160, 60) == (1600, 900) &&
