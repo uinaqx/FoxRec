@@ -32,7 +32,10 @@ internal static partial class Verification
             Expect(i, shot.GetPixel(32, 32).Red);
         }
         string output = Path.Combine(folder, "ranged.mp4");
-        Media.ExportWithProfile(p, output, 0, 60, false, ExportProfile.Default, ct, _ => { }, new(11 / 60d, 161 / 60d));
+        var selected = new ExportInterval(11 / 60d, 160 / 60d + .005684);
+        Check(selected.FrameCount(p, 60) == 150 && new ExportInterval(0, 2).FrameCount(p, 60) == 120,
+            "lost a 5.684 ms final presentation or extended an exact cut");
+        Media.ExportWithProfile(p, output, 0, 60, false, ExportProfile.Default, ct, _ => { }, selected);
         using var movie = new Decoder(output, 0, 128, 72, 60, ct);
         for (int i = 11; i < 161; ++i)
         {

@@ -119,8 +119,8 @@ internal static partial class Media
         var work = Directory.CreateTempSubdirectory("FoxRec-");
         try
         {
-            int total = Math.Max(1, (int)Math.Round(interval.Duration * fps));
-            double duration = audioOnly ? interval.Duration : total / (double)fps;
+            int total = audioOnly ? 0 : interval.FrameCount(p, fps);
+            double duration = audioOnly ? interval.Duration : Math.Min(interval.Duration, total / (double)fps);
             if (audioOnly) AudioMix.Render(p, temp, work.FullName, duration, ct, interval.Start);
             ct.ThrowIfCancellationRequested();
             progress(audioOnly ? .95 : .03);

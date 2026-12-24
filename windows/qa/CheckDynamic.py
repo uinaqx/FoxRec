@@ -3,6 +3,7 @@ import csv
 from collections import Counter
 from itertools import groupby
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -157,11 +158,11 @@ def verify(folder, fps, seconds, tools, adaptive=False):
         check(repeated <= stats["checkpoints"], "unexpected duplicate scene IDs in source-timed capture")
         # Follow the same output sampler as the editor. A clean VFR file can
         # still lose unique frames when timestamps straddle a CFR boundary.
-        def sample(label, filters):
+        def sample(label, filters, length):
             raw = subprocess.check_output([
                 tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-i", path, "-an",
                 "-vf", "crop=1920:60:0:510,scale=16:2:flags=neighbor,format=gray," + filters,
-                "-frames:v", str(round(span * fps)), "-fps_mode", "passthrough", "-f", "rawvideo", "-"
+                "-frames:v", str(length), "-fps_mode", "passthrough", "-f", "rawvideo", "-"
             ])
             result = [decode_id(raw[i:i+16]) for i in range(0, len(raw), 32)]
             check(result and set(result) <= set(ids) and all(x <= y for x, y in zip(result, result[1:])),
@@ -171,11 +172,12 @@ def verify(folder, fps, seconds, tools, adaptive=False):
             return result
 
         regular = f"tpad=stop_mode=clone:stop=1,fps={fps}:start_time=0:round=up:eof_action=pass"
-        sample("standard", regular)
+        sample("standard", regular, round(span * fps))
         step = 6000000 // fps
         at = f"(round((PTS+0)/{step})*{step}-0)"
         stabilized = f"settb=1/6000000,setpts='if(isnan(PREV_OUTPTS),{at},min({at}+{step*5},max(PREV_OUTPTS+{step},{at})))',"
-        aligned = sample("aligned", stabilized + regular)
+        aligned = sample("aligned", stabilized + regular, math.ceil(span * fps - .0000001))
+        print(f"Tail: {(span-times[-1])*1000:.3f} ms; final presented ID {ids[-1]}, last sampled {aligned[-1]}")
         check(set(aligned) == set(ids), "lost an acquired scene during fixed-rate sampling")
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")
     if stats.get("pixelFormat") == "nv12":

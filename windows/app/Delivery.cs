@@ -12,6 +12,18 @@ namespace DogSC;
 internal readonly record struct ExportInterval(double Start, double End)
 {
     public double Duration => End - Start;
+    internal int FrameCount(Project p, int fps)
+    {
+        double ticks = Duration * fps;
+        int rounded = Math.Max(1, checked((int)Math.Round(ticks)));
+        if (rounded >= ticks - .0000001 || p.Clips.Count == 0) return rounded;
+        var last = p.Clips[p.Map(Math.Max(Start, End - .0000001)).Index];
+        // The last WGC presentation may live for less than half a tick.
+        // Cover that partial slot just as the player does. Keep legacy CFR
+        // and imported projects on their original nearest-frame policy.
+        return !last.Frozen && PreviewTiming.CaptureRate(p.Track(last, "screen.mp4")) != null
+            ? checked((int)Math.Ceiling(ticks - .0000001)) : rounded;
+    }
     internal void Validate(Project p)
     {
         if (!double.IsFinite(Start) || !double.IsFinite(End) || Start < 0 || End > p.Length + .000001 || Duration < .000001)
