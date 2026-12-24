@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "frame.h"
 #include <cstring>
 #if defined(_M_X64) || defined(__x86_64__)
 #include <emmintrin.h>
@@ -95,15 +96,20 @@ inline void chromaPair(int16x4_t cb, int16x4_t cr, uint8_t* target) {
 
 // Mapped D3D textures may include row padding. Produce NV12 or I420
 // directly with the same Y samples and 2x2 chroma averaging.
-template<bool nv12 = false>
-inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t pitch = 0) noexcept {
+template<bool nv12 = false, bool half = false>
+inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t pitch = 0, uint8_t* rows = nullptr) noexcept {
     if (!pitch) pitch = size_t(w) * 4;
     auto* uv = output + size_t(w) * h;
     auto* u = uv;
     auto* v = u + size_t(w) * h / 4;
     for (int y = 0; y < h; y += 2) {
-        const auto* a = input + size_t(y) * pitch;
+        const auto* a = input + size_t(y) * pitch * (half ? 2 : 1);
         const auto* b = a + pitch;
+        if constexpr (half) {
+            FrameLayout::halfRow(rows, a, b, w);
+            FrameLayout::halfRow(rows + w * 4, b + pitch, b + pitch * 2, w);
+            a = rows; b = rows + w * 4;
+        }
         auto* dst = output + size_t(y) * w;
         int x = 0;
         auto store = [&](auto cb, auto cr) {

@@ -315,7 +315,9 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     GetEnvironmentVariableW(L"FOXREC_LAB",trial,3);
     const bool shaderLab = trial[0]==L'B' || trial[0]==L'C' || trial[0]==L'D';
     bool direct = trial[0]==L'C' || trial[0]==L'D';
-    bool ahead = trial[0]==L'E';
+    bool ahead = trial[0]>=L'E';
+    const bool more = trial[0]>=L'G', resourceCopy = trial[0]>=L'H', overlap = trial[0]==L'I';
+    bool twoRows = trial[0]>=L'I';
     bool flushNow = trial[0]==L'F';
     com_ptr<ID3D11Texture2D> other;
     const bool region = t.width > 0 || t.height > 0;
@@ -360,7 +362,9 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 " cpu=" + std::to_string(desc.CPUAccessFlags) + " usage=" + std::to_string(desc.Usage) + " direct=" + std::to_string(frameView?1:0));
             logged=true;
         }
-        if (!frameView) context->CopySubresourceRegion(stagedPlanar ? compact->image.get() : staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+        if (resourceCopy && !frameView && desc.Width == layout.srcW && desc.Height == layout.srcH && !stagedPlanar)
+            context->CopyResource(staging.get(),tex.get());
+        else if (!frameView) context->CopySubresourceRegion(stagedPlanar ? compact->image.get() : staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
         if (stagedPlanar) compact->convert(context.get(),frameView.get());
         // With a complete early frame and at least 2 ms before the next
         // sample, submit the queued copy before sleeping. A near-deadline
@@ -548,7 +552,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             bool primed = false;
             auto mapped = context->Map(resource, 0, D3D11_MAP_READ, ahead ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0, &map);
             if (ahead && mapped == DXGI_ERROR_WAS_STILL_DRAWING) {
-                auto until = beginMap + 150000;
+                auto until = beginMap + (overlap ? 0 : 150000);
                 while (clock100() < until) {
                     auto frame = nextFrame();
                     if(frame) {
@@ -561,7 +565,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                     }
                     mapped = context->Map(resource, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
                     if (mapped != DXGI_ERROR_WAS_STILL_DRAWING) break;
-                    Sleep(1);
+                    if (more) wait.untilNext(6000,arrival->get()); else Sleep(1);
                 }
                 if (mapped == DXGI_ERROR_WAS_STILL_DRAWING)
                     mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
@@ -578,10 +582,17 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
             }
             check_hresult(mapped);
+            if (more && !primed && !early) {
+                if(auto frame=nextFrame()) {
+                    auto content=frame.ContentSize();
+                    if (content.Width!=size.Width||content.Height!=size.Height) early=frame;
+                    else {std::swap(staging,other);stage(frame);primed=true;}
+                }
+            }
             auto mappedAt = clock100();
             timing.readback.add(thisCost + mappedAt - beginMap);
             try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData),
-                                         stagedPlanar ? compact->stride : map.RowPitch, stagedPlanar); }
+                                         stagedPlanar ? compact->stride : map.RowPitch, stagedPlanar,twoRows); }
             catch (...) { context->Unmap(resource, 0); throw; }
             context->Unmap(resource, 0);
             auto convertedAt = clock100();

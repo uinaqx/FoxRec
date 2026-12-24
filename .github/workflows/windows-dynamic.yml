@@ -31,7 +31,7 @@ jobs:
             runner: windows-2025
           - arch: arm64
             runner: windows-11-arm
-    name: 4K half size comparison on ${{ matrix.arch }}
+    name: Overlapping 4K copies on ${{ matrix.arch }}
     env:
       FOXREC_TEST_OBSERVER: ${{ inputs.observe }}
       DURATION: ${{ inputs.seconds || 60 }}
@@ -74,7 +74,7 @@ jobs:
         shell: pwsh
         run: |
           $i = 0
-          foreach ($v in 'ABCDEFEDCBA'.ToCharArray()) {
+          foreach ($v in 'EGHIKKIHGE'.ToCharArray()) {
             ++$i
             Write-Host "Variant $i $v"
             $env:FOXREC_LAB = "$v"

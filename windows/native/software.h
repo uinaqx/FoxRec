@@ -265,12 +265,14 @@ public:
     }
 
     bool acceptsNV12() const noexcept { return nv12; }
-    bool update(const FrameLayout& layout, const BYTE* pixels, size_t pitch, bool compact = false) {
+    bool update(const FrameLayout& layout, const BYTE* pixels, size_t pitch, bool compact = false,bool reduced=false) {
         if (compact && (!nv12 || pitch < size_t(layout.width)))
             throw std::runtime_error("Invalid GPU conversion dimensions");
         const auto area = static_cast<DWORD>(layout.width * layout.height);
         const auto bytes = nv12 ? area * 3 / 2 : area * 4;
-        if (!compact && (software || (nv12 && (layout.width != layout.srcW || layout.height != layout.srcH)))) {
+        bool paired = reduced && !compact && nv12 && layout.srcW==layout.width*2 && layout.srcH==layout.height*2;
+        if(paired) fallback.resize(layout.width*8);
+        else if (!compact && (software || (nv12 && (layout.width != layout.srcW || layout.height != layout.srcH)))) {
             fallback.resize(area * 4);
             layout.copy(fallback.data(), pixels, pitch);
             if (software) return true;
@@ -286,6 +288,7 @@ public:
             else for (int row = 0; row < layout.height * 3 / 2; ++row)
                 std::memcpy(dest + size_t(row) * layout.width, pixels + size_t(row) * pitch, layout.width);
         }
+        else if (paired) planar::convert<true,true>(pixels,layout.width,layout.height,dest,pitch,fallback.data());
         else if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
         else layout.copy(dest, pixels, pitch);
         bool identical = false;
