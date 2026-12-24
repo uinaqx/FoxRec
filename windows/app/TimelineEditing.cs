@@ -200,33 +200,50 @@ internal sealed partial class Editor
         if (doc == null) return;
         var d = doc;
         double duration = Math.Max(.001, d.Length);
-        var lanes = new List<(string Name, string Icon, Brush Fill, List<(Caption? Cue, Layer? Item)> Entries)>();
-        if (!hiddenRows.Contains("captions") && d.Captions.Count > 0) lanes.Add((Text("字幕", "Captions"), "list", Appearance.Caption,
-            d.Captions.Select(c => ((Caption?)c, (Layer?)null)).ToList()));
-        foreach (bool audio in new[] { false, true })
+        if (!hiddenRows.Contains("captions") && d.Captions.Count > 0)
+            AddLane("captions", Text("字幕", "Captions"), "list", Appearance.Caption,
+                d.Captions.Select(c => ((Caption?)c, (Layer?)null)).ToList());
+        foreach (string key in new[] { "overlays", "masks", "audio" })
         {
-            if (hiddenRows.Contains(audio ? "audio" : "overlays")) continue;
+            if (hiddenRows.Contains(key)) continue;
+            bool audio = key == "audio", visual = key == "overlays";
+            var members = d.Layers.Where(l => TrackKey(l) == key).ToArray();
+            if (members.Length == 0) continue;
             var rows = new List<List<(Caption? Cue, Layer? Item)>>();
-            foreach (var item in d.Layers.Where(l => (l.Kind == "audio") == audio).OrderBy(l => l.Start))
+            // For equal starts the last composited picture is the front layer.
+            foreach (var item in members.Reverse().OrderBy(l => l.Start))
             {
                 var row = rows.Find(r => r[^1].Item!.End <= item.Start + .000001);
                 if (row == null) { row = []; rows.Add(row); }
                 row.Add((null, item));
             }
-            for (int i = 0; i < rows.Count; i++)
+            if (!audio)
             {
-                string name = !audio ? (English ? "Layer" : "叠加") :
+                GroupHeader(key, members, rows.Count, duration, visual ? attachedLabels : lowerLabels,
+                    visual ? attachedTracks : lowerTracks);
+                if (foldedTracks.Contains(key)) continue;
+            }
+            int limit = visual && !showAllLayers ? Math.Min(3, rows.Count) : rows.Count;
+            for (int i = 0; i < limit; i++)
+            {
+                string name = visual ? Text("叠加", "Layer") : !audio ? Text("效果", "Focus") :
                     rows[i].All(e => e.Item?.AudioRole == "voice") ? Text("人声", "Voice") :
                     rows[i].All(e => e.Item?.AudioRole == "effect") ? Text("音效", "SFX") : Text("音频", "Audio");
-                lanes.Add((rows.Count > 1 ? $"{name} {i + 1}" : name, audio ? "waveform" : "layers",
-                    audio ? Appearance.Audio : Appearance.Overlay, rows[i]));
+                AddLane(key, rows.Count > 1 ? $"{name} {i + 1}" : name,
+                    visual ? "layers" : audio ? "waveform" : "eye",
+                    visual ? Appearance.Overlay : audio ? Appearance.Audio : DS.AmberFill, rows[i]);
             }
+            if (visual && rows.Count > 3) LayerRemainder(rows.Count - 3);
         }
-        foreach (var (name, icon, fill, entries) in lanes)
+        void AddLane(string key, string name, string icon, Brush fill, List<(Caption? Cue, Layer? Item)> entries)
         {
-            var lane = new BufferedLane(entries, duration, fill, icon == "list" ? selectedCue : selectedLayer);
-            bool above = icon != "waveform";
-            (above ? attachedLabels : lowerLabels).Children.Add(LaneLabel(icon, name, 33));
+            bool captions = key == "captions";
+            var lane = new BufferedLane(entries, duration, fill, captions ? selectedCue : selectedLayer);
+            bool above = key is "overlays" or "captions";
+            var titleCell = LaneLabel(icon, name, 33);
+            titleCell.ContextMenu = LaneMenu(key, name, () => ClearItems(entries.Select(e => e.Cue?.Id ?? e.Item!.Id), captions));
+            titleCell.ToolTip = $"{name} · {entries.Count}  " + Text("右键管理", "Right-click for options");
+            (above ? attachedLabels : lowerLabels).Children.Add(titleCell);
             (above ? attachedTracks : lowerTracks).Children.Add(lane);
             laneLayouts.Add((lane, lane.Bars));
             lane.MouseLeftButtonDown += (_, e) =>

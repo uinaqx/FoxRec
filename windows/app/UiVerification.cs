@@ -443,6 +443,23 @@ internal sealed partial class Editor
         if (wasList) Click("media.view.list");
         Assert(d.Layers.Count == 0 && d.AssetById(testAsset.Id) == null, "media undo");
         log("PASS grid/list, media insertion, non-destructive bin cleanup, restore and undo");
+        var visuals = Enumerable.Range(0, 5).Select(i => new Layer { Kind = "title", Text = $"Visual {i + 1}", Y = .2 + i * .15, Size = .18, Start = .1, End = 2 }).ToList();
+        var focus = new Layer { Kind = "spotlight", Start = .4, End = 1.8 };
+        Change(() => d.Layers.AddRange([.. visuals, focus]), retime: false);
+        int VisualRows() => attachedTracks.Children.OfType<BufferedLane>().Count(l => l.Bars.Any(b => b.Pill.Tag is Target { Track: Part.Layer }));
+        Assert(VisualRows() == 3 && lowerTracks.Children.OfType<BufferedLane>().Count() == 1, "overlay cap and independent focus lane");
+        Click("tracks.more"); Assert(VisualRows() == 5, "additional overlay tracks");
+        Click("tracks.fold.overlays"); Assert(VisualRows() == 0 && d.Layers.Count == 6, "folded overlays changed authored data");
+        Click("tracks.fold.overlays"); Click("tracks.more");
+        Click("tracks.fold.masks");
+        Assert(!lowerTracks.Children.OfType<BufferedLane>().Any() && d.Layers.Contains(focus), "folded focus remains in the composition");
+        Click("tracks.fold.masks"); UpdateLayout();
+        Capture("track-groups");
+        ClearItems([focus.Id], false);
+        Assert(d.Layers.Count == 5 && d.Layers.All(l => !l.IsMask), "single-track clear");
+        Undo(); Assert(d.Layers.Count == 6 && d.Layers.Any(l => l.Id == focus.Id), "single-track undo");
+        Undo(); Assert(d.Layers.Count == 0, "overlay QA restoration");
+        log("PASS three visual lanes, show all, group collapse, independent mask lane, isolated clear and undo");
         var previousCaptions = d.Captions;
         try
         {

@@ -158,8 +158,10 @@ internal sealed partial class Editor
         // Match DogSC's 228–300 point automatic budget. The client area
         // already reflects the current Windows monitor's per-monitor DPI.
         double compression = Math.Clamp(Math.Max((1440 - workspaceRoot.ActualWidth) / 360, (820 - height) / 220), 0, 1);
-        double fitPrimary = 144 + attachedTracks.Children.Count * 33;
-        double below = lowerTracks.Children.Count * 33 + effectLanes.Children.Count * 32;
+        static double Rows(StackPanel section) => section.Children.OfType<FrameworkElement>()
+            .Sum(row => double.IsFinite(row.Height) ? row.Height : 33);
+        double fitPrimary = 144 + Rows(attachedTracks);
+        double below = Rows(lowerTracks) + Rows(effectLanes);
         double preferred = Math.Min(Math.Max(Math.Min(fitPrimary + below, height * .34), 300 - 72 * compression), Math.Max(170, height * .4));
         trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? preferred, 150, trackRow.MaxHeight));
     }

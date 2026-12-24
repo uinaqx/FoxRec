@@ -37,8 +37,8 @@ internal sealed partial class Editor
         trackGutter.Children.Add(row);
         trackGutter.Children.Add(attachedLabels);
         trackGutter.Children.Add(LaneLabel("display", Text("主轨道", "Main"), 54));
-        trackGutter.Children.Add(lowerLabels);
         trackGutter.Children.Add(effectGutter);
+        trackGutter.Children.Add(lowerLabels);
         labelsViewport.Width = compactLabels ? 50 : 86;
     }
 
@@ -49,7 +49,7 @@ internal sealed partial class Editor
         var popup = CardPopup(anchor, body);
         var showAll = Tool("eye", Text("显示全部", "Show all"), _ =>
         {
-            hiddenRows.Clear(); Gutter(); DrawLanes(); popup.IsOpen = false;
+            hiddenRows.Clear(); foldedTracks.Clear(); showAllLayers = true; Gutter(); DrawLanes(); popup.IsOpen = false;
         });
         body.Children.Add(Heading(Text("轨道显示", "Visible tracks"), showAll));
         void Option(string key, string name, int count)
@@ -64,7 +64,8 @@ internal sealed partial class Editor
             body.Children.Add(opt);
         }
         Option("captions", Text("字幕", "Captions"), d.Captions.Count);
-        Option("overlays", Text("画面叠加", "Overlays"), d.Layers.Count(l => l.Kind != "audio"));
+        Option("overlays", Text("画面叠加", "Overlays"), d.Layers.Count(l => TrackKey(l) == "overlays"));
+        Option("masks", Text("柔化与突出", "Focus & blur"), d.Layers.Count(l => l.IsMask));
         Option("audio", Text("音频", "Audio"), d.Layers.Count(l => l.Kind == "audio"));
         foreach (var kind in Enum.GetValues<EffectKind>())
             if (kind == EffectKind.Motion)

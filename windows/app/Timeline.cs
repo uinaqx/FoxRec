@@ -224,6 +224,7 @@ public sealed partial class Project
 
     public void Restore(Project state)
     {
+        VideoExport = state.VideoExport;
         Opening = state.Opening; Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
         CameraContentCrop = state.CameraContentCrop;
         Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;

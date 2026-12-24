@@ -288,7 +288,9 @@ internal sealed partial class Editor
                 (kind != EffectKind.Motion || (e.Scene.MotionMode == "screen3D") == threeD)).ToArray();
             var grouped = spans.ToLookup(e => e.Group);
             var laneName = threeD ? Text("3D 运镜", "3D") : kind == EffectKind.Motion ? Text("缩放", "Zoom") : TrackName(kind);
-            effectGutter.Children.Add(LaneLabel(threeD ? "cube" : TrackIcon(kind), laneName, 32));
+            var trackName = LaneLabel(threeD ? "cube" : TrackIcon(kind), laneName, 32);
+            trackName.ContextMenu = LaneMenu(threeD ? "screen3D" : kind.ToString(), laneName, () => ClearTrack(kind, threeD));
+            effectGutter.Children.Add(trackName);
 
             var lane = new Canvas { Height = 32, Width = trackW, ClipToBounds = false, Background = SwiftViews.ColorBrush("#05000000") };
             bool creating = false;

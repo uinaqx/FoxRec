@@ -218,8 +218,8 @@ internal sealed partial class Editor
         rows.Children.Add(rulerLayer);
         rows.Children.Add(attachedTracks);
         rows.Children.Add(primaryTrack);
-        rows.Children.Add(lowerTracks);
         rows.Children.Add(effectLanes);
+        rows.Children.Add(lowerTracks);
         playheadOverlay.RenderTransform = playheadShift;
         hoverGuide.RenderTransform = hoverGuideShift;
         Canvas.SetLeft(hoverGuide, 0);

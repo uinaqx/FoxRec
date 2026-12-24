@@ -270,7 +270,8 @@ internal sealed partial class Editor : Window
         undo.Clear(); redo.Clear(); pendingUndo = null;
         selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
         doc = p; selectedClipIndex = 0; timelineZoom = 1.0;
-        hiddenRows.Clear(); blade = rangeTool = false; EditTools(); Gutter();
+        hiddenRows.Clear(); foldedTracks.Clear(); showAllLayers = false;
+        blade = rangeTool = false; EditTools(); Gutter();
         tabKey = "画面"; frameKey = "背景"; overview = true; ResetSidePanel();
         pointerAvailable = hasPointer;
         sourceFps = fps;
