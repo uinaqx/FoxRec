@@ -184,6 +184,8 @@ internal sealed partial class Editor
             Background: "#173657" }, "screen motion creation style leaked framing");
         log("PASS remembered creation styles exclude time, placement, content and unrelated edits");
         settings.Show();
+        foreach (string tab in new[] { "permissions", "recording", "shortcuts", "general" })
+            ClickUi(settings, "settings.section." + tab);
         foreach (var (tab, control) in new[] {
             ("general", "settings.section.general"), ("editor", "settings.workspace.reset"), ("recording", "60 FPS"),
             ("ai", "settings.ai.copy"), ("shortcuts", "settings.section.shortcuts"), ("permissions", "settings.privacy.mic")
@@ -191,12 +193,14 @@ internal sealed partial class Editor
         {
             ClickUi(settings, "settings.section." + tab);
             Assert(Buttons(settings).Any(b => AutomationProperties.GetAutomationId(b) == control), "missing setting " + control);
+            if (SurfaceMotion.Enabled) await Task.Delay(220);
             CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "settings-" + tab + ".png"));
         }
         Assert(ShortcutList("Ctrl+Shift+E").Children.Count == 1 && ShortcutList("Shift").Children.Count >= 4,
             "search by keyboard modifier");
         log("PASS settings navigation, edit defaults, camera and microphone privacy, assistant configuration, shortcut filter");
         ClickUi(settings, "settings.section.about");
+        if (SurfaceMotion.Enabled) await Task.Delay(220);
         Assert(RecorderIsland.FindButton(settings, "updates.check") != null && RecorderIsland.FindButton(settings, "updates.open") != null, "update controls");
         CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "windows-about.png"));
         settings.Close();
@@ -211,6 +215,12 @@ internal sealed partial class Editor
         ClickUi(tutorial.ActiveGuide.Surface!, "tour.back");
         ClickUi(tutorial.ActiveGuide.Surface!, "tour.skip");
         Assert(!tutorial.ActiveGuide.Open, "recorder tour did not close");
+        double center = tutorial.Left + tutorial.ActualWidth / 2;
+        for (int step = 0; step < 5; ++step) ClickUi(tutorial, "recorder.source");
+        if (SurfaceMotion.Enabled) await Task.Delay(270);
+        tutorial.UpdateLayout();
+        Assert(Math.Abs(tutorial.Left + tutorial.ActualWidth / 2 - center) < 3 &&
+            RecorderIsland.FindButton(tutorial, "recorder.start") != null, "recorder moved during source changes");
         tutorial.Close();
         GuideEditor();
         if (guide is not { Open: true, Surface: { } help }) throw new Exception("Editor tour did not open");
@@ -321,6 +331,15 @@ internal sealed partial class Editor
         double entryTime = seek.Value;
         SetTime(.82, true); QueueStill(true); await Ready();
         Capture("overview");
+        string originalRatio = d.Ratio;
+        foreach (var ratio in new[] { "9:16", "1:1", originalRatio })
+        {
+            d.Ratio = ratio; QueueStill(true); await Ready(); UpdateLayout();
+        }
+        if (SurfaceMotion.Enabled) await Task.Delay(330);
+        Assert(previewMask == null && still.Clip == null && previewEdges.Children.Count == 0 &&
+            Math.Abs(seek.Value - .82) < .001, "canvas transition leaked geometry or changed time");
+        log("PASS settings reversals, five recorder sources, three aspect changes and playback clock isolation");
         SetTime(entryTime, true); QueueStill(true); await Ready();
         string counterRoot = Directory.CreateDirectory(Path.Combine(output, "report-secret-path")).FullName;
         string testScreen = Path.Combine(counterRoot, "screen.mp4");

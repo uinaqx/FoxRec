@@ -39,6 +39,11 @@ internal sealed class RecorderIsland : Window
         if (!modes.Contains(mode)) mode = views.Modes[0];
         Configure(this); Title = "FoxRec";
         Loaded += (_, _) => Locate(this);
+        SizeChanged += (_, e) =>
+        {
+            if (IsLoaded && e.PreviousSize.Width > 0 && e.WidthChanged && double.IsFinite(Left))
+                Left += (e.PreviousSize.Width - e.NewSize.Width) / 2;
+        };
         Closed += (_, _) => Dismiss();
         PreviewKeyDown += (_, e) =>
         {
@@ -106,7 +111,10 @@ internal sealed class RecorderIsland : Window
             };
         }
         var setup = mode is "camera" or "mirror" ? ExtraSource(views.Setup["display"][mode == "camera" ? Inputs | 4 : Inputs]) : views.Setup[mode][Inputs];
-        Content = Shell(views.Draw(setup, new() { Invoke = Act, Drag = DragMove }));
+        double oldWidth = IsLoaded && Content is Border previous ? previous.ActualWidth : 0;
+        var shell = Shell(views.Draw(setup, new() { Invoke = Act, Drag = DragMove }));
+        SurfaceMotion.FitIsland(shell, oldWidth);
+        Content = shell;
     }
     void Dismiss() { guide?.Stop(); if (popover != null) popover.IsOpen = false; popover = null; }
     void Act(string id, Button anchor, int step)
@@ -118,6 +126,7 @@ internal sealed class RecorderIsland : Window
             SettingsStore.WritePreference(modeFile, mode);
             Render();
             var wheel = FindButton((DependencyObject)Content, "recorder.source"); wheel?.Focus();
+            if (wheel?.Content is FrameworkElement title) SurfaceMotion.Reveal(title, step, vertical: true);
             return;
         }
         if (id == "recorder.start")

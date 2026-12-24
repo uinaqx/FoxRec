@@ -229,6 +229,7 @@ internal sealed partial class SettingsWindow : Window
     readonly ScrollViewer viewport = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     readonly System.Collections.Generic.Dictionary<string, double> offsets = new();
     string section = "general";
+    Border? selection;
 
     public SettingsWindow(Window? owner, Action onChanged, Action onNewRecording, Action? resetWorkspace = null)
     {
@@ -288,15 +289,31 @@ internal sealed partial class SettingsWindow : Window
             var text = DS.Text(t.Label, 13, fg, active ? FontWeights.SemiBold : FontWeights.Medium);
             text.Margin = new Thickness(10, 0, 0, 0); text.TextTrimming = TextTrimming.CharacterEllipsis;
             inner.Children.Add(text);
-            var row = new Border { Background = active ? DS.ControlWell : Brushes.Transparent,
+            var row = new Border { Background = Brushes.Transparent,
                 CornerRadius = new CornerRadius(9), Height = 38, Padding = new Thickness(12, 0, 8, 0), Child = inner };
-            var btn = SwiftViews.Hit(t.Label, "settings.section." + t.Key, row, _ =>
+            var surface = new Grid();
+            if (active)
+            {
+                selection = new Border { Background = DS.ControlWell, CornerRadius = new CornerRadius(9), IsHitTestVisible = false };
+                surface.Children.Add(selection);
+            }
+            surface.Children.Add(row);
+            var btn = SwiftViews.Hit(t.Label, "settings.section." + t.Key, surface, _ =>
             {
                 if (section == t.Key) return;
+                double? previous = selection is { IsLoaded: true } selected ? selected.TranslatePoint(default, rail).Y : null;
+                int direction = Array.FindIndex(tabs, x => x.Key == t.Key) - Array.FindIndex(tabs, x => x.Key == section);
                 offsets[section] = viewport.VerticalOffset;
                 section = t.Key;
                 Render();
                 viewport.ScrollToVerticalOffset(offsets.TryGetValue(section, out double y) ? y : 0);
+                rail.UpdateLayout();
+                if (selection != null)
+                {
+                    if (previous is double old) SurfaceMotion.Indicator(selection, old - selection.TranslatePoint(default, rail).Y);
+                    if (selection.Parent is Grid { Parent: Button button }) button.Focus();
+                }
+                if (pageCard.Child is FrameworkElement content) SurfaceMotion.Reveal(content, direction);
             });
             btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             btn.Margin = new Thickness(0, 0, 0, 2);

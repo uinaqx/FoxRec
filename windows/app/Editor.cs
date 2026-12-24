@@ -58,6 +58,7 @@ internal sealed partial class Editor : Window
         if (src.Width <= 0 || src.Height <= 0 || src.GetPixels() == IntPtr.Zero || src.ByteCount <= 0) return;
         if (previewBitmap == null || previewBitmap.PixelWidth != src.Width || previewBitmap.PixelHeight != src.Height)
         {
+            PrepareCanvasTransition(src.Width, src.Height);
             previewBitmap = new WriteableBitmap(src.Width, src.Height, 96, 96, PixelFormats.Bgra32, null);
         }
         previewBitmap.WritePixels(new Int32Rect(0, 0, src.Width, src.Height), src.GetPixels(), src.ByteCount, src.RowBytes);
@@ -273,6 +274,7 @@ internal sealed partial class Editor : Window
         selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
         FlushTracks();
         doc = p; selectedClipIndex = 0;
+        EndCanvasTransition();
         syncTarget = null; syncSelection = null; syncLane = null;
         ResetPreviewStats();
         ReadTrackPresentation(p);

@@ -31,6 +31,7 @@ internal sealed partial class Editor
         skimPicture.Margin = still.Margin;
         var surface = new Grid();
         surface.Children.Add(still);
+        ConnectCanvasTransition(surface);
         surface.Children.Add(skimPicture);
         surface.Children.Add(StatisticsPanel());
         PrepareValuePill(surface);

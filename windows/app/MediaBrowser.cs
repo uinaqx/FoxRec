@@ -18,6 +18,11 @@ internal sealed partial class Editor
     readonly List<Guid> visibleAssets = [];
     Guid? selectionAnchor;
     bool mediaList = SettingsStore.MediaList;
+    void RevealMedia()
+    {
+        RenderSidePanel();
+        if (mediaTiles != null) SurfaceMotion.Reveal(mediaTiles);
+    }
     double tileSize = SettingsStore.MediaSize;
     WrapPanel? mediaTiles;
     MediaPlayer? audition;
@@ -162,7 +167,7 @@ internal sealed partial class Editor
         {
             var button = Tool(symbol, name, _ =>
             {
-                mediaList = list; SettingsStore.MediaList = list; RenderSidePanel();
+                mediaList = list; SettingsStore.MediaList = list; RevealMedia();
             });
             AutomationProperties.SetAutomationId(button, "media.view." + symbol);
             if (list == mediaList) button.Background = DS.ControlWell;

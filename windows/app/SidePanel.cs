@@ -50,15 +50,11 @@ internal sealed partial class Editor
         sidebarOpen = true;
         if (sideScroll != null) sideOffsets[sideMode] = sideScroll.VerticalOffset;
         sideScroll = null;
-        bool animate = sideMode != mode && SystemParameters.ClientAreaAnimation;
+        static int Order(string key) => key == "media" ? 0 : key == "captions" ? 1 : 2;
+        int direction = Order(mode) - Order(sideMode);
         if (sideMode != mode) StopAudition();
         sideMode = mode; ArrangeWorkspace(); RenderSidePanel();
-        if (animate && sideScroll != null)
-        {
-            sideScroll.Opacity = .45; AnimateDouble(sideScroll, OpacityProperty, 1, 140);
-            var shift = new TranslateTransform(0, 4); sideScroll.RenderTransform = shift;
-            AnimateDouble(shift, TranslateTransform.YProperty, 0, 155);
-        }
+        if (direction != 0 && sideScroll != null) SurfaceMotion.Reveal(sideScroll, direction);
     }
 
     static TextBox Input(string text, string name, bool multiline = false)
@@ -149,7 +145,7 @@ internal sealed partial class Editor
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowToast(ex.Message); }
         int total = d.Sources.Count + 1 + d.Assets.Count(a => a.InBin && !a.RecordingId.HasValue);
         body.Children.Add(DS.Segmented([(false, Text($"本项目 {total}", $"Project {total}"), (string?)null),
-            (true, Text($"素材库 {files.Count}", $"Library {files.Count}"), (string?)null)], library, value => { StopAudition(); chosenAssets.Clear(); library = value; RenderSidePanel(); }));
+            (true, Text($"素材库 {files.Count}", $"Library {files.Count}"), (string?)null)], library, value => { StopAudition(); chosenAssets.Clear(); library = value; RevealMedia(); }));
         var filters = new WrapPanel { Margin = new Thickness(0, 8, 0, 7) };
         foreach (var (key, label) in new[] { ("", Text("全部", "All")), ("video", Text("视频", "Video")), ("image", Text("图片", "Image")),
                      ("audio", Text("音频", "Audio")), ("html", Text("动效", "Motion")) })
@@ -158,7 +154,7 @@ internal sealed partial class Editor
             {
                 Height = 24, Padding = new Thickness(5, 0, 5, 0), CornerRadius = new CornerRadius(5), Background = key == assetType ? DS.ControlWell : Brushes.Transparent,
                 Child = DS.Text(label, 11, key == assetType ? DS.PrimaryText : DS.SecondaryText, FontWeights.Medium)
-            }, _ => { StopAudition(); chosenAssets.Clear(); assetType = key; RenderSidePanel(); }));
+            }, _ => { StopAudition(); chosenAssets.Clear(); assetType = key; RevealMedia(); }));
         }
         body.Children.Add(filters);
         if (assetType == "html")

@@ -168,6 +168,8 @@ internal sealed class RecordingBar : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly TextBlock clock = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, Foreground = DS.PrimaryText };
     readonly System.Windows.Shapes.Ellipse statusDot = new() { Fill = DS.Recording, Width = 8, Height = 8, Margin = new Thickness(0, 0, 9, 0) };
+    readonly StackPanel pausedBars = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 9, 0),
+        VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly TextBlock markerBadge = new() { FontSize = 9, FontWeight = FontWeights.Bold, Foreground = DS.PrimaryText, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 4, 0), Visibility = Visibility.Collapsed };
     readonly Button pauseBtn;
     readonly bool manualMotion;
@@ -226,6 +228,11 @@ internal sealed class RecordingBar : Window
         controls.Children.Add(panel);
         Content = RecorderIsland.Shell(controls);
         panel.Children.Add(statusDot);
+        var amber = SwiftViews.ColorBrush("#E59C2E");
+        pausedBars.Children.Add(new Border { Background = amber, Width = 3, Height = 10, CornerRadius = new CornerRadius(1) });
+        pausedBars.Children.Add(new Border { Background = amber, Width = 3, Height = 10, CornerRadius = new CornerRadius(1), Margin = new Thickness(2, 0, 0, 0) });
+        System.Windows.Automation.AutomationProperties.SetName(pausedBars, L.Text("已暂停", "Paused"));
+        panel.Children.Add(pausedBars);
         clock.MinWidth = 56; clock.FontSize = 15; clock.Margin = new Thickness(0, 0, 8, 0); panel.Children.Add(clock);
         try { stats = new CaptureStatus(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Warn(e.Message); }
@@ -452,7 +459,8 @@ internal sealed class RecordingBar : Window
             try { File.WriteAllText(pFile, ""); }
             catch (Exception e) { Warn(e.Message); return; }
             isPaused = true; pauseStartedTicks = Stopwatch.GetTimestamp();
-            statusDot.Fill = SwiftViews.ColorBrush("#F5AD47");
+            statusDot.Visibility = Visibility.Collapsed;
+            pausedBars.Visibility = Visibility.Visible;
             clock.Foreground = DS.SecondaryText;
             pauseBtn.Content = SwiftViews.Shared.Icon("play", 15, DS.PrimaryText);
             pauseBtn.ToolTip = L.Text("继续录制", "Resume recording");
@@ -464,7 +472,10 @@ internal sealed class RecordingBar : Window
             catch (Exception e) { Warn(e.Message); return; }
             pausedSeconds += (Stopwatch.GetTimestamp() - pauseStartedTicks) / (double)Stopwatch.Frequency;
             isPaused = false;
+            pausedBars.Visibility = Visibility.Collapsed;
+            statusDot.Visibility = Visibility.Visible;
             statusDot.Fill = DS.Recording;
+            SurfaceMotion.Record(statusDot);
             clock.Foreground = DS.PrimaryText;
             pauseBtn.Content = SwiftViews.Shared.Icon("pause", 15, DS.PrimaryText);
             pauseBtn.ToolTip = L.Text("暂停录制", "Pause recording");
@@ -607,6 +618,8 @@ internal sealed class RecordingBar : Window
         micNotice.Dismiss();
         notes?.Close();
         stopRequestedTicks = Stopwatch.GetTimestamp();
+        pausedBars.Visibility = Visibility.Collapsed;
+        statusDot.Visibility = Visibility.Visible;
         statusDot.Fill = DS.SecondaryText;
         pauseBtn.IsEnabled = false;
         try { File.WriteAllText(sFile, ""); }
@@ -651,7 +664,11 @@ internal sealed class RecordingBar : Window
             return;
         }
         var path = Path.Combine(folder, "epoch.txt");
-        if (epoch == 0 && File.Exists(path)) { try { long.TryParse(File.ReadAllText(path), out epoch); } catch (IOException) { } }
+        if (epoch == 0 && File.Exists(path))
+        {
+            try { if (long.TryParse(File.ReadAllText(path), out epoch) && epoch > 0 && !stopPending) SurfaceMotion.Record(statusDot); }
+            catch (IOException) { }
+        }
         if (epoch == 0 && Stopwatch.GetElapsedTime(startup).TotalSeconds > 24)
         {
             Warn(L.Text("录制初始化超时，请检查设备与系统权限。", "Capture timed out. Check your device and Windows permissions."));

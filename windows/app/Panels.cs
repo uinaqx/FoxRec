@@ -792,7 +792,11 @@ internal sealed partial class Editor
                 DS.Segmented(
                     [("video", Text("视频", "Video"), (string?)null), ("audio", Text("音频", "Audio"), null), ("gif", "GIF", null),
                         ("frame", "PNG", null), ("source", Text("原始素材", "Raw"), null)],
-                    outputKind, v => { outputKind = v; completedPath = null; Rebuild(); }, insideTile: true)
+                    outputKind, v =>
+                    {
+                        outputKind = v; completedPath = null; Rebuild();
+                        if (rightHost.Child is FrameworkElement result) SurfaceMotion.Reveal(result);
+                    }, insideTile: true)
             ], boxed: false));
             if (outputKind is "video" or "audio" or "gif")
                 leftHost.Children.Add(DS.Section(Text("范围", "Range"), [
