@@ -14,6 +14,7 @@
 
 namespace fs = std::filesystem;
 static constexpr long long scale = 10000000;
+static long long colorPeriod = 5 * scale;
 static long long tick() {
     LARGE_INTEGER time, freq;
     QueryPerformanceCounter(&time);
@@ -36,7 +37,7 @@ static void draw(HWND window, long long elapsed, bool pause) {
         if (display) ReleaseDC(window, display);
         throw std::runtime_error("Cannot allocate chart back buffer");
     }
-    auto color = pause ? RGB(245, 35, 35) : elapsed / (5 * scale) % 2 ? RGB(35, 210, 65) : RGB(35, 65, 210);
+    auto color = pause ? RGB(245, 35, 35) : elapsed / colorPeriod % 2 ? RGB(35, 210, 65) : RGB(35, 65, 210);
     auto brush = CreateSolidBrush(color);
     bool painted = brush && FillRect(dc, &rect, brush);
     DeleteObject(brush);
@@ -61,7 +62,7 @@ static void requirePresented(HWND window, long long elapsed, bool pause) {
     POINT center{360, 220};
     if (!ClientToScreen(window, &center)) throw std::runtime_error("Missing chart window");
     const auto deadline = tick() + 2 * scale;
-    const bool green = elapsed / (5 * scale) % 2 != 0;
+    const bool green = elapsed / colorPeriod % 2 != 0;
     int consecutive = 0;
     COLORREF observed = CLR_INVALID;
     do {
@@ -94,6 +95,11 @@ int wmain(int argc, wchar_t** argv) {
         else if (option == L"--wgc") wgc = true;
         else return 2;
     }
+    // The high-rate chart belongs only on disposable, non-user desktops.
+    // Normal runs retain all pause tests and the five-second color cycle.
+    const bool rapid = GetEnvironmentVariableW(L"FOXREC_QA_RAPID_CHART", nullptr, 0) != 0 &&
+        GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) != 0;
+    if (rapid) colorPeriod = scale / 8;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
@@ -192,7 +198,7 @@ int wmain(int argc, wchar_t** argv) {
                     log << elapsed / 1e7 << ',' << (now - epoch) / 1e7 << ',' << paused / 1e7 << ',' << pauses << std::endl;
             }
             if (elapsed >= seconds * scale) break;
-            if (elapsed >= (pauses + 1LL) * interval * scale && (pauses + 1) * interval + 1 < seconds) {
+            if (!rapid && elapsed >= (pauses + 1LL) * interval * scale && (pauses + 1) * interval + 1 < seconds) {
                 // Exercise a real Windows sharing violation on every pause
                 // after the first. The capture clock update must be retried.
                 HANDLE reader = CreateFileW((dest / L"clock.txt").c_str(), GENERIC_READ, FILE_SHARE_READ,

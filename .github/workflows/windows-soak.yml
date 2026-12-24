@@ -12,6 +12,11 @@ on:
         type: boolean
         required: false
         default: false
+      rapid_changes:
+        description: Exercise GDI on disposable desktops with eight solid-color changes per second
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -20,14 +25,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [wgc, gdi]
+        mode: ${{ fromJSON(inputs.rapid_changes && '["gdi"]' || '["wgc","gdi"]') }}
         arch: [x64, arm64]
         include:
           - arch: x64
             runner: windows-2025
           - arch: arm64
             runner: windows-11-arm
-    name: ${{ inputs.encoding_load && '10 minute concurrent encode' || '60 minute' }} ${{ matrix.arch }} ${{ matrix.mode }} recording
+    name: ${{ inputs.rapid_changes && 'Rapid changes' || (inputs.encoding_load && '10 minute concurrent encode' || '60 minute') }} ${{ matrix.arch }} ${{ matrix.mode }} recording
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 85
     steps:
@@ -72,8 +77,9 @@ jobs:
         shell: pwsh
         env:
           ENCODING_LOAD: ${{ inputs.encoding_load }}
+          RAPID_CHANGES: ${{ inputs.rapid_changes }}
         run: |
-          ./windows/qa/CheckExtended.ps1 -Mode '${{ matrix.mode }}' -WithEncoder:($env:ENCODING_LOAD -eq 'true')
+          ./windows/qa/CheckExtended.ps1 -Mode '${{ matrix.mode }}' -WithEncoder:($env:ENCODING_LOAD -eq 'true') -Rapid:($env:RAPID_CHANGES -eq 'true')
       - name: Verify window closure and capture-process interruption
         if: ${{ !cancelled() && matrix.mode == 'wgc' }}
         shell: pwsh

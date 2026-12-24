@@ -41,7 +41,28 @@ def check_presentations(stats, times, pts, count, duration):
         print(f"Verified complete {rate} fps timeline with {count - submitted} filled ticks")
 
 
-def verify(folder, seconds, tools=None):
+def check_chart_grid(pixels, count):
+    """Look across each frame, not just at its averaged center pixel."""
+    width, height = 12, 10
+    stride = width * height * 3
+    check(len(pixels) == count * stride, "incomplete chart grid")
+    split, invalid = [], []
+    for index in range(count):
+        start = index * stride
+        grid = pixels[start:start + stride]
+        cells = ''.join("R" if r >= 110 else "G" if g > b + 65 else "B" if b > g + 65 else "?"
+                        for r, g, b in zip(grid[0::3], grid[1::3], grid[2::3]))
+        if "R" in cells or "?" in cells:
+            invalid.append(index)
+        if "G" in cells and "B" in cells:
+            split.append(index)
+        if ("R" in cells or "?" in cells or "G" in cells and "B" in cells) and len(split) + len(invalid) <= 12:
+            print(f"Frame {index} at {index/30:.4f} s: " + "/".join(cells[n:n+width] for n in range(0, len(cells), width)))
+    print(f"Chart grid: {count} frames, {width*height} cells/frame, {len(split)} split, {len(invalid)} unexpected")
+    check(not split and not invalid, "mixed or unexpected colors in the presented chart")
+
+
+def verify(folder, seconds, tools=None, rapid=False):
     probe = str(tools / "ffprobe.exe") if tools else "ffprobe"
     decode = str(tools / "ffmpeg.exe") if tools else "ffmpeg"
     movie = str(folder / "screen.mp4")
@@ -50,7 +71,7 @@ def verify(folder, seconds, tools=None):
         clock = list(csv.DictReader(f))[-1]
     elapsed, paused = map(float, (clock["activeSeconds"], clock["pausedSeconds"]))
     interval = min(60, max(3, seconds // 3))
-    expected_pauses = (seconds - 2) // interval
+    expected_pauses = 0 if rapid else (seconds - 2) // interval
     check(int(clock["pauses"]) == expected_pauses and paused >= expected_pauses - 0.03, "pause clock")
     check(abs(float(clock["wallSeconds"]) - elapsed - paused) < 0.1, "pause accounting")
     check(abs(elapsed - seconds) < 0.25, "unexpected test duration")
@@ -94,6 +115,13 @@ def verify(folder, seconds, tools=None):
         check_presentations(stats, times, pts, count, duration)
     else:
         check(abs(count / 30 - duration) < 0.034, "incomplete decode")
+    if rapid:
+        grid = subprocess.check_output([
+            decode, "-nostdin", "-v", "error", "-xerror", "-i", movie, "-an",
+            "-vf", "crop=576:240:32:60,scale=12:10:flags=area,format=rgb24",
+            "-fps_mode", "passthrough", "-f", "rawvideo", "-"
+        ])
+        check_chart_grid(grid, count)
     switches, green = [], False
     for frame in range(count):
         r, g, b = pixels[frame * 3: frame * 3 + 3]
@@ -101,14 +129,14 @@ def verify(folder, seconds, tools=None):
         if (g > b) != green:
             switches.append(pts[frame] if variable else frame / 30)
             green = not green
-    expected = list(range(5, seconds, 5))
+    expected = [i / 8 for i in range(1, seconds * 8)] if rapid else list(range(5, seconds, 5))
     # Finishing just beyond a 5 s boundary can record the first changed frame.
-    if switches and abs(switches[-1] - seconds) < .25:
+    if switches and abs(switches[-1] - seconds) < (.05 if rapid else .25):
         switches.pop()
     check(len(switches) == len(expected), f"color transitions {len(switches)}, expected {len(expected)}")
     lags = sorted(abs(a - b) for a, b in zip(switches, expected))
     for target, actual in zip(expected, switches):
-        check(abs(target - actual) < .5, f"excessive transition delay: expected {target}s, observed {actual:.4f}s")
+        check(abs(target - actual) < (.125 if rapid else .5), f"excessive transition delay: expected {target}s, observed {actual:.4f}s")
     print(f"PASS {count} H.264 frames decoded, {duration:.3f} s video, {len(switches)} transitions, no paused red frames")
     print(f"{clock['pauses']} pauses ({paused:.3f} s), max color transition delay {max(lags, default=0):.3f} s")
     print(f"{stats['samples']} samples, {stats['submitted']} submitted, {stats['submitted']/duration:.2f}/s, "
@@ -120,5 +148,6 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--seconds", type=int, default=1800)
     parser.add_argument("--tools", type=Path, help="Windows directory containing ffmpeg.exe and ffprobe.exe")
+    parser.add_argument("--rapid", action="store_true", help="check the hosted eight-changes-per-second GDI fixture")
     options = parser.parse_args()
-    verify(options.folder, options.seconds, options.tools)
+    verify(options.folder, options.seconds, options.tools, options.rapid)

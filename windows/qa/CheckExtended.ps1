@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('wgc','gdi')][string]$Mode,
-    [switch]$WithEncoder
+    [switch]$WithEncoder,
+    [switch]$Rapid
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -10,7 +11,13 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 $dir = "$env:RUNNER_TEMP/soak"
 $app = "$env:CAPTURE_BIN/FoxRec.Capture.exe"
-$seconds = if ($WithEncoder) { 600 } else { 3600 }
+$seconds = if ($Rapid) { 180 } elseif ($WithEncoder) { 600 } else { 3600 }
+$options = @()
+if ($Rapid) {
+    if ($Mode -ne 'gdi' -or $WithEncoder) { throw 'Rapid changes are a separate GDI test.' }
+    $env:FOXREC_QA_RAPID_CHART = '1'
+    $options += '--rapid'
+}
 $worker = $null
 try {
     if ($WithEncoder) {
@@ -56,7 +63,7 @@ if ($WithEncoder) {
 }
 Get-Content "$dir/capture-stats.json"
 if ((Get-Content "$dir/capture-stats.json" | ConvertFrom-Json).source -ne $Mode) { throw 'Unexpected recording backend' }
-python windows/qa/CheckLongCapture.py $dir --seconds $seconds --tools "$env:CAPTURE_BIN/tools"
+python windows/qa/CheckLongCapture.py $dir --seconds $seconds --tools "$env:CAPTURE_BIN/tools" @options
 if ($LASTEXITCODE) {
     # Retain timing without window content, pointer positions or device IDs.
     if (Test-Path "$dir/pointer.csv") {
