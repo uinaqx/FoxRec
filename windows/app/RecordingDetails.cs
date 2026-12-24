@@ -135,7 +135,12 @@ internal sealed class RecordingDetails
                 count.ValueKind == JsonValueKind.Number && count.TryGetInt64(out var retries) && retries >= 0 && retries <= Number(video, "samples") &&
                 video.TryGetProperty("desktopChangedOnRetry", out var fresh) && fresh.ValueKind == JsonValueKind.Number &&
                 fresh.TryGetInt64(out var changed) && changed >= 0 && changed <= retries)
-                Sections[^1].Rows.Add((Text("桌面重读 / 采样点变化", "Desktop retries / changed samples"), $"{retries} / {changed}"));
+            {
+                stats.Add((Text("桌面重读 / 采样点变化", "Desktop retries / changed samples"), $"{retries} / {changed}"));
+                if (Counter("desktopSettling", out long waiting) && waiting <= retries &&
+                    Counter("desktopChangedOnSettle", out long settled) && settled <= waiting)
+                    stats.Add((Text("等待桌面刷新 / 再次变化", "Waited for desktop / changed again"), $"{waiting} / {settled}"));
+            }
         }
         foreach (var (name, title) in new[] { ("mic", Text("麦克风", "Microphone")), ("system", Text("系统声", "System audio")) })
         {

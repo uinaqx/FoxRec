@@ -7,11 +7,12 @@
 // A desktop BitBlt need not be atomic with another application's drawing.
 // Check a sparse grid for a broad, abrupt transition from unchanged rows
 // (or columns) to newly painted ones. Never blend, patch or drop a frame:
-// if this looks like a partial repaint, take one fresh copy of the same
-// rectangle before handing the surface to the encoder.
+// if this looks like a partial repaint, read the same rectangle again.
+// A second copy can still cross the moving boundary. Allow one more
+// complete copy after the compositor has had time to finish.
 namespace desktop_sample {
 struct Statistics {
-    long long retries = 0, changed = 0;
+    long long retries = 0, changed = 0, settling = 0, settledChanges = 0;
 };
 
 class Continuity {
@@ -57,8 +58,12 @@ class Continuity {
         auto discontinuity = [](const Line& a, const Line& b) {
             return (a.same >= 12 && b.changed >= 12) || (b.same >= 12 && a.changed >= 12);
         };
-        for (int i = 1; i < side; ++i)
+        // A single ambiguous row (text, pointer or another small overlay)
+        // should not hide the boundary between large adjacent regions.
+        for (int i = 1; i < side; ++i) {
             if (discontinuity(rows[i - 1], rows[i]) || discontinuity(columns[i - 1], columns[i])) return true;
+            if (i >= 2 && (discontinuity(rows[i - 2], rows[i]) || discontinuity(columns[i - 2], columns[i]))) return true;
+        }
         return false;
     }
 
@@ -75,6 +80,13 @@ public:
             ++stats.retries;
             if (!copy()) return false;
             auto fresh = inspect(data, w, h);
+            if (boundary(previous, fresh)) {
+                ++stats.settling;
+                if (!copy()) return false;
+                auto settled = inspect(data, w, h);
+                if (settled != fresh) ++stats.settledChanges;
+                fresh = settled;
+            }
             if (now != fresh) ++stats.changed;
             now = fresh;
             // Bound extra copies when a scrolling application repeatedly

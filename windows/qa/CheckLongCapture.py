@@ -247,7 +247,9 @@ def verify(folder, seconds, tools=None, rapid=False, rate=30, desktop_timing=Fal
         if "desktopRetries" in stats or "desktopChangedOnRetry" in stats:
             retries, changed = stats["desktopRetries"], stats["desktopChangedOnRetry"]
             check(0 <= changed <= retries <= (count + 2) // 3, "desktop retry counts")
-            print(f"Desktop: {retries} repeat copies, {changed} with changed samples")
+            settling, final = stats.get("desktopSettling", 0), stats.get("desktopChangedOnSettle", 0)
+            check(0 <= final <= settling <= retries, "desktop settling counters")
+            print(f"Desktop: {retries} retry events, {changed} changed, {settling} compositor waits, {final} changed after wait")
         grid = subprocess.check_output([
             decode, "-nostdin", "-v", "error", "-xerror", "-i", movie, "-an",
             "-vf", "crop=576:240:32:60,scale=12:10:flags=area,format=rgb24",

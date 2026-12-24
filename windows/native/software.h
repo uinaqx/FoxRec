@@ -357,6 +357,7 @@ public:
             << ",\"superseded\":" << superseded
             << ",\"buffersAllocated\":" << buffers.allocated << ",\"buffersReused\":" << buffers.reused
             << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
+            << ",\"desktopSettling\":" << checks.settling << ",\"desktopChangedOnSettle\":" << checks.settledChanges
             << ",\"prefetched\":" << timing.prefetched << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
             << ",\"mapped\":" << timing.readback.count
@@ -414,7 +415,12 @@ public:
         auto& surface = acquire(w, h);
         auto old = SelectObject(memory, surface.bitmap);
         if (!old || old == HGDI_ERROR) throw std::runtime_error("Cannot select capture surface.");
+        int copies = 0;
         bool ok = continuity.read(surface.pixels.get(), w, h, checks, [&] {
+            // Only synchronize if two consecutive copies both have a
+            // suspicious edge against the previous picture. Most captures
+            // need a single BitBlt and never wait for an extra refresh.
+            if (++copies == 3) DwmFlush();
             return BitBlt(memory, 0, 0, w, h, screen, x, y, SRCCOPY) && GdiFlush();
         });
         SelectObject(memory, old);

@@ -39,6 +39,24 @@ static void checkDesktopCopies() {
             assert(image == actual);
         }
     }
+    // Two samples made during the same repaint, including a stationary
+    // partial presentation and a boundary advancing between the copies.
+    for (bool horizontal : {false, true}) for (bool moving : {true, false}) {
+        Continuity progress;
+        Statistics observed;
+        assert(progress.read(image.data(), w, h, observed, [&] { return source(false); }));
+        int count = 0;
+        assert(progress.read(image.data(), w, h, observed, [&] {
+            if (++count == 3) return source(true);
+            int percent = moving && count == 2 ? 48 : 23;
+            fill([&](int x, int y) { return horizontal ? 100 * y < h * percent : 100 * x < w * percent; });
+            return true;
+        }));
+        auto result = image;
+        source(true);
+        assert(result == image && count == 3 && observed.retries == 1 && observed.changed == 1 &&
+            observed.settling == 1 && observed.settledChanges == 1);
+    }
     Continuity sequence;
     Statistics stats;
     assert(sequence.read(image.data(), w, h, stats, [&] { return source(false); }));
@@ -54,16 +72,24 @@ static void checkDesktopCopies() {
     assert(stats.retries == 0);
     auto split = [&] { fill([](int, int y) { return y >= h / 2; }); return true; };
     assert(sequence.read(image.data(), w, h, stats, split));
-    assert(stats.retries == 1 && stats.changed == 0); // Genuine two-panel content is unchanged.
+    assert(stats.retries == 1 && stats.changed == 0 && stats.settling == 1 &&
+        stats.settledChanges == 0); // Genuine two-panel content is unchanged.
     for (int n = 0; n < 8; n++) assert(sequence.read(image.data(), w, h, stats, split));
     assert(stats.retries == 1);
     int attempts = 0;
     const bool succeeded = sequence.read(image.data(), w, h, stats, [&] { return ++attempts == 1 && source(true); });
     assert(!succeeded && attempts == 2);
+    Continuity interrupted;
+    Statistics missing;
+    assert(interrupted.read(image.data(), w, h, missing, [&] { return source(false); }));
+    attempts = 0;
+    assert(!interrupted.read(image.data(), w, h, missing, [&] { return ++attempts < 3 && split(); }));
+    assert(attempts == 3 && missing.settling == 1);
     std::array<uint8_t, 16> tiny{};
     assert(sequence.read(tiny.data(), 2, 2, stats, [] { return true; }));
     assert(!sequence.read(tiny.data(), 2, 2, stats, [] { return false; }));
     std::cout << "PASS desktop copy boundaries in both directions, complete frames, stable split, small crop and retry failure\n";
+    std::cout << "PASS stationary and advancing repaint boundaries across two incomplete copies, third-copy failure\n";
 }
 
 int main(int argc, char** argv) {
