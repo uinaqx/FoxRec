@@ -2,20 +2,22 @@
 
 Record a screen, window, region or camera. Edit the original take, captions, narration and camera movements together. This Windows edition is based on [DogSC 0.3.1](https://github.com/laogou717/dogsc/tree/532241918aa390b93f94ccc7608ec8f4ce234999).
 
-[Download 0.4.0](https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0) · [中文手册](README.md) · [Report a problem](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
+[Download 0.5.0](https://github.com/uinaqx/FoxRec/releases/tag/windows-0.5.0) · [中文手册](README.md) · [Report a problem](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
 
 ## Choose a download
 
 | Windows 11 PC | Recommended installer | Portable package |
 | --- | --- | --- |
-| Intel or AMD | [x64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-x64-compact-Setup.exe) | [x64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-x64-compact.zip) |
-| Windows on Arm | [ARM64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-arm64-compact-Setup.exe) | [ARM64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-arm64-compact.zip) |
+| Intel or AMD | [x64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-x64-compact-Setup.exe) | [x64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-x64-compact.zip) |
+| Windows on Arm | [ARM64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-arm64-compact-Setup.exe) | [ARM64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-arm64-compact.zip) |
 
 Setup installs for your Windows account. For a portable installation, extract the entire ZIP, keep the adjacent Demo folder and run `FoxRec.exe` inside `FoxRec-win-x64` or `FoxRec-win-arm64`. Extract an upgrade into a new folder. The ARM64 application, capture engine and media tools run natively. Its small setup launcher uses [Windows 11 x64 emulation](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation). Choose the ARM64 ZIP for a native launch path throughout.
 
 Compact packages include Whisper Base. The larger ZIPs without `-compact` include Whisper Small. Both variants bundle the .NET runtime, media tools, on-device speech recognition and narration. HTML motion rendering uses Edge or Chrome. Windows N editions need the system media components.
 
 These builds are unsigned. Download from this repository and compare the SHA-256 of your file with `SHA256SUMS.txt` from the same release. For example, in PowerShell run `Get-FileHash -Algorithm SHA256 .\FoxRec-Windows-x64-compact-Setup.exe`.
+
+Open **Settings → About FoxRec** for a manual release check. Automatic checks are off by default. If enabled, FoxRec checks GitHub when you launch the app, at most once every 24 hours, and lists a newer stable version for your architecture in the tray menu. Open the release details to download the compact installer in your browser. **Verify installer** compares the local file size and SHA-256 with GitHub's published values. This check does not authenticate the publisher. Save your work and quit before running the installer yourself.
 
 ## Try the editor
 
@@ -26,7 +28,17 @@ These builds are unsigned. Download from this repository and compare the SHA-256
 
 ## Record a take
 
-Click or scroll over the source name to switch modes. Enable the microphone, system audio and camera separately. System audio captures the selected output device, which can include other applications even during a window recording. To record a phone or tablet, select a mirroring window already open on the PC or choose a USB video capture device.
+Click or scroll over the source name to switch modes. Enable the microphone, system audio and camera separately. System audio normally includes all applications on the selected output device. For a window or mirroring session, choose **Selected app audio only** in recording settings to limit sound to the owner process and its children. Several windows or tabs may belong to those processes. If capture fails, FoxRec keeps the restriction. For a phone or tablet, select a mirroring window already open on the PC or choose a USB video capture device.
+
+When recording a region, enter pixel dimensions, lock the aspect ratio or drag any of the eight handles. The output uses even dimensions. Enter confirms, Space starts recording and Esc cancels. Display and region capture can temporarily hide desktop icons and taskbars across all displays.
+
+### Check a 60 FPS recording
+
+New profiles start at 60 FPS. An upgrade keeps your previous frame rate. Choose **Source timing** on the recording bar or in settings. On the supported Windows Graphics Capture and NV12 path, FoxRec uses the presentation timestamps, extends identical pictures and writes a recovery sample approximately every 200 ms during a hold. **Fixed sampling** repeats the last picture when there is no new image. Compatibility capture, camera-only mode and older encoders have their own timing constraints.
+
+The recorder checks GPU color accuracy and times conversion and readback at the requested size. It uses the GPU when it is faster with room left for encoding. If it slows down repeatedly, the recorder switches to CPU conversion.
+
+Click the timer to compare samples, source updates and submissions. A static slide can produce about five recovery pictures a second while sampling at 60. Press `Ctrl+P` and search for **Recording details** to review per-second changes and jump to a problem interval still present in the main track. Missed deadlines and queue drops are separate. The app cannot recover pictures the source or desktop compositor never delivered. For persistent warnings, try a smaller region or 30 FPS.
 
 Wait for the recording timer to start before speaking. FoxRec gives slow input devices time to deliver audio and starts the shared clock at the first complete picture. With new recordings, **Recording details** shows the wait for the first audio packet and the silence inserted at the beginning of each track. An output device that starts playing later can produce legitimate leading silence.
 
@@ -55,6 +67,20 @@ The standard path uses Windows Graphics Capture. Compatibility mode uses GDI and
 The completion card appears after the original recording and editable project are saved. Enter opens the editor. Esc keeps the take and returns to the recording bar. The trash button gives you five seconds to undo with `Ctrl+Z` or Esc. For immediate editing, enable **Go straight to editing** in recording settings.
 
 ## Preview and trim
+
+**Fit** matches playback resolution to the actual viewport and DPI, then restores full detail on pause. Fast uses 360p and HD uses 720p. Narrow windows move quality choices into a menu. Use editing settings to choose Auto, 30 or 60 FPS for preview. Windows with at least four logical processors can preview high-rate sources at 60 FPS in Auto. Actual throughput depends on the device and the edit.
+
+- Press `Ctrl+P` to find commands in English or Chinese, search captions or markers, or enter a time such as `1:23`, `+5` or `-2`.
+- Mark a range with `I` and `O` and press `Ctrl+L` to review it repeatedly. Without a marked range, the selected main clip or clips will loop. Press again to stop.
+- Use `Ctrl+Shift+F` to inspect submissions, WPF rendering callbacks, unconfirmed frames, skips and holds. A callback does not confirm a physical display refresh. `Ctrl+Shift+C` copies the composed frame.
+- Step with the arrow keys. For eligible 30/60 FPS sources, FoxRec reads ahead in the current direction up to the clip boundary. A separate camera track continues to use its own sync map.
+
+### Fine control
+
+- Search for **Camera sync lane** or **Microphone sync lane** with `Ctrl+P` on a clip with the corresponding independent track. Double-click to add a point. Drag horizontally to set time and vertically to set offset. Up and Down adjust by 5 ms, or 50 ms while holding Shift. Positive offsets advance the track. Enter previews the adjustment and returns to the point.
+- The camera layout menu includes left and right splits and custom presets. Linked camera and screen motion clips can move, trim and split together. A camera-only take can turn into an inset when you add a video overlay.
+- At a video overlay, find **Zoom overlay video** to adjust its focus separately. The focus tracks can be folded together. Hold Alt while dragging to bypass edge, center and spacing guides.
+- The Frame inspector includes inner and outer corners, device bezel, toolbar, window title and browser address. Browse Windows wallpapers by album in Background.
 
 Hover over a media card and click the eye icon or choose **Preview on canvas** from its menu. Space toggles playback. The arrow keys move one frame at a time or one second for audio. Home and End jump to either end. Esc returns to the project's original position. The source preview plays the screen video without independent recording tracks. An HTML item can only preview its previously rendered video. Use the button at the upper right to add the media to your project.
 
@@ -86,10 +112,20 @@ In **Media → SFX**, choose one of 17 local presets. Try **Whoosh**, then click
 
 - Use `Ctrl+Shift+O` to search recent projects and pin favorites. `Ctrl+O` opens a project file. `Ctrl+S` saves it.
 - `Ctrl+Alt+L` toggles the sidebar. `Ctrl+Alt+I` imports recordings. `Ctrl+[` returns to project settings.
-- Use `B` for the blade, `V` for selection, `K` for a layer keyframe and `M` for a marker. Jump between markers with `[` and `]`. Use `F11` to review full screen and `Ctrl+Shift+E` to save the current frame.
+- Use `B` for the blade, `A` or `V` for selection, `K` for a layer keyframe and `M` for a marker. Jump between markers with `[` and `]`. Use `F11` to review full screen and `Ctrl+Shift+E` to save the current frame.
 - For chapter delivery, name the markers and choose the chapter option in video or audio export. Each chapter gets its own file. A manifest and optional time-shifted SRT captions accompany them.
 - For offline speech editing, use the captions panel or open the assistant with `Ctrl+K`. External assistants and MCP are optional. Review the proposed edits before applying them. Saving conversations is opt-in. When enabled, local MCP clients running as you can read the current timeline, caption text and project media IDs, types, durations and dimensions. Use `project_summary` to get the revision, then `timeline_get` or `subtitles_get` for pages. File paths and media contents stay out of these responses. **Share recorded pointer positions** is a separate opt-in switch. It resets when you disconnect. Clients can propose subtitle styles and full caption sequences, packaged motion graphics and layered sound effects. Expand the details before accepting a complete caption replacement.
 - Press `F1` for the guided tour and `Ctrl+/` for shortcuts.
+
+### Choose an MP4
+
+| Goal | How |
+| --- | --- |
+| A finished video for a constant-rate editor | Press `Ctrl+E`, choose video and keep **Constant FPS**. |
+| An edited video with fewer duplicate pictures | Choose **Merge identical frames**. The editor composites at 30 or 60 FPS, compares every byte of adjacent encoder inputs and holds identical images for their full duration. It checks every output packet and retries in software if hardware changes the timing. Players may report a lower average frame rate for this variable-rate MP4. |
+| A fast copy of an entire source | Find **Quick original MP4** with `Ctrl+P`. The video stream is copied without re-encoding. System sound and microphone are optional and off by default. |
+
+**An original copy can reveal private material.** It includes removed footage and unmasked content. Independent camera, cursor, captions, masks and other effects are omitted. Use `Ctrl+E` for edited videos you plan to share.
 
 ### Review media requests
 
@@ -110,4 +146,4 @@ For compatibility recordings, **Recording details** shows how often FoxRec repea
 
 Local preferences, recent paths and the prompter draft are under `%LOCALAPPDATA%\FoxRec`. Clearing recent history keeps project files. Before sharing diagnostics, remove personal information. **Recording details → Copy diagnostics** copies technical counters without paths or device names.
 
-The release includes a [QA archive](https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-QA.zip) with English test reports and interface screenshots. Hardware encoders, camera drivers, Bluetooth devices and mixed-DPI desktops vary. For dependency licenses, see [third-party notices](notices/THIRD-PARTY.md).
+The release includes a [QA archive](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-QA.zip) with English test reports and interface screenshots. Hardware encoders, camera drivers, Bluetooth devices and mixed-DPI desktops vary. For dependency licenses, see [third-party notices](notices/THIRD-PARTY.md).
