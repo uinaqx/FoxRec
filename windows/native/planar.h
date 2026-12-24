@@ -39,10 +39,16 @@ inline __m128i mean(__m128i a, __m128i b) {
     sum = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(2)), 2);
     return _mm_packs_epi32(sum, sum);
 }
-inline void chroma(__m128i c, uint8_t* target) {
+inline __m128i chromaBytes(__m128i c) {
     auto rounded = _mm_add_epi16(_mm_srai_epi16(_mm_add_epi16(c, _mm_set1_epi16(128)), 8), _mm_set1_epi16(128));
-    auto value = _mm_cvtsi128_si32(_mm_packus_epi16(rounded, rounded));
+    return _mm_packus_epi16(rounded, rounded);
+}
+inline void chroma(__m128i c, uint8_t* target) {
+    auto value = _mm_cvtsi128_si32(chromaBytes(c));
     std::memcpy(target, &value, 4);
+}
+inline void chromaPair(__m128i cb, __m128i cr, uint8_t* target) {
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(target), _mm_unpacklo_epi8(chromaBytes(cb), chromaBytes(cr)));
 }
 
 #elif defined(_M_ARM64) || defined(__aarch64__)
@@ -55,11 +61,17 @@ inline uint8x8_t luma(uint8x8x4_t p) {
 inline int16x4_t mean(uint8x8_t a, uint8x8_t b) {
     return vreinterpret_s16_u16(vrshr_n_u16(vadd_u16(vpaddl_u8(a), vpaddl_u8(b)), 2));
 }
-inline void chroma(int16x4_t value, uint8_t* destination) {
+inline uint8x8_t chromaBytes(int16x4_t value) {
     auto c = vadd_s16(vrshr_n_s16(value, 8), vdup_n_s16(128));
+    return vqmovun_s16(vcombine_s16(c, c));
+}
+inline void chroma(int16x4_t value, uint8_t* destination) {
     uint8_t result[8];
-    vst1_u8(result, vqmovun_s16(vcombine_s16(c, c)));
+    vst1_u8(result, chromaBytes(value));
     std::memcpy(destination, result, 4);
+}
+inline void chromaPair(int16x4_t cb, int16x4_t cr, uint8_t* target) {
+    vst1_u8(target, vzip1_u8(chromaBytes(cb), chromaBytes(cr)));
 }
 #endif
 
@@ -78,12 +90,7 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t 
         int x = 0;
         auto store = [&](auto cb, auto cr) {
             if constexpr (nv12) {
-                uint8_t tempU[4], tempV[4];
-                chroma(cb, tempU); chroma(cr, tempV);
-                for (int pair = 0; pair < 4; ++pair) {
-                    uv[x + pair * 2] = tempU[pair];
-                    uv[x + pair * 2 + 1] = tempV[pair];
-                }
+                chromaPair(cb, cr, uv + x);
             } else {
                 chroma(cb, u + x / 2); chroma(cr, v + x / 2);
             }

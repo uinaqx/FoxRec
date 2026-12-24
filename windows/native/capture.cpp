@@ -8,6 +8,7 @@
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
+#include <avrt.h>
 #include <iomanip>
 #include <utility>
 using namespace winrt::Windows::Graphics::Capture;
@@ -154,9 +155,16 @@ public:
             }
             timer.close();
         }
-        if (!arrival) Sleep(static_cast<DWORD>(std::clamp<long long>(remaining / 10000 - 2, 1, 6)));
-        return false;
+        auto delay = static_cast<DWORD>(std::clamp<long long>(remaining / 10000 - 1, 1, 6));
+        if (arrival) return WaitForSingleObject(arrival, delay) == WAIT_OBJECT_0;
+        Sleep(delay); return false;
     }
+};
+
+struct CaptureScheduling {
+    DWORD task{};
+    HANDLE handle = AvSetMmThreadCharacteristicsW(L"Capture", &task);
+    ~CaptureScheduling() { if (handle) AvRevertMmThreadCharacteristics(handle); }
 };
 
 void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource) {
@@ -168,6 +176,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     IDirect3DDevice device{nullptr};
     Direct3D11CaptureFramePool pool{nullptr};
     Direct3D11CaptureFrame early{nullptr};
+    bool staged = false;
+    long long stagedTime = 0;
     GraphicsCaptureSession session{nullptr};
     winrt::Windows::Graphics::SizeInt32 size{};
     auto closed = std::make_shared<std::atomic_bool>(false);
@@ -248,9 +258,24 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         layout.reset(sw, sh, w, h);
     };
     prepare();
+    // Issue the readback immediately after an early presentation, returning
+    // the WGC buffer to Windows while the transfer overlaps the timer wait.
+    // Keep exactly one staging texture, owned by this thread.
+    auto stage = [&](const Direct3D11CaptureFrame& frame) {
+        com_ptr<ID3D11Texture2D> tex;
+        check_hresult(frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
+            ->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void()));
+        D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
+        stagedTime = frame.SystemRelativeTime().count();
+        context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+        tex = nullptr;
+        frame.Close();
+        staged = true;
+    };
     auto closeGraphics = [&] {
         notification.revoke();
         if (early) { early.Close(); early = nullptr; }
+        staged = false;
         // Only the capture thread touches the immediate context. All mapped
         // frames and temporary textures are out of scope when we get here.
         if (context) { context->ClearState(); context->Flush(); }
@@ -276,6 +301,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     take.prepareAudio(mask, parent);
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
     if (session) startGraphics();
+    CaptureScheduling schedule;
     auto deadline = clock100() + 80000000;
     bool resumeCapture = false;
     long long delivered = 0, resized = 0, superseded = 0;
@@ -318,10 +344,18 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             // Claim the presentation as soon as WGC signals it. Keep one
             // image ahead so it cannot be overwritten by the next repaint.
             // Memory is bounded even on displays faster than the output.
-            auto wake = arrival && !early ? arrival->get() : nullptr;
+            auto wake = arrival && !early && !staged ? arrival->get() : nullptr;
             if (wait.untilNext(nextDue - elapsed, wake)) {
                 early = pool.TryGetNextFrame();
-                if (early) ++timing.prefetched;
+                if (early) {
+                    ++timing.prefetched;
+                    auto content = early.ContentSize();
+                    if (content.Width == size.Width && content.Height == size.Height &&
+                        keepCaptureFrame(fps, now + nextDue - elapsed, early.SystemRelativeTime().count())) {
+                        stage(early);
+                        early = nullptr;
+                    }
+                }
             }
             continue;
         }
@@ -355,8 +389,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h, checks);
             fresh = true;
             if (!take.epoch) take.start(mask, clock100());
-        } else if (auto latest = acquire()) {
+        } else if (!staged) {
+            auto latest = acquire();
             for (int i = 1; i < buffers(); i++) {
+                if (!latest) break;
                 if (fps == 60 && take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
                 auto next = pool.TryGetNextFrame();
                 if (!next) break;
@@ -364,7 +400,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 latest.Close();
                 latest = std::move(next);
             }
-            auto content = latest.ContentSize();
+            auto content = latest ? latest.ContentSize() : winrt::Windows::Graphics::SizeInt32{};
             if (content.Width > 1 && content.Height > 1 && (content.Width != size.Width || content.Height != size.Height)) {
                 // A growing window may have been clipped to the old pool. Drop
                 // that frame, release all surfaces, then request its new size.
@@ -374,25 +410,19 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, buffers(), size);
                 continue;
             }
-            if (content.Width >= t.x + layout.srcW && content.Height >= t.y + layout.srcH) {
-                com_ptr<ID3D11Texture2D> tex;
-                check_hresult(latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
-                    ->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void()));
-                D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
-                const auto rendered = movie.followsSource() ? latest.SystemRelativeTime().count() : 0;
-                context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
-                tex = nullptr;
-                latest.Close();
-                D3D11_MAPPED_SUBRESOURCE map{};
-                check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
-                try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
-                catch (...) { context->Unmap(staging.get(), 0); throw; }
-                context->Unmap(staging.get(), 0);
-                ++delivered;
-                fresh = true;
-                if (!take.epoch) take.start(mask, clock100());
-                if (movie.followsSource()) sourceTime = rendered - take.epoch - pausedTotal100.load();
-            }
+            if (content.Width >= t.x + layout.srcW && content.Height >= t.y + layout.srcH) stage(latest);
+        }
+        if (staged) {
+            D3D11_MAPPED_SUBRESOURCE map{};
+            check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
+            try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
+            catch (...) { context->Unmap(staging.get(), 0); throw; }
+            context->Unmap(staging.get(), 0);
+            staged = false;
+            ++delivered;
+            fresh = true;
+            if (!take.epoch) take.start(mask, clock100());
+            if (movie.followsSource()) sourceTime = stagedTime - take.epoch - pausedTotal100.load();
         }
         // Start the clock on the first real frame, never write a black lead-in.
         if (!take.epoch) { Sleep(2); continue; }
