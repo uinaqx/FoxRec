@@ -3,8 +3,8 @@
 # Run through xvfb-run on an isolated Linux runner. No desktop audio is used.
 set -euo pipefail
 [[ $GITHUB_ACTIONS == true && $RUNNER_OS == Linux && -n $DISPLAY && $EUID -ne 0 ]]
-stage=${1:?Select probe or full}
-[[ $stage == probe || $stage == full ]]
+stage=${1:?Select probe, rapid or full}
+[[ $stage == probe || $stage == rapid || $stage == full ]]
 root=$(mktemp -d)
 report="$RUNNER_TEMP/audio-report"
 mkdir -p "$report"
@@ -49,6 +49,11 @@ run_capture() {
     local name=$1 seconds=$2 folder="$root/$1"
     local exe="$PWD/audio-bin/FoxRec.Capture.exe"
     local failed=0
+    local -a video_options=()
+    if [[ $name == rapid ]]; then
+        export FOXREC_QA_RAPID_CHART=1
+        video_options+=(--rapid)
+    fi
     note "Testing $name, $seconds active seconds"
     timeout -k 20s "$((seconds + 210))" wine audio-bin/LongCapture.exe "Z:${exe//\//\\}" "Z:${folder//\//\\}" "$seconds" --audio || failed=1
     note "Recorder exited, failure flag $failed"
@@ -64,7 +69,7 @@ run_capture() {
         fi
     done
     note 'Decoding all video frames and checking pause colors'
-    timeout -k 5s 300s /usr/bin/python3 windows/qa/CheckLongCapture.py "$folder" --seconds "$seconds" 2>&1 | tee "$report/$name-video.txt" || failed=1
+    timeout -k 5s 300s /usr/bin/python3 windows/qa/CheckLongCapture.py "$folder" --seconds "$seconds" "${video_options[@]}" 2>&1 | tee "$report/$name-video.txt" || failed=1
     note 'Checking the spectrum of each second of both channels'
     timeout -k 5s 300s /usr/bin/python3 windows/qa/CheckAudioTones.py "$folder" 2>&1 | tee "$report/$name-audio.txt" || failed=1
     note "Completed $name, failure flag $failed"
@@ -74,5 +79,6 @@ case "$stage" in
     probe)
         /usr/bin/python3 -B windows/qa/TestAudioTones.py
         run_capture probe 24 ;;
+    rapid) run_capture rapid 180 ;;
     full) run_capture full 3600 ;;
 esac

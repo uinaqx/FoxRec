@@ -13,7 +13,7 @@ on:
         required: false
         default: false
       rapid_changes:
-        description: Exercise GDI on disposable desktops with eight solid-color changes per second
+        description: Use eight changes per second on Windows GDI or, with virtual_audio, on the private Wine desktop
         type: boolean
         required: false
         default: false
@@ -139,7 +139,7 @@ jobs:
 
   audio:
     needs: audio-build
-    name: 60 minute x64 Windows binary with synthetic microphone and loopback in Wine
+    name: ${{ inputs.rapid_changes && 'Rapid changes' || '60 minute' }} x64 Windows binary with synthetic microphone and loopback in Wine
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     steps:
@@ -164,7 +164,12 @@ jobs:
       - name: Preflight Wine, microphone and loopback on a private 24 second chart
         timeout-minutes: 5
         run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh probe
+      - name: Check 1439 rapid transitions alongside both audio tracks
+        if: inputs.rapid_changes
+        timeout-minutes: 10
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh rapid
       - name: Record 3600 active seconds, decode every frame and analyze both audio tracks
+        if: ${{ !inputs.rapid_changes }}
         timeout-minutes: 76
         run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh full
       - uses: actions/upload-artifact@v4
