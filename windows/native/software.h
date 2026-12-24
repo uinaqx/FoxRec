@@ -5,6 +5,7 @@
 #include "desktop_sample.h"
 #include "raw_stream.h"
 #include "planar.h"
+#include "media_buffers.h"
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -180,6 +181,7 @@ public:
 class ScreenOutput {
     std::unique_ptr<Movie> movie;
     std::unique_ptr<SoftwareEncoder> software;
+    MediaBuffers buffers;
     // Keep the last complete WGC image alive for a static source. Samples
     // handed to the sink can outlive WriteSample. Never overwrite a published
     // image, even when the next update has the same dimensions.
@@ -232,8 +234,7 @@ public:
             pixels = fallback.data();
             pitch = layout.width * 4;
         }
-        com_ptr<IMFMediaBuffer> buffer;
-        check_hresult(MFCreateMemoryBuffer(bytes, buffer.put()));
+        auto buffer = buffers.acquire(bytes);
         BYTE* dest = nullptr;
         check_hresult(buffer->Lock(&dest, nullptr, nullptr));
         if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
@@ -282,6 +283,7 @@ public:
             << ",\"adjustedTimes\":" << sourceClock.adjusted << ",\"omitted\":" << (adaptive ? samples - submitted : 0)
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"superseded\":" << superseded
+            << ",\"buffersAllocated\":" << buffers.allocated << ",\"buffersReused\":" << buffers.reused
             << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
             << ",\"prefetched\":" << timing.prefetched << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed

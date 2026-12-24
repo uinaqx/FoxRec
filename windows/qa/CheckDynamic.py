@@ -108,6 +108,9 @@ def verify(folder, fps, seconds, tools, adaptive=False):
           f"Chart to video absolute time difference p95 {lag[int(.95 * len(lag))]:.4f} s, max {lag[-1]:.4f} s.")
     if adaptive:
         check(stats["timing"] == "source" and stats["pixelFormat"] == "nv12", "source timing unavailable")
+        check(stats["buffersAllocated"] + stats["buffersReused"] == stats["updated"] and
+              stats["buffersReused"] > stats["buffersAllocated"], "capture storage not recycled")
+        print(f"Media buffers: {stats['buffersAllocated']} allocated, {stats['buffersReused']} recycled")
         check(len(ids) == stats["submitted"] == stats["updated"] - stats["identical"] + stats["checkpoints"],
               "new or missing source-timed frames after encoding")
         check(repeated <= stats["checkpoints"], "unexpected duplicate scene IDs in source-timed capture")

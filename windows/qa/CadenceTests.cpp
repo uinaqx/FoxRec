@@ -1,6 +1,47 @@
 #include "../native/software.h"
 #include "../native/presentation.h"
 
+static void testBufferReuse() {
+    com_ptr<IMFMediaBuffer> retained;
+    {
+        MediaBuffers buffers;
+        auto a = buffers.acquire(64);
+        BYTE* p = nullptr;
+        check_hresult(a->Lock(&p, nullptr, nullptr));
+        p[0] = 42;
+        check_hresult(a->Unlock());
+        check_hresult(a->SetCurrentLength(1));
+        retained = a; a = nullptr;
+        auto b = buffers.acquire(64);
+        BYTE* q = nullptr;
+        check_hresult(b->Lock(&q, nullptr, nullptr));
+        if (q == p) throw std::runtime_error("Published pixels overwritten");
+        q[0] = 19;
+        check_hresult(b->Unlock());
+        check_hresult(b->SetCurrentLength(1));
+        // Sink callbacks can run on a different thread.
+        std::thread release([s = std::move(b)]() mutable { s = nullptr; });
+        release.join();
+        auto c = buffers.acquire(64);
+        DWORD length = 1;
+        BYTE* r = nullptr;
+        check_hresult(c->Lock(&r, nullptr, &length));
+        if (q != r || length || buffers.allocated != 2 || buffers.reused != 1)
+            throw std::runtime_error("Buffer was not recycled correctly");
+        check_hresult(c->Unlock());
+        auto large = buffers.acquire(4096);
+        DWORD capacity = 0;
+        check_hresult(large->GetMaxLength(&capacity));
+        if (capacity < 4096) throw std::runtime_error("Reused a different buffer size");
+    }
+    BYTE* still = nullptr;
+    DWORD n = 0;
+    check_hresult(retained->Lock(&still, nullptr, &n));
+    if (n != 1 || still[0] != 42) throw std::runtime_error("Invalid media lifetime");
+    check_hresult(retained->Unlock());
+    std::cout << "PASS retained sink reference, cross-thread recycling, size changes and release after stream end\n";
+}
+
 // Exercise window lifetime on two private off-screen windows. Never enumerate
 // or change the runner's real desktop, taskbars or Explorer preferences.
 static void testPresentation() {
@@ -76,6 +117,7 @@ int wmain(int argc, wchar_t** argv) {
         winrt::init_apartment();
         testPresentation();
         check_hresult(MFStartup(MF_VERSION));
+        testBufferReuse();
         writeChart(false);
         folder /= L"source";
         fs::create_directory(folder);
