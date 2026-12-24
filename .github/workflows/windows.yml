@@ -1,0 +1,87 @@
+name: Windows desktop checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  pull_request:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.405
+      - name: Check WPF icon references
+        run: ./windows/qa/CheckIcons.ps1
+      - name: Verify native machine and SDK
+        run: |
+          Get-ComputerInfo -Property WindowsProductName,OsVersion,OsBuildNumber,CsProcessors
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | Format-Table DeviceName,Bounds,Primary
+          dotnet --info
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne '${{ matrix.arch }}') { throw 'Architecture mismatch' }
+      - name: Compile recorder and package editor
+        run: |
+          ./windows/build.ps1 -Arch ${{ matrix.arch }} -Compact
+          $arch = '${{ matrix.arch }}'
+          $dist = if ($arch -eq 'arm64') { 'windows/dist/arm64/compact' } else { 'windows/dist/compact' }
+          $dir = (Resolve-Path "$dist/FoxRec-win-$arch").Path
+          "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
+      - name: Test editor, audio, preview and export
+        env:
+          FOXREC_TEST_PUBLIC_MEDIA: "1"
+        timeout-minutes: 15
+        run: |
+          & "$env:FOXREC_APP/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional" -CameraReference "$PWD/windows/qa/fixtures/astronaut.png"
+      - name: Verify offline HTML rendering and transparent video
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
+        timeout-minutes: 5
+        run: ./windows/qa/CheckMotion.ps1
+      - name: Verify the camera preview with the bundled video
+        timeout-minutes: 2
+        run: ./windows/qa/CheckStudio.ps1
+      - name: Test capture on synthetic chart
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
+        timeout-minutes: 8
+        run: ./windows/qa/CheckCharts.ps1
+      - name: Drive the standard app via desktop UI Automation
+        timeout-minutes: 5
+        shell: powershell
+        run: ./windows/qa/HostedJourney.ps1 -Exe "$env:FOXREC_APP/FoxRec.exe" -Output "$env:RUNNER_TEMP/journey"
+      - name: Measure preview and 1080p delivery
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
+        run: |
+          $project = (Resolve-Path "$env:FOXREC_APP/../Demo/project.foxrec").Path
+          $dest = "$env:RUNNER_TEMP/perf"
+          $app = Start-Process "$env:FOXREC_APP/FoxRec.exe" -Wait -PassThru -ArgumentList @('--benchmark',('"{0}"' -f $project),('"{0}"' -f $dest))
+          Get-Content "$dest/benchmark.txt"
+          if ($app.ExitCode -ne 0) { throw 'Performance test failed' }
+      - name: Diagnostic reports
+        if: failure()
+        run: |
+          foreach ($f in 'chart/*/capture.log','chart/*/encoder.log','functional/*/*.log') {
+            Get-ChildItem -Path "$env:RUNNER_TEMP/$f" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name; Get-Content -Tail 15 $_ }
+          }
+          if (Test-Path "$env:LOCALAPPDATA/FoxRec/crash.log") { Get-Content -Tail 60 "$env:LOCALAPPDATA/FoxRec/crash.log" }

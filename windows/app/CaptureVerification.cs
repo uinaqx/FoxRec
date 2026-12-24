@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -17,16 +18,71 @@ internal sealed partial class Editor
     sealed class ColorChart : Forms.Form
     {
         int phase;
+        readonly bool fullHd;
+        [StructLayout(LayoutKind.Sequential)]
+        struct MinMaxInfo
+        {
+            internal Drawing.Point Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack;
+        }
+        [DllImport("user32")]
+        static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        protected override void WndProc(ref Forms.Message message)
+        {
+            base.WndProc(ref message);
+            if (!fullHd || message.Msg != 0x24) return; // WM_GETMINMAXINFO, only for this test HWND.
+            var limits = Marshal.PtrToStructure<MinMaxInfo>(message.LParam);
+            limits.MinTrack = limits.MaxTrack = limits.MaxSize = new Drawing.Point(1920, 1080);
+            Marshal.StructureToPtr(limits, message.LParam, false);
+            message.Result = IntPtr.Zero;
+        }
+        internal void FitWindow(Desktop.Rect screen)
+        {
+            // Size via the HWND after Show. Form.Size is clamped to the
+            // desktop tracking size (1044 x 788 on 1024 x 768 runners).
+            if (!SetWindowPos(Handle, IntPtr.Zero, (screen.L + screen.R - 1920) / 2,
+                (screen.T + screen.B - 1080) / 2, 1920, 1080, 0x14)) throw new InvalidOperationException("Cannot size the HD test window");
+            Refresh();
+        }
         internal ColorChart(Desktop.Rect bounds, int width, int height)
         {
+            AutoScaleMode = Forms.AutoScaleMode.None;
             FormBorderStyle = Forms.FormBorderStyle.None;
             StartPosition = Forms.FormStartPosition.Manual;
             Location = new Drawing.Point(bounds.L + (bounds.R - bounds.L - width) / 2, bounds.T + (bounds.B - bounds.T - height) / 2);
+            // WGC can capture the whole window even on a small hosted desktop.
+            // Prevent WinForms from fitting the synthetic HD window to the monitor.
+            fullHd = width == 1920;
             ClientSize = new Drawing.Size(width, height);
             DoubleBuffered = true;
             ResizeRedraw = true;
             TopMost = true;
             Text = "FoxRec Capture test";
+        }
+        // Confirm the actual desktop sees the chart before starting either
+        // monitor backend. A busy or obscured desktop is not a video sample.
+        internal async Task VerifyVisible(Desktop.Rect area, Action<string> log)
+        {
+            int right = area.R - Width, bottom = area.B - Height;
+            using var pair = new Drawing.Bitmap(1, 2);
+            using var surface = Drawing.Graphics.FromImage(pair);
+            foreach (var origin in new[] {
+                new Drawing.Point(area.L, area.T), new Drawing.Point(right, area.T),
+                new Drawing.Point((area.L + right) / 2, (area.T + bottom) / 2),
+                new Drawing.Point(area.L, bottom), new Drawing.Point(right, bottom)
+            })
+            {
+                Location = origin;
+                Activate(); BringToFront(); Refresh();
+                await Task.Delay(350);
+                var center = PointToScreen(new Drawing.Point(ClientSize.Width / 2, ClientSize.Height / 2));
+                surface.CopyFromScreen(center.X, center.Y - 35, 0, 0, new Drawing.Size(1, 1));
+                surface.CopyFromScreen(center.X, center.Y + 35, 0, 1, new Drawing.Size(1, 1));
+                var a = pair.GetPixel(0, 0); var b = pair.GetPixel(0, 1);
+                bool visible = a.B > a.G + 45 && b.G > b.B + 45;
+                log($"Chart preflight {center.X},{center.Y} visible={visible} interactive={Environment.UserInteractive} session={Process.GetCurrentProcess().SessionId}");
+                if (visible) return;
+            }
+            throw new InvalidOperationException("The desktop is covered or unavailable. The synthetic chart must be visible before starting a display capture.");
         }
         internal void SetPhase(int state) { phase = state; Refresh(); }
         protected override void OnPaintBackground(Forms.PaintEventArgs e) { }
@@ -44,7 +100,7 @@ internal sealed partial class Editor
     // complete test region. No microphone, loopback or camera is requested.
     internal static int VerifyCapture(Application app, string mode, string output)
     {
-        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window") || Directory.Exists(output)) return 2;
+        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60") || Directory.Exists(output)) return 2;
         Directory.CreateDirectory(output);
         void Log(string line) => File.AppendAllText(Path.Combine(output, "test.txt"), line + Environment.NewLine);
         void Require(bool condition, string why) { if (!condition) throw new InvalidOperationException(why); }
@@ -57,24 +113,35 @@ internal sealed partial class Editor
             var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
-                bool fullHd = mode.StartsWith("gdi-1080", StringComparison.Ordinal);
+                bool window = mode.StartsWith("window", StringComparison.Ordinal);
+                bool fullHd = mode.Contains("1080", StringComparison.Ordinal);
+                bool hevc = mode.EndsWith("hevc", StringComparison.Ordinal);
+                int fps = hevc || mode.EndsWith("-60", StringComparison.Ordinal) ? 60 : 30;
                 int width = fullHd ? 1920 : 320, height = fullHd ? 1080 : 180;
-                var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && s.Bounds.R - s.Bounds.L >= width &&
-                    s.Bounds.B - s.Bounds.T >= height) ?? throw new InvalidOperationException($"Test requires a {width} × {height} display");
+                var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && (window ||
+                    s.Bounds.R - s.Bounds.L >= width && s.Bounds.B - s.Bounds.T >= height)) ?? throw new InvalidOperationException($"Test requires a {width} × {height} display");
                 view = new ColorChart(display.Bounds, Math.Max(440, width), Math.Max(260, height));
                 view.Show(); view.Refresh();
-                await Task.Delay(400);
+                if (!window) await view.VerifyVisible(display.Bounds, Log);
+                else
+                {
+                    if (fullHd) view.FitWindow(display.Bounds);
+                    await Task.Delay(400);
+                    if (fullHd) Require(view.ClientSize == new Drawing.Size(width, height), $"Window size {view.ClientSize}");
+                }
                 var center = view.PointToScreen(new Drawing.Point(view.ClientSize.Width / 2, view.ClientSize.Height / 2));
                 int x = center.X - display.Bounds.L, y = center.Y - display.Bounds.T;
                 Desktop.Rect? crop = new Desktop.Rect { L = x - width / 2, R = x + width / 2, T = y - height / 2, B = y + height / 2 };
-                if (mode == "window")
+                if (window)
                 {
-                    display = new Desktop.Source(view.Text, "window", view.Handle, display.Bounds);
+                    display = new Desktop.Source(view.Text, "window", view.Handle, display.Bounds, (uint)Environment.ProcessId);
+                    Require(!Desktop.WindowEnded(display), "live window detected as closed");
+                    Require(Desktop.WindowEnded(display with { ProcessId = uint.MaxValue }), "window identity changed");
                     crop = null;
                 }
                 Log($"Starting {mode} {display.Name} ({x},{y})");
-                bar = new RecordingBar(output, display, crop, mode.EndsWith("hevc", StringComparison.Ordinal) ? 60 : 30, 0,
-                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: mode.EndsWith("hevc", StringComparison.Ordinal), manual: true);
+                bar = new RecordingBar(output, display, crop, fps, 0,
+                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: hevc, manual: true);
                 bar.Completed += _ => completed.TrySetResult();
                 bar.Show();
                 async Task Until(Func<bool> condition, string what)
@@ -103,6 +170,9 @@ internal sealed partial class Editor
                 }
                 await Until(() => File.Exists(Path.Combine(output, ".ready")), "waiting for first frame");
                 await Task.Delay(650);
+                Require(bar.Statistics is { Available: true, Frames: > 0, MicSamples: 0, SystemSamples: 0 }, "live frame and disabled audio reporting");
+                bar.SetStopTimer(12);
+                Require(bar.StopTime is > 12 and < 17, "active time limit");
                 var commands = WindowsTray.WhileRecording(bar).ToList();
                 Require(commands.Count == 3 && commands.All(c => c.Enabled), "Tray capture actions");
                 commands.Single(c => c.Name == "mark").Run();
@@ -122,9 +192,27 @@ internal sealed partial class Editor
                 ClickUi(bar, "recorder.recording.manual-focus");
                 ClickUi(bar, "recorder.recording.marker");
                 await Task.Delay(670);
-                ClickUi(bar, "recorder.stop");
-                await completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
-                view.Close();
+                Require(bar.Statistics!.FreeMiB > 0, "free space reporting");
+                Log($"Live stats {bar.Statistics.Frames} frames, {bar.Statistics.FreeMiB} MiB free, no inactive audio data");
+                if (mode == "gdi-hevc") bar.SetStopTimer(.12);
+                else if (mode == "window")
+                {
+                    view.Close();
+                    Require(Desktop.WindowEnded(display), "window closure not detected by controller");
+                }
+                else
+                {
+                    bar.SetStopTimer(0);
+                    Require(bar.StopTime == null, "cancel time limit");
+                    ClickUi(bar, "recorder.stop");
+                }
+                await completed.Task.WaitAsync(TimeSpan.FromSeconds(mode == "window" ? 10 : 30));
+                if (!view.IsDisposed) view.Close();
+                if (mode == "window")
+                {
+                    Require(File.Exists(Path.Combine(output, "capture-stats.json")), "missing final counters after window close");
+                    Log("PASS target window closed without a manual stop, video counters finalized");
+                }
 
                 var project = Project.Create(output);
                 Require(mode == "window" || project.Width == width && project.Height == height, "physical region size");
@@ -142,9 +230,18 @@ internal sealed partial class Editor
                 {
                     var a = capture.Frame.GetPixel(80, 26);
                     var b = capture.Frame.GetPixel(80, 64);
+                    if ((normal + reversed + invalid) % 6 == 0) Log($"Chart RGB {a.Red},{a.Green},{a.Blue} / {b.Red},{b.Green},{b.Blue}");
                     if (a.Blue > a.Green + 45 && b.Green > b.Blue + 45) normal++;
                     else if (b.Blue > b.Green + 45 && a.Green > a.Blue + 45) reversed++;
                     else invalid++;
+                }
+                if (File.Exists(Path.Combine(output, "capture-stats.json")))
+                {
+                    Log(File.ReadAllText(Path.Combine(output, "capture-stats.json")));
+                    var report = new RecordingDetails(output, new RecordingSource(Guid.Empty, "private-qa-window",
+                        project.Width, project.Height, project.Duration, project.AudioLead, project.Markers));
+                    Require(report.Sections.Count >= 2 && !report.Summary.Contains("private-qa-window") &&
+                        (report.Summary.Contains("GDI") || report.Summary.Contains("WGC")), "recording summary");
                 }
                 Log($"Video {project.Width}x{project.Height} {project.Duration:F3}s, normal {normal}, reversed {reversed}, other {invalid}");
                 Log($"Markers {project.Markers[0]:F3}s and {project.Markers[1]:F3}s, pause {ClockState()[0] / 1e7:F3}s, pointer samples {times.Length}");

@@ -1,0 +1,211 @@
+name: Windows release validation
+on:
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Optional empty GitHub draft release ID for this commit on main
+        required: false
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Portable ${{ matrix.arch }} with Whisper ${{ matrix.model }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        model: [base, small]
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.405
+      - name: Build and test from a clean ZIP extraction
+        run: ./windows/qa/VerifyPortable.ps1 -Arch ${{ matrix.arch }} -Model ${{ matrix.model }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.model == 'base'
+        with:
+          name: files-${{ matrix.arch }}
+          path: ${{ runner.temp }}/payload.sha256
+          if-no-files-found: error
+          retention-days: 1
+      - name: Test HTML transparency and editing
+        run: ./windows/qa/CheckMotion.ps1
+      - name: Verify the camera preview with the bundled video
+        timeout-minutes: 2
+        run: ./windows/qa/CheckStudio.ps1
+      - name: Test real screen and window capture of the test chart
+        run: ./windows/qa/CheckCharts.ps1
+      - name: Drive the extracted application from recording to export
+        if: matrix.model == 'base'
+        shell: powershell
+        run: ./windows/qa/HostedJourney.ps1 -Exe "$env:FOXREC_APP/FoxRec.exe" -Output "$env:RUNNER_TEMP/journey"
+      - name: Collect camera, audio, motion and editor checks
+        run: ./windows/qa/CollectReports.ps1 -Arch ${{ matrix.arch }} -Model ${{ matrix.model }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-reports-${{ matrix.arch }}-${{ matrix.model }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Export and decode sample videos
+        if: matrix.arch == 'x64' && matrix.model == 'base'
+        run: ./windows/qa/VerifyExamples.ps1 -Folder proof
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x64' && matrix.model == 'base'
+        with:
+          name: dist-examples
+          path: proof/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-portable-${{ matrix.arch }}-${{ matrix.model }}
+          path: windows/dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  installer:
+    name: Package ${{ matrix.arch }} installer
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist-portable-${{ matrix.arch }}-base
+          path: archives
+      - uses: actions/download-artifact@v5
+        with:
+          name: files-${{ matrix.arch }}
+          path: setup
+      - name: Verify and extract NSIS
+        run: bash windows/qa/PrepareNSIS.sh
+      - name: Build setup from the tested portable files
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C.UTF-8
+          pwsh -NoProfile -Command "[IO.Compression.ZipFile]::ExtractToDirectory('archives/FoxRec-Windows-$ARCH-compact.zip', 'stage', [Text.Encoding]::UTF8)"
+          (cd stage && find . -type f -printf '%P\0' | xargs -0 sha256sum | sort) > "$RUNNER_TEMP/staged.sha256"
+          sort setup/payload.sha256 | diff -u - "$RUNNER_TEMP/staged.sha256"
+          echo "Verified all staged filenames and contents against the Windows extraction."
+          pwsh -NoProfile -File windows/build-installer.ps1 -Arch "$ARCH" -Stage stage -Output "$PWD/setup/FoxRec-Windows-$ARCH-compact-Setup.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-setup-${{ matrix.arch }}
+          path: setup/FoxRec-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  install:
+    name: Install, upgrade and uninstall on ${{ matrix.arch }}
+    needs: installer
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist-setup-${{ matrix.arch }}
+          path: setup
+      - uses: actions/download-artifact@v5
+        with:
+          name: files-${{ matrix.arch }}
+          path: setup
+      - uses: actions/download-artifact@v5
+        if: matrix.arch == 'x64'
+        with:
+          name: dist-setup-arm64
+          path: setup
+      - name: Verify installed files, export, repair and user file retention
+        shell: pwsh
+        run: ./windows/qa/VerifyInstall.ps1 -Arch ${{ matrix.arch }} -Folder setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-installed-${{ matrix.arch }}
+          path: installed-${{ matrix.arch }}.txt
+          if-no-files-found: error
+          retention-days: 1
+  verify:
+    name: Verify release files
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: dist-*
+          path: delivery
+          merge-multiple: true
+      - name: Test release archives and produce SHA256 report
+        env:
+          DRAFT_ID: ''
+        run: bash windows/qa/StageRelease.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-qa
+          path: |
+            delivery/FoxRec-QA.zip
+            delivery/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  upload:
+    name: Attach verified assets to the empty draft
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'uinaqx/FoxRec' && inputs.draft_id != ''
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: dist-*
+          path: delivery
+          merge-multiple: true
+      - name: Compare SHA256 digests on the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+        run: bash windows/qa/StageRelease.sh

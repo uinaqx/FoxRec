@@ -1,5 +1,8 @@
 #include "media.h"
+#include "audio_clock.h"
+#include "status.h"
 #include "software.h"
+#include "resume.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
@@ -27,9 +30,18 @@ struct Target {
 };
 
 std::string cursorName(HCURSOR c) {
-    static auto hand = LoadCursorW(nullptr, IDC_HAND), ibeam = LoadCursorW(nullptr, IDC_IBEAM),
-                cross = LoadCursorW(nullptr, IDC_CROSS);
-    return c == hand ? "hand" : c == ibeam ? "text" : c == cross ? "cross" : "arrow";
+    struct Entry { HCURSOR cursor; const char* shape; };
+    static const Entry shapes[] = {
+        {LoadCursorW(nullptr, IDC_ARROW), "arrow"}, {LoadCursorW(nullptr, IDC_HAND), "hand"},
+        {LoadCursorW(nullptr, IDC_IBEAM), "text"}, {LoadCursorW(nullptr, IDC_CROSS), "cross"},
+        {LoadCursorW(nullptr, IDC_SIZEALL), "move"}, {LoadCursorW(nullptr, IDC_SIZENS), "ns"},
+        {LoadCursorW(nullptr, IDC_SIZEWE), "ew"}, {LoadCursorW(nullptr, IDC_SIZENESW), "nesw"},
+        {LoadCursorW(nullptr, IDC_SIZENWSE), "nwse"}, {LoadCursorW(nullptr, IDC_NO), "no"},
+        {LoadCursorW(nullptr, IDC_WAIT), "wait"}, {LoadCursorW(nullptr, IDC_APPSTARTING), "busy"},
+        {LoadCursorW(nullptr, IDC_HELP), "help"}
+    };
+    if (c) for (const auto& entry : shapes) if (entry.cursor == c) return entry.shape;
+    return "arrow";
 }
 
 bool shouldStop(HANDLE parent) {
@@ -46,6 +58,7 @@ bool shouldStop(HANDLE parent) {
 struct Take {
     long long epoch{}, pauseStart{}, nextClockRetry{};
     bool clockPending{};
+    ResumeWindow resume;
     unsigned clockFailures{};
     std::vector<std::thread> tracks;
     void prepareAudio(int mask, HANDLE parent) {
@@ -53,7 +66,7 @@ struct Take {
         if (mask & 2) tracks.emplace_back(audioTrack, false);
         // Start WASAPI in parallel before accepting the first video frame.
         // A slow or absent input must not hold up the screen indefinitely.
-        const auto deadline = clock100() + 18000000;
+        const auto deadline = clock100() + AudioWarmup::overall;
         while (audioReady.load() < static_cast<int>(tracks.size()) && !shouldStop(parent) && clock100() < deadline) Sleep(5);
     }
     void start(int mask, long long now) {
@@ -61,9 +74,10 @@ struct Take {
         audioEpoch.store(epoch);
         if ((mask & 4) && !cameraOnly) tracks.emplace_back(cameraTrack, epoch);
     }
-    bool checkPause() {
+    bool checkPause(int desktopFps = 0) {
         std::error_code ec;
         bool requested = fs::exists(folder / L".pause", ec);
+        if (paused.load()) requested = resume.hold(true, requested || ec, clock100(), desktopFps);
         if (!ec && requested != paused.load()) {
             const auto now = clock100();
             if (requested) pauseStart = now;
@@ -119,6 +133,26 @@ void recordCamera(int mask, HANDLE parent) {
         throw std::runtime_error("No camera recording was produced");
 }
 
+// Sleep(1) can wake a full display tick late. Give this recorder a private
+// one-shot timer instead of changing the timer resolution of the desktop.
+// Values have the same 100 ns units as the capture clock.
+class FrameWait {
+    winrt::handle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                               TIMER_MODIFY_STATE | SYNCHRONIZE)};
+public:
+    void untilNext(long long remaining) {
+        if (timer) {
+            LARGE_INTEGER delay{};
+            // Bound stop and pause response time even for a 30 Hz recording.
+            delay.QuadPart = -std::clamp<long long>(remaining, 1, 100000);
+            if (SetWaitableTimer(timer.get(), &delay, 0, nullptr, nullptr, FALSE) &&
+                WaitForSingleObject(timer.get(), 30) == WAIT_OBJECT_0) return;
+            timer.close();
+        }
+        Sleep(static_cast<DWORD>(std::clamp<long long>(remaining / 10000 - 2, 1, 6)));
+    }
+};
+
 void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     DWORD originalPID = 0;
     if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
@@ -132,6 +166,16 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     auto closed = std::make_shared<std::atomic_bool>(false);
     GraphicsCaptureItem::Closed_revoker handler;
     RECT originalBounds = t.bounds();
+    auto configureSession = [fps](const auto& stream) {
+        stream.IsCursorCaptureEnabled(false);
+        // Recent WGC implementations can filter a compositor update that
+        // lands just before the application sampling deadline. Allow nearby
+        // updates without changing the requested output rate.
+        if constexpr (requires { stream.MinUpdateInterval(8ms); }) {
+            try { stream.MinUpdateInterval(fps == 60 ? 8ms : 14ms); }
+            catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
+        }
+    };
     if (compatibility) {
         if (t.window || !t.monitor) throw std::runtime_error("Compatibility mode requires a monitor.");
         size.Width = originalBounds.right - originalBounds.left;
@@ -153,7 +197,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         size = item.Size();
         pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
         session = pool.CreateCaptureSession(item);
-        session.IsCursorCaptureEnabled(false);
+        configureSession(session);
         handler = item.Closed(winrt::auto_revoke, [closed](auto&&, auto&&) { *closed = true; });
     }
     int w = (t.width > 0 ? t.width : size.Width) & ~1;
@@ -161,6 +205,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     if (w < 2 || h < 2 || w > 16384 || h > 16384 || t.x < 0 || t.y < 0 || t.x > size.Width - w || t.y > size.Height - h)
         throw std::runtime_error("Invalid source rectangle");
 
+    desktop_sample::Statistics checks;
     std::unique_ptr<DesktopCopy> desktop;
     if (compatibility) desktop = std::make_unique<DesktopCopy>();
     FrameLayout layout;
@@ -181,16 +226,35 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         layout.reset(sw, sh, w, h);
     };
     prepare();
+    auto closeGraphics = [&] {
+        // Only the capture thread touches the immediate context. All mapped
+        // frames and temporary textures are out of scope when we get here.
+        if (context) { context->ClearState(); context->Flush(); }
+        auto close = [](auto& resource) {
+            if (!resource) return;
+            try { resource.Close(); }
+            catch (const winrt::hresult_error& error) {
+                constexpr uint32_t alreadyClosed = 0x80000013u; // RO_E_CLOSED, absent in some MinGW headers
+                if (static_cast<uint32_t>(error.code().value) != alreadyClosed) throw;
+            }
+            resource = nullptr;
+        };
+        close(session);
+        close(pool);
+    };
     ScreenOutput movie(w, h, fps, compatibility);
     std::ofstream csv(folder / L"pointer.csv");
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
     const size_t byteCount = static_cast<size_t>(w) * h * 4;
     std::vector<BYTE> pixels(compatibility ? 0 : byteCount);
+    FrameWait wait;
     Take take;
     take.prepareAudio(mask, parent);
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
     if (session) session.StartCapture();
     auto deadline = clock100() + 80000000;
+    bool resumeCapture = false;
+    long long delivered = 0, resized = 0, superseded = 0;
     while (!closed->load() && !shouldStop(parent)) {
         DWORD pid = 0;
         if (t.window && (!IsWindow(t.window) || !GetWindowThreadProcessId(t.window, &pid) || pid != originalPID)) {
@@ -198,26 +262,54 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             break;
         }
         if (!take.epoch && clock100() > deadline) throw std::runtime_error("No frames from Windows Graphics Capture");
-        if (take.epoch && take.checkPause()) {
-            if (pool) for (int i = 0; i < 3 && pool.TryGetNextFrame(); ++i) {}
+        if (take.epoch && take.checkPause(compatibility ? fps : 0)) {
+            // Drop the old DC while paused. Any in-flight encoder writes
+            // retain their own DIBs via shared ownership.
+            desktop.reset();
+            if (pool && !resumeCapture) {
+                // No frame from the pause interval may become the first
+                // frame after resume. Static windows do not send another
+                // image after a paused repaint, so restart the session too.
+                closeGraphics();
+                resumeCapture = true;
+            }
             Sleep(10);
             continue;
         }
+        if (compatibility && !desktop) desktop = std::make_unique<DesktopCopy>();
+        if (resumeCapture) {
+            auto current = item.Size();
+            if (current.Width > 1 && current.Height > 1) { size = current; prepare(); }
+            pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
+            session = pool.CreateCaptureSession(item);
+            configureSession(session);
+            session.StartCapture();
+            resumeCapture = false;
+        }
         auto now = clock100();
         auto elapsed = take.epoch ? now - take.epoch - pausedTotal100.load() : 0;
-        if (elapsed < nextDue) { Sleep(1); continue; }
+        if (elapsed < nextDue) {
+            wait.untilNext(nextDue - elapsed);
+            continue;
+        }
+        // Publish the clock only when the first complete frame is available.
+        // Reusing the time sampled before a cold BitBlt or GPU map would
+        // backdate the epoch into packets already discarded during warm-up.
         std::shared_ptr<BYTE> surface;
         if (desktop) {
             auto bounds = t.bounds();
             if (!EqualRect(&originalBounds, &bounds)) {
                 report("Monitor layout changed. Recording stopped and saved."); break;
             }
-            surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h);
-            if (!take.epoch) take.start(mask, now);
+            surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h, checks);
+            if (!take.epoch) take.start(mask, clock100());
         } else if (auto latest = pool.TryGetNextFrame()) {
             for (int i = 0; i < 2; i++) {
+                if (fps == 60 && take.epoch && keepCaptureFrame(fps, now, latest.SystemRelativeTime().count())) break;
                 auto next = pool.TryGetNextFrame();
                 if (!next) break;
+                ++superseded;
+                latest.Close();
                 latest = std::move(next);
             }
             auto content = latest.ContentSize();
@@ -225,7 +317,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 // A growing window may have been clipped to the old pool. Drop
                 // that frame, release all surfaces, then request its new size.
                 latest.Close(); latest = nullptr;
-                size = content;
+                ++resized; size = content;
                 prepare();
                 pool.Recreate(device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, size);
                 continue;
@@ -240,7 +332,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
                 layout.copy(pixels.data(), static_cast<const BYTE*>(map.pData), map.RowPitch);
                 context->Unmap(staging.get(), 0);
-                if (!take.epoch) take.start(mask, now);
+                ++delivered;
+                if (!take.epoch) take.start(mask, clock100());
             }
         }
         // Start the clock on the first real frame, never write a black lead-in.
@@ -250,6 +343,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         nextDue = (frame + 1) * 10000000 / fps;
         movie.write(pixels, std::move(surface), byteCount, pts, nextDue - pts);
         ++samples;
+        liveStatus.frame();
         if (!frames) signalReady(take.epoch, w, h);
         frames = frame + 1;
 
@@ -266,32 +360,65 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
             csv.flush();
             if (!csv) throw std::runtime_error("Unable to save pointer data. Check disk space.");
             std::error_code ec;
-            if (auto space = fs::space(folder, ec); !ec && space.available < 64ULL * 1024 * 1024) {
-                report("Low disk space. Recording stopped and saved.");
-                break;
+            if (auto space = fs::space(folder, ec); !ec) {
+                liveStatus.storage(space.available);
+                if (space.available < 64ULL * 1024 * 1024) {
+                    report("Low disk space. Recording stopped and saved.");
+                    break;
+                }
             }
         }
     }
+    // All submitted frames own their storage. Finalize the recording and
+    // its index before asking the graphics service to tear down the session.
+    // A delayed service reply must not hold the last video fragment open.
     take.stop();
-    if (session) session.Close();
-    if (pool) pool.Close();
     csv.close();
-    movie.close(samples, nextDue, fps, compatibility);
+    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks);
+    handler.revoke();
+    staging = nullptr;
+    closeGraphics();
+    item = nullptr;
     if (closed->load()) report("Capture source closed. Recording saved.");
     if (!frames) throw std::runtime_error("No screen frames were recorded.");
 }
 
+// A private stop event and the editor process both bound the preview
+// lifetime. This path has no microphone, writer, recording or project folder.
+static int runPreview(wchar_t** args) {
+    previewMap = args[2];
+    if (!std::wstring_view(previewMap).starts_with(L"Local\\FoxRec-preview-")) return 2;
+    winrt::handle parent(OpenProcess(SYNCHRONIZE, FALSE, std::stoul(args[3])));
+    winrt::handle finished(OpenEventW(SYNCHRONIZE, FALSE, (previewMap + L"-stop").c_str()));
+    if (!parent || !finished) return 2;
+    cameraId = args[4];
+    cameraHeight = _wtoi(args[5]);
+    cameraFps = _wtoi(args[6]);
+    if (cameraFps != 30 && cameraFps != 60) return 2;
+    HANDLE ends[]{parent.get(), finished.get()};
+    if (WaitForMultipleObjects(2, ends, FALSE, 0) != WAIT_TIMEOUT) return 0;
+    std::thread camera([] { cameraTrack(0); cameraDone.store(true); });
+    while (!cameraDone.load() && WaitForMultipleObjects(2, ends, FALSE, 40) == WAIT_TIMEOUT) {}
+    stopping.store(true);
+    camera.join();
+    return previewDelivered.load() ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t** argv) {
     bool devices = argc == 2 && std::wstring(argv[1]) == L"--devices";
-    if (!devices && (argc < 10 || argc > 17)) return 2;
-    if (!devices) folder = argv[1];
+    demoPreview = argc == 7 && std::wstring_view(argv[1]) == L"--demo-preview";
+    previewOnly = demoPreview || (argc == 7 && std::wstring_view(argv[1]) == L"--camera-preview");
+    if (!devices && !previewOnly && (argc < 10 || argc > 19)) return 2;
+    if (!devices && !previewOnly) folder = argv[1];
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         winrt::init_apartment();
         check_hresult(MFStartup(MF_VERSION));
         if (devices) { listDevices(); MFShutdown(); return 0; }
+        if (previewOnly) { auto result = runPreview(argv); MFShutdown(); return result; }
         // Every take must start in a new folder. Never truncate existing footage.
-        for (const auto name : {L"screen.mp4", L"pointer.csv", L"system.wav", L"mic.wav", L"camera.mp4", L"camera-recording.mp4"})
+        for (const auto name : {L"screen.mp4", L"pointer.csv", L"system.wav", L"mic.wav", L"camera.mp4", L"camera-recording.mp4",
+                                L"mic-stats.json", L"system-stats.json", L"capture-stats.json"})
             if (fs::exists(folder / name)) throw std::runtime_error("This recording folder already contains media.");
         Target t;
         auto handle = std::stoull(argv[3]);
@@ -315,6 +442,8 @@ int wmain(int argc, wchar_t** argv) {
         compactWindow = t.window && argc >= 16 && _wtoi(argv[15]);
         cameraFps = cameraOnly ? rate : 30;
         if (argc >= 17 && std::wstring_view(argv[16]).starts_with(L"Local\\FoxRec-preview-")) previewMap = argv[16];
+        if (argc >= 18) liveStatus.connect(argv[17]);
+        if (argc >= 19) cameraHeight = _wtoi(argv[18]);
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
         else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop");

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -22,13 +23,16 @@ internal sealed class RecorderIsland : Window
     readonly Func<RecorderIsland, string, int, int, bool> begin;
     readonly Func<Window, bool> open;
     readonly Action showLibrary;
+    readonly Func<Window, bool>? recent;
     readonly Action? importVideo, importDog, sample;
     readonly Action openSettings;
     static readonly string[] modes = [.. views.Modes, "camera", "mirror"];
     string mode;
     Popup? popover;
-    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null)
+    GuidedTour? guide;
+    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null, Func<Window, bool>? recent = null)
     {
+        this.recent = recent;
         this.importVideo = importVideo; this.importDog = importDog; this.sample = sample;
         this.begin = begin; this.open = open; this.showLibrary = showLibrary; this.openSettings = openSettings;
         mode = SettingsStore.ReadPreference(modeFile, views.Modes[0]);
@@ -36,9 +40,38 @@ internal sealed class RecorderIsland : Window
         Configure(this); Title = "FoxRec";
         Loaded += (_, _) => Locate(this);
         Closed += (_, _) => Dismiss();
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { if (popover?.IsOpen == true) Dismiss(); else Close(); e.Handled = true; } };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.F1) { Dismiss(); StartGuide(); e.Handled = true; }
+            else if (e.Key == Key.Escape)
+            {
+                if (guide?.Open == true) guide.Stop();
+                else if (popover?.IsOpen == true) Dismiss();
+                else Close();
+                e.Handled = true;
+            }
+        };
         Render();
     }
+    internal void StartGuide(bool remember = true)
+    {
+        UpdateLayout();
+        if (FindButton(this, "recorder.source") is not Button source ||
+            FindButton(this, "microphone") is not Button inputs || FindButton(this, "destination") is not Button save) return;
+        (guide ??= new(this)).Start([
+            new(source, "film", Text("选择录制范围", "Choose what to capture"),
+                Text("单击这里或滚动鼠标，在显示器、窗口、区域、仅摄像头和投屏窗口之间切换。",
+                    "Click or scroll here for a display, window, region, camera or mirrored mobile window."), PlacementMode.Top),
+            new(inputs, "microphone", Text("选择声音与摄像头", "Choose inputs"),
+                Text("每个输入都能单独开启和选设备。系统声音会录下所选输出设备播放的全部声音。",
+                    "Choose each device independently. System audio includes everything playing on the selected output."), PlacementMode.Top),
+            new(save, "folder", Text("设置保存位置", "Set the project folder"),
+                Text("打开设置选择保存位置和帧率，也可试用示例副本。点红色按钮开始录制，按 F1 重看引导。",
+                    "Choose a project folder, adjust frame rate or try a sample. The red button starts recording. F1 replays this tour."), PlacementMode.Top)
+        ], remember ? () => SettingsStore.FinishTour(true) : null);
+    }
+    internal GuidedTour? ActiveGuide => guide;
+
     public static void Configure(Window window)
     {
         window.FontFamily = App.InterfaceFont; window.WindowStyle = WindowStyle.None; window.AllowsTransparency = true; window.Background = Brushes.Transparent;
@@ -75,7 +108,7 @@ internal sealed class RecorderIsland : Window
         var setup = mode is "camera" or "mirror" ? ExtraSource(views.Setup["display"][mode == "camera" ? Inputs | 4 : Inputs]) : views.Setup[mode][Inputs];
         Content = Shell(views.Draw(setup, new() { Invoke = Act, Drag = DragMove }));
     }
-    void Dismiss() { if (popover != null) popover.IsOpen = false; popover = null; }
+    void Dismiss() { guide?.Stop(); if (popover != null) popover.IsOpen = false; popover = null; }
     void Act(string id, Button anchor, int step)
     {
         Dismiss();
@@ -118,6 +151,16 @@ internal sealed class RecorderIsland : Window
             var picker = CaptureDevices.Picker(bit);
             picker.Margin = new Thickness(0, 8, 0, 0);
             panel.Children.Add(picker);
+            if (bit == 4)
+            {
+                var studio = DS.PillButton(Text("取景与画面设置…", "Camera studio…"), () =>
+                {
+                    Dismiss();
+                    new CameraStudio(false, mode == "camera" ? Fps : 30) { Owner = this }.ShowDialog();
+                }, "camera", id: "recorder.camera.studio");
+                studio.Margin = new Thickness(0, 10, 0, 0);
+                panel.Children.Add(studio);
+            }
             var hint = DS.Text(id switch
             {
                 "microphone" => Text("独立保存为 mic.wav，可在编辑器调节音量", "Saved as mic.wav; adjustable in editor"),
@@ -163,9 +206,19 @@ internal sealed class RecorderIsland : Window
             if (importVideo != null) AddItem("plus", Text("从视频新建项目…", "New from video…"), () => { showLibrary(); Close(); importVideo(); });
             if (importDog != null) AddItem("download", Text("导入 DogSC 工程…", "Import DogSC project…"), () => { showLibrary(); Close(); importDog(); });
             if (sample != null) AddItem("play", Text("打开示例副本", "Try a sample project"), () => { showLibrary(); Close(); sample(); });
-            AddItem("film", Text("最近项目", "Recent projects"), () => { showLibrary(); Close(); });
+            AddItem("pencil", Text("准备提词稿…", "Prepare script…"), () =>
+            {
+                var prompt = new Teleprompter(capture: false) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+                prompt.ShowDialog();
+            });
+            AddItem("film", Text("最近项目", "Recent projects"), () =>
+            {
+                if (recent == null) { showLibrary(); Close(); }
+                else if (recent(this)) Close();
+            });
             AddItem("folder", Text("打开录制目录", "Open recordings folder"), () => FileLocations.OpenFolder(SettingsStore.ProjectsFolder));
             AddItem("settings", Text("设置…", "Settings…"), () => openSettings());
+            AddItem("info", Text("录制分步引导   F1", "Recorder tour   F1"), () => StartGuide());
             AddItem("globe", English ? "简体中文" : "English", () => { Toggle(); Render(); });
             panel.Children.Add(new Border { Height = 1, Background = DS.Hairline, Margin = new Thickness(4, 4, 4, 4) });
             AddItem("close", Text("关闭", "Close"), Close);
@@ -176,8 +229,9 @@ internal sealed class RecorderIsland : Window
         popover = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Top, VerticalOffset = -2, StaysOpen = false, AllowsTransparency = true, Child = shell };
         popover.IsOpen = true;
     }
-    static Button? FindButton(DependencyObject root, string id)
+    internal static Button? FindButton(DependencyObject? root, string id)
     {
+        if (root == null) return null;
         if (root is Button b && AutomationProperties.GetAutomationId(b) == id) return b;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
             if (FindButton(VisualTreeHelper.GetChild(root, i), id) is { } found) return found;
@@ -191,29 +245,40 @@ internal sealed partial class Editor
     internal void Record()
     {
         if (recording || operation != null) return;
+        StopAudition();
+        if (completion != null) { RevealWindow(); return; }
         if (island != null) { island.Activate(); return; }
+        if (!FlushSave()) return;
+        FloatingMemo.Current?.Close();
         PausePlayer(); if (IsVisible) Hide();
         island = new RecorderIsland(StartTake, owner =>
         {
             var file = new Microsoft.Win32.OpenFileDialog { Filter = "FoxRec (*.foxrec;*.dogscwin)|*.foxrec;*.dogscwin" };
             if (file.ShowDialog(owner) != true) return false;
-            try { var p = Project.Open(file.FileName); Show(); Load(p); Activate(); return true; }
+            try { if (ReadOrRecover(owner, file.FileName) is not { } p) return false; Show(); Load(p); Activate(); return true; }
             catch (Exception ex) { MessageBox.Show(owner, ex.Message, "FoxRec"); return false; }
-        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample);
+        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample, BrowseRecent);
         island.Closed += (_, _) => { island = null; if (!recording && !IsVisible) { if (doc == null) Close(); else { Show(); Activate(); } } };
-        island.Show();
+        var current = island;
+        current.Show();
+        if (interactive && !SettingsStore.TourSeen(true))
+            current.Dispatcher.InvokeAsync(() => { if (current == island && current.IsVisible) current.StartGuide(); },
+                System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
     bool StartTake(RecorderIsland owner, string mode, int fps, int mask)
     {
         if (mode == "camera")
         {
+            var studio = new CameraStudio(true, fps) { Owner = owner };
+            studio.ShowDialog();
+            if (!studio.Accepted) return false;
             var camera = new Desktop.Source(Text("仅摄像头", "Camera only"), "camera", IntPtr.Zero, default);
-            return CaptureDevices.CountIn(owner, camera) && LaunchRecordingBar(camera, null, fps, mask | 4);
+            return CaptureDevices.RoomForTake(owner, camera, null, fps, mask) && CaptureDevices.CountIn(owner, camera) && LaunchRecordingBar(camera, null, fps, mask | 4);
         }
-        if (PickSource(owner, mode, fps) is not { } target) return false;
+        if (PickSource(owner, mode, fps, mask) is not { } target) return false;
         Desktop.Rect? crop = null;
-        if (mode == "area") { crop = new AreaSelection(owner, target, fps).Select(); if (crop == null) return false; }
-        return CaptureDevices.CountIn(owner, target) && LaunchRecordingBar(target, crop, fps, mask);
+        if (mode == "area") { crop = new AreaSelection(owner, target, fps, mask).Select(); if (crop == null) return false; }
+        return CaptureDevices.RoomForTake(owner, target, crop, fps, mask) && CaptureDevices.CountIn(owner, target) && LaunchRecordingBar(target, crop, fps, mask);
     }
 
     bool LaunchRecordingBar(Desktop.Source target, Desktop.Rect? crop, int fps, int mask, bool? useDesktop = null)
@@ -225,14 +290,14 @@ internal sealed partial class Editor
                 throw new IOException(Text("目标窗口或显示器已更改，请重新选择录制来源。", "The source changed or closed. Choose it again."));
             bool compatibility = target.Kind == "monitor" && (useDesktop ?? SettingsStore.CompatibilityCapture);
             var bar = new RecordingBar(folder, target, crop, fps, mask, compatibility);
-            bar.Completed += dir =>
+            bar.Completed += async dir =>
             {
-                recording = false;
-                Show(); Activate();
                 var log = CaptureMessages.Report(dir);
                 var message = string.Join(Environment.NewLine, log.Split('\n').Select(CaptureMessages.Explain));
                 if (CaptureMessages.MayOfferDesktopRetry(target.Kind, compatibility, File.Exists(Path.Combine(dir, ".ready")), log))
                 {
+                    recording = false;
+                    Show(); Activate();
                     var prompt = Text("本次用兼容模式重试吗？会录下所选显示器或区域中可见的所有窗口。默认设置保持不变。",
                         "Retry in compatibility mode for this take? All windows visible in the selected display or area will be recorded. Default settings will stay unchanged.");
                     if (MessageBox.Show(this, message + "\n\n" + prompt, "FoxRec", MessageBoxButton.YesNo,
@@ -249,10 +314,19 @@ internal sealed partial class Editor
                     if (!File.Exists(Path.Combine(dir, "screen.mp4")))
                         throw new IOException(Text("没有生成主视频。请确认程序文件完整，Windows N 版本需安装媒体功能包。",
                             "No main video was saved. Check the app files and the Media Feature Pack on Windows N."));
-                    Load(Project.Create(dir));
-                    if (message.Length > 0) ShowToast(message);
+                    var lastClick = bar.LastStopClick;
+                    string? preset = SettingsStore.RecordingPreset;
+                    var result = await Task.Run(() => PrepareTake(dir, lastClick, message, preset));
+                    recording = false;
+                    PresentTake(result, target);
                 }
-                catch (Exception ex) { Error(new IOException((message.Length > 0 ? message : ex.Message) + Environment.NewLine + dir)); }
+                catch (Exception ex)
+                {
+                    recording = false; completion = null;
+                    Show(); Activate();
+                    if (doc == null) Empty();
+                    Error(new IOException((message.Length > 0 ? message : ex.Message) + Environment.NewLine + dir));
+                }
             };
             bar.Discarded += () =>
             {

@@ -1,0 +1,203 @@
+﻿# Exercise the normal executable, using UI Automation from a separate process.
+# Only a synthetic window is selected. Never use the desktop or any audio input.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Output)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    (Test-Path -LiteralPath $Output)) { throw 'Use a clean hosted test profile and a new scratch directory.' }
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class AffinityQA {
+    public static void HoldRead(string path) {
+        var reader = System.IO.File.OpenRead(path);
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused) {
+            System.Threading.Thread.Sleep(100);
+            reader.Dispose();
+        });
+    }
+    [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr window, out uint flags);
+}
+"@
+$bin = Split-Path -Parent (Resolve-Path -LiteralPath $Exe).ProviderPath
+$Output = (New-Item -ItemType Directory -Path $Output).FullName
+$profileDir = Join-Path $env:LOCALAPPDATA 'FoxRec'
+$null = New-Item -ItemType Directory -Force -Path $profileDir
+$prior = @{}
+foreach ($file in 'settings.json','language','recorder.mode','recent.json') {
+    $path = Join-Path $profileDir $file
+    if (Test-Path -LiteralPath $path) { $prior[$file] = [IO.File]::ReadAllBytes($path) }
+}
+function Wait-For([string]$Label, [scriptblock]$Find) {
+    $problem = ''
+    for ($try = 0; $try -lt 180; $try++) {
+        try { $found = & $Find; if ($null -ne $found -and $found -ne $false) { return $found } }
+        catch [System.Windows.Automation.ElementNotAvailableException] { $problem = $_.Exception.Message }
+        Start-Sleep -Milliseconds 150
+    }
+    throw "Timeout waiting for $Label $problem"
+}
+function Find-Window([string]$Title) {
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,$app.Id)
+    Wait-For $Title {
+        foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$condition)) {
+            if ($w.Current.Name -like $Title) { return $w }
+            $named = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$Title)
+            $owned = $w.FindFirst([Windows.Automation.TreeScope]::Descendants,$named)
+            if ($owned -and $owned.Current.ControlType -eq [Windows.Automation.ControlType]::Window) { return $owned }
+        }
+    }
+}
+function Find-Control($Root,[string]$Key,[switch]$ByName) {
+    $property = if ($ByName) { [Windows.Automation.AutomationElement]::NameProperty } else { [Windows.Automation.AutomationElement]::AutomationIdProperty }
+    $condition = [Windows.Automation.PropertyCondition]::new($property,$Key)
+    Wait-For $Key {
+        $item = $Root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+        if ($item -and $item.Current.IsEnabled) { return $item }
+    }
+}
+function Press-Control($Root,[string]$Key,[switch]$ByName) {
+    $button = Find-Control $Root $Key -ByName:$ByName
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Host "Invoked $Key"
+}
+try {
+    $projects = Join-Path $Output '录屏 project'
+    $settings = @{ ProjectsFolder=$projects; DefaultSystemAudio=$false; DefaultCamera=$false; DefaultMicrophone=$false; PreviewHeight=360 }
+    [IO.File]::WriteAllText("$profileDir/settings.json", ($settings | ConvertTo-Json))
+    [IO.File]::WriteAllText("$profileDir/language",'zh')
+    [IO.File]::WriteAllText("$profileDir/recorder.mode",'display')
+    $signalHost = (Get-Command pwsh.exe).Source
+    $fixture = Start-Process $signalHost -WindowStyle Hidden -PassThru -RedirectStandardError "$Output/signal-error.txt" -RedirectStandardOutput "$Output/signal-output.txt" -ArgumentList @('-NoProfile','-NonInteractive','-Sta','-ExecutionPolicy','RemoteSigned','-File',('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $Output),'-Seconds',180)
+    $null = Wait-For 'synthetic window' {
+        if ($fixture.HasExited) { throw "Chart process exited with $($fixture.ExitCode)" }
+        Test-Path -LiteralPath "$Output/handle"
+    }
+    $app = Start-Process $Exe -PassThru
+    $island = Find-Window 'FoxRec'
+    for ($i=0; $i -lt 5; $i++) {
+        $source = Find-Control $island 'recorder.source'
+        if ($source.Current.Name -eq '窗口') { break }
+        Press-Control $island 'recorder.source'
+        Start-Sleep -Milliseconds 200
+    }
+    if ($source.Current.Name -ne '窗口') { throw 'Window mode required' }
+    Press-Control $island 'recorder.start'
+    $picker = Find-Window '录制来源'
+    $list = Find-Control $picker 'recorder.targets'
+    $items = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)
+    $fixtureItem = Wait-For 'test chart' {
+        $list.FindAll([Windows.Automation.TreeScope]::Descendants,$items) | Where-Object { $_.Current.Name -like '*DogSC Signal Studio*' } | Select-Object -First 1
+    }
+    $pattern = $fixtureItem.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+    $pattern.Select()
+    if (!$pattern.Current.IsSelected) { throw 'Test chart not selected' }
+    Press-Control $picker 'recorder.confirm'
+    $null = Wait-For 'recorder ready' { Get-ChildItem -Path "$projects/*/.ready" -Force -ErrorAction SilentlyContinue }
+    $bar = Find-Window 'FoxRec'
+    Start-Sleep -Seconds 2
+    Press-Control $bar 'recorder.recording.marker'
+    Press-Control $bar 'recorder.recording.notes'
+    $notes = Find-Window '悬浮提词器'
+    foreach ($window in $bar,$notes) {
+        [uint32]$affinity=0
+        if (![AffinityQA]::GetWindowDisplayAffinity([intptr]$window.Current.NativeWindowHandle,[ref]$affinity) -or $affinity -ne 17) { throw 'Missing capture exclusion' }
+    }
+    Press-Control $bar 'recorder.recording.pause-resume'
+    Start-Sleep -Milliseconds 1000
+    Press-Control $bar 'recorder.recording.pause-resume'
+    Start-Sleep -Seconds 4
+    Press-Control $bar 'recorder.stop'
+    $completion = Find-Window '录制完成'
+    $null = Find-Control $completion 'recording.completion.save'
+    Press-Control $completion 'recording.completion.edit'
+    $editor = Find-Window '* · FoxRec'
+    $doc = (Wait-For 'new project' { Get-ChildItem -Path "$projects/*/project.foxrec" -File }).FullName
+    $take = Split-Path -Parent $doc
+    if ((Test-Path "$take/system.wav") -or (Test-Path "$take/mic.wav") -or (Test-Path "$take/camera.mp4")) { throw 'Unexpected device tracks' }
+    function Read-Project {
+        # Observe the manifest as a single snapshot. The Windows PowerShell
+        # file provider can otherwise block an atomic rename during polling.
+        $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $stream = [IO.File]::Open($doc, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+        try {
+            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+            try { $json = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        $json | ConvertFrom-Json
+    }
+    if ((Read-Project).Markers.Count -ne 1) { throw 'Marker was lost' }
+    $seek = Find-Control $editor 'editor.playhead'
+    $range = $seek.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    # Title changes and UIA InvokePattern calls can return before the WPF
+    # dispatcher has finished initializing or rebuilding the timeline.
+    $duration = (Read-Project).Clips[0].End
+    if ($duration -lt 2) { throw "Short recording: $duration seconds" }
+    $null = Wait-For 'timeline loaded' {
+        $seek.Current.ItemStatus -eq '主轨 1 段' -and [Math]::Abs($range.Current.Maximum - $duration) -lt 0.001
+    }
+    $range.SetValue(1)
+    $null = Wait-For 'playhead at split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
+    Write-Host "Editing at $($range.Current.Value) / $duration seconds"
+    Press-Control $editor '分割'
+    $null = Wait-For 'split displayed' { $seek.Current.ItemStatus -eq '主轨 2 段' }
+    $saveControl = Find-Control $editor 'editor.save'
+    [AffinityQA]::HoldRead($doc)
+    $saveControl.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null = Wait-For 'save completed' { $saveControl.Current.ItemStatus -eq '已保存' }
+    $null = Wait-For 'saved split' {
+        $cuts = (Read-Project).Clips
+        $cuts.Count -eq 2 -and [Math]::Abs($cuts[0].End - 1) -lt 0.001 -and
+            [Math]::Abs($cuts[1].Start - 1) -lt 0.001 -and [Math]::Abs($cuts[1].End - $duration) -lt 0.001
+    }
+    Press-Control $editor 'editor.workspace.tool.运镜'
+    Press-Control $editor 'effect.add.Motion'
+    $null = Wait-For 'autosaved effect' { (Read-Project).Effects.Count -eq 1 }
+    Press-Control $editor '播放' -ByName
+    $null = Wait-For 'playing' { $range.Current.Value -gt 1.3 }
+    Press-Control $editor '暂停' -ByName
+    $null = Find-Control $editor '播放' -ByName
+    # The recording island, tips, and project are separate top-level windows.
+    # Close the actual editor used above, not an arbitrary process window.
+    $windowPattern = $editor.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+    $windowPattern.Close()
+    if (!$app.WaitForExit(15000)) {
+        $app.Refresh()
+        Write-Host "Editor responsive $($app.Responding), title $($app.MainWindowTitle)"
+        if (Test-Path "$profileDir/crash.log") { Get-Content "$profileDir/crash.log" -Tail 20 }
+        throw 'Editor did not close'
+    }
+    $dest = Join-Path $Output '首条视频.mp4'
+    $export = Start-Process $Exe -Wait -PassThru -ArgumentList @('--export',('"{0}"' -f $doc),('"{0}"' -f $dest),720,30,'h264','standard')
+    if ($export.ExitCode) { throw 'Reopening and exporting the user-edited project failed' }
+    & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
+    if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
+    $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
+    $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
+    Write-Host $summary
+} catch {
+    $failure = $_
+    try {
+        if ($editor) {
+            $saveButton = $editor.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'editor.save'))
+            if ($saveButton) { Write-Host "Save state $($saveButton.Current.ItemStatus)" }
+        }
+        if ($range) { Write-Host "Timeline $($seek.Current.ItemStatus), cursor $($range.Current.Value) of $($range.Current.Maximum)" }
+        if ($doc -and (Test-Path -LiteralPath $doc)) {
+            $snapshot = Read-Project
+            Write-Host "Saved clips $($snapshot.Clips.Count) effects $($snapshot.Effects.Count) markers $($snapshot.Markers.Count)"
+            $snapshot.Clips | Select-Object Start,End,Speed | Format-Table
+        }
+    } catch { Write-Host 'Editor state unavailable' }
+    throw $failure
+} finally {
+    if (Test-Path -LiteralPath "$Output/signal-error.txt") { Get-Content -LiteralPath "$Output/signal-error.txt" -Tail 30 }
+    [IO.File]::WriteAllText("$Output/end-signal",'')
+    if ($app -and !$app.HasExited) { $null = $app.CloseMainWindow() }
+    foreach ($file in 'settings.json','language','recorder.mode','recent.json') {
+        $path = Join-Path $profileDir $file
+        if ($prior.ContainsKey($file)) { [IO.File]::WriteAllBytes($path,$prior[$file]) }
+        elseif (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+    }
+}

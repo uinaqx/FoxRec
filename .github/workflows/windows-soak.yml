@@ -1,0 +1,181 @@
+name: Windows extended recording
+on:
+  workflow_dispatch:
+    inputs:
+      virtual_audio:
+        description: Run the Windows x64 recorder on an isolated Wine desktop with two synthetic audio endpoints
+        type: boolean
+        required: false
+        default: false
+      encoding_load:
+        description: Record for 10 minutes while a second encoder processes a 1080p30 test pattern
+        type: boolean
+        required: false
+        default: false
+      rapid_changes:
+        description: Use eight changes per second on Windows GDI or, with virtual_audio, on the private Wine desktop
+        type: boolean
+        required: false
+        default: false
+      recovery_only:
+        description: Repeat window close and recorder interruption with full decoding on both architectures
+        type: boolean
+        required: false
+        default: false
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: ${{ !inputs.virtual_audio }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(inputs.recovery_only && '["wgc"]' || inputs.rapid_changes && '["gdi"]' || '["wgc","gdi"]') }}
+        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    name: ${{ inputs.recovery_only && 'Repeated recovery' || inputs.rapid_changes && 'Rapid changes' || (inputs.encoding_load && '10 minute concurrent encode' || '60 minute') }} ${{ matrix.arch }} ${{ matrix.mode }} recording
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile the recording engine and test chart
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $arch) { throw 'Native host required' }
+          $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
+          $bin = "$PWD/windows/native/out$part"
+          ./windows/native/build.cmd $arch
+          if ($LASTEXITCODE) { throw 'Native compilation failed' }
+          ./windows/qa/BuildChecks.cmd $arch
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          ./windows/prepare-tools.ps1 -Arch $arch -Compact
+          New-Item -Type Directory -Force "$bin/tools" | Out-Null
+          Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$bin/tools"
+          "CAPTURE_BIN=$bin" | Out-File $env:GITHUB_ENV -Append
+          python windows/qa/CheckLongCapture.py --help
+      - name: Exercise the capture and audio clocks
+        shell: pwsh
+        run: |
+          ./AudioClockTests.exe
+          if ($LASTEXITCODE) { throw 'Clock check failed' }
+          ./FrameLayoutTests.exe
+          if ($LASTEXITCODE) { throw 'Geometry check failed' }
+          ./RawStreamTests.exe "$env:RUNNER_TEMP/frames.mkv"
+          if ($LASTEXITCODE) { throw 'Color check failed' }
+      - name: Verify recorded frame IDs across four missing scheduler ticks
+        if: matrix.mode == 'wgc'
+        shell: pwsh
+        run: |
+          python -B windows/qa/CheckCadence.py
+          if ($LASTEXITCODE) { throw 'Presentation validation failed' }
+          ./CadenceTests.exe "$env:RUNNER_TEMP/cadence"
+          if ($LASTEXITCODE) { throw 'Could not write Media Foundation test frames' }
+          python -B windows/qa/CheckCadence.py "$env:RUNNER_TEMP/cadence" "$env:CAPTURE_BIN/tools"
+      - name: Check every frame including pause boundaries
+        if: ${{ !inputs.recovery_only }}
+        shell: pwsh
+        env:
+          ENCODING_LOAD: ${{ inputs.encoding_load }}
+          RAPID_CHANGES: ${{ inputs.rapid_changes }}
+        run: |
+          ./windows/qa/CheckExtended.ps1 -Mode '${{ matrix.mode }}' -WithEncoder:($env:ENCODING_LOAD -eq 'true') -Rapid:($env:RAPID_CHANGES -eq 'true')
+      - name: Verify window closure and capture-process interruption
+        if: ${{ !cancelled() && matrix.mode == 'wgc' }}
+        shell: pwsh
+        run: |
+          $env:Path = "$env:CAPTURE_BIN/tools;$env:Path"
+          $runs = ${{ inputs.recovery_only && 8 || 1 }}
+          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery" -Repetitions $runs
+      - name: Diagnostics
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:RUNNER_TEMP/soak/*log", "$env:RUNNER_TEMP/recovery/*/*log" -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.Name; Get-Content $_ -Tail 12 }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: timing-${{ matrix.arch }}-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/soak/capture-stats.json
+            ${{ runner.temp }}/soak/soak.csv
+            ${{ runner.temp }}/soak/timing.csv
+          if-no-files-found: ignore
+          retention-days: 2
+
+  audio-build:
+    if: inputs.virtual_audio
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile the same MSVC recorder, test window and software encoder bundle
+        shell: pwsh
+        run: |
+          ./windows/native/build.cmd x64
+          if ($LASTEXITCODE) { throw 'Native compilation failed' }
+          ./windows/qa/BuildChecks.cmd x64
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          ./windows/prepare-tools.ps1 -Arch x64 -Compact
+          New-Item -Type Directory -Force audio-bin/tools | Out-Null
+          Copy-Item windows/native/out/FoxRec.Capture.exe, LongCapture.exe audio-bin
+          Copy-Item windows/vendor/ffmpeg.exe, windows/vendor/*.dll audio-bin/tools
+          Get-FileHash audio-bin/*.exe, audio-bin/tools/ffmpeg.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtual-audio-bin
+          path: audio-bin/
+          if-no-files-found: error
+          retention-days: 1
+
+  audio:
+    needs: audio-build
+    name: ${{ inputs.rapid_changes && 'Rapid changes' || '60 minute' }} x64 Windows binary with synthetic microphone and loopback in Wine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: virtual-audio-bin
+          path: audio-bin
+      - name: Prepare private video and audio test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth pulseaudio pulseaudio-utils ffmpeg python3-numpy
+          curl --retry 3 --fail --location --silent --show-error -o wine.tar.xz https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz
+          echo '39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314  wine.tar.xz' | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/wine"
+          tar -xf wine.tar.xz --strip-components=1 -C "$RUNNER_TEMP/wine"
+          echo "$RUNNER_TEMP/wine/bin" >> "$GITHUB_PATH"
+          sha256sum audio-bin/*.exe audio-bin/tools/ffmpeg.exe
+      - name: Preflight Wine, microphone and loopback on a private 24 second chart
+        timeout-minutes: 5
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh probe
+      - name: Check 1439 rapid transitions alongside both audio tracks
+        if: inputs.rapid_changes
+        timeout-minutes: 10
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh rapid
+      - name: Record 3600 active seconds, decode every frame and analyze both audio tracks
+        if: ${{ !inputs.rapid_changes }}
+        timeout-minutes: 76
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' bash windows/qa/CheckVirtualAudio.sh full
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-audio-results
+          path: ${{ runner.temp }}/audio-report/
+          if-no-files-found: warn
+          retention-days: 7

@@ -89,7 +89,7 @@ internal sealed partial class Editor
 
     static RecordingBar? VisibleBar => Application.Current.Windows.OfType<RecordingBar>().FirstOrDefault(w => w.IsVisible);
     Window? VisibleDialog => Application.Current.Windows.OfType<Window>().LastOrDefault(w =>
-        w.IsVisible && w != this && w != island && (w.Owner != null || w is SettingsWindow));
+        w.IsVisible && w != this && w != island && (w.Owner != null || w is SettingsWindow or RecordingCompletion));
     internal void RevealWindow()
     {
         Window target = VisibleDialog ?? (Window?)VisibleBar ?? (Window?)island ?? this;
@@ -101,7 +101,7 @@ internal sealed partial class Editor
     internal IEnumerable<WindowsTray.Command> TrayCommands()
     {
         var bar = VisibleBar;
-        yield return new("show", bar != null || island != null ? Text("显示录制条", "Show recording bar") :
+        yield return new("show", completion != null ? Text("显示录制结果", "Show completed recording") : bar != null || island != null ? Text("显示录制条", "Show recording bar") :
             Text("显示编辑器", "Show editor"), RevealWindow);
         bool ready = !recording && operation == null && VisibleDialog == null;
         if (bar != null)

@@ -25,11 +25,11 @@ foreach ($line in $checksums) {
     if ($line -notmatch '^([0-9a-f]{64})  ([\w.-]+)$') { throw "Invalid tools manifest entry $line" }
     $digests[$Matches[2]] = $Matches[1]
 }
-function Test-ToolDigest([string] $Path, [string] $Expected) {
+function Test-ToolDigest([string] $Path, [string[]] $Expected) {
     return ((Test-Path -LiteralPath $Path -PathType Leaf) -and
-        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Expected)
+        $Expected -contains (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash)
 }
-function Get-FoxRecDownload([string] $BaseUri, [string] $Name, [string] $Expected) {
+function Get-FoxRecDownload([string] $BaseUri, [string] $Name, [string[]] $Expected) {
     if ($ArchiveCache) {
         $cached = Join-Path $ArchiveCache $Name
         if (Test-ToolDigest $cached $Expected) { return $cached }
@@ -56,7 +56,7 @@ function Install-FoxRecTool([string] $Source, [string] $Name) {
     if (!(Test-ToolDigest $Source $digests[$Name])) { throw "Unexpected file in archive $Name" }
     Copy-Item -LiteralPath $Source -Destination (Join-Path $Destination $Name) -Force
 }
-function Install-SpeechModel([string] $Model, [string] $Sha256, [hashtable] $Files) {
+function Install-SpeechModel([string] $Model, [string[]] $Sha256, [hashtable] $Files) {
     if (Test-FoxRecSet @($Files.Values)) { return }
     $archive = Get-FoxRecDownload $models "$Model.tar.bz2" $Sha256
     $entries = @($Files.Keys | ForEach-Object { "$Model/$_" })
@@ -108,7 +108,12 @@ try {
         }
     }
     $models = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models'
-    Install-SpeechModel 'vits-melo-tts-zh_en' 'e58351ed7149f290a54534538badd4077cdbe6fddc964b24d0bee870415d1514' @{
+    # Upstream repacked the archive on 2026-12-22. All seven files we
+    # ship are identical and rechecked individually against Tools.sha256.
+    Install-SpeechModel 'vits-melo-tts-zh_en' @(
+        '826530766943389dad1512371db97997f51676922039268178105d79b5db8217',
+        'e58351ed7149f290a54534538badd4077cdbe6fddc964b24d0bee870415d1514'
+    ) @{
         'model.onnx' = 'melo.onnx'
         'tokens.txt' = 'melo-tokens.txt'
         'lexicon.txt' = 'melo-lexicon.txt'

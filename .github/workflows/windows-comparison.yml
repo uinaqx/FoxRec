@@ -1,0 +1,60 @@
+name: Windows performance and image comparison
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Same-host comparison on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: current
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: reference
+          ref: 1cba58aaf523550259f4824f505a2ca499745b15
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.405
+      - name: Build the two editors using identical dependencies
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $arch) { throw 'Architecture mismatch' }
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,BuildNumber,TotalVisibleMemorySize
+          ./current/windows/build.ps1 -Arch $arch -Compact
+          $dist = if ($arch -eq 'arm64') { 'arm64/compact' } else { 'compact' }
+          $dir = (Resolve-Path "current/windows/dist/$dist/FoxRec-win-$arch").Path
+          "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
+          # Apply just the test harness and its CLI switch to a disposable reference checkout.
+          Copy-Item current/windows/app/Benchmark.cs reference/windows/app/
+          $file = (Resolve-Path reference/windows/app/App.cs).Path
+          $source = [IO.File]::ReadAllText($file)
+          $needle = 'if (args is ["--mcp"])'
+          if (!$source.Contains($needle)) { throw 'Missing baseline insertion point' }
+          [IO.File]::WriteAllText($file, $source.Replace($needle, 'if (args is ["--benchmark", var project, var destination]) return Verification.Benchmark(project, destination); ' + $needle))
+          $native = if ($arch -eq 'arm64') { 'reference/windows/native/out/arm64' } else { 'reference/windows/native/out' }
+          New-Item -ItemType Directory -Force $native | Out-Null
+          Copy-Item "$dir/FoxRec.Capture.exe" $native
+          dotnet publish reference/windows/app/FoxRec.csproj -r "win-$arch" -c Release --self-contained true -p:IncludeVendor=false -p:DebugType=None -p:DebugSymbols=false -o "$env:RUNNER_TEMP/baseline"
+          if ($LASTEXITCODE) { throw 'Baseline build failed' }
+          Copy-Item "$dir/tools" "$env:RUNNER_TEMP/baseline/tools" -Recurse
+      - name: Measure three runs and compare exported frames
+        shell: pwsh
+        run: |
+          ./current/windows/qa/ComparePerformance.ps1 -Reference "$env:RUNNER_TEMP/baseline" -Current $env:FOXREC_APP -Output "$env:RUNNER_TEMP/performance"

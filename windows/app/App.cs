@@ -48,10 +48,18 @@ internal class App : Application
         if (args.Length > 0 && args[0] is "--voices" or "--narrate") return AudioCreation.Worker(args);
         if (args.Length > 0 && args[0] == "--export") return ExportCommand.Run(args);
         if (args is ["--mcp"]) return LocalBridge.RunStdio();
+        if (args is ["--benchmark", var project, var destination]) return Verification.Benchmark(project, destination);
+        if (args is ["--follow", "zh" or "en"]) return Speech.PromptWorker(args[1]);
         if (args.Length > 0 && args[0] == "--speech") return Speech.Worker(args);
-        if (args.Length == 3 && args[0] == "--verify-workflow") return Verification.Workflow(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+        if (args is ["--verify-html", var motionOutput]) return Verification.Motion(Path.GetFullPath(motionOutput)).GetAwaiter().GetResult();
+        if (args.Length is 3 or 4 && args[0] == "--verify-workflow") return Verification.Workflow(
+            Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), args.Length == 4 ? Path.GetFullPath(args[3]) : null);
         if (args.Length > 0 && args[0] == "--verify") return Verification.Run(args);
-        if (args.Length >= 3 && args[0] == "--snapshot") return SnapshotRunner.Run(args[1], args[2]);
+        if (args.Length >= 3 && args[0] == "--snapshot")
+        {
+            if (args.Length == 4 && args[3] is "zh" or "en") L.English = args[3] == "en";
+            return SnapshotRunner.Run(args[1], args[2]);
+        }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash("AppDomain", e.ExceptionObject as Exception);
         System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) => { LogCrash("TaskScheduler", e.Exception); e.SetObserved(); };
         var app = new App { ShutdownMode = ShutdownMode.OnMainWindowClose };
@@ -67,8 +75,8 @@ internal class App : Application
         };
         LoadResources(app);
         if (args.Length == 3 && args[0] == "--verify-capture") return Editor.VerifyCapture(app, args[1], Path.GetFullPath(args[2]));
-        if (args.Length == 3 && args[0] == "--verify-ui") return Editor.VerifyUi(app, Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
-        var main = new Editor(args.FirstOrDefault()); app.MainWindow = main;
+        if (args.Length == 3 && args[0] is "--verify-ui" or "--verify-motion-ui") return Editor.VerifyUi(app, Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), args[0] == "--verify-motion-ui");
+        var main = new Editor(args.FirstOrDefault(), interactive: true); app.MainWindow = main;
         main.AttachTray();
         if (args.Length == 0) { main.Record(); return app.Run(); }
         return app.Run(main);

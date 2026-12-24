@@ -5,6 +5,14 @@
 #include <cstring>
 #include <vector>
 
+// Both timestamps use the compositor's QPC time base (100 ns ticks).
+// At 60 Hz two surfaces can arrive in one output interval and none in the
+// next. Preserve their order within a 25 ms budget. With stale timestamps,
+// slower capture settings or a backlog, catch up to the newest surface.
+inline bool keepCaptureFrame(int fps, int64_t now, int64_t timestamp) noexcept {
+    return fps == 60 && timestamp > 0 && timestamp <= now && now - timestamp < 250000;
+}
+
 // A WGC window can change size mid-recording. Keep the writer's dimensions
 // stable and use exactly the same letterbox for the pixels and pointer track.
 struct FrameLayout {
@@ -89,6 +97,23 @@ inline bool cameraNV12(const uint8_t* input, size_t bytes, int w, int h, size_t 
             uv[x] = uint8_t((int(a[2 * x + 1]) + int(b[2 * x + 1]) + 1) / 2);
         }
     }
+    return true;
+}
+
+// A decoder can expose a macroblock-aligned storage surface but a smaller
+// display aperture. The UV plane starts after all storage rows, including
+// padding, not directly after the last visible luma row.
+inline bool cropCameraNV12(const uint8_t* input, size_t bytes, int w, int h, int left, int top,
+                           int visibleW, int visibleH, uint8_t* output, size_t capacity) {
+    if (!input || !output || w < 2 || h < 2 || w > 8192 || h > 8192 ||
+        visibleW < 2 || visibleH < 2 || visibleW > w || visibleH > h ||
+        left < 0 || top < 0 || left > w - visibleW || top > h - visibleH ||
+        ((w | h | visibleW | visibleH | left | top) & 1) ||
+        bytes < size_t(w) * h * 3 / 2 || capacity < size_t(visibleW) * visibleH * 3 / 2) return false;
+    for (int y = 0; y < visibleH; ++y)
+        std::memcpy(output + size_t(y) * visibleW, input + size_t(y + top) * w + left, visibleW);
+    for (int y = 0; y < visibleH / 2; ++y)
+        std::memcpy(output + size_t(visibleH + y) * visibleW, input + size_t(h + y + top / 2) * w + left, visibleW);
     return true;
 }
 

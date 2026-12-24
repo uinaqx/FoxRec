@@ -1,0 +1,119 @@
+using System;
+using System.Collections.Generic;
+using SkiaSharp;
+
+namespace DogSC;
+
+internal sealed partial class Composer
+{
+    // Only cache the background, never foreground content or project timing.
+    // The immutable wallpaper reference is replaced if its timestamp changes.
+    readonly record struct BackdropKey(int Width, int Height, string Color, string? Material,
+        double Scale, double Opacity, double Blur, SKBitmap? Wallpaper);
+
+    static readonly LinkedList<(BackdropKey Key, SKBitmap Image)> backdrops = new();
+    static long backdropBytes;
+    SKBitmap? fluid;
+
+    static void ClearBackdrops()
+    {
+        foreach (var entry in backdrops) entry.Image.Dispose();
+        backdrops.Clear();
+        backdropBytes = 0;
+    }
+
+    static SKBitmap? FindBackdrop(BackdropKey key)
+    {
+        lock (assetGate)
+        {
+            for (var node = backdrops.First; node != null; node = node.Next)
+            {
+                if (node.Value.Key != key) continue;
+                backdrops.Remove(node);
+                backdrops.AddFirst(node);
+                return node.Value.Image.SharePixels();
+            }
+        }
+        return null;
+    }
+
+    static void AddBackdrop(BackdropKey key, SKBitmap bitmap)
+    {
+        lock (assetGate)
+        {
+            backdrops.AddFirst((key, bitmap.SharePixels()));
+            backdropBytes += bitmap.ByteCount;
+            while (backdrops.Count > 5 || backdropBytes > 80 * 1024 * 1024)
+            {
+                var old = backdrops.Last!.Value.Image;
+                backdropBytes -= old.ByteCount;
+                backdrops.RemoveLast();
+                old.Dispose();
+            }
+        }
+    }
+
+    void Backdrop(SKCanvas canvas, Scene scene, int w, int h, SKBitmap? image, bool movie, double time)
+    {
+        float sigma = (float)Math.Clamp(scene.BackgroundBlur, 0, 1) * Math.Min(w, h) * .05f;
+        if (image != null && sigma <= .01f)
+        {
+            if (!movie) canvas.DrawBitmap(image, 0, 0);
+            else canvas.DrawBitmap(image, Cover(SKRect.Create(w, h), image.Width, image.Height, 1, .5, .5), paint);
+            return;
+        }
+        if (image == null && Materials.IsFluid(scene.Material))
+        {
+            // Wide soft gradients have no fine geometry. Evaluate the moving
+            // light field on a small grid, upsample once, then draw sharp
+            // screen, pointer, text and camera at the real output resolution.
+            float k = Math.Min(1, 240f / Math.Min(w, h));
+            int fw = Math.Max(1, (int)Math.Ceiling(w * k)), fh = Math.Max(1, (int)Math.Ceiling(h * k));
+            if (fluid == null || fluid.Width != fw || fluid.Height != fh)
+            {
+                fluid?.Dispose();
+                fluid = new SKBitmap(fw, fh, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            }
+            using (var light = new SKCanvas(fluid)) Materials.Draw(light, fw, fh, scene, time);
+            fluid.NotifyPixelsChanged();
+            using var bilinear = new SKPaint { FilterQuality = SKFilterQuality.Low };
+            canvas.DrawBitmap(fluid, SKRect.Create(w, h), bilinear);
+            return;
+        }
+        if (image == null && scene.Material is "cyberDriftGrid" or "starfieldDots")
+        {
+            Materials.Draw(canvas, w, h, scene, time);
+            return;
+        }
+
+        void Rasterize(SKCanvas target)
+        {
+            if (image != null)
+            {
+                using var blur = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
+                using var brush = new SKPaint { ImageFilter = blur, FilterQuality = paint.FilterQuality };
+                target.DrawBitmap(image, Cover(SKRect.Create(w, h), image.Width, image.Height, 1, .5, .5), brush);
+                return;
+            }
+            var bg = ParseColor(scene.Background, new SKColor(23, 54, 87));
+            target.Clear(bg);
+            if (scene.Material != null) Materials.Draw(target, w, h, scene, time);
+            else
+            {
+                using var shader = SKShader.CreateLinearGradient(new(0, 0), new(w, h), [bg.WithAlpha(0), new SKColor(0, 0, 0, 100)], null, SKShaderTileMode.Clamp);
+                using var gradient = new SKPaint { Shader = shader };
+                target.DrawRect(0, 0, w, h, gradient);
+            }
+        }
+        if (movie || (long)w * h * 4 > 40 * 1024 * 1024) { Rasterize(canvas); return; }
+        var key = new BackdropKey(w, h, scene.Background, scene.Material, scene.MaterialScale,
+            scene.MaterialOpacity, scene.BackgroundBlur, image);
+        using var hit = FindBackdrop(key);
+        if (hit != null) { canvas.DrawBitmap(hit, 0, 0); return; }
+        using var result = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using (var c = new SKCanvas(result)) Rasterize(c);
+        result.SetImmutable();
+        AddBackdrop(key, result);
+        canvas.DrawBitmap(result, 0, 0);
+    }
+}

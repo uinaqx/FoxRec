@@ -15,21 +15,15 @@ internal sealed partial class Composer
         internal double Time;
     }
     readonly Dictionary<Guid, StreamState> streams = [];
-    static readonly Lazy<SKTypeface> typeface = new(() =>
-    {
-        const string name = "AlibabaPuHuiTi-3-65-Medium.otf";
-        foreach (string font in new[] { Path.Combine(AppContext.BaseDirectory, "Fonts", name), Path.Combine("Resources", "Fonts", name) })
-            if (File.Exists(font) && SKTypeface.FromFile(font) is { } face) return face;
-        return SKTypeface.FromFamilyName("Microsoft YaHei UI") ?? SKTypeface.Default;
-    });
     void DisposeLayers()
     {
+        ClearCaptionBoxes();
         foreach (var s in streams.Values) s.Decoder.Dispose();
         streams.Clear();
         foreach (var frame in borrowedFrames) frame.Dispose();
         borrowedFrames.Clear();
     }
-    static SKRect Cover(SKRect box, int width, int height, double zoom, double x, double y)
+    static SKRect Cover(SKRect box, float width, float height, double zoom, double x, double y)
     {
         float scale = Math.Max(box.Width / width, box.Height / height) * (float)Math.Clamp(zoom, 1, 5);
         return SKRect.Create(box.Left + (box.Width - width * scale) * (float)Math.Clamp(x, 0, 1),
@@ -58,53 +52,6 @@ internal sealed partial class Composer
             if (current.Length > 0 || next != " ") current += next;
         }
         if (current.Length > 0) yield return current;
-    }
-
-    void DrawCaptions(SKCanvas canvas, float w, float h, double time)
-    {
-        var style = project.CaptionStyle;
-        if (!style.Visible || project.Captions.Count == 0) return;
-        float unit = Math.Min(w, h);
-        float size = unit * .046f * (float)Math.Clamp(style.Scale, .45, 2.5);
-        var lines = new List<(string Text, float Size, SKColor Color)>();
-        using var font = new SKPaint { Typeface = typeface.Value, TextAlign = SKTextAlign.Center, IsAntialias = true, SubpixelText = true };
-        foreach (var cue in project.Captions)
-        {
-            if (cue.Start > time + 1e-7) break;
-            if (cue.End <= time + 1e-7) continue;
-            int i = 0;
-            foreach (var line in cue.Text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                font.TextSize = i == 0 ? size : size * .83f;
-                SKColor color = ParseColor(i++ == 0 ? style.Color : style.TranslationColor, SKColors.White);
-                foreach (var text in Lines(font, line, w * .86f).Take(8)) lines.Add((text, font.TextSize, color));
-                if (lines.Count >= 8) break;
-            }
-            if (lines.Count >= 8) break;
-        }
-        if (lines.Count == 0) return;
-        float width = 0, height = 0;
-        foreach (var line in lines)
-        {
-            font.TextSize = line.Size;
-            width = Math.Max(width, font.MeasureText(line.Text));
-            height += line.Size * 1.26f;
-        }
-        float pad = size * .34f;
-        float top = Math.Clamp((float)style.Y * h - height * .5f, pad, Math.Max(pad, h - height - pad));
-        using var bg = new SKPaint { Color = SKColors.Black.WithAlpha((byte)(Math.Clamp(style.Backdrop, 0, 1) * 255)), IsAntialias = true };
-        canvas.DrawRoundRect(SKRect.Create((w - width) / 2 - pad * 1.6f, top - pad, width + pad * 3.2f, height + pad * 2), pad, pad, bg);
-        foreach (var line in lines)
-        {
-            font.TextSize = line.Size;
-            float baseline = top + line.Size * .63f - (font.FontMetrics.Ascent + font.FontMetrics.Descent) / 2;
-            font.Color = new SKColor(0, 0, 0, 180);
-            font.Style = SKPaintStyle.Stroke; font.StrokeWidth = Math.Max(.8f, line.Size * .055f);
-            canvas.DrawText(line.Text, w / 2, baseline + .02f * line.Size, font);
-            font.Style = SKPaintStyle.Fill; font.Color = line.Color;
-            canvas.DrawText(line.Text, w / 2, baseline, font);
-            top += line.Size * 1.26f;
-        }
     }
 
     // The synchronous preview may only read cached overlay frames. A seek
@@ -190,7 +137,7 @@ internal sealed partial class Composer
             if (ReadLayerFrame(key, fast) is { } frame) return frame;
             if (CachedLayersOnly || fast) { LayersReady = false; return null; }
         }
-        var decoder = new Decoder(path, source, sw, sh, step > 0 ? 1 / step : 30, ct, alpha: item.Kind == "html");
+        var decoder = new Decoder(path, source, sw, sh, step > 0 ? 1 / step : 30, ct, alpha: item.Kind == "html", single: step == 0);
         streams.Add(item.Id, new(decoder, step) { Time = source });
         if (!decoder.Next()) throw new IOException(L.Text($"无法解码 {asset.Name}", $"Cannot decode {asset.Name}"));
         if (fps == 0) RememberLayerFrame(key, decoder.Frame);
@@ -199,22 +146,25 @@ internal sealed partial class Composer
 
     static void Mask(SKCanvas canvas, SKBitmap output, SKRect rect, SKPath path, Layer layer, float alpha)
     {
+        if (alpha <= 0) return;
         canvas.Save();
         if (layer.Kind == "spotlight")
         {
             canvas.ClipPath(path, SKClipOperation.Difference, true);
-            canvas.DrawColor(new SKColor(0, 0, 0, (byte)(185 * alpha)), SKBlendMode.SrcOver);
+            canvas.DrawColor(new SKColor(0, 0, 0, (byte)(255 * Math.Clamp(layer.SpotlightDimming, 0, 1) * alpha)), SKBlendMode.SrcOver);
         }
         else
         {
             canvas.ClipPath(path, SKClipOperation.Intersect, true);
             float unit = Math.Min(output.Width, output.Height);
             bool pixel = layer.Kind == "pixelate";
-            float scale = pixel ? 1 / Math.Max(4, unit * .018f) : .5f;
+            float strength = (float)Math.Clamp(layer.Intensity, 0, 1);
+            float scale = pixel ? 1 / Math.Max(4, unit * (.004f + .026f * strength)) : .5f;
             using var source = new SKBitmap(Math.Max(1, (int)(rect.Width * scale)), Math.Max(1, (int)(rect.Height * scale)), SKColorType.Bgra8888, SKAlphaType.Opaque);
             using var brush = new SKPaint { FilterQuality = SKFilterQuality.Low };
             using (var copy = new SKCanvas(source)) copy.DrawBitmap(output, rect, SKRect.Create(source.Width, source.Height), brush);
-            using var blur = pixel ? null : SKImageFilter.CreateBlur(unit * .009f, unit * .009f, SKShaderTileMode.Clamp);
+            float blurRadius = unit * (.001f + .015f * strength);
+            using var blur = pixel ? null : SKImageFilter.CreateBlur(blurRadius, blurRadius, SKShaderTileMode.Clamp);
             brush.ImageFilter = blur;
             brush.Color = SKColors.White.WithAlpha((byte)(255 * alpha));
             brush.FilterQuality = pixel ? SKFilterQuality.None : SKFilterQuality.Low;
@@ -223,22 +173,26 @@ internal sealed partial class Composer
         canvas.Restore();
     }
 
-    internal readonly record struct LayerMetrics(SKRect Box, double Reveal, string[]? TitleLines = null, float FontSize = 0);
+    internal readonly record struct LayerMetrics(SKRect Box, double Reveal, string[]? TitleLines, float FontSize, double Rotation, double Opacity)
+    {
+        internal SKRect Bounds => Rotation == 0 ? Box :
+            SKMatrix.CreateRotationDegrees((float)Rotation, Box.MidX, Box.MidY).MapRect(Box);
+    }
 
     // The preview, hit tests and selection handles must use the same bounds
     // as export, including word wrap, aspect-ratio limits and entrance motion.
-    internal static LayerMetrics MeasureLayer(Layer layer, ProjectAsset? asset, double time, float w, float h)
+    internal static LayerMetrics MeasureLayer(Layer layer, ProjectAsset? asset, double time, float w, float h, OpeningPose? opening = null)
     {
-        double reveal = layer.Animated ? CubicBezierEase(Math.Min(time - layer.Start, layer.End - time) /
-            Math.Max(.00001, Math.Min(.38, (layer.End - layer.Start) / 2))) : 1;
-        float width = w * (float)Math.Clamp(layer.Size, .02, 1);
-        float height = h * (float)Math.Clamp(layer.Height, .02, 1);
+        var pose = layer.Pose(time);
+        var action = layer.AppearanceAt(time, pose, opening != null);
+        float width = w * (float)Math.Clamp(pose.Size, .002, layer.Kind == "image" ? 2 : 1);
+        float height = h * (float)Math.Clamp(pose.Height, .002, 1);
         string[]? lines = null;
         float fontSize = 0;
         if (layer.Kind == "title")
         {
-            fontSize = Math.Min(w, h) * .075f * (float)Math.Clamp(layer.Size / .35, .3, 4);
-            using var font = new SKPaint { TextSize = fontSize, Typeface = typeface.Value, IsAntialias = true };
+            fontSize = Math.Min(w, h) * .075f * (float)Math.Clamp(pose.Size / .35, .3, 4);
+            using var font = new SKPaint { TextSize = fontSize, Typeface = TextFaces.Resolve(layer.Font, layer.FontFamily, layer.Bold, layer.Text.ReplaceLineEndings("")), IsAntialias = true };
             lines = layer.Text.ReplaceLineEndings("\n").Split('\n').SelectMany(t => Lines(font, t, w * .92f)).Take(8).ToArray();
             width = lines.Select(t => font.MeasureText(t)).DefaultIfEmpty(0).Max();
             height = fontSize * 1.28f * lines.Length;
@@ -249,47 +203,71 @@ internal sealed partial class Composer
             else if (layer.Shape == "original" && asset is { Width: > 0, Height: > 0 }) height = width * asset.Height / asset.Width;
             if (height > h) { width *= h / height; height = h; }
         }
-        float x = Math.Clamp((float)layer.X * w - width / 2, 0, Math.Max(0, w - width));
-        float y = Math.Clamp((float)layer.Y * h - height / 2, 0, Math.Max(0, h - height)) + (float)(1 - reveal) * h * .04f;
-        return new(SKRect.Create(x, y, width, height), reveal, lines, fontSize);
+        float Center(double coordinate, float extent, float size) => extent >= size ?
+            Math.Clamp((float)coordinate * extent, size / 2, extent - size / 2) : extent / 2;
+        float x = Center(pose.X, w, width) + w * (float)action.X;
+        float y = Center(pose.Y, h, height) + h * (float)action.Y;
+        width *= (float)action.Scale; height *= (float)action.Scale; fontSize *= (float)action.Scale;
+        var box = SKRect.Create(x - width / 2, y - height / 2, width, height);
+        if (opening is { } intro) box = intro.Move(box, w, h);
+        return new(box, action.Alpha * (opening?.Opacity ?? 1), lines, fontSize,
+            layer.IsMask ? 0 : pose.Rotation, Math.Clamp(pose.Opacity, 0, 1));
     }
 
+    internal OpeningPose? StickerOpening(Layer layer, double time) =>
+        layer.Kind == "image" && layer.Start <= .0001 && layer.End > .0001 &&
+        project.Opening is { Enabled: true } opening && opening.Included.Contains("stickers")
+        ? Entrance("stickers", time) : null;
+
+    readonly Dictionary<Guid, CameraRetouch> overlayRetouch = new();
     void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct)
     {
         if (project.Layers.Count == 0) return;
         float w = output.Width, h = output.Height;
         foreach (var layer in project.Layers)
         {
-            if (layer.Kind == "audio" || layer.BehindCamera != behind) continue;
+            if (layer.Kind == "audio" || layer.SourceAttached || layer.BehindCamera != behind) continue;
             if (time < layer.Start || time >= layer.End)
             {
                 if (streams.Remove(layer.Id, out var expired)) expired.Decoder.Dispose();
                 continue;
             }
             var asset = project.AssetById(layer.AssetId);
-            var measured = MeasureLayer(layer, asset, time, w, h);
-            float alpha = (float)(Math.Clamp(layer.Opacity, 0, 1) * measured.Reveal);
+            var measured = MeasureLayer(layer, asset, time, w, h, StickerOpening(layer, time));
+            float alpha = (float)(measured.Opacity * measured.Reveal);
             var rect = measured.Box;
             float width = rect.Width, height = rect.Height;
             float radius = Math.Min(width, height) * .5f * (layer.Shape == "circle" ? 1 : (float)Math.Clamp(layer.Radius, 0, 1));
+            float unit = Math.Min(w, h) / 1080;
+            if (layer.CornerPixels is double px && layer.Shape != "circle") radius = (float)Math.Clamp(px * unit, 0, Math.Min(width, height) * .5);
             using var path = new SKPath(); path.AddRoundRect(rect, radius, radius);
             if (layer.Kind is "spotlight" or "blur" or "pixelate") { Mask(canvas, output, rect, path, layer, alpha); continue; }
+            using var restore = new SKAutoCanvasRestore(canvas);
+            if (measured.Rotation != 0) canvas.RotateDegrees((float)measured.Rotation, rect.MidX, rect.MidY);
             if (layer.Kind == "title")
             {
                 using var font = new SKPaint
                 {
-                    TextAlign = SKTextAlign.Center, Typeface = typeface.Value, IsAntialias = true,
+                    TextAlign = layer.TextAlign switch { "left" => SKTextAlign.Left, "right" => SKTextAlign.Right, _ => SKTextAlign.Center },
+                    Typeface = TextFaces.Resolve(layer.Font, layer.FontFamily, layer.Bold, layer.Text.ReplaceLineEndings("")), IsAntialias = true,
                     TextSize = measured.FontSize
                 };
                 var lines = measured.TitleLines!;
                 float lineHeight = font.TextSize * 1.28f;
-                float center = rect.MidX;
+                float center = layer.TextAlign switch { "left" => rect.Left, "right" => rect.Right, _ => rect.MidX };
                 float top = rect.Top;
                 foreach (var line in lines)
                 {
                     float baseline = top + lineHeight / 2 - (font.FontMetrics.Ascent + font.FontMetrics.Descent) / 2;
                     font.Color = new SKColor(0, 0, 0, (byte)(alpha * 145));
                     canvas.DrawText(line, center, baseline + lineHeight * .045f, font);
+                    if (layer.Outline > 0)
+                    {
+                        font.Style = SKPaintStyle.Stroke;
+                        font.StrokeWidth = Math.Max(.8f, font.TextSize * (float)Math.Min(.18, layer.Outline));
+                        canvas.DrawText(line, center, baseline, font);
+                        font.Style = SKPaintStyle.Fill;
+                    }
                     font.Color = ParseColor(layer.Color, SKColors.White).WithAlpha((byte)(alpha * 255));
                     canvas.DrawText(line, center, baseline, font);
                     top += lineHeight;
@@ -300,12 +278,52 @@ internal sealed partial class Composer
             SKBitmap? image = layer.Kind is "video" or "html" ? VideoLayer(layer, asset, time, (int)Math.Min(w, width * 1.5), fps, fast, ct)
                 : CachedRawImage(project.Asset(asset.File));
             if (image == null) continue;
+            if (layer.ShadowOpacity > 0 && alpha > 0)
+            {
+                using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(.2f, (float)layer.ShadowRadius * unit));
+                using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(255 * alpha *
+                    Math.Clamp(layer.ShadowOpacity, 0, 1))), IsAntialias = true };
+                var under = rect; under.Offset((float)layer.ShadowOffsetX * unit, (float)layer.ShadowOffsetY * unit);
+                canvas.DrawRoundRect(under, radius, radius, shadow);
+            }
             using var imagePaint = new SKPaint { FilterQuality = paint.FilterQuality, Color = SKColors.White.WithAlpha((byte)(alpha * 255)), IsAntialias = true };
             canvas.Save();
             canvas.ClipPath(path, SKClipOperation.Intersect, true);
-            double zoom = layer.ZoomIn ? 1 + (layer.Zoom - 1) * CubicBezierEase((time - layer.Start) / Math.Max(.001, layer.End - layer.Start), .28, .08, .72, .92) : layer.Zoom;
-            canvas.DrawBitmap(image, Cover(rect, image.Width, image.Height, zoom, layer.PanX, layer.PanY), imagePaint);
+            double zoom = FrameZoom(layer, time);
+            var framed = Cover(rect, image.Width, image.Height, zoom, layer.PanX, layer.PanY);
+            if (layer.MainStyle is { PrimaryCamera: true } link && asset.RecordingId == link.SourceId)
+            {
+                var appearance = link.Scene;
+                if (appearance.CameraMirror) { canvas.Translate(2 * rect.MidX, 0); canvas.Scale(-1, 1); }
+                using var filter = ColorGrade.Filter(layer.Grade, appearance.CameraLight);
+                imagePaint.ColorFilter = filter;
+                if (!fast && appearance.CameraBeauty > 0)
+                {
+                    using var amount = new SKPaint { Color = imagePaint.Color };
+                    canvas.SaveLayer(rect, amount);
+                    imagePaint.Color = SKColors.White;
+                    canvas.DrawBitmap(image, framed, imagePaint);
+                    if (!overlayRetouch.TryGetValue(layer.Id, out var tracking))
+                        overlayRetouch[layer.Id] = tracking = new();
+                    tracking.Apply(canvas, image, SKRect.Create(image.Width, image.Height), framed, imagePaint,
+                        appearance.CameraBeauty, layer.Sample(time), link.SourceId);
+                    canvas.Restore();
+                }
+                else canvas.DrawBitmap(image, framed, imagePaint);
+            }
+            else
+            {
+                using var filter = ColorGrade.Filter(layer.Grade);
+                if (filter != null) imagePaint.ColorFilter = filter;
+                canvas.DrawBitmap(image, framed, imagePaint);
+            }
             canvas.Restore();
+            if (layer.BorderWidth > 0)
+            {
+                using var stroke = new SKPaint { IsAntialias = true, StrokeWidth = (float)layer.BorderWidth * unit, Style = SKPaintStyle.Stroke,
+                    Color = ParseColor(layer.BorderColor, SKColors.White).WithAlpha((byte)(255 * alpha)) };
+                canvas.DrawPath(path, stroke);
+            }
         }
     }
 }

@@ -24,8 +24,8 @@ internal sealed partial class Editor : Window
     readonly Slider seek = new() { Minimum = 0 };
     readonly Canvas primaryTrack = new() { Height = 54, ClipToBounds = false, Background = Brushes.Transparent };
     TextBlock time = new() { VerticalAlignment = VerticalAlignment.Center };
-    readonly Stack<string> undo = new();
-    string? pendingUndo;
+    readonly EditHistory undo = new();
+    byte[]? pendingUndo;
     Scene? copied; bool syncing, playing, wave, recording, createdEffectInGesture;
     int selectedClipIndex = -1;
     CancellationTokenSource? stillTask, operation, thumbs;
@@ -44,6 +44,8 @@ internal sealed partial class Editor : Window
     {
         if (saveState == null) return;
         saveState.Text = saveError != null ? Text("保存失败", "Save failed") : dirty ? Text("保存中…", "Saving…") : Text("已保存", "Saved");
+        if (savedBadgeHost.Content is Button saveButton)
+            System.Windows.Automation.AutomationProperties.SetItemStatus(saveButton, saveState.Text);
         saveState.ToolTip = saveError;
         saveState.Foreground = saveError != null ? DS.DestructiveInk : DS.SecondaryText;
     }
@@ -68,9 +70,8 @@ internal sealed partial class Editor : Window
     {
         if (doc == null) return;
         revision = Guid.NewGuid().ToString("N");
-        var d = doc;
-        string file = d.ProjectFile;
-        string json = JsonSerializer.Serialize(d, Project.Json);
+        ReviewRevisionChanged();
+        var snapshot = doc.Snapshot();
         saveCts?.Cancel();
         dirty = true; saveError = null; SaveStatus();
         var cts = saveCts = new CancellationTokenSource();
@@ -81,15 +82,15 @@ internal sealed partial class Editor : Window
             try
             {
                 await Task.Delay(250, token);
-                await Task.Run(() =>
+                bool journaled = await Task.Run(() =>
                 {
-                    lock (saveGate)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        Project.SaveJson(file, json);
-                    }
+                    lock (saveGate) return snapshot.SaveDocument(token, true);
                 }, token);
-                if (saveCts == cts) { dirty = false; SaveStatus(); }
+                if (saveCts == cts)
+                {
+                    dirty = false; SaveStatus();
+                    if (!journaled) ShowToast(Text("项目已保存，但未能保留上一版。", "Saved. Previous version unavailable."));
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception e)
@@ -107,15 +108,21 @@ internal sealed partial class Editor : Window
         if (doc == null || !force && !dirty && pendingUndo == null) return true;
         try
         {
-            lock (saveGate) doc.Save();
+            doc.CompleteEdit();
+            lock (saveGate)
+                if (!doc.SaveDocument(default, true))
+                    ShowToast(Text("项目已保存，但未能保留上一版。", "Saved. Previous version unavailable."));
             dirty = false; saveError = null; SaveStatus();
             return true;
         }
         catch (Exception ex) { dirty = true; saveError = ex.Message; SaveStatus(); Error(ex); return false; }
     }
 
-    public Editor(string? file)
+    readonly bool interactive;
+    public Editor(string? file, bool interactive = false)
     {
+        this.interactive = interactive;
+        if (interactive) (mediaWidth, inspectorWidth, timelineHeight, sidebarOpen) = SettingsStore.Workspace;
         Title = "FoxRec";
         Width = Math.Min(1260, SystemParameters.WorkArea.Width - 24);
         Height = Math.Min(800, SystemParameters.WorkArea.Height - 24);
@@ -124,14 +131,19 @@ internal sealed partial class Editor : Window
         PrepareWorkspace();
         seek.ValueChanged += (_, _) =>
         {
+            if (selectedLayer != null) RefreshPoseInspector();
             if (syncing || doc == null) return;
             PausePlayer();
             SelectAt(seek.Value);
             QueueStill(immediate: true);
         };
         KeyDown += Keys;
+        PreviewMouseDown += (_, _) =>
+        {
+            if (sourcePreview is { IsMouseOver: false }) CloseSourcePreview();
+        };
         Closing += (_, e) => { if (operation != null) { operation.Cancel(); e.Cancel = true; return; } if (recording) { e.Cancel = true; return; } stillTask?.Cancel(); thumbs?.Cancel(); PausePlayer(refreshUi: false); InvalidateMix(); if (!FlushSave()) { e.Cancel = true; return; } previewScratch?.Dispose(); previewScratch = null; };
-        Closed += (_, _) => { ResetPictures(); Media.ClearCache(); bridge?.Dispose(); bridge = null; };
+        Closed += (_, _) => { ResetPictures(); Media.ClearCache(); RevokeReview(); bridge?.Dispose(); bridge = null; };
         Chrome(); Empty();
         Loaded += (_, _) =>
         {
@@ -151,26 +163,36 @@ internal sealed partial class Editor : Window
     {
         inspector.Children.Clear();
         inspector.Children.Add(DS.InspectorHeader(Text("最近项目", "Recent projects"), null));
+        var browse = DS.PillButton(Text("浏览与搜索", "Browse and search"), () => BrowseRecent(this), "folder", id: "recent.browse");
+        browse.Margin = new Thickness(0, 0, 0, 8);
+        inspector.Children.Add(browse);
         var list = new StackPanel();
-        if (Directory.Exists(Root))
+        list.Loaded += async (_, _) =>
         {
-            foreach (var dir in Directory.EnumerateDirectories(Root).OrderDescending().Take(12))
+            if (doc != null || !interactive) return;
+            var root = Root;
+            using var request = new CancellationTokenSource();
+            void Stop(object sender, RoutedEventArgs e) => request.Cancel();
+            list.Unloaded += Stop;
+            try
             {
-                var p = File.Exists(Path.Combine(dir, "project.foxrec")) ? Path.Combine(dir, "project.foxrec") : Path.Combine(dir, "project.dogscwin");
-                if (File.Exists(p))
+                var found = await Task.Run(() => RecentProjects.Local.Scan(root, request.Token), request.Token);
+                if (doc != null || request.IsCancellationRequested || !list.IsLoaded) return;
+                list.Children.Clear();
+                foreach (var item in found.Take(12))
                 {
-                    var btn = DS.PillButton(Path.GetFileName(dir), () => Open(p), icon: "film");
-                    btn.Margin = new Thickness(0, 0, 0, 6); list.Children.Add(btn);
+                    string label = (item.Recoverable ? Text("恢复录制", "Recover") + " · " : "") + item.Title;
+                    var b = DS.PillButton(label, () => OpenRecent(this, item), item.Recoverable ? "refresh" : item.Pinned ? "bookmark" : "film");
+                    b.ToolTip = item.File;
+                    b.Margin = new Thickness(0, 0, 0, 6);
+                    list.Children.Add(b);
                 }
-                else if (File.Exists(Path.Combine(dir, "screen.mp4")))
-                {
-                    var btn = DS.PillButton(Text("恢复录制", "Recover") + " · " + Path.GetFileName(dir), () => { try { Load(Project.Create(dir)); } catch (Exception ex) { Error(ex); } }, icon: "refresh");
-                    btn.Margin = new Thickness(0, 0, 0, 6); list.Children.Add(btn);
-                }
+                if (found.Count == 0) list.Children.Add(DS.InfoNote("folder", Text("暂无最近项目，点击「开始录制」或「打开项目」。", "Start recording or open a project.")));
             }
-        }
-        if (list.Children.Count == 0)
-            list.Children.Add(DS.InfoNote("folder", Text("暂无最近项目，点击「开始录制」或「打开项目」。", "No recent projects yet. Start a recording or open a project.")));
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (list.IsLoaded) list.Children.Add(DS.InfoNote("folder", ex.Message)); }
+            finally { list.Unloaded -= Stop; }
+        };
         inspector.Children.Add(list);
         if (stage.Children.Count == 2)
         {
@@ -193,11 +215,42 @@ internal sealed partial class Editor : Window
         UpdateChromeState();
     }
 
+    bool BrowseRecent(Window owner)
+    {
+        if (operation != null || recording || !FlushSave()) return false;
+        PausePlayer();
+        var browser = new RecentWindow(Root, RecentProjects.Local) { Owner = owner };
+        browser.ShowDialog();
+        return browser.Chosen is { } item && OpenRecent(owner, item);
+    }
+
+    bool OpenRecent(Window owner, RecentProject item)
+    {
+        if (operation != null || recording || !FlushSave()) return false;
+        try
+        {
+            if (string.Equals(doc?.ProjectFile, item.File, StringComparison.OrdinalIgnoreCase))
+            {
+                Show(); Activate(); return true;
+            }
+            var loaded = item.Recoverable ? Project.RecoverRecording(item.Folder) : ReadOrRecover(owner, item.File);
+            if (loaded == null) return false;
+            Load(loaded);
+            if (doc != loaded) return false;
+            Show(); Activate(); return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(owner, ex.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
     void Pick() { var d = new OpenFileDialog { Filter = "FoxRec (*.foxrec;*.dogscwin)|*.foxrec;*.dogscwin" }; if (d.ShowDialog() == true) Open(d.FileName); }
     internal void Open(string path)
     {
-        if (operation != null) return;
-        try { Load(Project.Open(path)); } catch (Exception e) { Error(e); }
+        if (operation != null || !FlushSave()) return;
+        try { if (ReadOrRecover(this, path) is { } loaded) Load(loaded); } catch (Exception e) { Error(e); }
     }
 
     void Load(Project p)
@@ -211,22 +264,34 @@ internal sealed partial class Editor : Window
         thumbs?.Cancel(); thumbs = null;
         PausePlayer(refreshUi: false);
         InvalidateMix();
-        Media.ClearCache();
+        Media.ClearCache(p.Folder);
         still.Source = null;
         previewBitmap = null;
         undo.Clear(); redo.Clear(); pendingUndo = null;
         selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
         doc = p; selectedClipIndex = 0; timelineZoom = 1.0;
+        hiddenRows.Clear(); blade = rangeTool = false; EditTools(); Gutter();
         tabKey = "画面"; frameKey = "背景"; overview = true; ResetSidePanel();
         pointerAvailable = hasPointer;
         sourceFps = fps;
-        Title = p.DisplayTitle + " · FoxRec";
         while (stage.Children.Count > 2) stage.Children.RemoveAt(stage.Children.Count - 1);
         SetTime(0);
         Refresh(structural: true);
+        Title = p.DisplayTitle + " · FoxRec";
+        if (interactive) RecentProjects.Local.Remember(p.ProjectFile);
+        if (interactive && !SettingsStore.TourSeen(false))
+            Dispatcher.InvokeAsync(() => { if (IsVisible && doc == p && !playing && operation == null) GuideEditor(); },
+                System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
-    void Error(Exception e) { ShowToast(e.Message); MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    void Error(Exception e)
+    {
+        // Headless verification must report the original stack to its caller
+        // instead of blocking the runner on a modal dialog.
+        if (!interactive) throw new InvalidOperationException("Editor workflow failed", e);
+        ShowToast(e.Message);
+        MessageBox.Show(this, e.Message, "FoxRec", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
     internal void NotifyError(string message) => ShowToast(message);
     void SetTime(double t, bool select = false) { syncing = true; seek.Value = Math.Clamp(t, 0, seek.Maximum); syncing = false; if (select) SelectAt(t); Clock(); }
     void Clock() { time.Text = Timecode(seek.Value); PositionHead(); }
@@ -252,7 +317,7 @@ internal sealed partial class Editor : Window
         for (int i = 0; i < clipViews.Count; i++)
         {
             var (card, _, _, lg, rg, _, _) = clipViews[i];
-            bool sel = i == Index && selectedEffect == null && selectedLayer == null && selectedCue == null;
+            bool sel = group.Count == 0 && i == Index && selectedEffect == null && selectedLayer == null && selectedCue == null;
             card.BorderBrush = sel ? DS.Highlight : DS.Hairline;
             card.BorderThickness = new Thickness(sel ? 2.0 : 0.9);
             lg.Opacity = rg.Opacity = sel ? 1.0 : 0.7;
@@ -262,6 +327,7 @@ internal sealed partial class Editor : Window
 
     void RebuildPrimaryTrack()
     {
+        HideJunction();
         primaryTrack.Children.Clear();
         clipViews.Clear();
         if (doc == null || doc.Clips.Count == 0) return;
@@ -277,19 +343,17 @@ internal sealed partial class Editor : Window
         Canvas.SetTop(dropLine, 2);
         Panel.SetZIndex(dropLine, 120);
 
+        double clipHead = 0;
         for (int idx = 0; idx < doc.Clips.Count; idx++)
         {
             int clipIdx = idx;
             var c = doc.Clips[idx];
-            double leftX = doc.Begin(idx) / totalLen * trackW;
+            double leftX = clipHead / totalLen * trackW;
+            clipHead += c.Length;
             double clipW = Math.Max(14, c.Length / totalLen * trackW - 2);
 
-            var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false };
-            var cache = Analysis.CacheFor(doc.ForSource(c));
-            if (cache.HasFrames)
-            {
-                img.Source = cache.RenderClipStripBitmap(c, wave, (int)Math.Clamp(clipW, 96, 640));
-            }
+            var img = new Image { Height = 46, Stretch = Stretch.Fill, IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Left };
             string badgeTxt = c.Frozen ? Text($"定格 {c.Length:0.0}s", $"Hold {c.Length:0.0}s") : c.Speed != 1 ? $"{c.Length:0.0}s · {c.Speed:0.##}×" : $"{c.Length:0.0}s";
             var badge = new TextBlock { Text = badgeTxt, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
             var badgePill = new Border
@@ -316,6 +380,32 @@ internal sealed partial class Editor : Window
 
             var grid = new Grid { ClipToBounds = true };
             grid.Children.Add(img);
+            if (wave)
+            {
+                var silent = DS.Text(Text("没有声音", "No audio"), 11, SwiftViews.ColorBrush("#65645F"));
+                silent.HorizontalAlignment = HorizontalAlignment.Center;
+                silent.VerticalAlignment = VerticalAlignment.Bottom;
+                silent.Margin = new Thickness(0, 0, 0, 3);
+                silent.Visibility = Visibility.Collapsed;
+                silent.IsHitTestVisible = false;
+                grid.Children.Add(silent);
+            }
+            var segmentBadge = new Border
+            {
+                Background = SwiftViews.ColorBrush("#AD17181A"), CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(4),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false,
+                Child = DS.Text(Text($"第 {clipIdx + 1} 段", $"Clip {clipIdx + 1}"), 9.5, Brushes.White, FontWeights.SemiBold)
+            };
+            void FitLabels(double width)
+            {
+                badgePill.Visibility = width > 52 ? Visibility.Visible : Visibility.Hidden;
+                segmentBadge.Visibility = width >= (c.Speed == 1 && !c.Frozen ? 111 : 155) ? Visibility.Visible : Visibility.Hidden;
+            }
+            FitLabels(clipW);
+            grid.SizeChanged += (_, e) => FitLabels(e.NewSize.Width);
+            grid.Children.Add(segmentBadge);
             grid.Children.Add(badgePill);
             grid.Children.Add(leftGrip);
             grid.Children.Add(rightGrip);
@@ -331,7 +421,8 @@ internal sealed partial class Editor : Window
             {
                 Width = clipW, Height = 48, CornerRadius = new CornerRadius(7.5),
                 Background = SwiftViews.ColorBrush("#EEF0F3"), BorderBrush = DS.Hairline, BorderThickness = new Thickness(0.9),
-                Cursor = Cursors.Hand, ToolTip = c.ToString(), Child = inner,
+                Cursor = Cursors.Hand, ToolTip = Text($"第 {clipIdx + 1} 段", $"Clip {clipIdx + 1}") +
+                    $"  ·  {Timecode(c.Start)} – {Timecode(c.End)}   {c.Speed:0.##}×", Child = inner,
                 RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
             };
             Canvas.SetLeft(card, leftX + 1);
@@ -342,6 +433,13 @@ internal sealed partial class Editor : Window
             double startMouseX = 0, origStart = 0, origEnd = 0;
             bool dragged = false, lifted = false;
             int targetInsert = -1, lastTargetInsert = -1;
+            bool OverSecondary(MouseEventArgs e)
+            {
+                var point = e.GetPosition(filmTracks);
+                double y = e.GetPosition(primaryTrack).Y;
+                return (y > primaryTrack.ActualHeight + 6 || y < -6) && point.Y >= 24 &&
+                    point.Y < filmTracks.ActualHeight && point.X >= 0 && point.X <= filmTracks.ActualWidth;
+            }
 
             card.MouseEnter += (_, _) =>
             {
@@ -372,7 +470,7 @@ internal sealed partial class Editor : Window
                 }
                 double curX = e.GetPosition(primaryTrack).X;
                 double dx = curX - startMouseX;
-                if (Math.Abs(dx) > 5) dragged = true;
+                if (Math.Abs(dx) > 5 || dragMode == 1 && doc.Clips.Count > 1 && OverSecondary(e)) dragged = true;
                 if (!dragged) return;
                 double w = Math.Max(1, TrackWidth());
                 var curClip = doc.Clips[clipIdx];
@@ -396,7 +494,7 @@ internal sealed partial class Editor : Window
                     if (dragMode == 2)
                     {
                         double ns = Math.Clamp(origStart + dtSrc, 0, Math.Max(0, origEnd - 0.12));
-                        if (snapEnabled)
+                        if (ShouldSnap)
                         {
                             double outEdge = doc.Begin(clipIdx) + (ns - origStart) / curClip.Speed;
                             var targets = MarkerTimes().Append(seek.Value);
@@ -423,7 +521,7 @@ internal sealed partial class Editor : Window
                     else
                     {
                         double ne = Math.Clamp(origEnd + dtSrc, Math.Min(doc.Limit(curClip), origStart + 0.12), doc.Limit(curClip));
-                        if (snapEnabled)
+                        if (ShouldSnap)
                         {
                             double outEdge = doc.Begin(clipIdx) + (ne - origStart) / curClip.Speed;
                             var targets = MarkerTimes().Append(seek.Value);
@@ -483,9 +581,11 @@ internal sealed partial class Editor : Window
                     // Determine insertion slot directly from mouse cursor X (effortless for both long and short clips!)
                     targetInsert = doc.Clips.Count;
                     double dropX = w - 2;
+                    double slot = 0;
                     for (int k = 0; k < doc.Clips.Count; k++)
                     {
-                        double b = doc.Begin(k) / totalLen * w;
+                        double b = slot / totalLen * w;
+                        slot += doc.Clips[k].Length;
                         double mid = b + (doc.Clips[k].Length / totalLen * w) / 2;
                         if (clampedMouseX < mid) { targetInsert = k; dropX = b; break; }
                     }
@@ -517,6 +617,11 @@ internal sealed partial class Editor : Window
                     string hudLabel = dest != clipIdx
                         ? Text($"插入到 #{dest + 1}", $"Insert at #{dest + 1}")
                         : Text($"保持 #{clipIdx + 1}", $"Keep #{clipIdx + 1}");
+                    if (OverSecondary(e))
+                    {
+                        dropLine.Visibility = Visibility.Collapsed;
+                        hudLabel = Text("移至叠加轨", "Move to overlay");
+                    }
                     ShowDragHud(Math.Clamp(clampedMouseX, 0, w), 2, hudLabel);
                 }
             };
@@ -524,6 +629,10 @@ internal sealed partial class Editor : Window
             card.MouseLeftButtonDown += (_, e) =>
             {
                 if (doc == null || clipIdx >= doc.Clips.Count) return;
+                if (blade || Keyboard.Modifiers == ModifierKeys.Alt) { e.Handled = true; CutAt(e.GetPosition(primaryTrack).X); return; }
+                if (rangeTool) { BeginRange(e); e.Handled = true; return; }
+                if (Keyboard.Modifiers == ModifierKeys.Shift) { e.Handled = true; SelectClipRange(clipIdx); return; }
+                HideJunction();
                 PausePlayer();
                 double lx = e.GetPosition(card).X;
                 double edge = Math.Min(9, card.ActualWidth * 0.25);
@@ -532,7 +641,14 @@ internal sealed partial class Editor : Window
                 origStart = doc.Clips[clipIdx].Start;
                 origEnd = doc.Clips[clipIdx].End;
                 dragged = false; lifted = false; targetInsert = -1; lastTargetInsert = -1;
-                card.CaptureMouse();
+                var original = doc.Clips[clipIdx];
+                BeginTimelineDrag(card, () =>
+                {
+                    dragMode = 0;
+                    dropLine.Visibility = Visibility.Collapsed;
+                    if (clipIdx < doc.Clips.Count && doc.Clips[clipIdx].Lineage == original.Lineage)
+                        doc.Clips[clipIdx] = original;
+                });
                 e.Handled = true;
             };
 
@@ -541,7 +657,7 @@ internal sealed partial class Editor : Window
                 if (dragMode == 0 || doc == null || clipIdx >= doc.Clips.Count) return;
                 int mode = dragMode;
                 dragMode = 0; isTimelineDragging = false;
-                card.ReleaseMouseCapture();
+                ReleaseTimelineDrag(card);
                 dropLine.Visibility = Visibility.Collapsed;
                 HideDragHud(); HideSnapGuide();
                 e.Handled = true;
@@ -559,6 +675,13 @@ internal sealed partial class Editor : Window
                     card.Effect = null;
                     card.Opacity = 1;
                     Panel.SetZIndex(card, 0);
+                    if (OverSecondary(e))
+                    {
+                        double at = doc.Begin(clipIdx) + (e.GetPosition(primaryTrack).X - startMouseX) / TrackWidth() * doc.Length;
+                        if (doc.Length + .000001 < doc.Clips[clipIdx].Length * 2) RebuildPrimaryTrack();
+                        Demote(clipIdx, at);
+                        return;
+                    }
                     if (dest != clipIdx)
                     {
                         Change(() =>
@@ -602,6 +725,15 @@ internal sealed partial class Editor : Window
                 void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
                 AddM(Text("在播放头处定格 (F)", "Freeze at playhead (F)"), FreezeSelection);
+                AddM(Text("在播放头插入黑场", "Insert black at playhead"), () => _ = InsertSolid());
+                AddM(Text("插入色卡…", "Insert colour card…"), SolidDialog);
+                foreach (int edge in new[] { clipIdx, clipIdx + 1 })
+                    if (doc.AtJunction(edge) is { } repair)
+                    {
+                        string side = edge == clipIdx ? Text("左侧", "Left") : Text("右侧", "Right");
+                        AddM(side + " · " + JunctionLabel(repair), () => RepairCut(repair));
+                    }
+                if (doc.Clips.Count > 1) AddM(Text("移至叠加轨", "Move to overlay"), () => Demote(clipIdx));
                 AddM(Text("复制片段", "Copy clip"), CopySelection);
                 if (copiedClip != null) AddM(Text("粘贴片段", "Paste clip"), PasteSelection);
                 if (clipIdx > 0) AddM(Text("向左移动", "Move left"), () => Move(-1));
@@ -621,6 +753,7 @@ internal sealed partial class Editor : Window
                 e.Handled = true;
             };
 
+            card.Tag = new Target(Part.Clip, c.Lineage);
             primaryTrack.Children.Add(card);
             clipViews.Add((card, img, badge, leftGrip, rightGrip, shift, scale));
         }
@@ -633,13 +766,16 @@ internal sealed partial class Editor : Window
         if (doc == null || doc.Length <= 0) return;
         double w = TrackWidth();
         double total = Math.Max(0.001, doc.Length);
+        double begin = 0;
         for (int i = 0; i < clipViews.Count && i < doc.Clips.Count; i++)
         {
-            double x = doc.Begin(i) / total * w;
+            double x = begin / total * w;
+            begin += doc.Clips[i].Length;
             double cw = Math.Max(14, doc.Clips[i].Length / total * w - 2);
             Canvas.SetLeft(clipViews[i].Card, x + 1);
             clipViews[i].Card.Width = cw;
         }
+        RefreshVisibleStrips();
     }
 
     // Structural timeline refresh: NEVER tears down the window chrome, and paints from cached filmstrip immediately!
@@ -656,6 +792,7 @@ internal sealed partial class Editor : Window
         if (structural)
         {
             RebuildPrimaryTrack();
+            System.Windows.Automation.AutomationProperties.SetItemStatus(seek, Text($"主轨 {doc.Clips.Count} 段", $"{doc.Clips.Count} main clips"));
             ResizeFilm();
             LoadThumbsIfNeeded();
         }
@@ -677,7 +814,7 @@ internal sealed partial class Editor : Window
         if (doc == null || Index < 0 || operation != null) return;
         PausePlayer();
         stillTask?.Cancel();
-        pendingUndo ??= JsonSerializer.Serialize(doc, FastUndoJson);
+        pendingUndo ??= JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
         edit();
         long now = Environment.TickCount64;
         if (now - lastFastPreviewMs < 16) return;
@@ -691,10 +828,10 @@ internal sealed partial class Editor : Window
         try
         {
             PausePlayer();
-            var before = pendingUndo ?? JsonSerializer.Serialize(doc, FastUndoJson);
+            var before = pendingUndo ?? JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
             pendingUndo = null;
             edit();
-            if (before == JsonSerializer.Serialize(doc, FastUndoJson))
+            if (before.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)))
             {
                 createdEffectInGesture = false;
                 QueueStill(true);
@@ -706,6 +843,11 @@ internal sealed partial class Editor : Window
             undo.Push(before); redo.Clear();
             UpdateChromeState(rebuildHud: false);
             if (ActiveEffect != null || tabKey == "运镜") DrawLanes();
+            if (tabKey == "声音")
+            {
+                foreach (var view in clipViews) view.Thumb.Tag = null;
+                RefreshVisibleStrips();
+            }
             if (doRebuild) Inspect(preserveScroll: true);
             QueueStill(immediate: true);
         }
@@ -719,7 +861,7 @@ internal sealed partial class Editor : Window
         try
         {
             PausePlayer();
-            var before = pendingUndo ?? JsonSerializer.Serialize(doc, FastUndoJson);
+            var before = pendingUndo ?? JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
             pendingUndo = null;
             var old = doc.Snapshot();
             try
@@ -727,7 +869,7 @@ internal sealed partial class Editor : Window
                 edit();
                 if (retime) doc.ReconcileTiming(old);
                 doc.CompleteEdit();
-                if (before == JsonSerializer.Serialize(doc, FastUndoJson)) return;
+                if (before.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson))) return;
             }
             catch { doc.Restore(old); throw; }
             ScheduleSave();
@@ -739,18 +881,18 @@ internal sealed partial class Editor : Window
 
     void Undo() { if (RestoreHistory(undo, redo)) ShowToast(Text("已撤销", "Undone")); }
     void Redo() { if (RestoreHistory(redo, undo)) ShowToast(Text("已重做", "Redone")); }
-    bool RestoreHistory(Stack<string> from, Stack<string> to)
+    bool RestoreHistory(EditHistory from, EditHistory to)
     {
         if (doc == null || from.Count == 0 || operation != null) return false;
         PausePlayer();
         pendingUndo = null; createdEffectInGesture = false;
         var old = JsonSerializer.Deserialize<Project>(from.Peek())!;
-        if (ReferenceEquals(from.Peek(), appliedUndo))
+        if (from == undo && from.Head == appliedUndo)
         {
-            appliedUndo = appliedRevision = null;
+            appliedUndo = null; appliedRevision = null;
             assistantMessage = Text("已撤销这次助手修改。", "Assistant changes undone.");
         }
-        to.Push(JsonSerializer.Serialize(doc, FastUndoJson)); from.Pop();
+        to.Push(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)); from.Pop();
         doc.Restore(old); ClearSecondarySelection();
         Title = doc.DisplayTitle + " · FoxRec";
         ScheduleSave(); Refresh(structural: true); return true;
@@ -762,25 +904,80 @@ internal sealed partial class Editor : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
+        if (timelineDrag != null) return;
+        if (sourcePreview != null)
+        {
+            if (e.Key == Key.Escape) { CloseSourcePreview(); e.Handled = true; }
+            return;
+        }
+        if (cropSurface != null) return;
         if (e.Key == Key.Escape && operation != null) { operation.Cancel(); e.Handled = true; return; }
         if (operation != null || Keyboard.FocusedElement is TextBox or System.Windows.Controls.Primitives.TextBoxBase) return;
+        if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.S or Key.Q or Key.W)
+        {
+            if (!e.IsRepeat) TimelineEdit(e.Key);
+            e.Handled = true;
+            return;
+        }
+        double? pointer = skimTarget;
+        if (e.Key is not (Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.System)) EndSkim();
+        if (e.Key == Key.F1 && doc != null) { e.Handled = true; GuideEditor(); return; }
+        if (e.Key == Key.F11) { e.Handled = true; FullScreenReview(); return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        if (ctrl && e.Key == Key.O) Pick();
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.X && doc != null)
+            ExportDialog(selectedClips: true);
+        else if (Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Control) && key == Key.L) ToggleSidebar();
+        else if (Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Control) && key == Key.I && doc != null) AppendRecording();
+        else if (ctrl && e.Key == Key.OemOpenBrackets && doc != null) GoBack();
+        else if (e.Key == Key.System && e.SystemKey is Key.Left or Key.Right && CanMoveGroup())
+            MoveGroup((e.SystemKey == Key.Left ? -1 : 1) / Math.Max(1, sourceFps));
+        else if (chosenAssets.Count > 0 && e.Key == Key.Delete && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
+            SetInBin(chosenAssets, false);
+        else if (ctrl && e.Key == Key.A && sidePanel.IsKeyboardFocusWithin && sideMode == "media")
+        {
+            chosenAssets.UnionWith(visibleAssets);
+            foreach (var frame in assetFrames.Values) frame.BorderBrush = DS.Highlight;
+        }
+        else if (ctrl && e.Key == Key.O && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) BrowseRecent(this);
+        else if (ctrl && e.Key == Key.O) Pick();
         else if (ctrl && e.Key == Key.S) { if (FlushSave(true)) ShowToast(Text("项目已保存", "Saved")); }
-        else if (ctrl && e.Key == Key.E) ExportDialog();
+        else if (ctrl && e.Key == Key.E) ExportDialog(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? "frame" : "video");
         else if (ctrl && e.Key == Key.OemComma) OpenSettings();
         else if (ctrl && (e.Key == Key.Y || e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) Redo();
         else if (ctrl && e.Key == Key.Z) Undo();
+        else if (ctrl && e.Key == Key.D && group.Count > 0 && doc != null)
+        {
+            double at = GroupExtent(doc, group).End;
+            CopyGroup(); SetTime(at); PasteGroup();
+        }
         else if (ctrl && e.Key == Key.C && doc != null && Index >= 0) CopySelection();
         else if (ctrl && e.Key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) PasteEffects(true);
-        else if (ctrl && e.Key == Key.V) PasteSelection();
+        else if (ctrl && e.Key == Key.V)
+        {
+            if (pointer is double at) { SetTime(at, true); QueueStill(true); }
+            PasteCommand();
+        }
         else if (ctrl && e.Key == Key.OemQuestion) Shortcuts();
         else if (ctrl && e.Key == Key.K) OpenSide("ai");
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.K && ActiveLayer is { } current) ToggleKey(current);
         else if (ctrl && e.Key == Key.I) PickAssets();
-        else if (e.Key == Key.Escape) { ClearRange(); GoBack(); }
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null) MarkRange(e.Key == Key.I);
+        else if (!ctrl && e.Key == Key.M) AddMarker();
+        else if (!ctrl && e.Key is Key.OemOpenBrackets or Key.OemCloseBrackets) MoveToMarker(e.Key == Key.OemOpenBrackets ? -1 : 1);
+        else if (!ctrl && e.Key is Key.B or Key.V) ChooseTimelineTool(e.Key == Key.B ? "cut" : "select");
+        else if (ctrl && e.Key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract)
+            ZoomAt(timelineZoom * (e.Key is Key.OemPlus or Key.Add ? 1.5 : 1 / 1.5));
+        else if (ctrl && e.Key == Key.D0) ZoomAt(1);
+        else if (!ctrl && e.Key is Key.Home or Key.End && doc != null) JumpTo(e.Key == Key.Home ? 0 : doc.Length);
+        else if (e.Key == Key.Escape)
+        {
+            StopAudition();
+            if (chosenAssets.Count > 0) { chosenAssets.Clear(); RenderSidePanel(); }
+            else { ChooseTimelineTool("select"); GoBack(); }
+        }
         else if (e.Key == Key.F && !ctrl) FreezeSelection();
-        else if (e.Key == Key.Delete) Delete();
-        else if (e.Key == Key.S && !ctrl) SplitSelection();
+        else if (e.Key == Key.Delete || e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) Delete(); }
         else if (e.Key is Key.Left or Key.Right && doc != null) StepFrame(e.Key == Key.Left ? -1 : 1);
         else if (e.Key == Key.Space) Play();
         else return;

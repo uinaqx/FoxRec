@@ -9,23 +9,26 @@ using SkiaSharp;
 
 namespace DogSC;
 
-// Project-level filmstrip & audio peak cache: decoded ONCE per project via a single FFmpeg pass,
-// so splitting, trimming, reordering, zooming, or editing effects renders clip strips in <2 ms
-// with zero white flashes and zero extra FFmpeg spawns.
+// Cache decoded filmstrip frames and both waveform indexes across edits.
+// Long sources publish a sparse preview before the full strip is available.
 internal sealed class ProjectMediaCache : IDisposable
 {
     readonly object gate = new();
     readonly List<(double Time, SKBitmap Frame)> frames = [];
-    float[]? audioPeaks;
-    double duration;
+    PeakIndex? system, mic;
     bool loadedFrames, loadedAudio;
+    int revision;
+    internal int Revision => Volatile.Read(ref revision);
+    internal bool Ready { get { lock (gate) return loadedFrames && loadedAudio && !disposed; } }
+    internal bool PreviewReady { get { lock (gate) return !disposed && frames.Count != 0; } }
+    internal bool HasSound(Clip c) => !c.Frozen && (!c.Scene.SystemMuted && c.Scene.SystemVolume > 0 && system?.Audible == true ||
+        !c.Scene.MicMuted && c.Scene.MicVolume > 0 && mic?.Audible == true);
     volatile bool disposed;
     public string Folder { get; }
 
-    public ProjectMediaCache(string folder, double duration)
+    public ProjectMediaCache(string folder)
     {
         Folder = folder;
-        this.duration = Math.Max(0.05, duration);
     }
 
     public bool HasFrames { get { lock (gate) return !disposed && loadedFrames && frames.Count > 0; } }
@@ -77,7 +80,7 @@ internal sealed class ProjectMediaCache : IDisposable
         }
     }
 
-    public void EnsureFrames(Project p, CancellationToken ct, int frameBudget = 18 * 1024 * 1024)
+    public void EnsureFrames(Project p, CancellationToken ct, int frameBudget = 18 * 1024 * 1024, Action? preview = null)
     {
         lock (gate) { if (disposed || loadedFrames) return; }
         double scale = Math.Clamp(Math.Sqrt(frameBudget / (80d * 320 * 180 * 4)), .25, 1);
@@ -108,15 +111,39 @@ internal sealed class ProjectMediaCache : IDisposable
                 int targetCount = Math.Min(maxFrames, Math.Clamp((int)Math.Ceiling(p.Duration / 10.0), 24, 48));
                 var results = new (double Time, SKBitmap? Frame)[targetCount];
                 double maxT = Math.Max(0, p.Duration - 0.15);
-                var opts = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct };
+                var opts = new System.Threading.Tasks.ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4), CancellationToken = ct
+                };
                 try
                 {
-                    System.Threading.Tasks.Parallel.For(0, targetCount, opts, i =>
+                    int[] priority = preview != null && targetCount > 6 ? [0, targetCount / 3, targetCount * 2 / 3, targetCount - 1] : [];
+                    void Decode(int i)
                     {
                         ct.ThrowIfCancellationRequested();
                         double t = targetCount == 1 ? 0 : i * maxT / (targetCount - 1);
                         var bm = DecodeSingleFrame(p.Media, t, fw, fh, ct);
                         results[i] = (t, bm);
+                    }
+                    if (priority.Length != 0)
+                    {
+                        System.Threading.Tasks.Parallel.ForEach(priority, opts, Decode);
+                        lock (gate)
+                        {
+                            if (!disposed && !loadedFrames && frames.Count == 0)
+                                foreach (int n in priority)
+                                    if (results[n].Frame is { } tile)
+                                    {
+                                        tile.SetImmutable();
+                                        frames.Add((results[n].Time, tile.SharePixels()));
+                                    }
+                            ++revision;
+                        }
+                        preview!();
+                    }
+                    System.Threading.Tasks.Parallel.For(0, targetCount, opts, i =>
+                    {
+                        if (!priority.Contains(i)) Decode(i);
                     });
                 }
                 catch
@@ -142,9 +169,11 @@ internal sealed class ProjectMediaCache : IDisposable
                 return;
             }
             foreach (var (_, frame) in decoded) frame.SetImmutable();
+            foreach (var (_, old) in frames) old.Dispose();
+            frames.Clear();
             frames.AddRange(decoded);
-            duration = Math.Max(0.05, p.Duration);
             loadedFrames = true;
+            ++revision;
         }
     }
 
@@ -159,60 +188,32 @@ internal sealed class ProjectMediaCache : IDisposable
             var keep = Enumerable.Range(0, count).Select(i => (int)Math.Round(i * step)).ToHashSet();
             for (int i = frames.Count - 1; i >= 0; --i)
                 if (!keep.Contains(i)) { frames[i].Frame.Dispose(); frames.RemoveAt(i); }
+            ++revision;
         }
     }
 
-    public void EnsureAudio(Project p, CancellationToken ct)
+    public void EnsureAudio(Project p, CancellationToken ct, int binsPerTrack = 1_200_000)
     {
         lock (gate) { if (disposed || loadedAudio) return; }
-        const int bins = 1200;
-        var peaks = new float[bins];
-        var names = new[] { "system.wav", "mic.wav" }.Select(n => Path.Combine(p.Folder, n)).Where(File.Exists).ToArray();
-        foreach (string path in names)
+        PeakIndex? Read(string name)
         {
-            try
-            {
-                using var stream = File.OpenRead(path);
-                if (stream.Length <= 44) continue;
-                using var br = new BinaryReader(stream);
-                // WGC and FFmpeg both reserve optional chunks before data.
-                stream.Position = 12;
-                long data = -1;
-                while (stream.Position + 8 <= stream.Length)
-                {
-                    uint tag = br.ReadUInt32(), length = br.ReadUInt32();
-                    if (tag == 0x61746164) { data = stream.Position; break; }
-                    stream.Position += length + (long)(length & 1);
-                }
-                if (data < 0) continue;
-                long totalFrames = (stream.Length - data) / 4;
-                if (totalFrames <= 0) continue;
-                for (int i = 0; i < bins; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    long samplePos = (long)(i / (double)bins * totalFrames);
-                    stream.Position = data + samplePos * 4;
-                    int peak = 0;
-                    for (int j = 0; j < 192 && stream.Position + 4 <= stream.Length; j++)
-                    {
-                        int v = Math.Abs((int)br.ReadInt16());
-                        v = Math.Max(v, Math.Abs((int)br.ReadInt16()));
-                        if (v > peak) peak = v;
-                    }
-                    float norm = peak / 32768f;
-                    if (norm > peaks[i]) peaks[i] = norm;
-                }
-            }
-            catch (IOException) { }
+            try { return PeakIndex.Read(Path.Combine(p.Folder, name), ct, binsPerTrack); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
         }
+        var sys = Read("system.wav");
+        var voice = Read("mic.wav");
+        ct.ThrowIfCancellationRequested();
         lock (gate)
         {
-            if (!disposed && !loadedAudio) { audioPeaks = peaks; loadedAudio = true; }
+            if (disposed || loadedAudio) return;
+            system = sys; mic = voice; loadedAudio = true;
+            ++revision;
         }
     }
 
-    void RenderStripInto(SKBitmap bitmap, Clip c, bool wave, int w, int h)
+    void RenderStripInto(SKBitmap bitmap, Clip c, bool wave, int w, int h, int offset = 0, int fullWidth = 0, Project? project = null)
     {
+        fullWidth = Math.Max(w, fullWidth);
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(new SKColor(238, 240, 243));
         lock (gate)
@@ -220,26 +221,29 @@ internal sealed class ProjectMediaCache : IDisposable
             if (disposed) return;
             if (wave)
             {
-                DrawWave(canvas, c, w, 0, h, new SKColor(65, 68, 76, 175), 1.5f);
+                DrawWave(canvas, c, w, 0, h, new SKColor(65, 68, 76, 175), 1.5f, offset, fullWidth, project);
             }
             else if (frames.Count > 0)
             {
-                int tileW = Math.Max(22, (int)Math.Round(h * frames[0].Frame.Width / (double)frames[0].Frame.Height));
-                int count = Math.Max(1, (int)Math.Ceiling(w / (double)tileW));
-                float actualTileW = w / (float)count;
+                int filmHeight = HasSound(c) ? h - 10 : h;
+                int tileW = Math.Max(22, (int)Math.Round(filmHeight * frames[0].Frame.Width / (double)frames[0].Frame.Height));
+                int count = Math.Max(1, (int)Math.Ceiling(fullWidth / (double)tileW));
+                float actualTileW = fullWidth / (float)count;
+                int first = Math.Max(0, (int)Math.Floor(offset / actualTileW));
+                int last = Math.Min(count, (int)Math.Ceiling((offset + w) / actualTileW));
                 using var paint = new SKPaint { FilterQuality = SKFilterQuality.Low, IsAntialias = false };
-                for (int k = 0; k < count; k++)
+                for (int k = first; k < last; k++)
                 {
                     double t = c.Start + (c.End - c.Start) * (k + 0.5) / count;
                     var frame = NearestFrame(c.Sample(t));
-                    var dst = SKRect.Create(k * actualTileW, 0, actualTileW + 0.5f, h);
+                    var dst = SKRect.Create(k * actualTileW - offset, 0, actualTileW + 0.5f, filmHeight);
                     canvas.DrawBitmap(frame, dst, paint);
                 }
-                if (audioPeaks != null && audioPeaks.Any(v => v > 0.002f))
+                if (filmHeight < h)
                 {
                     using var barBg = new SKPaint { Color = new SKColor(255, 255, 255, 198) };
                     canvas.DrawRect(0, h - 10, w, 10, barBg);
-                    DrawWave(canvas, c, w, h - 10, 10, new SKColor(50, 52, 58, 125), 1f);
+                    DrawWave(canvas, c, w, h - 10, 10, new SKColor(50, 52, 58, 125), 1f, offset, fullWidth, project);
                 }
             }
         }
@@ -256,12 +260,12 @@ internal sealed class ProjectMediaCache : IDisposable
         return data.ToArray();
     }
 
-    public BitmapSource RenderClipStripBitmap(Clip c, bool wave, int pixelWidth)
+    public BitmapSource RenderClipStripBitmap(Clip c, bool wave, int pixelWidth, int offset = 0, int fullWidth = 0, Project? project = null)
     {
-        int w = Math.Clamp(pixelWidth, 64, 720);
+        int w = Math.Clamp(pixelWidth, 2, 8192);
         const int h = 44;
         using var bitmap = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
-        RenderStripInto(bitmap, c, wave, w, h);
+        RenderStripInto(bitmap, c, wave, w, h, offset, fullWidth, project);
         var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bitmap.GetPixels(), bitmap.ByteCount, bitmap.RowBytes);
         bmp.Freeze();
         return bmp;
@@ -284,18 +288,25 @@ internal sealed class ProjectMediaCache : IDisposable
         return frames[lo].Frame;
     }
 
-    void DrawWave(SKCanvas canvas, Clip c, int w, float top, float height, SKColor color, float stroke)
+    void DrawWave(SKCanvas canvas, Clip c, int w, float top, float height, SKColor color, float stroke, int offset, int fullWidth, Project? project)
     {
-        if (c.Frozen || audioPeaks == null || audioPeaks.Length == 0) return;
+        if (!HasSound(c)) return;
+        double lead = project?.Source(c)?.AudioLead ?? project?.AudioLead ?? 0;
+        bool correction = project?.MicrophoneAnchors.Count > 0;
+        double MicTime(double t) => lead + t + (correction ? project!.MicCorrection(c.SourceId, t).Shift : 0);
+        double sysGain = c.Scene.SystemMuted ? 0 : c.Scene.SystemVolume;
+        double micGain = c.Scene.MicMuted ? 0 : c.Scene.MicVolume;
         using var pen = new SKPaint { Color = color, StrokeWidth = stroke, IsAntialias = true };
         float midY = top + height / 2f;
         float maxAmp = height * 0.43f;
         int step = stroke > 1.2f ? 2 : 3;
-        for (int x = 0; x < w; x += step)
+        for (int x = (step - offset % step) % step; x < w; x += step)
         {
-            double t = c.Start + (c.End - c.Start) * x / w;
-            int idx = Math.Clamp((int)(t / duration * audioPeaks.Length), 0, audioPeaks.Length - 1);
-            float amp = Math.Max(0.8f, maxAmp * audioPeaks[idx]);
+            double a = c.Start + (c.End - c.Start) * (x + offset) / fullWidth;
+            double b = c.Start + (c.End - c.Start) * Math.Min(fullWidth, x + offset + step) / fullWidth;
+            double left = sysGain == 0 ? 0 : (system?.Peak(a + lead, b + lead) ?? 0) * sysGain;
+            double right = micGain == 0 ? 0 : (mic?.Peak(MicTime(a), MicTime(b)) ?? 0) * micGain;
+            float amp = Math.Max(.55f, maxAmp * (float)Math.Sqrt(Math.Clamp(Math.Max(left, right), 0, 1)));
             canvas.DrawLine(x, midY - amp, x, midY + amp, pen);
         }
     }
@@ -307,7 +318,7 @@ internal sealed class ProjectMediaCache : IDisposable
             disposed = true;
             foreach (var (_, bm) in frames) bm.Dispose();
             frames.Clear();
-            audioPeaks = null;
+            system = mic = null;
             loadedFrames = loadedAudio = false;
         }
     }
@@ -323,7 +334,7 @@ internal static class Analysis
         lock (cacheGate)
         {
             if (!caches.TryGetValue(p.Folder, out var cache))
-                caches[p.Folder] = cache = new ProjectMediaCache(p.Folder, p.Duration);
+                caches[p.Folder] = cache = new ProjectMediaCache(p.Folder);
             return cache;
         }
     }

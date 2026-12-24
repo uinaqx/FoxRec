@@ -1,9 +1,16 @@
 // g++ -std=c++20 -O2 windows/qa/FrameLayoutTests.cpp -o frame-test
 #include "../native/frame.h"
+#include "../native/camera_modes.h"
 #include <cassert>
 #include <iostream>
 
 int main() {
+    assert(keepCaptureFrame(60, 1000000, 833333));
+    assert(keepCaptureFrame(60, 1000000, 750001));
+    assert(!keepCaptureFrame(60, 1000000, 750000));
+    assert(!keepCaptureFrame(60, 1000000, 1000001));
+    assert(!keepCaptureFrame(60, 1000000, 0));
+    assert(!keepCaptureFrame(30, 1000000, 833333));
     FrameLayout frame;
     frame.reset(2, 2, 2, 2);
     const uint8_t samples[]{0,0,0,255, 255,0,0,255, 16,16,16,16,
@@ -41,9 +48,26 @@ int main() {
     assert(!cameraNV12(yuy, 11, 2, 2, 6, true, packed, 6));
     assert(!cameraNV12(yuy, 12, 2, 2, 6, true, packed, 5));
     assert(!cameraNV12(padded, 12, 2, 2, SIZE_MAX, false, packed, 6));
+    const uint8_t aperture[24] = {0,0,0,0, 0,0,0,0, 0,0,16,235, 0,0,81,145, 7,7,7,7, 7,7,128,128};
+    assert(cropCameraNV12(aperture, sizeof(aperture), 4,4, 2,2, 2,2, packed,6));
+    assert(!std::memcmp(packed, nv12, 6) && packed[6] == 99);
+    assert(!cropCameraNV12(aperture, 23, 4,4, 2,2, 2,2, packed,6));
+    assert(!cropCameraNV12(aperture, 24, 4,4, 1,2, 2,2, packed,6));
+    assert(!cropCameraNV12(aperture, 24, 4,4, 2,2, 2,4, packed,6));
+    assert(!cropCameraNV12(aperture, 24, 4,4, 2,2, 2,2, packed,5));
     uint8_t preview[16]{};
     assert(cameraThumbnail(nv12, 6, 2, 2, preview, 2, 2));
     assert(preview[0] == 0 && preview[4] == 255 && preview[8] == preview[9] && preview[15] == 255);
     assert(!cameraThumbnail(nv12, 5, 2, 2, preview, 2, 2));
+    assert(cameraModeScore(1920, 1080, 30, 1, true, 720, 30) < 0);
+    assert(cameraModeScore(1280, 720, 30000, 1001, true, 720, 30) > 0);
+    assert(cameraModeScore(720, 1280, 30, 1, true, 720, 30) > 0);
+    assert(cameraModeScore(640, 480, 30, 1, true, 480, 30) > 0);
+    assert(cameraModeScore(3840, 2160, 30, 1, true, 0, 30) < 0);
+    assert(cameraModeScore(3840, 2160, 30, 1, true, 2160, 30) > 0);
+    assert(cameraModeScore(1280, 720, 60, 1, true, 0, 30) < 0);
+    assert(cameraModeScore(1280, 720, 30, 0, true, 0, 30) < 0);
+    assert(cameraModeScore(1281, 720, 30, 1, true, 0, 30) < 0);
+    assert(cameraModeScore(1280, 720, 30, 1, true, 0, 30) > cameraModeScore(1280, 720, 30, 1, false, 0, 30));
     std::cout << "PASS camera conversion, padded row pitch, letterbox placement, pointer mapping, bitrate\n";
 }

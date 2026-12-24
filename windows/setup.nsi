@@ -12,10 +12,10 @@ InstallDir "$LOCALAPPDATA\Programs\FoxRec"
 InstallDirRegKey HKCU "Software\FoxRec" "InstallDir"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
-VIProductVersion "0.3.1.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "FoxRec"
-VIAddVersionKey "FileVersion" "0.3.1.0"
-VIAddVersionKey "ProductVersion" "0.3.1 Windows Preview"
+VIAddVersionKey "FileVersion" "${VERSION}.0"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "FoxRec for Windows"
 VIAddVersionKey "LegalCopyright" "FoxRec contributors. Adapted from DogSC under the MIT license."
 !include "MUI2.nsh"
@@ -52,12 +52,25 @@ LangString ProjectsInfo ${LANG_ENGLISH} "Offer FoxRec for .foxrec and .dogscwin 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\FoxRec"
 !define CLASS "FoxRec.Project"
 
+!if "${ARCH}" == "arm64"
+; Windows 11 on Arm runs the small AMD64 NSIS stub. The installed .NET,
+; capture and media binaries are all native ARM64.
+!include "x64.nsh"
+Function .onInit
+  ${Unless} ${IsNativeARM64}
+    MessageBox MB_OK|MB_ICONSTOP "This build needs Windows 11 on Arm. For an Intel or AMD PC, use the x64 installer." /SD IDOK
+    SetErrorLevel 1633
+    Quit
+  ${EndUnless}
+FunctionEnd
+!endif
+
 Section "$(App)" Main
   SectionIn RO
   SetShellVarContext current
   SetRegView 64
   SetOutPath "$INSTDIR"
-  File /r "${STAGE}\FoxRec-win-x64\*"
+  File /r "${STAGE}\FoxRec-win-${ARCH}\*"
   SetOutPath "$INSTDIR\Demo"
   File /r "${STAGE}\Demo\*"
   SetOutPath "$INSTDIR"
@@ -66,7 +79,7 @@ Section "$(App)" Main
   WriteRegStr HKCU "Software\FoxRec" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "FoxRec"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\FoxRec.exe"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "0.3.1 Windows Preview"
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "Publisher" "FoxRec"
   WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

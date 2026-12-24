@@ -1,6 +1,11 @@
 #include "media.h"
+#include "camera_modes.h"
+#include "status.h"
 #include "audio_clock.h"
+#include <avrt.h>
+#include <audiopolicy.h>
 #include <cstring>
+#include <cwctype>
 #include <propsys.h>
 #include <mferror.h>
 #include <iomanip>
@@ -85,6 +90,58 @@ void listDevices() {
     } catch (...) {}
 }
 
+// Leave the priority policy to Windows. On machines where MMCSS is
+// unavailable audio still works at the normal thread priority.
+struct AudioScheduling {
+    DWORD task{};
+    HANDLE handle = AvSetMmThreadCharacteristicsW(L"Audio", &task);
+    ~AudioScheduling() { if (handle) AvRevertMmThreadCharacteristics(handle); }
+};
+
+// Ask only for playback activity, before starting the loopback client.
+// Session names, process identities and audio contents are never queried.
+// If the driver does not expose session state, prefer waiting for data.
+static bool idleOutput(IMMDevice* device) noexcept {
+    com_ptr<IAudioSessionManager2> manager;
+    if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, manager.put_void())) || !manager)
+        return false;
+    com_ptr<IAudioSessionEnumerator> sessions;
+    if (FAILED(manager->GetSessionEnumerator(sessions.put())) || !sessions) return false;
+    int count{};
+    if (FAILED(sessions->GetCount(&count)) || count < 0) return false;
+    for (int i = 0; i < count; i++) {
+        com_ptr<IAudioSessionControl> session;
+        AudioSessionState state{};
+        if (FAILED(sessions->GetSession(i, session.put())) || !session ||
+            FAILED(session->GetState(&state)) || state == AudioSessionStateActive) return false;
+    }
+    return true;
+}
+
+struct AudioHealth {
+    uint64_t packets{}, supplied{}, silent{}, zero{}, padded{}, trimmed{}, resets{}, timestampErrors{};
+    uint32_t capacity{};
+    long long last{}, maxGap{}, firstWait{-1};
+    uint64_t leadingPadding{};
+    bool events{}, mmcss{}, warmupExpired{};
+    void write(const std::string& label, uint64_t output) const noexcept {
+        // Counters only. A silent device and a capture interruption are
+        // different, especially for idle system loopback.
+        try {
+            std::ofstream file(folder / (label + "-stats.json"));
+            file << "{\"rate\":48000,\"packets\":" << packets << ",\"inputFrames\":" << supplied
+                 << ",\"silentFrames\":" << silent << ",\"deviceZeroFrames\":" << zero
+                 << ",\"insertedFrames\":" << padded << ",\"discardedFrames\":" << trimmed
+                 << ",\"discontinuities\":" << resets << ",\"timestampErrors\":" << timestampErrors
+                 << ",\"firstPacketMs\":" << (firstWait < 0 ? -1. : firstWait / 10000.)
+                 << ",\"leadingPaddingFrames\":" << leadingPadding << ",\"warmupExpired\":" << (warmupExpired ? "true" : "false")
+                 << ",\"maxPacketGapMs\":" << maxGap / 10000. << ",\"outputFrames\":" << output
+                 << ",\"bufferFrames\":" << capacity << ",\"events\":" << (events ? "true" : "false")
+                 << ",\"mmcss\":" << (mmcss ? "true" : "false") << "}\n";
+        } catch (...) {}
+    }
+};
+
 struct Wave {
     fs::path name;
     std::fstream file;
@@ -143,6 +200,9 @@ void audioTrack(bool loopback) {
     std::string label = loopback ? "system" : "mic";
     try {
         winrt::init_apartment();
+        AudioScheduling scheduling;
+        AudioHealth health;
+        health.mmcss = scheduling.handle != nullptr;
         std::unique_ptr<Wave> wave;
         auto devices = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
         std::wstring id = loopback ? renderId : micId;
@@ -159,37 +219,70 @@ void audioTrack(bool loopback) {
                     id = current;
                     CoTaskMemFree(current);
                 } else check_hresult(devices->GetDevice(id.c_str(), dev.put()));
+                winrt::handle available{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
                 com_ptr<IAudioClient> client;
-                check_hresult(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void()));
                 WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
                 DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
                 if (loopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
-                check_hresult(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1000000, 0, &format, nullptr));
+                auto open = [&](DWORD mode, REFERENCE_TIME buffer) {
+                    client = nullptr;
+                    auto hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void());
+                    if (FAILED(hr)) return hr;
+                    return client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags | mode, buffer, 0, &format, nullptr);
+                };
+                // Keep 500 ms of endpoint headroom for CPU and disk stalls.
+                // Notifications still deliver each packet as soon as it arrives.
+                health.events = available && SUCCEEDED(open(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 5000000)) &&
+                    SUCCEEDED(client->SetEventHandle(available.get()));
+                if (!health.events && FAILED(open(0, 5000000))) check_hresult(open(0, 1000000));
+                UINT32 capacity{};
+                if (SUCCEEDED(client->GetBufferSize(&capacity))) health.capacity = capacity;
                 com_ptr<IAudioCaptureClient> input;
                 check_hresult(client->GetService(__uuidof(IAudioCaptureClient), input.put_void()));
+                const bool idle = !signalled && loopback && idleOutput(dev.get());
                 check_hresult(client->Start());
+                const auto started = clock100();
                 if (!wave) wave = std::make_unique<Wave>(folder / (label + ".wav"));
                 if (failures) report(label + ": device reconnected.");
                 AudioClock clock;
+                PeakMeter meter;
                 std::vector<std::int16_t> adjusted;
                 std::vector<char> packet;
-                ready();
+                // A successful Start does not mean the first audio packet has
+                // arrived. Let the microphone warm up before the screen clock
+                // starts. A quiet loopback device may send no packets at all.
                 while (!stopping) {
                     UINT32 size = 0;
                     check_hresult(input->GetNextPacketSize(&size));
-                    if (!size) { Sleep(5); continue; }
+                    if (!size) {
+                        if (!signalled && AudioWarmup::expired(clock100() - started, idle)) {
+                            health.warmupExpired = true;
+                            ready();
+                        }
+                        if (health.events) WaitForSingleObject(available.get(), 15);
+                        else Sleep(5);
+                        continue;
+                    }
                     BYTE* data;
                     UINT32 count; DWORD status; UINT64 device, qpc;
                     auto result = input->GetBuffer(&data, &count, &status, &device, &qpc);
                     if (result == AUDCLNT_S_BUFFER_EMPTY) continue;
                     check_hresult(result);
+                    if (count && health.firstWait < 0) health.firstWait = clock100() - started;
+                    if (count && !signalled) ready();
                     const auto epoch = audioEpoch.load();
-                    if (!epoch || paused.load() || !count) { check_hresult(input->ReleaseBuffer(count)); continue; }
+                    if (!epoch || paused.load() || !count) {
+                        health.last = 0;
+                        check_hresult(input->ReleaseBuffer(count));
+                        continue;
+                    }
                     failures = 0;
                     auto now = clock100();
                     auto start = static_cast<long long>(qpc);
-                    if ((status & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || start <= 0 || start > now + 10000000)
+                    if ((status & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || start <= 0 || start > now + 10000000) {
+                        ++health.timestampErrors;
                         start = now - count * 10000000LL / 48000;
+                    }
                     const auto pause = pausedTotal100.load();
                     const auto target = (start - epoch - pause) * 48000 / 10000000;
                     const auto alignment = clock.align(target, static_cast<long long>(wave->bytes / 4), count, device,
@@ -202,6 +295,21 @@ void audioTrack(bool loopback) {
                         std::memcpy(packet.data(), data + alignment.skip * 4, packet.size());
                     }
                     check_hresult(input->ReleaseBuffer(count));
+                    ++health.packets;
+                    if (health.last) health.maxGap = std::max(health.maxGap, now - health.last);
+                    health.last = now;
+                    health.resets += (status & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+                    health.supplied += alignment.input;
+                    if (wave->bytes == 0) health.leadingPadding += alignment.silence;
+                    health.padded += alignment.silence;
+                    health.trimmed += alignment.skip;
+                    if (silent) health.silent += alignment.input;
+                    else for (size_t i = 0; i < alignment.input; ++i) {
+                        std::uint32_t pair;
+                        std::memcpy(&pair, packet.data() + i * 4, 4);
+                        health.zero += pair == 0;
+                    }
+                    meter.submit(loopback, silent ? nullptr : packet.data(), alignment.input, now);
                     if (alignment.silence) wave->append(nullptr, alignment.silence);
                     if (alignment.output) wave->append(silent ? nullptr : stretchStereo(packet.data(),
                         alignment.input, alignment.output, adjusted), alignment.output);
@@ -216,7 +324,12 @@ void audioTrack(bool loopback) {
             }
         }
         if (auto epoch = audioEpoch.load(); wave && epoch) {
-            wave->finish((endTime100.load() - epoch - pausedTotal100.load()) * 48000 / 10000000);
+            auto target = (endTime100.load() - epoch - pausedTotal100.load()) * 48000 / 10000000;
+            auto tail = target - static_cast<long long>(wave->bytes / 4);
+            if (tail > 0) health.padded += tail;
+            else health.trimmed += -tail;
+            wave->finish(target);
+            health.write(label, wave->bytes / 4);
         }
     } catch (winrt::hresult_error const& e) { report(label + ": " + winrt::to_string(e.message())); }
     catch (std::exception const& e) { report(label + ": " + e.what()); }
@@ -269,7 +382,7 @@ struct CameraCallback final : IMFSourceReaderCallback {
 };
 
 struct PreviewWriter {
-    struct View { volatile LONG serial; int width, height, reserved; BYTE pixels[320 * 240 * 4]; };
+    struct View { volatile LONG serial; int width, height, sourceSize; BYTE pixels[320 * 240 * 4]; };
     winrt::handle mapping;
     View* view{};
     long long last{};
@@ -287,6 +400,8 @@ struct PreviewWriter {
         InterlockedIncrement(&view->serial);
         if (cameraThumbnail(bytes, length, width, height, view->pixels, w, h)) {
             view->width = w; view->height = h;
+            view->sourceSize = (width << 16) | height;
+            if (previewOnly) previewDelivered.store(true);
         }
         InterlockedIncrement(&view->serial);
         last = now;
@@ -297,17 +412,32 @@ struct PreviewWriter {
 // Normalize it while the camera owns the sample and pass only independent,
 // tightly packed NV12 buffers to the writer and preview.
 struct CameraPicture {
-    UINT32 width{}, height{}, stride{};
+    UINT32 width{}, height{}, stride{}, left{}, top{}, visibleW{}, visibleH{};
     bool yuy2{};
-    std::vector<BYTE> packed;
+    std::vector<BYTE> packed, storage;
     void format(IMFMediaType* type) {
         UINT32 w, h; GUID subtype{};
         check_hresult(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h));
         check_hresult(type->GetGUID(MF_MT_SUBTYPE, &subtype));
         if (w < 2 || h < 2 || (w & 1) || (h & 1) || w > 8192 || h > 8192 ||
-            (width && (width != w || height != h)) || (subtype != MFVideoFormat_NV12 && subtype != MFVideoFormat_YUY2))
+            (subtype != MFVideoFormat_NV12 && subtype != MFVideoFormat_YUY2))
             throw std::runtime_error("Unsupported camera format");
         width = w; height = h; yuy2 = subtype == MFVideoFormat_YUY2;
+        left = top = 0; visibleW = w; visibleH = h;
+        // The first decoded frame can announce padded storage. Only a
+        // change in the visible picture should end a recording.
+        for (const auto& key : {MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_GEOMETRIC_APERTURE}) {
+            MFVideoArea area{};
+            UINT32 size{};
+            if (FAILED(type->GetBlob(key, reinterpret_cast<UINT8*>(&area), sizeof(area), &size)) || size != sizeof(area)) continue;
+            int x = area.OffsetX.value, y = area.OffsetY.value, a = area.Area.cx, b = area.Area.cy;
+            if (x < 0 || y < 0 || a < 2 || b < 2 || a > int(w) || b > int(h) ||
+                x > int(w) - a || y > int(h) - b || ((x | y | a | b) & 1) || area.OffsetX.fract || area.OffsetY.fract) continue;
+            left = x; top = y; visibleW = a; visibleH = b;
+            if (a < int(w) || b < int(h)) break;
+        }
+        if (demoPreview) report("Decoded surface " + std::to_string(w) + "x" + std::to_string(h) +
+            " visible " + std::to_string(visibleW) + "x" + std::to_string(visibleH));
         if (FAILED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) || stride > 65536)
             stride = w * (yuy2 ? 2 : 1);
     }
@@ -337,14 +467,18 @@ struct CameraPicture {
         return ok ? S_OK : MF_E_INVALIDMEDIATYPE;
     }
     com_ptr<IMFMediaBuffer> copy(IMFSample* sample, PreviewWriter& preview, long long now) {
-        const DWORD size = width * height * 3 / 2;
+        const DWORD size = visibleW * visibleH * 3 / 2;
+        bool crop = width != visibleW || height != visibleH;
+        if (crop) storage.resize(size_t(width) * height * 3 / 2);
         com_ptr<IMFMediaBuffer> src, dst;
         check_hresult(sample->ConvertToContiguousBuffer(src.put()));
         check_hresult(MFCreateMemoryBuffer(size, dst.put()));
         BYTE* data = nullptr;
         check_hresult(dst->Lock(&data, nullptr, nullptr));
-        HRESULT hr = read(src.get(), data, size);
-        if (SUCCEEDED(hr)) preview.publish(data, size, width, height, now);
+        HRESULT hr = crop ? read(src.get(), storage.data(), static_cast<DWORD>(storage.size())) : read(src.get(), data, size);
+        if (SUCCEEDED(hr) && crop && !cropCameraNV12(storage.data(), storage.size(), width, height, left, top,
+                                                   visibleW, visibleH, data, size)) hr = MF_E_INVALIDMEDIATYPE;
+        if (SUCCEEDED(hr)) preview.publish(data, size, visibleW, visibleH, now);
         dst->Unlock();
         check_hresult(hr);
         check_hresult(dst->SetCurrentLength(size));
@@ -357,8 +491,10 @@ void cameraTrack(long long epoch) {
     com_ptr<IMFSourceReader> reader;
     try {
         winrt::init_apartment();
-        auto first = Cameras().select();
-        check_hresult(first->ActivateObject(__uuidof(IMFMediaSource),source.put_void()));
+        if (!demoPreview) {
+            auto first = Cameras().select();
+            check_hresult(first->ActivateObject(__uuidof(IMFMediaSource),source.put_void()));
+        }
 
         com_ptr<CameraCallback> cb;
         cb.attach(new CameraCallback());
@@ -367,7 +503,25 @@ void cameraTrack(long long epoch) {
         com_ptr<IMFAttributes> readerAttr; check_hresult(MFCreateAttributes(readerAttr.put(), 2));
         readerAttr->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
         readerAttr->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, cb.get());
-        if (FAILED(MFCreateSourceReaderFromMediaSource(source.get(), readerAttr.get(), reader.put()))) {
+        if (demoPreview) {
+            // This mode never touches a device, even if the bundled video is missing.
+            std::wstring path(32768, L'\0');
+            DWORD len = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+            if (!len || len >= path.size()) throw std::runtime_error("Application path unavailable");
+            path.resize(len);
+            auto app = fs::path(path).parent_path();
+            auto demo = app / L"Demo" / L"screen.mp4";
+            if (!fs::is_regular_file(demo)) demo = app.parent_path() / L"Demo" / L"screen.mp4";
+            if (!fs::is_regular_file(demo)) throw std::runtime_error("Missing camera example");
+            report("Opening bundled video");
+            // The AVC decoder already emits NV12. Do not require a hardware
+            // video processor on a virtual or remote Windows desktop.
+            readerAttr->DeleteItem(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING);
+            check_hresult(MFCreateSourceReaderFromURL(demo.c_str(), readerAttr.get(), reader.put()));
+            report("Selecting video stream");
+            check_hresult(reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE));
+            check_hresult(reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE));
+        } else if (FAILED(MFCreateSourceReaderFromMediaSource(source.get(), readerAttr.get(), reader.put()))) {
             reader = nullptr;
             readerAttr->DeleteItem(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING);
             check_hresult(MFCreateSourceReaderFromMediaSource(source.get(), readerAttr.get(), reader.put()));
@@ -377,7 +531,7 @@ void cameraTrack(long long epoch) {
         check_hresult(MFCreateMediaType(type.put()));
         type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);type->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_NV12);
         const DWORD s=MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-        // Prefer a native NV12 mode up to 1080p at the requested cadence. If
+        // Prefer a native NV12 mode at the requested size and cadence. If
         // none exists allow the source reader's converter to negotiate NV12.
         int rate = cameraFps;
         double bestScore = -1;
@@ -388,11 +542,8 @@ void cameraTrack(long long epoch) {
             UINT32 x, y, n, d; GUID subtype;
             if (FAILED(MFGetAttributeSize(candidate.get(), MF_MT_FRAME_SIZE, &x, &y)) ||
                 FAILED(MFGetAttributeRatio(candidate.get(), MF_MT_FRAME_RATE, &n, &d)) ||
-                FAILED(candidate->GetGUID(MF_MT_SUBTYPE, &subtype)) ||
-                !x || !y || !d || x > 1920 || y > 1080 || x % 2 || y % 2 || n < 12 * d ||
-                double(n) / d > cameraFps + .5) continue;
-            double score = double(x) * y * std::min(1., double(n) / d / cameraFps);
-            if (subtype == MFVideoFormat_NV12) score += 1;
+                FAILED(candidate->GetGUID(MF_MT_SUBTYPE, &subtype))) continue;
+            double score = cameraModeScore(x, y, n, d, subtype == MFVideoFormat_NV12, cameraHeight, cameraFps);
             if (score > bestScore) {
                 bestScore = score;
                 best = candidate;
@@ -406,6 +557,7 @@ void cameraTrack(long long epoch) {
             MFSetAttributeSize(type.get(), MF_MT_FRAME_SIZE, x, y);
             MFSetAttributeRatio(type.get(), MF_MT_FRAME_RATE, n, d);
         }
+        if (demoPreview) report("Negotiating preview format");
         HRESULT negotiated = reader->SetCurrentMediaType(s, nullptr, type.get());
         if (FAILED(negotiated)) {
             type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_YUY2);
@@ -423,14 +575,16 @@ void cameraTrack(long long epoch) {
         com_ptr<IMFMediaType> actual; check_hresult(reader->GetCurrentMediaType(s,actual.put()));
         CameraPicture picture;
         picture.format(actual.get());
-        UINT32 w = picture.width, h = picture.height;
+        UINT32 w = picture.visibleW, h = picture.visibleH;
 
         UINT32 actualN, actualD;
         if (SUCCEEDED(MFGetAttributeRatio(actual.get(), MF_MT_FRAME_RATE, &actualN, &actualD)) && actualD)
             rate = std::clamp(int(double(actualN) / actualD + .5), 1, 120);
         auto tempPath = folder / (cameraOnly ? L"screen.mp4" : L"camera-recording.mp4");
-        auto movie = openMovie(tempPath, w, h, rate, MFVideoFormat_NV12, cameraOnly);
+        auto movie = previewOnly ? nullptr : openMovie(tempPath, w, h, rate, MFVideoFormat_NV12, cameraOnly);
         PreviewWriter preview;
+        if (demoPreview) report("Preview size " + std::to_string(w) + "x" + std::to_string(h));
+        if (previewOnly && !preview.view) throw std::runtime_error("Cannot connect camera preview");
         long long start = -1, firstReceived = 0, pauseAtStart = 0, lastPts = -1;
         auto deadline = clock100() + 120000000;
 
@@ -460,12 +614,11 @@ void cameraTrack(long long epoch) {
             if(flags&(MF_SOURCE_READERF_ENDOFSTREAM|MF_SOURCE_READERF_ERROR)){if(!stopping)report("Camera stream ended.");break;}
             if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
                 com_ptr<IMFMediaType> changed;
-                UINT32 nw, nh;
-                if (FAILED(reader->GetCurrentMediaType(s, changed.put())) ||
-                    FAILED(MFGetAttributeSize(changed.get(), MF_MT_FRAME_SIZE, &nw, &nh)) || nw != w || nh != h) {
+                check_hresult(reader->GetCurrentMediaType(s, changed.put()));
+                picture.format(changed.get());
+                if (picture.visibleW != w || picture.visibleH != h) {
                     report("Camera format changed. Saved previous frames."); break;
                 }
-                picture.format(changed.get());
             }
             if (!sample) {
                 if (clock100() > deadline) { report("Empty camera stream."); break; }
@@ -476,13 +629,27 @@ void cameraTrack(long long epoch) {
             if (paused.load()) continue;
             auto pauseTotal = pausedTotal100.load();
 
+            if (demoPreview) {
+                if (start < 0) { start = time; firstReceived = received; }
+                const auto due = firstReceived + std::clamp<long long>(time - start, 0, 900000000);
+                while (!stopping && clock100() < due) Sleep(5);
+                received = clock100();
+            }
+            if (previewOnly && received - preview.last < 666666) continue;
             auto dstBuf = picture.copy(sample.get(), preview, received);
+            if (previewOnly) continue;
             sample = nullptr;
             com_ptr<IMFSample> copySample;
             check_hresult(MFCreateSample(copySample.put()));
             check_hresult(copySample->AddBuffer(dstBuf.get()));
 
             if (lastPts < 0) {
+                // Match the screen path: start audio at the first complete
+                // image, not after the encoder and control loop acknowledge it.
+                if (cameraOnly) {
+                    received = clock100();
+                    audioEpoch.store(received);
+                }
                 start = time; firstReceived = received;
                 pauseAtStart = pauseTotal;
                 if (!cameraOnly) std::ofstream(folder / L"camera.offset") << std::setprecision(10) << (received - epoch - pauseTotal) / 1e7;
@@ -492,6 +659,19 @@ void cameraTrack(long long epoch) {
             if (pts <= lastPts || std::abs(pts - wall) > 2500000) pts = wall;
             pts = std::max(lastPts + 1, pts);
             movie->write(copySample.get(), pts, 10000000LL / rate);
+            if (cameraOnly) {
+                liveStatus.frame();
+                if (lastPts < 0 || pts / 10000000 != lastPts / 10000000) {
+                    std::error_code error;
+                    if (auto space = fs::space(folder, error); !error) {
+                        liveStatus.storage(space.available);
+                        if (space.available < 64ULL * 1024 * 1024 && lastPts >= 0) {
+                            report("Low disk space. Recording stopped and saved.");
+                            break;
+                        }
+                    }
+                }
+            }
             if (lastPts < 0 && cameraOnly) {
                 signalReady(received, w, h);
                 cameraEpoch.store(received);
@@ -500,10 +680,11 @@ void cameraTrack(long long epoch) {
         }
 
         // Strict deadlock-free teardown: finalize MP4 first (independent buffers), drop any last sample, then release reader & shutdown source.
-        movie->close(lastPts >= 0);
+        if (movie) movie->close(lastPts >= 0);
         { std::lock_guard lock(cb->mtx); cb->sample = nullptr; }
         reader = nullptr;
         if (source) { source->Shutdown(); source = nullptr; }
+        if (previewOnly) return;
         std::error_code ec;
         if (lastPts < 0) fs::remove(tempPath, ec);
         else if (!cameraOnly) {
@@ -512,7 +693,7 @@ void cameraTrack(long long epoch) {
         }
     } catch(winrt::hresult_error const& e){
         reader = nullptr; if (source) { source->Shutdown(); source = nullptr; }
-        report("camera: "+winrt::to_string(e.message()));
+        report("camera: " + winrt::to_string(e.message()) + " HRESULT " + std::to_string(e.code().value));
     } catch(std::exception const& e){
         reader = nullptr; if (source) { source->Shutdown(); source = nullptr; }
         report(std::string("camera: ")+e.what());

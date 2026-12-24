@@ -24,12 +24,13 @@ public sealed record EffectSpan
         var s = Scene;
         return Kind switch
         {
-            EffectKind.Canvas => basis with { ScreenHidden = s.ScreenHidden, Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop,
+            EffectKind.Canvas => basis with { Grade = s.Grade, ScreenHidden = s.ScreenHidden, Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop,
                 CropLeft = s.CropLeft, CropRight = s.CropRight, CropTop = s.CropTop, CropBottom = s.CropBottom,
                 ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
                 FrameScale = s.FrameScale, FrameTitle = s.FrameTitle, BackgroundBlur = s.BackgroundBlur, BorderWidth = s.BorderWidth, BorderColor = s.BorderColor, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength, Frame = s.Frame, MockupStyle = s.MockupStyle, Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
-            EffectKind.Motion => basis with { Zoom = s.Zoom, EnterDuration = s.EnterDuration, ExitDuration = s.ExitDuration, FocusX = s.FocusX, FocusY = s.FocusY, AutoZoom = s.AutoZoom, FollowCursor = s.FollowCursor, MotionMode = s.MotionMode, Tilt = s.Tilt, TiltY = s.TiltY, PushIn = s.PushIn, FocusRadius = s.FocusRadius, FocusStrength = s.FocusStrength, FocusBlur = s.FocusBlur, Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
-            EffectKind.Pointer => basis with { Cursor = s.Cursor, CursorScale = s.CursorScale, CursorOffset = s.CursorOffset, HideIdle = s.HideIdle, Clicks = s.Clicks, ClickColor = s.ClickColor,
+            EffectKind.Motion => basis with { Zoom = s.Zoom, EnterDuration = s.EnterDuration, ExitDuration = s.ExitDuration, FocusX = s.FocusX, FocusY = s.FocusY, AutoZoom = s.AutoZoom, FollowCursor = s.FollowCursor, ClickFocus = s.ClickFocus, MotionMode = s.MotionMode, ZoomEasing = s.ZoomEasing, Tilt = s.Tilt, TiltY = s.TiltY, PushIn = s.PushIn, FocusRadius = s.FocusRadius, FocusStrength = s.FocusStrength, FocusBlur = s.FocusBlur, Intro = s.Intro, OpeningPreset = s.OpeningPreset, OpeningDuration = s.OpeningDuration },
+            EffectKind.Pointer => basis with { Cursor = s.Cursor, CursorScale = s.CursorScale, CursorOffset = s.CursorOffset,
+                CursorMotion = s.CursorMotion, CursorTilt = s.CursorTilt, CursorMass = s.CursorMass, CursorStiffness = s.CursorStiffness, CursorDamping = s.CursorDamping, HideIdle = s.HideIdle, Clicks = s.Clicks, ClickColor = s.ClickColor,
                 ClickStyle = s.ClickStyle, ClickOpacity = s.ClickOpacity, ClickScale = s.ClickScale, IdleDelay = s.IdleDelay, PressOnClick = s.PressOnClick },
             EffectKind.Camera => basis with { CameraHidden = s.CameraHidden, CameraFullscreen = s.CameraFullscreen, CameraBorder = s.CameraBorder, CameraShadow = s.CameraShadow, CameraSize = s.CameraSize, CameraOpacity = s.CameraOpacity, CameraEnterDuration = s.CameraEnterDuration, CameraExitDuration = s.CameraExitDuration, CameraCorner = s.CameraCorner, CameraShape = s.CameraShape, CameraRoundness = s.CameraRoundness, CameraMirror = s.CameraMirror, CameraIntro = s.CameraIntro, CameraX = s.CameraX, CameraY = s.CameraY, CameraZoom = s.CameraZoom, CameraPanX = s.CameraPanX, CameraPanY = s.CameraPanY, CameraBeauty = s.CameraBeauty, CameraLight = s.CameraLight, CameraLead = s.CameraLead },
             _ => basis
@@ -75,6 +76,7 @@ internal sealed partial class Editor
             if (s.MotionMode == "screen3D") return Text($"屏幕 3D · {s.Tilt:0}°", $"3D · {s.Tilt:0}°");
             double z = s.Zoom > 1.01 ? s.Zoom : 1.4;
             if (s.PushIn) return Text($"缓缓推进 {z:0.##}×", $"Slow push {z:0.##}×");
+            if (s.FollowCursor && s.ClickFocus) return Text($"自动缩放 {z:0.##}×", $"Auto zoom {z:0.##}×");
             if (s.FollowCursor) return Text($"聚焦跟随 {z:0.##}×", $"Follow {z:0.##}×");
             string mode = s.AutoZoom ? Text("自动", "Auto") : Text("手动", "Manual");
             return Text($"缩放 {z:0.##}× · {mode}", $"Zoom {z:0.##}× · {mode}");
@@ -145,18 +147,27 @@ internal sealed partial class Editor
         return span;
     }
 
-    void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null)
+    static void InitMotion(Scene scene, bool threeD)
+    {
+        scene.AutoZoom = false;
+        scene.MotionMode = threeD ? "screen3D" : "zoom";
+        if (scene.Zoom < 1.05) scene.Zoom = threeD ? 1.12 : 1.4;
+        if (!threeD) { scene.Tilt = 0; scene.TiltY = 0; }
+        else if (Math.Abs(scene.Tilt) + Math.Abs(scene.TiltY) < .1) { scene.Tilt = 6; scene.TiltY = -8; }
+    }
+
+    void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null, bool threeD = false)
     {
         if (doc == null || Index < 0) return;
         double outT = atOutputTime ?? seek.Value;
         var (clipIdx, t) = doc.Map(outT);
+        if (atOutputTime != null) SetTime(outT, true);
         var c = doc.Clips[clipIdx];
         if (c.End - t < .08) t = Math.Max(c.Start, c.End - .6);
         var baseScene = (copy?.Scene ?? doc.SceneAt(c, t)) with { };
         if (kind == EffectKind.Motion && copy == null)
         {
-            baseScene.AutoZoom = false;
-            if (baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+            InitMotion(baseScene, threeD);
         }
         if (kind == EffectKind.Camera && copy == null)
         {
@@ -251,24 +262,35 @@ internal sealed partial class Editor
         double duration = Math.Max(0.001, doc.Length);
         double trackW = TrackWidth();
 
-        var kindsToShow = new List<EffectKind>();
-        foreach (var kind in Enum.GetValues<EffectKind>())
+        var kindsToShow = new List<(EffectKind Kind, bool ThreeD)>();
+        foreach (var type in Enum.GetValues<EffectKind>())
         {
-            if (doc.Effects.Any(e => e.Kind == kind) ||
-                (kind == EffectKind.Motion && (doc.Clips.Any(c => HasClipMotion(c.Scene)) || tabKey == "运镜" || doc.Effects.Count == 0)))
-                kindsToShow.Add(kind);
+            if (type == EffectKind.Motion)
+            {
+                bool Has(bool spatial) =>
+                    doc.Effects.Any(e => e.Kind == type && (e.Scene.MotionMode == "screen3D") == spatial) ||
+                    doc.Clips.Any(c => HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == spatial);
+                if (Has(false) || tabKey == "运镜" || doc.Effects.Count == 0) kindsToShow.Add((type, false));
+                if (Has(true)) kindsToShow.Add((type, true));
+            }
+            else if (doc.Effects.Any(e => e.Kind == type)) kindsToShow.Add((type, false));
         }
-        foreach (var kind in kindsToShow)
+        foreach (var (kind, threeD) in kindsToShow)
         {
-            var spans = doc.Effects.Where(e => e.Kind == kind).ToArray();
-            effectGutter.Children.Add(LaneLabel(TrackIcon(kind), TrackName(kind), 32));
+            if (hiddenRows.Contains(threeD ? "screen3D" : kind.ToString())) continue;
+            var spans = doc.Effects.Where(e => e.Kind == kind &&
+                (kind != EffectKind.Motion || (e.Scene.MotionMode == "screen3D") == threeD)).ToArray();
+            var grouped = spans.ToLookup(e => e.Group);
+            var laneName = threeD ? Text("3D 运镜", "3D") : kind == EffectKind.Motion ? Text("缩放", "Zoom") : TrackName(kind);
+            effectGutter.Children.Add(LaneLabel(threeD ? "cube" : TrackIcon(kind), laneName, 32));
 
             var lane = new Canvas { Height = 32, Width = trackW, ClipToBounds = false, Background = SwiftViews.ColorBrush("#05000000") };
             bool creating = false;
             double createStartX = 0;
             Border? createPreview = null;
             TextBlock? createLabel = null;
-            var (laneFill, laneBorder, laneInk) = TrackColors(kind);
+            AutomationProperties.SetAutomationId(lane, "effect.track." + (threeD ? "screen3D" : kind.ToString()));
+            var (laneFill, laneBorder, laneInk) = TrackColors(kind, threeD ? new Scene { MotionMode = "screen3D" } : null);
 
             lane.MouseLeftButtonDown += (_, e) =>
             {
@@ -277,7 +299,7 @@ internal sealed partial class Editor
                 double t = Math.Clamp(clickX / lw, 0, 1) * duration;
                 if (e.ClickCount >= 2)
                 {
-                    AddEffect(kind, atOutputTime: t);
+                    AddEffect(kind, atOutputTime: t, threeD: threeD);
                     e.Handled = true;
                     return;
                 }
@@ -286,7 +308,12 @@ internal sealed partial class Editor
                 createStartX = Math.Clamp(clickX, 0, lw);
                 createPreview = null;
                 createLabel = null;
-                lane.CaptureMouse();
+                BeginTimelineDrag(lane, () =>
+                {
+                    creating = false;
+                    if (createPreview != null) lane.Children.Remove(createPreview);
+                    createPreview = null;
+                });
                 e.Handled = true;
             };
             lane.MouseMove += (_, e) =>
@@ -315,7 +342,7 @@ internal sealed partial class Editor
                 Canvas.SetLeft(createPreview, x0);
                 createPreview.Width = Math.Max(16, x1 - x0);
                 double t0 = x0 / lw * duration, t1 = x1 / lw * duration;
-                createLabel!.Text = $"{TrackName(kind)} · {t1 - t0:0.0}s";
+                createLabel!.Text = $"{laneName} · {t1 - t0:0.0}s";
                 ShowDragHud((x0 + x1) / 2, 2, $"{Timecode(t0)} – {Timecode(t1)}");
             };
             lane.MouseLeftButtonUp += (_, e) =>
@@ -323,7 +350,7 @@ internal sealed partial class Editor
                 if (!creating || doc == null) return;
                 creating = false;
                 isTimelineDragging = false;
-                lane.ReleaseMouseCapture();
+                ReleaseTimelineDrag(lane);
                 HideDragHud();
                 double lw = Math.Max(1, TrackWidth());
                 double endX = Math.Clamp(e.GetPosition(lane).X, 0, lw);
@@ -339,7 +366,7 @@ internal sealed partial class Editor
                     if (s1 - s0 >= 0.12)
                     {
                         var baseScene = doc.SceneAt(clip, s0) with { };
-                        if (kind == EffectKind.Motion && baseScene.Zoom < 1.05) baseScene.Zoom = 1.4;
+                        if (kind == EffectKind.Motion) InitMotion(baseScene, threeD);
                         var span = new EffectSpan { Group = clip.Group, Kind = kind, Start = s0, End = s1, Scene = baseScene };
                         CommitScene(() => { doc.Effects.Add(span); ClearSecondarySelection(); selectedEffect = span.Id; overview = false; tabKey = TabFor(kind); }, rebuildInspector: true);
                         SetTime(t0 + Math.Min(0.25, (t1 - t0) * 0.25), false);
@@ -359,12 +386,12 @@ internal sealed partial class Editor
             };
 
             var bars = new List<(Border Pill, double Begin, double End)>();
+            double laneTime = 0;
             for (int i = 0; i < doc.Clips.Count; i++)
             {
-                var c = doc.Clips[i]; var begin = doc.Begin(i);
-                foreach (var span in spans)
+                var c = doc.Clips[i]; var begin = laneTime; laneTime += c.Length;
+                foreach (var span in grouped[c.Group])
                 {
-                    if (span.Group != c.Group) continue;
                     double lo = Math.Max(c.Start, span.Start), hi = Math.Min(c.End, span.End); if (hi <= lo) continue;
                     double start = begin + (lo - c.Start) / c.Speed, end = begin + (hi - c.Start) / c.Speed;
                     bool isSel = selectedEffect == span.Id;
@@ -426,7 +453,7 @@ internal sealed partial class Editor
                     double TrySnapSrc(double src, double tolSrc, out double snappedOutX, out bool snapped)
                     {
                         snapped = false; snappedOutX = 0;
-                        if (!snapEnabled || doc == null) return src;
+                        if (!ShouldSnap || doc == null) return src;
                         var targets = new List<double> { capturedClip.Start, capturedClip.End };
                         var head = doc.Map(seek.Value);
                         if (doc.Clips[head.Index].Group == capturedClip.Group) targets.Add(head.Source);
@@ -544,19 +571,27 @@ internal sealed partial class Editor
 
                     pill.MouseLeftButtonDown += (_, e) =>
                     {
+                        if (blade) { e.Handled = true; CutAt(e.GetPosition(lane).X, effect: capturedSpan.Id); return; }
                         double lx = e.GetPosition(pill).X;
                         double edge = Math.Min(9, pill.ActualWidth * 0.25);
                         dragMode = lx <= edge ? 2 : lx >= pill.ActualWidth - edge ? 3 : 1;
                         dragStartX = e.GetPosition(lane).X; origStart = capturedSpan.Start; origEnd = capturedSpan.End;
                         moved = false; lifted = false;
-                        pill.CaptureMouse(); e.Handled = true;
+                        PausePlayer();
+                        BeginTimelineDrag(pill, () =>
+                        {
+                            dragMode = 0;
+                            capturedSpan.Start = origStart;
+                            capturedSpan.End = origEnd;
+                        });
+                        e.Handled = true;
                     };
 
                     pill.MouseLeftButtonUp += (_, e) =>
                     {
                         if (dragMode == 0) return;
                         dragMode = 0; isTimelineDragging = false;
-                        pill.ReleaseMouseCapture();
+                        ReleaseTimelineDrag(pill);
                         pill.Effect = null;
                         Panel.SetZIndex(pill, 0);
                         HideDragHud(); HideSnapGuide();
@@ -610,12 +645,13 @@ internal sealed partial class Editor
                         e.Handled = true;
                     };
 
+                    pill.Tag = new Target(Part.Effect, capturedSpan.Id);
                     lane.Children.Add(pill); bars.Add((pill, start, end));
                 }
 
                 // Promote/display legacy clip-level motion on the Motion track when no Motion EffectSpan overlaps that clip
-                if (kind == EffectKind.Motion && HasClipMotion(c.Scene) &&
-                    !spans.Any(sp => sp.Group == c.Group && sp.End > c.Start + 0.01 && sp.Start < c.End - 0.01))
+                if (kind == EffectKind.Motion && HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == threeD &&
+                    !grouped[c.Group].Any(sp => sp.End > c.Start + 0.01 && sp.Start < c.End - 0.01))
                 {
                     int capturedIdx = i;
                     var capturedClip = c;
@@ -671,11 +707,15 @@ internal sealed partial class Editor
             laneLayouts.Add((lane, bars));
             effectLanes.Children.Add(lane);
         }
+        ArrangeTrackHeight(ActualHeight > 0 ? ActualHeight : Height);
+        if (group.Count != 0) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() => DrawGroup()));
     }
 
     void CopyEffects()
     {
         if (doc == null || Index < 0) return;
+        MarkTimelineCopy();
+        copiedGroup = null; copiedItems = null;
         copiedClip = null; copiedCue = null; copiedLayer = null;
         var effect = ActiveEffect; copiedEffect = effect == null ? null : effect with { Scene = effect.Scene with { } };
         copied = (effect?.Scene ?? doc.Clips[Index].Scene) with { };

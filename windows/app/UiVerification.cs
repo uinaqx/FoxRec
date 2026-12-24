@@ -18,7 +18,7 @@ namespace DogSC;
 internal sealed partial class Editor
 {
     // Drive controls on the real WPF dispatcher. Always edit a private copy.
-    internal static int VerifyUi(Application app, string projectPath, string outDir)
+    internal static int VerifyUi(Application app, string projectPath, string outDir, bool motion = false)
     {
         if (Directory.Exists(outDir) || !File.Exists(projectPath)) return 2;
         Directory.CreateDirectory(outDir);
@@ -38,7 +38,14 @@ internal sealed partial class Editor
                 app.MainWindow = editor;
                 editor.Show();
                 editor.Load(Project.Open(Path.Combine(media, "project.foxrec")));
-                await editor.ExerciseUi(Log, outDir);
+                if (motion)
+                {
+                    editor.CheckAssistantPersistence(outDir);
+                    Log("PASS per-project chat history, Windows current-user protection and clearing");
+                    await editor.CheckMotionControls(outDir, true);
+                    Log("PASS embedded gallery, DOM text and style editing, undo, redo, project reopen, scoped copies and delivery");
+                }
+                else await editor.ExerciseUi(Log, outDir);
                 editor.Close();
                 Log("PASS WPF workflow");
                 exit = 0;
@@ -49,8 +56,31 @@ internal sealed partial class Editor
         return app.Run();
     }
 
-    static IEnumerable<Button> Buttons(DependencyObject root)
+    void CheckAssistantPersistence(string folder)
     {
+        var path = doc!.ProjectFile;
+        string store = Path.Combine(folder, "chats");
+        var chats = new AssistantHistory(path, store);
+        chats.Add("temporary", "local reply", "Local");
+        if (Directory.Exists(store)) throw new Exception("Temporary chat saved without opt-in");
+        chats.SetPersistence(true);
+        if (chats.Error != null) throw new Exception(chats.Error);
+        var first = chats.Active.Id;
+        chats.New();
+        chats.Add("second", "second reply", "Local");
+        var copy = new AssistantHistory(path, store);
+        if (!copy.Remember || copy.Active.Turns.Single().Question != "second" ||
+            new AssistantHistory(path + ".other", store).Remember) throw new Exception("History scoping");
+        copy.Select(first);
+        if (copy.Active.Turns.Single().Reply != "local reply") throw new Exception("Missing previous chat");
+        copy.DeleteCurrent();
+        copy.SetPersistence(false);
+        if (Directory.GetFiles(store).Length != 0) throw new Exception("History not removed");
+    }
+
+    static IEnumerable<Button> Buttons(DependencyObject? root)
+    {
+        if (root == null) yield break;
         if (root is Button b) yield return b;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
             foreach (var child in Buttons(VisualTreeHelper.GetChild(root, i))) yield return child;
@@ -61,7 +91,7 @@ internal sealed partial class Editor
         var b = Buttons(root).FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == id && b.IsEnabled);
         if (b == null) throw new Exception("Missing enabled control " + id + " " + string.Join(", ", Buttons(root).Select(AutomationProperties.GetAutomationId)));
         b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        root.UpdateLayout();
+        if (root is not Window { IsVisible: false }) root.UpdateLayout();
         return b;
     }
     static void CaptureUi(FrameworkElement element, string path)
@@ -70,7 +100,7 @@ internal sealed partial class Editor
         int w = (int)Math.Ceiling(element.ActualWidth + element.Margin.Left + element.Margin.Right);
         int h = (int)Math.Ceiling(element.ActualHeight + element.Margin.Top + element.Margin.Bottom);
         var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(element);
+        SnapshotRunner.RenderContent(bitmap, element);
         var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(path);
         png.Save(file);
@@ -88,6 +118,63 @@ internal sealed partial class Editor
         void Click(string id) => ClickUi(this, id);
         var d = doc!;
         await Ready(true);
+        foreach (string label in new[] { "Trim pauses and add captions", "自动精简停顿并添加双语字幕" })
+        {
+            var action = DS.PillButton(label, () => { }, "scissors");
+            var shell = (Border)action.Content;
+            shell.Measure(new Size(150, 32));
+            shell.Arrange(new Rect(0, 0, 150, 32));
+            shell.UpdateLayout();
+            var row = (FrameworkElement)((Viewbox)shell.Child).Child;
+            var actionBounds = row.TransformToAncestor(shell).TransformBounds(new Rect(row.RenderSize));
+            Assert(actionBounds.Width > 80 && actionBounds.Left >= 11.9 && actionBounds.Right <= 138.1 &&
+                AutomationProperties.GetName(action) == label && (string)action.ToolTip == label, "clipped localized command");
+        }
+        log("PASS bilingual narrow action labels, full icon and accessible descriptions");
+        Verification.VerifyWorkerExit();
+        log("PASS blocked FFmpeg worker exits on closing the last editor job handle");
+        await VerifyRecentWindow(d, output);
+        log("PASS recent project poster, search, pinning, pagination and selected path");
+        const string releases = """
+            [{"tag_name":"windows-0.4.1","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-0.9.9","draft":true,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-0.5.0","draft":false,"prerelease":true,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-1.0.0","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-arm64-compact-Setup.exe","size":1,"state":"uploaded"}]},
+             {"tag_name":"windows-9.0.0/other","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-x64-compact-Setup.exe","size":1,"state":"uploaded"}]}]
+            """;
+        Assert(ReleaseCheck.Latest(releases, "x64") == new Version(0,4,1) && ReleaseCheck.Latest(releases,"arm64") == new Version(1,0,0) &&
+            ReleaseCheck.Latest("[]", "x64") == null && ReleaseCheck.Page(new Version(0,4,0)) ==
+                "https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0", "stable release filtering");
+        var settings = new SettingsWindow(this, () => { }, () => { });
+        settings.Show();
+        ClickUi(settings, "settings.section.about");
+        Assert(RecorderIsland.FindButton(settings, "updates.check") != null && RecorderIsland.FindButton(settings, "updates.open") != null, "update controls");
+        CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "windows-about.png"));
+        settings.Close();
+        log("PASS manual release controls and architecture, draft, preview and malformed tag filtering offline");
+        var tutorial = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => { });
+        tutorial.Show();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        tutorial.StartGuide(false);
+        if (tutorial.ActiveGuide is not { Open: true, Surface: { } welcome }) throw new Exception("Recorder tour did not open");
+        CaptureUi(welcome, Path.Combine(output, "recorder-tour.png"));
+        ClickUi(welcome, "tour.next");
+        ClickUi(tutorial.ActiveGuide.Surface!, "tour.back");
+        ClickUi(tutorial.ActiveGuide.Surface!, "tour.skip");
+        Assert(!tutorial.ActiveGuide.Open, "recorder tour did not close");
+        tutorial.Close();
+        GuideEditor();
+        if (guide is not { Open: true, Surface: { } help }) throw new Exception("Editor tour did not open");
+        CaptureUi(help, Path.Combine(output, "editor-tour.png"));
+        for (int step = 0; step < 5; step++)
+        {
+            if (guide.Surface == null) throw new Exception("Missing editor tour step " + step);
+            ClickUi(guide.Surface, "tour.next");
+        }
+        Assert(!guide.Open, "editor guide did not close");
+        log("PASS three-step recorder tour, keyboard-accessible buttons, skip and five editor anchors");
+        await CheckMotionControls(output, false);
+        log("PASS template selection, isolated draft, motion selection and inline text");
         Assert(Timecode(90061.51) == "25:01:01.51" && RulerTime(3600, false) == "1:00:00" &&
             RulerTime(12.54, true) == "0:12.5", "hour-scale timeline");
         using (var icon = new WindowsTray(this))
@@ -96,6 +183,64 @@ internal sealed partial class Editor
             Assert(actions.SequenceEqual(["show", "record", "settings", "projects", "exports", "exit"]), "tray actions");
         }
         log("PASS Windows notification icon lifecycle and idle menu");
+        // Use a callback with no filesystem access. The sample project can
+        // never be trashed by an interrupted or timed-out UI check.
+        int recycled = 0;
+        var receipt = new RecordingCompletion(d, "", () => ++recycled);
+        receipt.Show();
+        for (int attempt = 0; !receipt.HasPreview && attempt < 180; ++attempt) await Task.Delay(60);
+        Assert(receipt.HasPreview, "completion thumbnail");
+        CaptureUi((FrameworkElement)receipt.Content, Path.Combine(output, "receipt.png"));
+        ClickUi(receipt, "recording.completion.trash");
+        Assert(receipt.PendingTrash && recycled == 0, "no recycle before grace period ends");
+        ClickUi(receipt, "recording.completion.undo");
+        Assert(!receipt.PendingTrash && !receipt.EditRequested && recycled == 0, "trash undo");
+        ClickUi(receipt, "recording.completion.save");
+        ClickUi(receipt, "recording.completion.open");
+        Assert(receipt.EditRequested && !receipt.IsVisible && recycled == 0, "open from saved strip");
+        var cancelTake = new RecordingCompletion(d, "", () => ++recycled);
+        cancelTake.Show();
+        ClickUi(cancelTake, "recording.completion.trash");
+        cancelTake.Close();
+        Assert(!cancelTake.EditRequested && recycled == 0, "close in grace period");
+        var expired = new RecordingCompletion(d, "", () => ++recycled);
+        expired.Show();
+        ClickUi(expired, "recording.completion.trash");
+        await Task.Delay(1000);
+        Assert(recycled == 0, "early recycle callback");
+        for (int j = 0; j < 150 && expired.IsVisible; ++j) await Task.Delay(50);
+        Assert(recycled == 1 && !expired.IsVisible, "only the elapsed countdown calls recycle");
+        log("PASS completion thumbnail, save and open, five second recycle grace period, cancel and undo with simulated bin");
+        var draftPath = Path.Combine(output, "test-script.txt");
+        var prompter = new Teleprompter(capture: false, scriptPath: draftPath);
+        prompter.Show();
+        const string draft = "请准备好。\r\n开始录制。\r\n下一行。\r\n检查收音。";
+        prompter.Field.Text = draft;
+        prompter.Field.CaretIndex = draft.IndexOf("开始", StringComparison.Ordinal);
+        ClickUi(prompter, "notes.lines");
+        Assert(prompter.Lines.Current == 1 && prompter.Lines.IsVisible &&
+            RecorderIsland.FindButton(prompter, "notes.follow") is { IsEnabled: false }, "read from caret with mic disabled");
+        ClickUi(prompter, "notes.next"); ClickUi(prompter, "notes.previous");
+        ClickUi(prompter, "notes.rows"); ClickUi(prompter, "notes.larger");
+        CaptureUi((FrameworkElement)prompter.Content, Path.Combine(output, "teleprompter.png"));
+        ClickUi(prompter, "notes.mirror"); ClickUi(prompter, "notes.edit");
+        Assert(prompter.Field.IsVisible && prompter.Field.CaretIndex == draft.IndexOf("开始", StringComparison.Ordinal), "cue to caret");
+        ClickUi(prompter, "notes.play"); prompter.RecordingPause(true);
+        ClickUi(prompter, "notes.pause"); prompter.Close();
+        Assert(File.ReadAllText(draftPath) == draft, "private script changed");
+        log("PASS manual prompter, caret, lines, mirroring, recording pause and separate script");
+        string memoPath = Path.Combine(output, "private-notes.txt");
+        var memo = new FloatingMemo(memoPath, () => 125.75, false) { Owner = this };
+        memo.Show(); memo.Field.Text = "Note"; memo.Field.CaretIndex = 4;
+        ClickUi(memo, "memo.stamp"); memo.Close();
+        Assert(File.ReadAllText(memoPath) == "Note" + Environment.NewLine + "[02:05.75] " &&
+            !File.Exists(Path.Combine(d.Folder, "private-notes.txt")), "private memo timestamp");
+        var guarded = new FloatingMemo(memoPath, () => null, true) { Owner = this };
+        guarded.Show();
+        if (!guarded.Excluded) Assert(string.IsNullOrEmpty(guarded.Field.Text) && !guarded.Field.IsVisible, "unprotected memo");
+        else Assert(guarded.Field.Text.Contains("02:05.75"), "read protected memo");
+        guarded.Close();
+        log("PASS local floating memo timestamp, separate storage and capture-exclusion guard");
         foreach (var mode in new[] { "display", "mirror" })
         {
             Appearance.Apply(mode == "display" ? "light" : "dark");
@@ -121,8 +266,132 @@ internal sealed partial class Editor
         Appearance.Apply(SettingsStore.Appearance);
         log("PASS monitor map, mirroring picker and cancel");
         Assert(clipViews.Count == d.Clips.Count && clipViews.All(view => view.Thumb.Source != null), "filmstrip not loaded");
+        log($"Workspace {ActualWidth:F0}x{ActualHeight:F0}, media sidebar {sidePanel.Visibility}");
+        if (sidePanel.Visibility != Visibility.Visible) Click(Text("素材、字幕与 AI", "Media, captions and AI"));
         Assert(sourcePictures.TryGetValue(Guid.Empty, out var cover) && cover.Background is ImageBrush, "recording preview missing");
         Capture("overview");
+        string counterRoot = Directory.CreateDirectory(Path.Combine(output, "report-secret-path")).FullName;
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
+            """{"source":"wgc","writer":"private-device","targetFps":60,"samples":600,"submitted":599,"seconds":10,"path":"private-file"}""");
+        File.WriteAllText(Path.Combine(counterRoot, "mic-stats.json"),
+            """{"rate":48000,"outputFrames":480000,"inputFrames":479700,"insertedFrames":300,"firstPacketMs":2003,"leadingPaddingFrames":240,"private":"private-value"}""");
+        File.WriteAllText(Path.Combine(counterRoot, "system-stats.json"), "[broken");
+        var report = new RecordingDetails(counterRoot, ProjectRecordings(d).First() with { Name = "private-recording" });
+        Assert(report.Sections.Count == 3 && report.Summary.Contains("WGC") && report.Summary.Contains("599 / 600") &&
+            report.Summary.Contains("2003 ms") && report.Summary.Contains("5 ms") &&
+            !report.Summary.Contains("private") && !report.Summary.Contains("report-secret"), "recording details allowlist");
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
+            """{"source":"gdi","writer":"ffmpeg","targetFps":30,"samples":300,"submitted":300,"seconds":10,"desktopRetries":7,"desktopChangedOnRetry":3}""");
+        var compatibilityReport = new RecordingDetails(counterRoot, ProjectRecordings(d).First());
+        Assert(compatibilityReport.Summary.Contains("GDI") && compatibilityReport.Summary.Contains("7 / 3"), "desktop retry diagnostics");
+        Exception? detailFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(dialog != null && RecorderIsland.FindButton(dialog, "details.copy") != null, "details dialog");
+                CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "recording-details.png"));
+                ClickUi(dialog, "details.close");
+            }
+            catch (Exception e) { detailFailure = e; dialog?.Close(); }
+        }));
+        var counters = new List<string>();
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(counterRoot, "*-stats.json"))
+            {
+                string dest = Path.Combine(d.Folder, Path.GetFileName(file));
+                if (File.Exists(dest)) continue;
+                File.Copy(file, dest); counters.Add(dest);
+            }
+            Click("editor.source.details");
+        }
+        finally { foreach (var file in counters) File.Delete(file); }
+        if (detailFailure != null) throw detailFailure;
+        log("PASS source details, incomplete diagnostics, private path, name and unexpected key exclusion");
+        bool wasList = mediaList;
+        Click("media.view.list");
+        Assert(mediaList, "list mode");
+        Click("media.view.grid");
+        Assert(!mediaList && mediaTiles != null, "grid mode");
+        var media = d.Snapshot();
+        ProjectAsset testAsset;
+        using (var files = new Imports(media, CancellationToken.None))
+        {
+            testAsset = files.ImportAsset(Path.Combine(output, "overview.png"));
+            files.Commit();
+        }
+        Change(() => d.Restore(media), retime: false);
+        double positionBeforePreview = seek.Value;
+        var beforeMonitor = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(d, FastUndoJson);
+        async Task<AssetMonitor> MonitorReady()
+        {
+            for (int i = 0; i < 220 && sourcePreview is not { Ready: true }; ++i) await Task.Delay(50);
+            if (sourcePreview is not { Ready: true } result) throw new Exception("Asset monitor did not load");
+            UpdateLayout();
+            return result;
+        }
+        Click("media.take." + Guid.Empty.ToString("N") + ".eye");
+        var rawMonitor = await MonitorReady();
+        Assert(rawMonitor.Picture != null && !playing && !rawMonitor.Playing, "start with an independent paused source");
+        rawMonitor.Seek(.8);
+        rawMonitor.Seek(1.2);
+        rawMonitor.Step(1);
+        Assert(rawMonitor.Position > 1.2 && rawMonitor.Position < 1.3, "frame stepping in source");
+        Click("media.monitor.play");
+        for (int i = 0; i < 200 && rawMonitor.Position < 1.4; ++i) await Task.Delay(50);
+        Assert(rawMonitor.Playing && rawMonitor.Position >= 1.4 && !playing, "live source playback");
+        Click("media.monitor.play");
+        Assert(!rawMonitor.Playing, "pause source playback");
+        Capture("video-source");
+        rawMonitor.Seek(.15);
+        rawMonitor.Seek(1.1);
+        Click("media.item." + testAsset.Id + ".eye");
+        var pictureMonitor = await MonitorReady();
+        Assert(rawMonitor.Picture == null && pictureMonitor.Picture != null && !pictureMonitor.Playing, "release previous decoder");
+        var escape = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(pictureMonitor)!, Environment.TickCount, System.Windows.Input.Key.Escape)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        pictureMonitor.RaiseEvent(escape);
+        Assert(escape.Handled && sourcePreview == null && positionBeforePreview == seek.Value &&
+            beforeMonitor.SequenceEqual(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(d, FastUndoJson)),
+            "source preview mutated project");
+        PreviewSource(Path.Combine(d.Folder, "system.wav"), "audio", "QA audio", "Insert", () => throw new Exception("Audio inserted"));
+        var audioMonitor = await MonitorReady();
+        audioMonitor.Seek(1.2);
+        Assert(audioMonitor.Picture == null && audioMonitor.Position == 1.2 && !audioMonitor.Playing, "audio source cursor");
+        Click("media.monitor.close");
+        Assert(sourcePreview == null && positionBeforePreview == seek.Value, "leave audio without moving the playhead");
+        Click("media.item." + testAsset.Id + ".eye");
+        await MonitorReady();
+        Click("media.monitor.insert");
+        Assert(sourcePreview == null && d.Layers.Single().AssetId == testAsset.Id, "monitor insertion");
+        Undo();
+        Assert(d.Layers.Count == 0, "undo source insertion");
+        log("PASS independent source transport, scrub cancellation, still image, escape, no project mutation and insert");
+        Click("media.item." + testAsset.Id);
+        Assert(d.Layers.Single().AssetId == testAsset.Id, "media tile insertion");
+        int primaryBefore = d.Clips.Count;
+        var image = d.Layers.Single();
+        Click("visual.toMain");
+        await Ready();
+        int inserted = d.Clips.FindIndex(c => c.OverlayOrigin?.AssetId == testAsset.Id);
+        Assert(operation == null && inserted >= 0 && d.Layers.Count == 0 && d.Clips[inserted].Frozen, "promote image");
+        Capture("image-on-main");
+        Demote(inserted);
+        await Ready();
+        Assert(ActiveLayer?.AssetId == image.AssetId && ActiveLayer.X == image.X && ActiveLayer.Size == image.Size, "image round trip");
+        Undo(); Undo();
+        Assert(d.Clips.Count == primaryBefore && d.Layers.Single().Id == image.Id, "transfer undo");
+        log("PASS overlay to main and back, preserving position, size and undo");
+        SetInBin([testAsset.Id], false);
+        Assert(d.AssetById(testAsset.Id)?.InBin == false && File.Exists(d.LayerFile(d.Layers.Single())), "media bin changed the timeline");
+        Undo(); Assert(d.AssetById(testAsset.Id)?.InBin == true, "restore bin");
+        Undo(); Undo();
+        if (wasList) Click("media.view.list");
+        Assert(d.Layers.Count == 0 && d.AssetById(testAsset.Id) == null, "media undo");
+        log("PASS grid/list, media insertion, non-destructive bin cleanup, restore and undo");
         SetTime(.65, true);
         Assert(Math.Abs(elapsedBar.Width / positionBar.ActualWidth - seek.Value / d.Length) < .0001, "preview progress");
         Click("media.take." + Guid.Empty.ToString("N"));
@@ -136,6 +405,71 @@ internal sealed partial class Editor
         Undo();
         Assert(d.Assets.Count == previousAssets && d.Layers.Count == 0, "undo recording layer");
         log("PASS recording card, progress, linked overlay, preview cache and undo");
+        var initialScene = d.Clips[0].Scene with { };
+        Click("hud.crop");
+        Assert(cropSurface != null && cropSurface.Source.Width == d.Width, "crop source dimensions");
+        Click("crop.ratio.4");
+        Assert(Math.Abs(cropSurface!.Selection.Width - cropSurface.Selection.Height) <= 1, "square crop");
+        Click("crop.cancel");
+        Assert(cropSurface == null && d.Clips[0].Scene == initialScene, "cancel crop");
+        Click("hud.crop");
+        Click("crop.ratio.3");
+        for (int n = 0; n < 200 && !Buttons(this).Any(b => AutomationProperties.GetAutomationId(b) == "crop.apply" && b.IsEnabled); ++n)
+            await Task.Delay(50);
+        Assert(Math.Abs(cropSurface!.Selection.Width / cropSurface.Selection.Height - 9d/16) < .01, "portrait crop");
+        cropSurface.SetPixels(-15, 0, 420, 220, false);
+        Assert(cropSurface.Selection.Left == 0 && cropSurface.Selection.Bottom <= d.Height, "constrained crop");
+        Capture("crop");
+        Click("crop.apply");
+        Assert(cropSurface == null && d.Clips[0].Scene.CropRight > .2, "apply crop");
+        Undo(); Assert(d.Clips[0].Scene == initialScene, "crop undo");
+        log("PASS source crop, locked 9:16 and 1:1, boundary, cancellation, apply and undo");
+        mediaWidth = 248; inspectorWidth = 285; ArrangeWorkspace(); UpdateLayout();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var unchanged = still.Source;
+        LayoutMonitor(true); UpdateLayout();
+        Assert(hudSurface.ActualWidth <= 567 && stageHost.Background is DrawingBrush &&
+            Math.Abs(positionBar.ActualWidth - still.ActualWidth) < 2, "floating bar and picture-width scrubber");
+        LayoutMonitor(false); UpdateLayout();
+        Assert(stageHost.Background is not DrawingBrush && ReferenceEquals(still.Source, unchanged) &&
+            Math.Abs(hudSurface.ActualWidth + 24 - stageHost.ActualWidth) < 2, "wide transport and unmodified output");
+        StageBrush(); UpdateLayout();
+        string Sizes() => $"client {workspaceRoot.ActualWidth} media {leftColumn.ActualWidth} inspector {rightColumn.ActualWidth} stage {stage.ActualWidth}";
+        Assert(Math.Abs(leftColumn.ActualWidth - 248) < 1.5 && Math.Abs(rightColumn.ActualWidth - 285) < 1.5, "side resize " + Sizes());
+        mediaWidth = 520; inspectorWidth = 470; ArrangeWorkspace(); UpdateLayout();
+        Assert(leftColumn.ActualWidth >= 214 && rightColumn.ActualWidth >= 259 &&
+            stage.ActualWidth >= Math.Clamp(workspaceRoot.ActualWidth * .36, 318, 620) - 2, "stage should stay visible " + Sizes());
+        mediaWidth = inspectorWidth = null; ArrangeWorkspace(); UpdateLayout();
+        Exception? fullError = null;
+        await Ready();
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var popup = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(popup != null && AutomationProperties.GetAutomationId(popup) == "preview.fullscreen", "full-screen review");
+                var canvas = (Grid)popup!.Content;
+                Assert(((Image)canvas.Children[0]).Source == still.Source, "review must share current preview");
+                CaptureUi(canvas, Path.Combine(output, "full-screen.png"));
+                ClickUi(popup, "preview.exit");
+            }
+            catch (Exception ex) { fullError = ex; popup?.Close(); }
+        }));
+        Click("preview.full"); if (fullError != null) throw fullError;
+        log("PASS resizable media and inspector panels and full-screen preview sharing the current image");
+        Click("editor.workspace.tool.调色");
+        Click("color.mono");
+        Assert(d.Clips[0].Scene.Grade == ColorGrade.Mono && d.Clips[1].Scene.Grade == null, "grade only selected clip");
+        Click("color.compare");
+        Assert(d.Clips[0].Scene.Grade is { Enabled: false }, "color compare");
+        Click("color.compare"); Click("inspector.applyAll");
+        Assert(d.Clips.All(c => c.Scene.Grade == ColorGrade.Mono), "apply only color pane");
+        await Ready();
+        Capture("color-pane");
+        Undo(); Undo(); Undo(); Undo();
+        Assert(d.Clips.All(c => c.Scene.Grade == null), "restore original color");
+        log("PASS color presets, non-destructive comparison, application to all clips and undo");
+        Click("inspector.back");
         Click("editor.workspace.tool.背景");
         Assert(frameKey == "背景" && !overview, "inspector navigation");
         double otherZoom = d.Clips[1].Scene.Zoom;
@@ -150,10 +484,92 @@ internal sealed partial class Editor
         var count = d.Effects.Count;
         Click("effect.add.Motion");
         Assert(d.Effects.Count == count + 1 && ActiveEffect?.Kind == EffectKind.Motion, "new motion");
+        Click(Text("弹簧", "Spring"));
+        Assert(ActiveEffect?.Scene.ZoomEasing?.Preset == "spring", "spring easing");
+        Click(Text("自定义曲线", "Custom"));
+        Assert(ActiveEffect?.Scene.ZoomEasing?.Preset == "custom", "custom easing");
+        UpdateLayout();
+        var curve = RecorderIsland.FindButton(this, "zoom.reset") ?? throw new Exception("missing curve reset");
+        curve.BringIntoView(); UpdateLayout(); Capture("zoom-curve");
+        Undo(); Undo();
+        log("PASS spring and custom curve controls on an editable zoom clip");
         Undo(); Assert(d.Effects.Count == count, "undo motion");
         Redo(); Assert(d.Effects.Count == count + 1, "redo motion");
-        Undo(); GoBack();
+        double authoredTilt = d.Clips[1].Scene.Tilt;
+        AddEffect(EffectKind.Motion, atOutputTime: Math.Min(d.Length - .4, d.Begin(1) + .1), threeD: true);
+        Assert(ActiveEffect?.Scene.MotionMode == "screen3D" && Index == 1 && ActiveEffect.Scene.Tilt == authoredTilt &&
+            Math.Abs(ActiveEffect.Scene.Tilt) + Math.Abs(ActiveEffect.Scene.TiltY) > 1, "3D effect must keep the original angle");
+        var rows = effectLanes.Children.OfType<Canvas>().Select(AutomationProperties.GetAutomationId).ToArray();
+        Assert(rows.Contains("effect.track.screen3D") && rows.Contains("effect.track.Motion"), "separate 3D and zoom");
+        hiddenRows.Add("screen3D"); DrawLanes();
+        Assert(effectLanes.Children.OfType<Canvas>().Count() == rows.Length - 1 && d.Effects.Count == count + 2,
+            "hidden 3D lane changed project");
+        hiddenRows.Clear();
+        Undo(); Undo(); GoBack();
+        log("PASS separate zoom and 3D lanes, hide and undo");
         int before = d.Clips.Count;
+        int originalMarks = d.Markers.Count;
+        SetTime(.743, true); AddMarker();
+        Assert(d.Markers.Count == originalMarks + 1 && Chapters(d).Contains("00:00"), "marker insertion");
+        var added = d.VisibleMarkers().MinBy(m => Math.Abs(m.Time - .743));
+        Change(() => d.LabelMarker(added.SourceId, added.SourceTime, "Intro test"), retime: false);
+        Assert(d.MarkerLabels.Any(m => m.Name == "Intro test"), "named marker");
+        SetTime(0); MoveToMarker(1);
+        Assert(seek.Value > 0, "marker jump");
+        Undo(); Undo(); Assert(d.Markers.Count == originalMarks, "marker undo");
+        ZoomAt(32); Assert(TrackWidth() > 10000 && ruler.Children.Count < 180, "virtualized ruler");
+        ZoomAt(64); UpdateLayout();
+        timelineScroll.ScrollToHorizontalOffset(TrackWidth() * .35);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert(clipViews[0].Thumb.Tag is StripPart { Offset: > 0, Full: > 15000 } visible &&
+            visible.Width <= timelineScroll.ViewportWidth + 645 && clipViews[0].Thumb.Source is BitmapSource { PixelWidth: < 4096 },
+            "zoomed filmstrip must redraw only the visible region");
+        Capture("filmstrip-zoom");
+        timelineScroll.ScrollToRightEnd(); UpdateLayout();
+        Assert(clipViews[^1].Thumb.Source != null && clipViews[0].Thumb.Source == null, "scrolling did not switch filmstrip viewport");
+        wave = true; RebuildPrimaryTrack(); RefreshVisibleStrips();
+        Assert(clipViews[^1].Thumb.Tag is StripPart { Audio: true }, "waveform not refreshed");
+        wave = false; RebuildPrimaryTrack(); ZoomAt(1); UpdateLayout();
+        Assert(clipViews.All(v => v.Thumb.Source != null), "fit did not restore thumbnails");
+        log("PASS 64x viewport-only filmstrips, pan, waveform and fit");
+        Click("timeline.labels"); Assert(compactLabels, "collapse track names"); Click("timeline.labels");
+        ChooseTimelineTool("cut");
+        CutAt(.8 * TrackWidth() / d.Length);
+        Assert(d.Clips.Count == before + 1, "blade split");
+        Undo(); ChooseTimelineTool("select");
+        log("PASS markers and chapter timestamps, virtual ruler, labels and blade");
+        await CheckSkimming(output);
+        log("PASS coalesced timeline skimming, playhead isolation, late seek cancellation, pointer split, Q/W ripple and undo");
+        log("PASS consecutive selection, adjacent clip joining, independent opening, middle and ending restoration");
+        await CheckDragCancellation();
+        log("PASS Escape and lost mouse capture undo an in-flight trim without modifying history or the saved project");
+        await CheckPastedPicture();
+        log("PASS transparent clipboard PNG to editable overlay, timing, deduplication, redo and undo without system clipboard access");
+        SetTime(.7, true);
+        double originalLength = d.Length;
+        int originalSources = d.Sources.Count;
+        Exception? cardError = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(dialog != null && AutomationProperties.GetAutomationId(dialog) == "solid.dialog", "colour card dialog");
+                ClickUi(dialog!, "color." + Text("颜色", "Colour") + ".#FFAB98");
+                CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "solid-card.png"));
+                ClickUi(dialog, "solid.insert");
+            }
+            catch (Exception ex) { cardError = ex; dialog?.Close(); }
+        }));
+        SolidDialog();
+        if (cardError != null) throw cardError;
+        await Ready(true);
+        Assert(d.Sources.Count == originalSources + 1 && Math.Abs(d.Length - originalLength - 2) < .0001 &&
+            d.Clips[Index].Scene.Background == "#FFAB98" && d.Clips[Index].Frozen &&
+            Math.Abs(d.Begin(Index) - .7) < .0001, "insert colour card at playhead");
+        Undo();
+        Assert(d.Sources.Count == originalSources && d.Length == originalLength, "colour card undo");
+        log("PASS colour card palette, insertion, placement and undo");
         SetTime(.8, true);
         Click(Text("分割", "Split"));
         Assert(d.Clips.Count == before + 1, "split");
@@ -166,11 +582,101 @@ internal sealed partial class Editor
         Undo();
         log("PASS overview, inspector, motion, split, clip copy and insert, hold, undo/redo");
 
+        var lookPath = Path.Combine(output, "演示.foxrecscene");
+        ScenePreset.Save(d, new Scene { Padding = .145, Radius = .05, CursorScale = 1.5 }, lookPath);
+        var beforeStyle = d.Clips.Select(c => c.Scene.Padding).ToArray();
+        Exception? scopeFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(dialog != null, "preset scope");
+                CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "preset-scope.png"));
+                if (d.Clips.Count > 1) ClickUi(dialog, Text("全部片段", "All clips"));
+                ClickUi(dialog, "preset.apply");
+            }
+            catch (Exception e) { scopeFailure = e; dialog?.Close(); }
+        }));
+        PresetScope(lookPath);
+        if (scopeFailure != null) throw scopeFailure;
+        await Ready();
+        Assert(d.Clips.All(c => c.Scene.Padding == .145), "application scope");
+        Undo();
+        Assert(beforeStyle.SequenceEqual(d.Clips.Select(c => c.Scene.Padding)), "undo scene preset");
+        log("PASS scoped preset dialog, all-segment application and one-step undo");
+
+        GoBack();
+        Click("editor.workspace.tool.开场");
+        var storedOpening = d.Opening;
+        CommitScene(() => d.Opening = new OpeningSequence { Enabled = true }, true);
+        UpdateLayout();
+        var durationBar = RecorderIsland.FindButton(this, "opening.timing.screen") ?? throw new Exception("Missing opening rail");
+        var rightKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(durationBar)!, Environment.TickCount, System.Windows.Input.Key.Right)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        durationBar.RaiseEvent(rightKey);
+        Assert(rightKey.Handled && Math.Abs(d.Opening!.Duration - 2.3) < 1e-6, "opening timing keyboard adjustment");
+        Undo();
+        Assert(d.Opening!.Duration == 2.2, "opening timing keyboard undo");
+        var timing = d.Opening;
+        PreviewScene(() => d.Opening = OpeningTimeline.Adjust(timing, 1, true, .06));
+        PreviewScene(() => d.Opening = OpeningTimeline.Adjust(d.Opening!, 1, true, .08));
+        CommitScene(() => { }, true);
+        Assert(Math.Abs(d.Opening!.Stagger - .30) < 1e-6, "opening multiple drag samples");
+        Undo();
+        Assert(d.Opening!.Stagger == .16 && d.Opening.Duration == 2.2, "single undo for a continuous opening adjustment");
+        GoBack();
+        Click("editor.workspace.tool.开场");
+        Click(Text("侧滑", "Slide"));
+        Click(Text("轻柔", "Gentle"));
+        Click("disclosure." + Text("元素与顺序", "Elements and order"));
+        Click("opening.order.camera.-1");
+        Assert(d.Opening is { Curve: "gentle", Preset: "sideSlide" } entry && entry.Order[0] == "camera", "opening inspector");
+        SetTime(.45); QueueStill(true); await Ready();
+        Capture("opening");
+        Undo(); Undo(); Undo(); Undo();
+        Assert(d.Opening == storedOpening, "restore legacy opening");
+        GoBack();
+        log("PASS opening presets, curve selection, element reordering and undo");
+
+        Click("editor.workspace.tool.声音");
+        var previousEnhancement = d.Voice;
+        CommitScene(() => d.Voice = VoiceProcessing.Speech, true);
+        Click(Text("会议", "Meeting"));
+        Click("disclosure." + Text("人声细调", "Fine-tune voice"));
+        Assert(d.Voice == VoiceProcessing.Meeting && showVoiceDetails, "voice preset and parameters");
+        var details = RecorderIsland.FindButton(this, "disclosure." + Text("人声细调", "Fine-tune voice"))!;
+        details.BringIntoView(); UpdateLayout(); Capture("voice");
+        Undo(); Undo();
+        Assert(d.Voice == previousEnhancement, "voice undo");
+        GoBack();
+        log("PASS voice presets, detailed controls and undo");
+
         var captions = new List<Caption> { new(.12, 1.25, "打开项目，调整画面\nOpen the project and frame the shot"), new(1.35, 2.5, "剪辑与运镜") };
         Change(() => d.Captions = captions);
         Click("editor.side.captions");
         Click("caption." + captions[0].Id);
         Assert(ActiveCue != null, "cue selection");
+        await Ready();
+        var selectedBox = CaptionRect(id: captions[0].Id);
+        Assert(selectedBox is { } captionHit && captionHit.Bounds.Width > 30 && captionHit.Bounds.Height > 5 &&
+            CaptionRect(new Point(captionHit.Bounds.Left + 5, captionHit.Bounds.Top + 4))?.Cue.Id == captions[0].Id, "caption canvas bounds");
+        Click("disclosure." + Text("全部字幕的样式", "Caption style"));
+        Click(Text("上浮", "Rise"));
+        Assert(d.CaptionStyle.Entrance == "rise", "subtitle entrance");
+        SetTime(.61, false); QueueStill(true); await Ready();
+        Capture("caption-style");
+        Undo();
+        Assert(d.CaptionStyle.Entrance == "none", "restore previous caption appearance");
+        Click("disclosure." + Text("全部字幕的样式", "Caption style"));
+        var revised = d.Captions.Select(c => Subtitles.Revise(c, line => line.Replace("打开", "导入"), "main")).ToList();
+        ApplyCaptions(revised, 1);
+        Assert(d.Captions[0].Text.StartsWith("导入项目") && d.Captions[0].Edited, "caption batch");
+        Undo();
+        Assert(d.Captions[0].Text.StartsWith("打开项目") && !d.Captions[0].Edited, "caption batch undo");
+        log("PASS caption hit test, style changes, batch corrections and restore");
+        SelectCue(d.Captions[0]);
         SetTime(.55, false); Click("caption.split");
         Assert(d.Captions.Count == 3 && d.Captions[0].Text.StartsWith("打开项目，\n") &&
             d.Captions[1].Text.StartsWith("调整画面\n"), "bilingual split");
@@ -188,6 +694,9 @@ internal sealed partial class Editor
             try
             {
                 Assert(panel != null, "sound dialog");
+                ClickUi(panel!, "sound.layer.add");
+                ClickUi(panel!, "sound.remove");
+                ClickUi(panel!, "sound.layer.add");
                 CaptureUi((FrameworkElement)panel!.Content, Path.Combine(output, "sound.png"));
                 ClickUi(panel, "sound.add");
                 for (int n = 0; n < 120 && panel.IsVisible; ++n) await Task.Delay(50);
@@ -199,8 +708,9 @@ internal sealed partial class Editor
         Click("media.sound");
         if (audioFailure != null) throw audioFailure;
         Assert(d.Layers.Single().AudioRole == "effect" && File.Exists(d.LayerFile(d.Layers[0])), "synthesized audio layer");
+        Assert(d.AssetById(d.Layers[0].AssetId)?.Name.Contains("2") == true, "multi-layer sound");
         Undo(); Assert(d.Layers.Count == 0, "undo sound");
-        log("PASS sound generation dialog, timeline insertion and undo");
+        log("PASS sound layers, add, remove, stereo generation, timeline insertion and undo");
         NewLayer("spotlight");
         Assert(ActiveLayer?.Kind == "spotlight", "new layer");
         CopySelection(); SetTime(1.8); PasteSelection();
@@ -210,12 +720,64 @@ internal sealed partial class Editor
         var bounds = LayerRect(d.Layers[0]);
         Assert(layerOutline.IsVisible && !bounds.IsEmpty && Math.Abs(selectionBox.Width - bounds.Width) < .1 &&
             CornerAt(bounds, bounds.BottomRight) == 3, "selection handles");
+        Assert(quickHost.IsVisible && Canvas.GetLeft(quickBar) >= 7.9 &&
+            Canvas.GetLeft(quickBar) + quickBar.ActualWidth <= stageHost.ActualWidth - 7.9, "quick controls inside stage");
+        var viewport = new Size(400, 200);
+        var barSize = new Size(222, 36);
+        Assert(QuickLocation(new Rect(180, 60, 90, 40), viewport, barSize) == new Point(170, 16) &&
+            QuickLocation(new Rect(0, 5, 64, 50), viewport, barSize) == new Point(8, 63) &&
+            QuickLocation(new Rect(0, 0, 400, 200), viewport, barSize) == new Point(8, 8), "quick controls above, below or inside");
+        Assert(QuickLocation(new Rect(150, 76, 80, 40), viewport, barSize, [new Rect(170, 40, 32, 20)]) == new Point(150, 124),
+            "float bar avoided a title above the selection");
+        var originalMask = d.Layers[0].Id;
+        Click("canvas.quick.blur"); await Ready();
+        Assert(ActiveLayer is { Kind: "blur" } blur && blur.Id == originalMask, "switch mask in place");
+        Click("canvas.quick.duplicate"); await Ready();
+        Assert(d.Layers.Count == 2 && ActiveLayer is { } duplicate && duplicate.Id != originalMask &&
+            duplicate.X > d.Layers[0].X && duplicate.Start == d.Layers[0].Start, "duplicate on canvas");
+        Click("canvas.quick.remove"); await Ready();
+        Assert(d.Layers.Count == 1 && d.Layers[0].Id == originalMask && quickHost.Visibility != Visibility.Visible, "remove only selected copy");
+        Undo(); Undo(); Undo();
+        Assert(d.Layers.Single().Kind == "spotlight", "undo inline mask edits");
+        SelectLayer(d.Layers[0]); await Ready();
+        log("PASS floating canvas toolbar placement, mask switch, duplicate, delete and undo");
         Assert(EvenGap([(0, 110), (290, 320)], 199, 40, 400) is { Center: 200, Left: 110, Right: 290 } &&
             EvenGap([(0, 110), (290, 320)], 212, 40, 400) == null, "equal spacing");
         var resized = d.Layers[0] with { Shape = "rect", Size = .3, Height = .2 };
         ScaleLayer(resized, resized.Size, resized.Height, 1.2);
         Assert(Math.Abs(resized.Size - .36) < .00001 && Math.Abs(resized.Height - .24) < .00001, "scale mask");
         log("PASS selection handles, aspect-preserving resize and equal spacing");
+        var spotlight = d.Layers[0];
+        double firstKey = seek.Value;
+        Click("layer.key.toggle");
+        Assert(spotlight.IsKey(firstKey), "insert layer keyframe");
+        SetTime(spotlight.End - .12, true);
+        Click("layer.position.9.1");
+        Assert(spotlight.Keys?.Length == 2 && spotlight.Pose(seek.Value).X == .9 &&
+            spotlight.Pose((firstKey + seek.Value) / 2).X is > .6 and < .8, "edit at second key");
+        Click("layer.key.previous");
+        Assert(Math.Abs(seek.Value - firstKey) < .0001, "previous keyframe");
+        Click("layer.key.next");
+        Assert(Math.Abs(seek.Value - (spotlight.End - .12)) < .0001, "next keyframe");
+        JumpTo((firstKey + seek.Value) / 2);
+        await Ready(); Capture("layer-keys");
+        SwitchMaskSpace(spotlight, true);
+        Assert(spotlight.SourceAttached && !LayerRect(spotlight).IsEmpty && spotlight.Keys?.Length == 2, "attach mask to screen");
+        SwitchMaskSpace(spotlight, false);
+        Click("layer.key.clear");
+        Assert(spotlight.Keys == null, "clear keys");
+        Undo(); Undo(); Undo();
+        Assert(d.Layers.Count == 1 && d.Layers[0].Keys == null, "key undo");
+        SelectLayer(d.Layers[0]);
+        log("PASS layer keyframe placement, interpolation, previous/next, coordinate conversion and undo");
+        var originalLayer = d.Layers.Single();
+        double middle = (originalLayer.Start + originalLayer.End) * .5;
+        var expectedOffset = originalLayer.Sample(middle);
+        double priorLength = d.Length;
+        SetTime(middle); TimelineEdit(System.Windows.Input.Key.Q);
+        Assert(Math.Abs(d.Layers.Single().Offset - expectedOffset) < .000001 &&
+            d.Layers.Single().Start == middle && d.Length == priorLength, "trim overlay at source time");
+        Undo();
         GoBack();
         double length = d.Length;
         rangeStart = 1.25; rangeEnd = 1.65; Delete();
@@ -225,6 +787,31 @@ internal sealed partial class Editor
         var reopened = Project.Open(d.ProjectFile);
         Assert(reopened.Captions.Count == 2 && reopened.Layers.Count == 1 && reopened.Clips.Count == before, "save/reopen");
         log("PASS caption, assistant and media panels, layer edit, ripple delete and reopen");
+        GoBack();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var cueId = d.Captions[0].Id;
+        var layerId = d.Layers[0].Id;
+        var originalStart = d.Captions[0].Start;
+        void GroupPair()
+        {
+            ClearSecondarySelection();
+            group.Add(new(Part.Caption, cueId));
+            group.Add(new(Part.Layer, layerId));
+            DrawGroup(); Inspect();
+        }
+        GroupPair();
+        Assert(GroupBounds().Count(b => group.Contains(b.Item)) == 2 && groupArt.Children.Count == 2, "marquee targets");
+        Capture("multiselect");
+        MoveGroup(-.04);
+        Assert(Math.Abs(d.Captions[0].Start - originalStart + .04) < .00001, "batch nudge");
+        Undo();
+        GroupPair(); Click("group.copy"); SetTime(.3); PasteSelection();
+        Assert(d.Captions.Count == 3 && d.Layers.Count == 2 && group.Count == 2, "group copy");
+        Click("group.delete");
+        Assert(d.Captions.Count == 2 && d.Layers.Count == 1, "group delete");
+        Undo(); Undo(); GoBack();
+        Assert(Math.Abs(d.Captions[0].Start - originalStart) < .00001 && d.Layers.Single().Id == layerId, "group undo");
+        log("PASS cross-track marquee bounds, nudge, copy, delete and undo");
         SetTime(.4); Play();
         for (int i = 0; i < 160 && playing && seek.Value < .75; ++i) await Task.Delay(50);
         Assert(seek.Value >= .75, "playhead failed to advance"); PausePlayer();
@@ -239,6 +826,7 @@ internal sealed partial class Editor
         silent.Clips[0].Scene.MicMuted = !silent.Clips[0].Scene.MicMuted;
         Assert(AudioMix.PreviewKey(silent) != AudioMix.PreviewKey(d), "audio edit kept stale samples");
         log("PASS hour-scale timecodes, reuse across visual edits and audio cache invalidation");
+        await CheckPreviewAudio(output, log);
         // Exercise a cut and cancel while the producer can be blocked on its
         // buffer budget. Older tasks must never paint over the next position.
         double cutAt = d.Clips[0].Length;
@@ -251,6 +839,8 @@ internal sealed partial class Editor
         SetTime(.61, true); await Task.Delay(180);
         Assert(!playing && Math.Abs(seek.Value - .61) < .001, "a cancelled player moved the playhead");
         log("PASS playback across cuts, repeated stop/start and cancellation isolation");
+        var oldMarkers = d.Markers;
+        d.Markers = [d.Clips[0].Start + d.Clips[0].Length * d.Clips[0].Speed * .45];
         Exception? dialogFailure = null;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
@@ -261,19 +851,80 @@ internal sealed partial class Editor
                 CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "export.png"));
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == "HEVC"), "export codec");
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == Text("极致", "Maximum")), "export quality");
+                ClickUi(dialog, Text("全片", "All"));
+                ClickUi(dialog, Text("按章节", "By chapter"));
+                dialog.UpdateLayout();
+                CaptureUi((FrameworkElement)dialog.Content, Path.Combine(output, "chapter-export.png"));
+                ClickUi(dialog, "GIF");
+                ClickUi(dialog, "15 FPS");
+                ClickUi(dialog, Text("当前片段", "Current clip"));
+                CaptureUi((FrameworkElement)dialog.Content, Path.Combine(output, "gif.png"));
+                ClickUi(dialog, "PNG");
+                ClickUi(dialog, "720p");
             }
             catch (Exception e) { dialogFailure = e; }
             finally { dialog?.Close(); }
         }));
-        ExportDialog();
+        try { ExportDialog(); } finally { d.Markers = oldMarkers; }
         if (dialogFailure != null) throw dialogFailure;
         Width = 840; Height = 600; sidebarOpen = null; ArrangeWorkspace();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Assert(leftColumn.ActualWidth == 0 && stageHost.ActualWidth > 320, "compact workspace");
+        ZoomAt(1); UpdateLayout();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Assert(timelineScroll.ScrollableWidth < .51 && timelineScroll.HorizontalOffset < .51 &&
+            Math.Abs(filmTracks.Width - TrackWidth()) < .51, "fit must include scrollbar and show both ends");
+        Assert(timelineLeftTools.TranslatePoint(new Point(timelineLeftTools.ActualWidth, 0), timelineTopBar).X <=
+            timelineCenterMode.TranslatePoint(new Point(), timelineTopBar).X + .5 &&
+            timelineCenterMode.TranslatePoint(new Point(timelineCenterMode.ActualWidth, 0), timelineTopBar).X <=
+            timelineRightTools.TranslatePoint(new Point(), timelineTopBar).X + .5, "compact timeline toolbar overlap");
         Capture("compact");
         Click("editor.save");
         log("PASS export panel, compact workspace and save button");
+        long cost = CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 0);
+        Assert(CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 3) - cost == 23040000 &&
+            CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 7) - cost == 23040000 +
+                CaptureDevices.CameraBytes(SettingsStore.Studio.Height, 30, false) &&
+            CaptureDevices.CameraBytes(0, 30, false) == 93312000 &&
+            CaptureDevices.CameraBytes(480, 30, false) == 18446400 &&
+            CaptureDevices.CameraBytes(720, 30, false) == 41472000 &&
+            CaptureDevices.CameraBytes(2160, 60, false) == 525000000 &&
+            CaptureDevices.CameraBytes(2160, 60, true) == 466560000 &&
+            CaptureDevices.Capacity(cost, cost * 5 + 64L * 1024 * 1024).Contains("5"), "space including independent audio and camera");
+        var left = new Desktop.Rect { L = -1920, T = -120, R = 0, B = 960 };
+        var right = new Desktop.Rect { L = 0, T = 0, R = 1920, B = 1080 };
+        var across = new Desktop.Rect { L = -960, T = 0, R = 960, B = 960 };
+        var lower = new Desktop.Rect { L = -1920, T = 960, R = 0, B = 2040 };
+        Assert(Desktop.FullyOnScreen(left, [left]) && Desktop.FullyOnScreen(across, [right, left]) &&
+            Desktop.FullyOnScreen(across with { B = 1080 }, [lower, right, left, left]) &&
+            !Desktop.FullyOnScreen(across, [right]) && !Desktop.FullyOnScreen(across, [right, left with { R = -1 }]) &&
+            !Desktop.FullyOnScreen(across with { T = -1 }, [left, right]) &&
+            !Desktop.FullyOnScreen(across with { B = 1080 }, [lower with { T = 961 }, right, left]),
+            "window spanning adjacent, overlapping or disconnected monitor rectangles");
         var parsed = CaptureDevices.Parse("mic\tendpoint-1\t话筒\r\ncamera\tuvc\tUSB Camera\r\nbad\r\n");
+        string testLog = Path.Combine(output, "device-events.log");
+        var journal = new CaptureJournal();
+        File.WriteAllText(testLog, "mic: device interrupted, reconnecting.\r\ncamera: unavailable\r\nmic: device re");
+        var batch = journal.Read(testLog);
+        Assert(batch.Length == 2 && MicrophoneNotice.Parse(batch[0]) == MicrophoneNotice.State.Reconnecting &&
+            MicrophoneNotice.Parse(batch[1]) == null && journal.Read(testLog).Length == 0, "multiple device messages and partial line");
+        File.AppendAllText(testLog, "connected.\r\nmic: access denied\r\n");
+        var events = journal.Read(testLog);
+        Assert(events.Length == 2 && MicrophoneNotice.Parse(events[0]) == MicrophoneNotice.State.Normal &&
+            MicrophoneNotice.Parse(events[1]) == MicrophoneNotice.State.Lost, "microphone recovery and failure");
+        var notice = new MicrophoneNotice();
+        notice.Show(MicrophoneNotice.State.Reconnecting);
+        if (notice.Card is { } alert)
+        {
+            Assert(!alert.ShowActivated && !alert.ShowInTaskbar && !alert.IsActive, "microphone notice stole focus");
+            CaptureUi((FrameworkElement)alert.Content, Path.Combine(output, "mic-retry.png"));
+            notice.Show(MicrophoneNotice.State.Normal);
+            Assert(notice.Card == null && !alert.IsVisible, "notice remained on reconnect");
+            notice.Show(MicrophoneNotice.State.Lost);
+            if (notice.Card is { } failure) ClickUi(failure, "recorder.mic.dismiss");
+            Assert(notice.Card == null, "dismiss microphone notice");
+        }
+        log("PASS microphone event ordering, partial writes, non-activating notice or exclusion fallback");
         Assert(parsed.Count == 2 && parsed[0].Bit == 2 && parsed[0].Label == "话筒", "device names");
         var box = AreaGeometry.Fit(-1, 101, 765, 401, 1920, 1080, 16, 9);
         Assert(box.L == 0 && (box.R - box.L) * 9 == (box.B - box.T) * 16 && (box.B - box.T) % 2 == 0, "capture area");
@@ -282,13 +933,44 @@ internal sealed partial class Editor
             !CaptureMessages.MayOfferDesktopRetry("window", false, false, unavailable) &&
             !CaptureMessages.MayOfferDesktopRetry("monitor", false, true, unavailable) &&
             !CaptureMessages.MayOfferDesktopRetry("monitor", true, false, unavailable), "capture retry scope");
+        var cameraSetup = new CameraStudio(true, 60, exampleOnly: true);
+        cameraSetup.Show();
+        Assert(RecorderIsland.FindButton(cameraSetup, "studio.live") is { IsEnabled: false } &&
+            RecorderIsland.FindButton(cameraSetup, "studio.example") is { IsEnabled: true } &&
+            !cameraSetup.HasFrame && !cameraSetup.IsRehearsing, "studio should not open any device");
+        CaptureUi((FrameworkElement)cameraSetup.Content, Path.Combine(output, "camera-studio.png"));
+        ClickUi(cameraSetup, "studio.cancel");
+        Assert(!cameraSetup.Accepted && !cameraSetup.IsVisible, "studio cancellation");
         CameraMonitor.CheckFrameProtocol();
         log("PASS device parsing, physical region geometry, preview size changes and torn-frame rejection");
-        bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
+        bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task.Unwrap());
         try
         {
+            await Verification.CheckStdioTools(revision);
+            log("PASS MCP subprocess initialize, tools/list and tools/call against the active project");
+            await CheckReviewPanel(output);
+            log("PASS 39 MCP tools, explicit PNG review, original-frame refusal, revocation and expired request protection");
             var data = await LocalBridge.Request("""{"name":"read_timeline","arguments":{}}""");
             Assert(data.Contains(revision) && !data.Contains(".mp4"), "local timeline");
+            const string pointerQuery = """{"name":"pointer_events","arguments":{"limit":2}}""";
+            try { await LocalBridge.Request(pointerQuery); throw new Exception("pointer sharing enabled by default"); }
+            catch (InvalidDataException e) { Assert(e.Message.Contains("sharing is off"), "unrelated pointer error"); }
+            sharePointer = true;
+            string points = await LocalBridge.Request(pointerQuery);
+            sharePointer = false;
+            Assert(points.Contains(revision) && !points.Contains("pointer.csv") && points.Contains("items"), "pointer disclosure");
+            bool secondary = d.CaptionStyle.ShowTranslation;
+            await LocalBridge.Request(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                name = "subtitles_style", arguments = new { revision, showsSecondary = !secondary }
+            }));
+            Assert(d.CaptionStyle.ShowTranslation == secondary && proposal?.Operations.Single().Kind == "setting",
+                "caption style changed before review");
+            Click("assistant.apply");
+            Assert(d.CaptionStyle.ShowTranslation != secondary && CanUndoProposal, "style review");
+            Click("assistant.undo");
+            Assert(d.CaptionStyle.ShowTranslation == secondary, "style undo");
+            log("PASS cursor permission, output-time page and reviewed subtitle style with undo");
             string message = System.Text.Json.JsonSerializer.Serialize(new
             {
                 name = "propose_edits", arguments = new { revision, summary = "Review", operations = new[] { new { kind = "level" } } }
@@ -321,8 +1003,42 @@ internal sealed partial class Editor
             try { await LocalBridge.Request(message); throw new Exception("stale plan accepted"); }
             catch (InvalidDataException) { }
         }
-        finally { bridge.Dispose(); bridge = null; }
+        finally { RevokeReview(); bridge?.Dispose(); bridge = null; sharePointer = false; }
         log("PASS same-user MCP read, review, apply, undo and stale revision rejection");
+        Width = 1440; Height = 900; ArrangeWorkspace();
+        OpenSide("ai");
+        Click("assistant.new");
+        int layerCount = d.Layers.Count;
+        provider = "local"; assistantRequest = "title A local title";
+        SetTime(.2, true); AskAssistant();
+        Assert(proposal?.Operations.Single().Kind == "title" && d.Layers.Count == layerCount, "local review");
+        Click("assistant.apply");
+        Assert(CanUndoProposal && d.Layers.Count == layerCount + 1 && history?.Active.Turns.Count == 1, "local proposal");
+        Capture("local-assistant");
+        Click("assistant.undo");
+        Click("assistant.new");
+        Assert(history!.Active.Turns.Count == 0 && history.Threads.Count > 1 && proposal == null &&
+            d.Layers.Count == layerCount && !history.Remember, "new chat or local undo");
+        log("PASS local command review, temporary conversations and one-step rollback");
+        CommitScene(() => d.Title = "First version"); Assert(FlushSave(true), "first version");
+        CommitScene(() => d.Title = "Second version"); Assert(FlushSave(true), "second version");
+        Exception? revisionFailure = null;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var versions = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Owner == this);
+            try
+            {
+                Assert(versions != null, "version history window");
+                CaptureUi((FrameworkElement)versions!.Content, Path.Combine(output, "history.png"));
+                ClickUi(versions, "version.restore.0");
+            }
+            catch (Exception ex) { revisionFailure = ex; versions?.Close(); }
+        }));
+        RestoreVersion();
+        if (revisionFailure != null) throw revisionFailure;
+        Assert(d.Title == "First version", "version list restored the wrong revision");
+        Undo(); Assert(d.Title == "Second version", "could not undo restore");
+        log("PASS project version picker and undo restore");
     }
 }
 
@@ -336,7 +1052,7 @@ internal sealed partial class CameraMonitor
         using var writer = MemoryMappedFile.OpenExisting(monitor.Name, MemoryMappedFileRights.Write);
         using var view = writer.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Write);
         view.Write(0, 1);
-        view.Write(4, 3); view.Write(8, 2);
+        view.Write(4, 3); view.Write(8, 2); view.Write(12, (1920 << 16) | 1080);
         byte[] pixels = [
             211, 10, 19, 255, 59, 78, 245, 255, 29, 100, 100, 255,
             100, 72, 43, 255, 217, 24, 19, 255, 1, 78, 80, 255
@@ -349,6 +1065,16 @@ internal sealed partial class CameraMonitor
         byte[] copy = new byte[pixels.Length];
         monitor.bitmap?.CopyPixels(copy, 12, 0);
         if (!copy.SequenceEqual(pixels)) throw new InvalidDataException("Incorrect camera preview pixels");
+        if (monitor.InputWidth != 1920 || monitor.InputHeight != 1080) throw new Exception("Camera input size");
+        monitor.Profile = new CameraProfile(1080, true);
+        monitor.bitmap!.CopyPixels(copy, 12, 0);
+        if (!copy.AsSpan(0,4).SequenceEqual(pixels.AsSpan(8,4))) throw new Exception("Camera preview mirror");
+        monitor.Profile = new CameraProfile(1080, true, .4, .8);
+        monitor.bitmap.CopyPixels(copy, 12, 0);
+        if (copy[0] < 40 || copy[0] == 255 || copy[1] == 255) throw new Exception("Camera preview light");
+        monitor.Profile = new CameraProfile();
+        monitor.bitmap.CopyPixels(copy, 12, 0);
+        if (!copy.SequenceEqual(pixels)) throw new InvalidDataException("Style changed camera input");
         view.Write(0, 3); view.Write(4, 10000); view.Write(0, 4);
         monitor.Next();
         if (monitor.bitmap?.PixelWidth != 3) throw new InvalidDataException("Invalid preview bounds accepted");

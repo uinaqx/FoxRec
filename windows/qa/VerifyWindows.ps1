@@ -2,7 +2,8 @@
 param(
     [string] $AppFolder = $PSScriptRoot,
     [string] $Output,
-    [ValidateSet('wgc','window','gdi','gdi-hevc','gdi-1080','gdi-1080-hevc')]
+    [string] $CameraReference,
+    [ValidateSet('wgc','window','window-1080-60','gdi','gdi-hevc','gdi-1080','gdi-1080-hevc')]
     [string[]] $Capture = @(),
     [switch] $CaptureOnly,
     [switch] $IntegrityOnly
@@ -54,7 +55,9 @@ if (!$CaptureOnly) {
     $path = Join-Path $Output 'media'
     Invoke-FoxRecCheck 'Media' @('--verify', $demo, $path, '0.175') (Join-Path $path 'verification.txt')
     $path = Join-Path $Output 'editing'
-    Invoke-FoxRecCheck 'Editing and offline speech' @('--verify-workflow', $demo, $path) (Join-Path $path 'workflow.txt')
+    $editingArgs = @('--verify-workflow', $demo, $path)
+    if ($CameraReference) { $editingArgs += (Resolve-Path -LiteralPath $CameraReference).ProviderPath }
+    Invoke-FoxRecCheck 'Editing and offline speech' $editingArgs (Join-Path $path 'workflow.txt')
     $path = Join-Path $Output 'ui'
     Invoke-FoxRecCheck 'Editor controls' @('--verify-ui', (Join-Path $demo 'project.dogscwin'), $path) (Join-Path $path 'editor.txt')
     $path = Join-Path $Output 'Example.mp4'

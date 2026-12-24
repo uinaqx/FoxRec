@@ -18,16 +18,22 @@ internal sealed partial class Editor
     void CaptionPanel(StackPanel body)
     {
         if (doc == null) return;
-        body.Children.Add(Heading(Text($"字幕   {doc.Captions.Count}", $"Captions   {doc.Captions.Count}"),
+        body.Children.Add(Heading(Text($"字幕   {doc.Captions.Count}", $"{doc.Captions.Count} {(doc.Captions.Count == 1 ? "cue" : "cues")}"),
             Tool("plus", Text("添加字幕", "Add caption"), _ => NewCaption()),
-            Tool("folder", Text("导入 SRT", "Import SRT"), _ => ImportSrt()),
-            Tool("download", Text("导出 SRT", "Export SRT"), _ => SaveSrt())));
+            Tool("folder", Text("导入 SRT / VTT", "Import SRT / VTT"), _ => ImportSrt()),
+            Tool("download", Text("导出字幕", "Export captions"), b => Menu(b, [
+                (Text("全部语言", "All languages"), () => SaveSrt("all")),
+                (Text("仅原文", "Primary only"), () => SaveSrt("main")),
+                (Text("仅译文", "Translation only"), () => SaveSrt("translation"))])),
+            Tool("sliders", Text("字幕工具", "Caption tools"), CaptionToolsMenu)));
         var recognize = DS.PillButton(Text("本地识别字幕", "Transcribe locally"), Transcribe, "waveform", id: "captions.transcribe");
         recognize.Margin = new Thickness(0, 3, 0, 9); body.Children.Add(recognize);
+        body.Children.Add(DS.Disclosure(Text("全部字幕的样式", "Caption style"), "", () => CaptionControls(doc.CaptionStyle),
+            captionStyleOpen, on => captionStyleOpen = on));
         if (doc.Captions.Count == 0)
         {
-            body.Children.Add(DS.InfoNote("pencil", Text("导入 SRT 或在播放头处添加字幕。第二行可放译文。", "Import an SRT or add a caption at the playhead. Use a second line for translations.")));
-            body.Children.Add(DS.PillButton(Text("导入 SRT…", "Import SRT…"), ImportSrt, "folder"));
+            body.Children.Add(DS.InfoNote("pencil", Text("导入 SRT、WebVTT 或在播放头处添加字幕。第二行可放译文。", "Import SRT or WebVTT, or add a caption at the playhead. Use a second line for translations.")));
+            body.Children.Add(DS.PillButton(Text("导入字幕…", "Import captions…"), ImportSrt, "folder"));
             body.Children.Add(DS.PillButton(Text("在此添加字幕", "Add caption here"), NewCaption, "plus"));
             return;
         }
@@ -46,14 +52,23 @@ internal sealed partial class Editor
             body.Children.Add(filter);
         }
         var search = Input(captionQuery, Text("搜索字幕", "Find captions"));
-        search.Margin = new Thickness(0, 0, 0, 6);
-        body.Children.Add(search);
+        search.Background = Brushes.Transparent; search.BorderThickness = new Thickness(); search.Padding = new Thickness(2, 0, 0, 0);
+        var well = new DockPanel();
+        var glass = views.Icon("search", 12, DS.TertiaryText);
+        glass.Margin = new Thickness(9, 0, 5, 0); well.Children.Add(glass);
+        var replace = Tool("pencil", Text("查找和替换", "Find and replace"), _ => FindAndReplace(search.Text));
+        DockPanel.SetDock(replace, Dock.Right); well.Children.Add(replace);
+        var field = new Grid();
+        var hint = DS.Text(Text("搜索字幕", "Find captions"), 11.5, DS.TertiaryText); hint.IsHitTestVisible = false;
+        field.Children.Add(search); field.Children.Add(hint); well.Children.Add(field);
+        body.Children.Add(new Border { Child = well, Background = DS.ControlWell, CornerRadius = new CornerRadius(6), Margin = new Thickness(0,0,0,6) });
         var list = new StackPanel();
         body.Children.Add(list);
         void ShowMatches()
         {
             list.Children.Clear();
             captionQuery = search.Text;
+            hint.Visibility = captionQuery.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             var matches = doc.Captions.Where(c => (!longCaptionsOnly || Subtitles.NeedsReview(c)) &&
                 c.Text.Contains(captionQuery, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matches.Length == 0)
@@ -95,7 +110,7 @@ internal sealed partial class Editor
     void ImportSrt()
     {
         if (doc == null) return;
-        var pick = new OpenFileDialog { Filter = "SubRip (*.srt)|*.srt" };
+        var pick = new OpenFileDialog { Filter = "SubRip / WebVTT|*.srt;*.vtt|SubRip|*.srt|WebVTT|*.vtt" };
         if (pick.ShowDialog(this) == true) LoadSrt(pick.FileName);
     }
 
@@ -116,18 +131,30 @@ internal sealed partial class Editor
         }
         catch (Exception e) { Error(e); }
     }
-    void SaveSrt()
+    void SaveSrt(string language)
     {
         if (doc == null || doc.Captions.Count == 0) { ShowToast(Text("还没有字幕。", "No captions yet.")); return; }
-        var save = new SaveFileDialog { Filter = "SubRip (*.srt)|*.srt", FileName = SanitizeFileName(doc.DisplayTitle) + ".srt", InitialDirectory = SettingsStore.ExportFolder };
+        if (language == "translation" && !doc.Captions.Any(c => c.Text.Trim().Contains('\n')))
+        { ShowToast(Text("还没有译文。", "No translations yet.")); return; }
+        var save = new SaveFileDialog { Filter = "SubRip (*.srt)|*.srt|WebVTT (*.vtt)|*.vtt",
+            FileName = SanitizeFileName(doc.DisplayTitle) + (language == "all" ? "" : "-" + language), AddExtension = true, InitialDirectory = SettingsStore.ExportFolder };
         if (save.ShowDialog(this) != true) return;
-        try { Project.SaveJson(save.FileName, Subtitles.Format(doc.Captions)); ShowToast(Text("已导出 SRT", "SRT exported")); }
+        try
+        {
+            bool vtt = Path.GetExtension(save.FileName).Equals(".vtt", StringComparison.OrdinalIgnoreCase);
+            Project.SaveJson(save.FileName, Subtitles.Format(doc.Captions, vtt, language));
+            ShowToast(Text("已导出字幕", "Captions exported"));
+        }
         catch (Exception e) { Error(e); }
     }
     void SelectCue(Caption cue, bool seekTo = true)
     {
         PausePlayer(); ClearSecondarySelection(); selectedCue = cue.Id;
-        if (seekTo) SetTime(cue.Start, true);
+        if (seekTo)
+        {
+            double intro = doc?.CaptionStyle.Entrance switch { "typewriter" => 1.2, "rise" or "fade" or "pop" => .28, _ => 0 };
+            SetTime(cue.Start + Math.Min(intro, (cue.End - cue.Start) / 2), true);
+        }
         RefreshClipSelectionVisuals(); Inspect(); DrawLanes(); QueueStill(true);
         if (sideMode == "captions") RenderSidePanel();
     }
@@ -221,26 +248,18 @@ internal sealed partial class Editor
         if (doc.Captions.LastOrDefault() != cue)
             actions.Add(DS.PillButton(Text("与下一句合并", "Merge with next"), () => JoinNextCaption(cue), "plus", id: "caption.join"));
         inspector.Children.Add(DS.Section($"{Timecode(cue.Start)} – {Timecode(cue.End)}", actions.ToArray()));
-        void Apply(Action action) { CommitScene(action); QueueStill(true); }
-        inspector.Children.Add(DS.Section(Text("全部字幕样式", "Caption style"), [
-            DS.ToggleRow(Text("显示并导出字幕", "Show and burn in"), s.Visible, on => Apply(() => s.Visible = on)),
-            DS.BarSlider(Text("大小", "Size"), s.Scale, .45, 2.5, .05, v => $"{v:P0}", v => Apply(() => s.Scale = v), onPreview: v => PreviewScene(() => s.Scale = v)),
-            DS.BarSlider(Text("垂直位置", "Vertical position"), s.Y, .05, .95, .01, v => $"{v:P0}", v => Apply(() => s.Y = v), onPreview: v => PreviewScene(() => s.Y = v)),
-            DS.BarSlider(Text("底色深度", "Backdrop"), s.Backdrop, 0, 1, .01, v => $"{v:P0}", v => Apply(() => s.Backdrop = v), onPreview: v => PreviewScene(() => s.Backdrop = v)),
-            ColorChoices(Text("文字", "Text"), s.Color, value => CommitScene(() => s.Color = value, true)),
-            ColorChoices(Text("译文", "Translation"), s.TranslationColor, value => CommitScene(() => s.TranslationColor = value, true))
-        ]));
+        inspector.Children.Add(DS.Section(Text("全部字幕样式", "Caption style"), [CaptionControls(s)]));
         var speak = DS.PillButton(Text("用此字幕配音…", "Narrate this caption…"), () => SoundDialog(true), "microphone");
         speak.Margin = new Thickness(0, 0, 0, 7); inspector.Children.Add(speak);
         inspector.Children.Add(DS.PillButton(Text("删除字幕", "Delete caption"), Delete, "trash", "destructive"));
     }
 
-    static FrameworkElement ColorChoices(string name, string color, Action<string> set)
+    static FrameworkElement ColorChoices(string name, string color, Action<string> set, bool includeBlack = false)
     {
         var row = new WrapPanel();
         var label = DS.Text(name, 11, DS.SecondaryText);
         label.Margin = new Thickness(0, 0, 9, 0); row.Children.Add(label);
-        foreach (var value in new[] { "#FFFFFF", "#FFE480", "#8CE7FF", "#A8F4C2", "#FFAB98", "#242424" })
+        foreach (var value in new[] { "#FFFFFF", "#FFE480", "#8CE7FF", "#A8F4C2", "#FFAB98", includeBlack ? "#000000" : "#242424" })
         {
             var chip = new Border
             {

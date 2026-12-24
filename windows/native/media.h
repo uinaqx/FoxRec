@@ -40,10 +40,17 @@ inline std::atomic<long long> cameraEpoch{0};
 inline std::atomic_bool cameraDone{false};
 inline std::wstring renderId, micId, cameraId, previewMap;
 inline bool useHevc{}, compactWindow{}, cameraOnly{};
-inline int cameraFps = 30;
+inline int cameraFps = 30, cameraHeight{};
+inline bool previewOnly{}, demoPreview{};
+inline std::atomic_bool previewDelivered{false};
 inline fs::path folder;
 inline std::mutex logMutex;
 inline void report(std::string line) {
+    if (previewOnly) {
+        // Only the bundled example writes diagnostics to the test console.
+        if (demoPreview) fprintf(stderr, "%s\n", line.c_str());
+        return;
+    }
     std::lock_guard guard(logMutex);
     std::ofstream(folder / L"capture.log",std::ios::app) << line << "\n";
 }

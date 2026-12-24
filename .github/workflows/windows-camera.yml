@@ -1,0 +1,36 @@
+name: Windows camera pipeline
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile recorder and check camera format conversions
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          ./windows/native/build.cmd $arch
+          if ($LASTEXITCODE) { throw 'Native compilation failed' }
+          ./windows/qa/BuildChecks.cmd $arch
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          ./FrameLayoutTests.exe
+          if ($LASTEXITCODE) { throw 'Invalid camera frame' }
+          $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
+          $env:FOXREC_APP = "$PWD/windows/native/out$part"
+          New-Item -ItemType Directory "$env:FOXREC_APP/Demo" | Out-Null
+          Copy-Item -LiteralPath windows/example/screen.mp4 "$env:FOXREC_APP/Demo/"
+          ./windows/qa/CheckStudio.ps1

@@ -1,6 +1,6 @@
 // Interactive soak test. Run on a clean, unlocked test desktop.
 // Records a 640x360 region inside the test chart. Audio is off by default.
-// Usage: LongCapture.exe <FoxRec.Capture.exe> <new folder> [active seconds] [--audio]
+// Usage: LongCapture.exe <FoxRec.Capture.exe> <new folder> [active seconds] [--audio] [--wgc]
 // --audio explicitly enables the default system output and microphone.
 #define NOMINMAX
 #include <windows.h>
@@ -14,6 +14,7 @@
 
 namespace fs = std::filesystem;
 static constexpr long long scale = 10000000;
+static long long colorPeriod = 5 * scale;
 static long long tick() {
     LARGE_INTEGER time, freq;
     QueryPerformanceCounter(&time);
@@ -22,30 +23,94 @@ static long long tick() {
 }
 
 static void draw(HWND window, long long elapsed, bool pause) {
-    auto dc = GetDC(window);
+    // Prepare the complete chart off screen. A sequence of visible GDI
+    // fills and text draws can expose an unfinished chart to the recorder.
     RECT rect{};
-    GetClientRect(window, &rect);
-    auto color = pause ? RGB(245, 35, 35) : elapsed / (5 * scale) % 2 ? RGB(35, 210, 65) : RGB(35, 65, 210);
+    if (!GetClientRect(window, &rect)) throw std::runtime_error("Cannot size chart");
+    auto display = GetDC(window);
+    auto dc = display ? CreateCompatibleDC(display) : nullptr;
+    auto frame = dc ? CreateCompatibleBitmap(display, rect.right, rect.bottom) : nullptr;
+    auto old = frame ? SelectObject(dc, frame) : nullptr;
+    if (!old || old == HGDI_ERROR) {
+        if (frame) DeleteObject(frame);
+        if (dc) DeleteDC(dc);
+        if (display) ReleaseDC(window, display);
+        throw std::runtime_error("Cannot allocate chart back buffer");
+    }
+    auto color = pause ? RGB(245, 35, 35) : elapsed / colorPeriod % 2 ? RGB(35, 210, 65) : RGB(35, 65, 210);
     auto brush = CreateSolidBrush(color);
-    FillRect(dc, &rect, brush);
+    bool painted = brush && FillRect(dc, &rect, brush);
     DeleteObject(brush);
     long left = 40 + static_cast<long>(elapsed * 640 / (5 * scale) % 640);
     RECT indicator{left, 362, left + 6, 387};
-    FillRect(dc, &indicator, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    painted = painted && FillRect(dc, &indicator, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     std::wstring label = L"FoxRec  " + std::to_wstring(elapsed / scale) + L" s   |   Esc to stop";
-    TextOutW(dc, 65, 58, label.data(), static_cast<int>(label.size()));
-    GdiFlush();
-    ReleaseDC(window, dc);
+    painted = painted && TextOutW(dc, 65, 58, label.data(), static_cast<int>(label.size())) &&
+        BitBlt(display, 0, 0, rect.right, rect.bottom, dc, 0, 0, SRCCOPY) && GdiFlush();
+    SelectObject(dc, old);
+    DeleteObject(frame);
+    DeleteDC(dc);
+    ReleaseDC(window, display);
+    if (!painted) throw std::runtime_error("Could not present chart");
+}
+
+// Verify the test surface that BitBlt actually sees. GdiFlush drains
+// the drawing thread's batch but does not guarantee desktop presentation.
+static void requirePresented(HWND window, long long elapsed, bool pause) {
+    POINT center{360, 220};
+    if (!ClientToScreen(window, &center)) throw std::runtime_error("Missing chart window");
+    const auto deadline = tick() + 2 * scale;
+    const bool green = elapsed / colorPeriod % 2 != 0;
+    int consecutive = 0;
+    COLORREF observed = CLR_INVALID;
+    do {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        auto dc = GetDC(nullptr);
+        auto color = dc ? GetPixel(dc, center.x, center.y) : CLR_INVALID;
+        if (dc) ReleaseDC(nullptr, dc);
+        observed = color;
+        bool correct = color != CLR_INVALID && (pause
+            ? GetRValue(color) > 180 && GetBValue(color) < 100 && GetGValue(color) < 100
+            : GetRValue(color) < 110 && (green ? GetGValue(color) > GetBValue(color) + 65 :
+                                                 GetBValue(color) > GetGValue(color) + 65));
+        consecutive = correct ? consecutive + 1 : 0;
+        if (consecutive == 2) return;
+        Sleep(10);
+    } while (tick() < deadline);
+    std::cerr << "Expected " << (pause ? "red" : green ? "green" : "blue")
+              << " at " << center.x << "," << center.y << " observed " << static_cast<int>(GetRValue(observed))
+              << "," << static_cast<int>(GetGValue(observed)) << "," << static_cast<int>(GetBValue(observed)) << "\n";
+    throw std::runtime_error("Chart did not reach the desktop before the pause boundary");
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc < 3 || argc > 5 || (argc == 5 && std::wstring(argv[4]) != L"--audio")) return 2;
-    const bool useAudio = argc == 5;
+    if (argc < 3 || argc > 6) return 2;
+    bool useAudio = false, wgc = false;
+    for (int i = 4; i < argc; ++i) {
+        const std::wstring option(argv[i]);
+        if (option == L"--audio") useAudio = true;
+        else if (option == L"--wgc") wgc = true;
+        else return 2;
+    }
+    // The high-rate chart belongs only on disposable, non-user desktops.
+    // Normal runs retain all pause tests and the five-second color cycle.
+    const bool rapid = GetEnvironmentVariableW(L"FOXREC_QA_RAPID_CHART", nullptr, 0) != 0 &&
+        GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) != 0;
+    if (rapid) colorPeriod = scale / 8;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
+    struct Meter {
+        HANDLE mapping{};
+        const volatile LONG* slots{};
+        ~Meter() {
+            if (slots) UnmapViewOfFile(const_cast<const LONG*>(slots));
+            if (mapping) CloseHandle(mapping);
+        }
+    } status;
     fs::path dest;
     try {
         const fs::path app = fs::absolute(argv[1]);
@@ -64,9 +129,16 @@ int wmain(int argc, wchar_t** argv) {
         if (!window) throw std::runtime_error("Could not create chart");
         UpdateWindow(window);
         draw(window, 0, false);
-        auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + L"\" desktop " +
+        std::wstring statusName = L"Local\\FoxRec-status-qa-" + std::to_wstring(GetCurrentProcessId());
+        status.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 32, statusName.c_str());
+        if (!status.mapping || GetLastError() == ERROR_ALREADY_EXISTS) throw std::runtime_error("Status mapping unavailable");
+        status.slots = static_cast<const volatile LONG*>(MapViewOfFile(status.mapping, FILE_MAP_READ, 0, 0, 32));
+        if (!status.slots) throw std::runtime_error("Status view unavailable");
+        LONG systemPeak = 0, micPeak = 0;
+        auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + (wgc ? L"\" monitor " : L"\" desktop ") +
             std::to_wstring(reinterpret_cast<uintptr_t>(display)) + L" " + std::to_wstring(x) + L" " +
-            std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId());
+            std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId()) +
+            L" \"\" \"\" \"\" h264 0 \"\" " + statusName;
         STARTUPINFOW start{sizeof(start)};
         if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                 nullptr, app.parent_path().c_str(), &start, &process)) throw std::runtime_error("Could not launch recorder");
@@ -86,6 +158,8 @@ int wmain(int argc, wchar_t** argv) {
                 throw std::runtime_error("Test interrupted");
             if (WaitForSingleObject(process.hProcess, 10) != WAIT_TIMEOUT) throw std::runtime_error("Recorder exited early");
             const auto now = tick();
+            systemPeak = std::max<LONG>(systemPeak, static_cast<LONG>(status.slots[2]));
+            micPeak = std::max<LONG>(micPeak, static_cast<LONG>(status.slots[3]));
             if (!epoch) {
                 if (fs::exists(dest / L".ready")) std::ifstream(dest / L"epoch.txt") >> epoch;
                 if (now - begin > 25 * scale) throw std::runtime_error("First frame timeout");
@@ -99,8 +173,13 @@ int wmain(int argc, wchar_t** argv) {
                     state = State::red;
                     redFrom = now;
                     draw(window, now - epoch - paused, true);
+                    requirePresented(window, now - epoch - paused, true);
                 } else if (state == State::red && now - redFrom >= scale) {
                     draw(window, at - epoch - paused, false);
+                    // Let the desktop compositor present the new color before
+                    // requesting any post-pause frame.
+                    Sleep(120);
+                    requirePresented(window, at - epoch - paused, false);
                     fs::remove(dest / L".pause");
                     state = State::resuming;
                 } else if (state == State::resuming && at == 0 && total > paused) {
@@ -114,11 +193,12 @@ int wmain(int argc, wchar_t** argv) {
             if (elapsed / (scale / 8) != frame) {
                 frame = elapsed / (scale / 8);
                 draw(window, elapsed, false);
+                if (frame % 480 == 0) std::cout << elapsed / scale << " s / " << seconds << " s" << std::endl;
                 if (frame % 80 == 0 || elapsed >= seconds * scale)
                     log << elapsed / 1e7 << ',' << (now - epoch) / 1e7 << ',' << paused / 1e7 << ',' << pauses << std::endl;
             }
             if (elapsed >= seconds * scale) break;
-            if (elapsed >= (pauses + 1LL) * interval * scale && (pauses + 1) * interval + 1 < seconds) {
+            if (!rapid && elapsed >= (pauses + 1LL) * interval * scale && (pauses + 1) * interval + 1 < seconds) {
                 // Exercise a real Windows sharing violation on every pause
                 // after the first. The capture clock update must be retried.
                 HANDLE reader = CreateFileW((dest / L"clock.txt").c_str(), GENERIC_READ, FILE_SHARE_READ,
@@ -134,6 +214,16 @@ int wmain(int argc, wchar_t** argv) {
         if (WaitForSingleObject(process.hProcess, 25000) != WAIT_OBJECT_0 ||
             !GetExitCodeProcess(process.hProcess, &exitCode) || exitCode != 0)
             throw std::runtime_error("Failed to finalize video");
+        auto m = status.slots;
+        if (m[0] != 0x46525831 || m[1] < seconds || m[7] == 0 || m[6] <= 0)
+            throw std::runtime_error("No live frame or storage data");
+        std::cout << "Live frames " << m[1] << ", disk reports " << m[7] <<
+            ", system peak " << systemPeak << ", mic peak " << micPeak <<
+            ", packets " << m[4] << "/" << m[5] << "\n";
+        if (!useAudio && (systemPeak || micPeak || m[4] || m[5]))
+            throw std::runtime_error("Disabled audio emitted a meter sample");
+        if (useAudio && (!systemPeak || !micPeak || !m[4] || !m[5]))
+            throw std::runtime_error("Expected both test tones on the live meters");
         DestroyWindow(window);
         CloseHandle(process.hProcess);
         std::cout << "Finalized " << seconds << " active seconds, " << pauses << " pauses. Check with CheckLongCapture.py.\n";

@@ -13,11 +13,13 @@ using static DogSC.L;
 namespace DogSC;
 
 // Session-only bridge. The editor creates the pipe only after the user opts in.
-// Commands expose structured data, never a shell, project paths or media bytes.
+// Project media stays private. Separate review is required for each
+// temporary export, speech analysis, import and external motion page.
 internal sealed class LocalBridge : IDisposable
 {
     static readonly string PipeName = "FoxRec-Editor-" + Process.GetCurrentProcess().SessionId;
     const int Maximum = 2 * 1024 * 1024;
+    internal static bool Fits(string text) => JsonSerializer.SerializeToUtf8Bytes(new { result = text }).Length <= Maximum;
     readonly CancellationTokenSource lifetime = new();
     readonly NamedPipeServerStream pipe;
     public LocalBridge(Func<string, Task<string>> handle)
@@ -62,6 +64,8 @@ internal sealed class LocalBridge : IDisposable
                 string response;
                 try { response = JsonSerializer.Serialize(new { result = await handle(request).ConfigureAwait(false) }); }
                 catch (Exception e) { response = JsonSerializer.Serialize(new { error = e.Message }); }
+                if (Encoding.UTF8.GetByteCount(response) > Maximum)
+                    response = JsonSerializer.Serialize(new { error = "Response too large. Request a smaller page." });
                 await Write(pipe, response, timeout.Token).ConfigureAwait(false);
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or InvalidDataException) { }
@@ -89,20 +93,22 @@ internal sealed class LocalBridge : IDisposable
     {
         using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-        var schemas = JsonSerializer.Deserialize<JsonElement>("""
+        var schemas = JsonSerializer.Deserialize<JsonElement[]>("""
             [
               {"name":"read_timeline","description":"Read the active FoxRec timeline, segment and caption times, playhead and revision. No file paths or media.",
                "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-              {"name":"propose_edits","description":"Send an edit proposal for human review. The editor applies nothing until confirmed. Use the revision from read_timeline. All times are seconds on the unedited timeline. For sound, use text click/pop/chime/typing/whoosh/rise/bell/shutter, start, end and amount for pitch. Narrate speaks plain text at start.",
+              {"name":"propose_edits","description":"Send an edit proposal for human review. The editor applies nothing until confirmed. Use the revision from read_timeline. All times are seconds on the unedited timeline. For sound, use text click/tick/pop/ding/whoosh/swoosh_down/riser/hit/boom/glitch/chime/shimmer/tone/typing/shutter/rise/bell, start, end and amount for pitch. Narrate speaks plain text at start. For editable graphics use kind graphic with start, end (0.4 to 20 s), style and title in text. Optional subtitle, badge, #RRGGBB accent. No scripts.",
                "inputSchema":{"type":"object","required":["revision","summary","operations"],"properties":{
                  "revision":{"type":"string"},"summary":{"type":"string"},
                  "operations":{"type":"array","items":{"type":"object","required":["kind"],"properties":{
-                   "kind":{"type":"string","enum":["cut","zoom","title","spotlight","blur","caption","translate","correct","duck","level","sound","narrate"]},
-                   "start":{"type":"number"},"end":{"type":"number"},"amount":{"type":"number"},"text":{"type":"string"},
+                   "kind":{"type":"string","enum":["solid","graphic","cut","zoom","3d","marker","title","spotlight","blur","pixelate","caption","translate","correct","duck","level","sound","narrate"]},
+                   "start":{"type":"number"},"end":{"type":"number"},"amount":{"type":"number","description":"For solid cards, duration in seconds, 0.05 to 3600. Use accent for #RRGGBB, default black."},"text":{"type":"string"},
+                   "style":{"type":"string","enum":["step","lower","keys","chapter","idea","stat","quote","presenter","countdown","end"]},
+                   "subtitle":{"type":"string"},"badge":{"type":"string"},"accent":{"type":"string"},
                    "cue":{"type":"integer","minimum":1},"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1}
                  }}}}}}
             ]
-            """);
+            """)!.Concat(BridgeCatalog.Definitions.Values).ToArray();
         bool initialized = false;
         while (input.ReadLine() is { } line)
         {
@@ -149,44 +155,80 @@ internal sealed class LocalBridge : IDisposable
 internal sealed partial class Editor
 {
     LocalBridge? bridge;
+    bool sharePointer;
     string revision = Guid.NewGuid().ToString("N");
 
     void ToggleBridge(bool enable)
     {
-        bridge?.Dispose(); bridge = null;
+        RevokeReview(); bridge?.Dispose(); bridge = null; sharePointer = false;
         if (enable)
         {
             try
             {
-                bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task);
+                bridge = new LocalBridge(json => Dispatcher.InvokeAsync(() => HandleBridge(json)).Task.Unwrap());
                 ShowToast(Text("已允许本机会话访问时间线。", "Local timeline sharing enabled."));
             }
             catch (Exception e) { Error(e); }
         }
         RenderSidePanel();
     }
-    string HandleBridge(string request)
+    async Task<string> HandleBridge(string request)
     {
-        if (bridge == null || doc == null || operation != null || recording || pendingUndo != null) throw new InvalidOperationException("Editor is not ready.");
+        if (bridge == null || doc == null)
+            throw new InvalidOperationException("Editor is not ready.");
         using var message = JsonDocument.Parse(request);
-        string? tool = message.RootElement.GetProperty("name").GetString();
-        if (tool == "read_timeline")
-            return JsonSerializer.Serialize(new
-            {
-                revision, duration = doc.Length, playhead = seek.Value,
-                clips = doc.Clips.Select(c => new { duration = c.Length, speed = c.Speed, frozen = c.Frozen }),
-                markers = doc.MarkerTimes(), captions = doc.Captions.Select((c, i) => new { cue = i + 1, start = c.Start, end = c.End, text = c.Text, edited = c.Edited })
-            });
-        if (tool != "propose_edits") throw new InvalidDataException("Unknown tool.");
-        var args = message.RootElement.GetProperty("arguments");
+        string tool = message.RootElement.GetProperty("name").GetString() ?? "";
+        var args = message.RootElement.TryGetProperty("arguments", out var options) ? options : JsonSerializer.SerializeToElement(new { });
+        if (tool is not ("read_timeline" or "propose_edits")) BridgeCatalog.CheckArguments(tool, args);
+        if (tool == "review_result")
+        {
+            if (handoff == null || !handoff.Running && handoff.Revision != revision)
+                throw new InvalidDataException("Missing or expired request.");
+            return handoff.Read(args);
+        }
+        if (operation != null || recording || pendingUndo != null || timelineDrag != null)
+            throw new InvalidOperationException("Editor is not ready.");
+        if (tool == "pointer_events")
+        {
+            if (!sharePointer) throw new InvalidOperationException("Cursor sharing is off. Enable it separately in the MCP section.");
+            var active = bridge;
+            string current = revision;
+            var contents = await BridgeCatalog.Pointers(doc, current, args);
+            if (!sharePointer || !ReferenceEquals(active, bridge) || current != revision || operation != null ||
+                pendingUndo != null || timelineDrag != null || recording)
+                throw new InvalidDataException("Project or sharing permissions changed. Request a new page.");
+            return contents;
+        }
+        if (tool is "read_timeline" or "project_summary" or "timeline_get" or "timeline_inspect" or
+            "subtitles_get" or "settings_get" or "media_list" or "app_help" or "template_read")
+            return BridgeCatalog.Read(tool, args, doc, revision, seek.Value);
         if (args.GetProperty("revision").GetString() != revision) throw new InvalidDataException("Timeline changed. Read the timeline again.");
         if (proposal != null) throw new InvalidOperationException("A proposal is already pending review.");
-        var result = EditPlan.Parse(args.GetRawText(), doc);
+        if (handoff?.Pending == true) throw new InvalidOperationException("A request is awaiting review.");
+        if (tool == "html_create")
+        {
+            args = BridgeCatalog.AnchorMotion(args, handoff, revision);
+            if (args.TryGetProperty("html", out _) || args.TryGetProperty("placement", out var target) && target.ValueEquals("main"))
+                return QueueReview(tool, args);
+        }
+        if (BridgeRequest.Recognizes(tool)) return QueueReview(tool, args);
+        var result = tool switch
+        {
+            "propose_edits" => EditPlan.Parse(args.GetRawText(), doc),
+            "subtitles_set_from_words" => BridgeCatalog.FromWords(handoff, args, doc, revision),
+            _ => BridgeCatalog.Propose(tool, args, doc)
+        };
+        return PublishBridgePlan(result);
+    }
+
+    string PublishBridgePlan(EditPlan result)
+    {
         if (result.Operations.Count == 0) throw new InvalidDataException("Empty proposal.");
         proposal = result;
-        lastRequest = appliedRevision = appliedUndo = null;
+        appliedRevision = null; appliedUndo = null;
+        lastEngine = "MCP"; lastRequest = Text("复核本机 MCP 方案", "Review local MCP proposal"); shownTurn = null;
         assistantMessage = Text("来自本机 MCP 客户端 · ", "Local MCP proposal · ") + result.Summary;
-        proposalBase = JsonSerializer.Serialize(doc, FastUndoJson);
+        proposalBase = JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
         OpenSide("ai");
         return "Pending user review in FoxRec.";
     }

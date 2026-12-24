@@ -226,7 +226,7 @@ internal static partial class Verification
         Check(drawn == 8, $"expected 8 playback frames, got {drawn}");
 
         // 3. Verify ProjectMediaCache handles Dispose() safely
-        var tempCache = new ProjectMediaCache(snap.Folder, snap.Duration);
+        var tempCache = new ProjectMediaCache(snap.Folder);
         tempCache.Dispose();
         Check(!tempCache.HasFrames && tempCache.CopyNearestFrame(0) == null, "disposed cache returns empty");
         var stripAfterDispose = tempCache.RenderClipStripBitmap(snap.Clips[0], false, 200);

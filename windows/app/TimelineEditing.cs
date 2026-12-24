@@ -15,6 +15,7 @@ internal sealed partial class Editor
     Caption? copiedCue;
     Layer? copiedLayer;
     EffectSpan[] copiedSpans = [];
+    Layer[] copiedCompanions = [];
     bool rangeTool, selectingRange;
     double rangeStart, rangeEnd;
     readonly Border rangeHighlight = new()
@@ -40,9 +41,11 @@ internal sealed partial class Editor
     void BeginRange(MouseEventArgs e)
     {
         if (doc == null) return;
-        PausePlayer(); ClearSecondarySelection();
+        PausePlayer();
+        var original = (rangeStart, rangeEnd);
+        if (!BeginTimelineDrag(ruler, () => (rangeStart, rangeEnd) = original)) return;
+        ClearSecondarySelection();
         isTimelineDragging = selectingRange = true;
-        ruler.CaptureMouse();
         rangeStart = rangeEnd = Math.Clamp(e.GetPosition(ruler).X / TrackWidth(), 0, 1) * doc.Length;
         SetTime(rangeStart, true); DrawRange(); RenderScrubPreview(true);
     }
@@ -56,6 +59,9 @@ internal sealed partial class Editor
     void CopySelection()
     {
         if (doc == null || Index < 0) return;
+        MarkTimelineCopy();
+        if (group.Count != 0) { CopyGroup(); return; }
+        copiedGroup = null; copiedItems = null;
         copiedClip = null; copiedCue = null; copiedLayer = null; copiedEffect = null; copied = null;
         if (ActiveCue is { } cue) copiedCue = cue with { };
         else if (ActiveLayer is { } layer) copiedLayer = layer with { };
@@ -64,6 +70,7 @@ internal sealed partial class Editor
         {
             var c = doc.Clips[Index];
             copiedClip = c with { Scene = c.Scene with { } };
+            copiedCompanions = doc.VisualCompanions(c, doc.Begin(Index));
             copied = c.Scene with { };
             copiedSpans = doc.Effects.Where(e => e.Group == c.Group && e.End > c.Start && e.Start < c.End)
                 .Select(e => e with { Scene = e.Scene with { } }).ToArray();
@@ -73,12 +80,22 @@ internal sealed partial class Editor
     void PasteSelection()
     {
         if (doc == null) return;
+        if (copiedGroup != null) { PasteGroup(); return; }
         if (copiedEffect != null) { PasteEffects(false); return; }
         double at = seek.Value;
         if (copiedClip != null)
         {
             ClearSecondarySelection();
-            Change(() => doc.PasteClip(at, copiedClip, copiedSpans));
+            if (copiedClip.SourceId != Guid.Empty && doc.Source(copiedClip) == null ||
+                copiedCompanions.Any(l => doc.AssetById(l.AssetId) == null))
+            { ShowToast(Text("原素材已移除，请重新复制。", "Source missing. Copy the clip again.")); return; }
+            Change(() =>
+            {
+                var previous = doc.Snapshot();
+                int slot = doc.PasteClip(at, copiedClip, copiedSpans);
+                doc.ReconcileTiming(previous);
+                doc.PasteCompanions(slot, copiedCompanions);
+            }, retime: false);
         }
         else if (copiedCue != null || copiedLayer != null)
         {
@@ -92,17 +109,17 @@ internal sealed partial class Editor
             }
             else if (copiedLayer is { } l)
             {
-                var copy = l with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + l.End - l.Start), DetachedAudio = null };
+                var copy = l with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + l.End - l.Start), DetachedAudio = null, MainGroup = null };
                 selectedLayer = copy.Id;
                 Change(() => doc.Layers.Add(copy));
             }
         }
         else PasteEffects(false);
     }
-    void SplitSelection()
+    void SplitSelection() => SplitSelection(seek.Value);
+    void SplitSelection(double t)
     {
         if (doc == null) return;
-        double t = seek.Value;
         if (ActiveLayer is { } layer)
         {
             if (t - layer.Start < .03 || layer.End - t < .03) return;
@@ -152,6 +169,7 @@ internal sealed partial class Editor
     bool DeleteSecondary()
     {
         if (doc == null) return false;
+        if (group.Count != 0) { DeleteGroup(); return true; }
         if (Range is { } range)
         {
             ClearRange();
@@ -182,10 +200,11 @@ internal sealed partial class Editor
         if (doc == null) return;
         var d = doc;
         var lanes = new List<(string Name, string Icon, Brush Fill, List<(Caption? Cue, Layer? Item)> Entries)>();
-        if (d.Captions.Count > 0) lanes.Add((Text("字幕", "Captions"), "list", Appearance.Caption,
+        if (!hiddenRows.Contains("captions") && d.Captions.Count > 0) lanes.Add((Text("字幕", "Captions"), "list", Appearance.Caption,
             d.Captions.Select(c => ((Caption?)c, (Layer?)null)).ToList()));
         foreach (bool audio in new[] { false, true })
         {
+            if (hiddenRows.Contains(audio ? "audio" : "overlays")) continue;
             var rows = new List<List<(Caption? Cue, Layer? Item)>>();
             foreach (var item in d.Layers.Where(l => (l.Kind == "audio") == audio).OrderBy(l => l.Start))
             {
@@ -195,7 +214,7 @@ internal sealed partial class Editor
             }
             for (int i = 0; i < rows.Count; i++)
             {
-                string name = !audio ? Text("叠加", "Layer") :
+                string name = !audio ? (English ? "Layer" : "叠加") :
                     rows[i].All(e => e.Item?.AudioRole == "voice") ? Text("人声", "Voice") :
                     rows[i].All(e => e.Item?.AudioRole == "effect") ? Text("音效", "SFX") : Text("音频", "Audio");
                 lanes.Add((rows.Count > 1 ? $"{name} {i + 1}" : name, audio ? "waveform" : "layers",
@@ -204,9 +223,9 @@ internal sealed partial class Editor
         }
         foreach (var (name, icon, fill, entries) in lanes)
         {
-            var lane = new Canvas { Height = 33, Width = TrackWidth(), Background = Brushes.Transparent };
+            var lane = new Canvas { Tag = "marquee", Height = 33, Width = TrackWidth(), Background = Brushes.Transparent };
             var bars = new List<(Border Pill, double Begin, double End)>();
-            bool above = icon == "list";
+            bool above = icon != "waveform";
             (above ? attachedLabels : lowerLabels).Children.Add(LaneLabel(icon, name, 33));
             (above ? attachedTracks : lowerTracks).Children.Add(lane);
             laneLayouts.Add((lane, bars));
@@ -233,11 +252,41 @@ internal sealed partial class Editor
                     BorderBrush = DS.Highlight, Width = Math.Max(12, (end - start) / d.Length * TrackWidth() - 2),
                     ToolTip = $"{title}\n{Timecode(start)} – {Timecode(end)}", Cursor = Cursors.Hand
                 };
+                if (item is { Keys.Length: > 0, Frozen: false })
+                {
+                    var keys = item.VisibleKeys().ToArray();
+                    var markerStrip = new Canvas { Height = 7, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+                    var panel = new Grid();
+                    pill.Padding = new Thickness(1, 0, 1, 0); pill.Child = null;
+                    label.Margin = new Thickness(6, 0, 6, 5);
+                    panel.Children.Add(label); panel.Children.Add(markerStrip); pill.Child = panel;
+                    markerStrip.SizeChanged += (_, _) =>
+                    {
+                        markerStrip.Children.Clear();
+                        double previous = -20;
+                        foreach (double t in keys)
+                        {
+                            double x = Math.Clamp((t - start) / (end - start) * markerStrip.ActualWidth, 4, Math.Max(4, markerStrip.ActualWidth - 4));
+                            if (x - previous < 6) continue;
+                            var dot = new Border { Width = 5, Height = 5, Background = selected ? DS.Highlight : DS.SecondaryText,
+                                RenderTransformOrigin = new Point(.5, .5), RenderTransform = new RotateTransform(45) };
+                            Canvas.SetLeft(dot, x - 2.5); markerStrip.Children.Add(dot);
+                            previous = x;
+                        }
+                    };
+                }
                 Canvas.SetLeft(pill, start / d.Length * TrackWidth()); Canvas.SetTop(pill, 3);
+                pill.Tag = cue != null ? new Target(Part.Caption, cue.Id) : new Target(Part.Layer, item!.Id);
                 bars.Add((pill, start, end)); lane.Children.Add(pill);
                 double anchor = 0, a = start, b = end;
                 int edge = 0;
                 bool moved = false;
+                bool OverPrimary(MouseEventArgs e)
+                {
+                    var point = e.GetPosition(primaryTrack);
+                    return edge == 0 && item?.CanMoveToMain == true && point.Y >= 0 && point.Y <= primaryTrack.ActualHeight &&
+                        point.X >= 0 && point.X <= primaryTrack.ActualWidth;
+                }
                 int Edge(double x) => x <= Math.Min(8, pill.ActualWidth / 4) ? -1 : x >= pill.ActualWidth - Math.Min(8, pill.ActualWidth / 4) ? 1 : 0;
                 void Select()
                 {
@@ -247,27 +296,31 @@ internal sealed partial class Editor
                 {
                     e.Handled = true;
                     if (operation != null) return;
+                    if (blade) { CutAt(e.GetPosition(lane).X, item?.Id, cue?.Id); return; }
+                    if (rangeTool) { BeginRange(e); return; }
                     PausePlayer();
                     if (e.ClickCount == 2)
                     {
                         if (cue != null) EditCaption(cue, false);
                         else if (item?.Kind == "title") EditLayerText(item);
+                        else if (item?.Kind == "html") OpenMotionDesigner(item);
                         return;
                     }
+                    moved = false;
                     anchor = e.GetPosition(lane).X; edge = Edge(e.GetPosition(pill).X);
-                    pill.CaptureMouse(); isTimelineDragging = true;
+                    isTimelineDragging = BeginTimelineDrag(pill, () => { a = start; b = end; moved = false; });
                 };
                 pill.MouseMove += (_, e) =>
                 {
                     if (!pill.IsMouseCaptured) { pill.Cursor = Edge(e.GetPosition(pill).X) == 0 ? Cursors.Hand : Cursors.SizeWE; return; }
                     double x = e.GetPosition(lane).X;
-                    if (!moved && Math.Abs(x - anchor) < 4) return;
+                    if (!moved && Math.Abs(x - anchor) < 4 && !OverPrimary(e)) return;
                     moved = true;
                     double delta = (x - anchor) / TrackWidth() * d.Length;
                     double Snap(double value)
                     {
-                        if (!snapEnabled) return value;
-                        var targets = d.Clips.Select((_, i) => d.Begin(i)).Append(d.Length).Append(seek.Value)
+                        if (!ShouldSnap) return value;
+                        var targets = d.CutTimes().Concat(d.MarkerTimes()).Append(seek.Value)
                             .Concat(bars.Where(r => r.Pill != pill).SelectMany(r => new[] { r.Begin, r.End }));
                         double best = targets.MinBy(n => Math.Abs(n - value));
                         if (Math.Abs(best - value) * TrackWidth() / d.Length > 7) return value;
@@ -277,13 +330,13 @@ internal sealed partial class Editor
                     double min = Math.Min(.05, end - start);
                     if (edge == -1)
                     {
-                        double lo = item is { Kind: "video" or "audio", Frozen: false } ? Math.Max(0, start - item.Offset / item.Speed) : 0;
+                        double lo = item is { Kind: "video" or "audio" or "html", Frozen: false } ? Math.Max(0, start - item.Offset / item.Speed) : 0;
                         a = Math.Clamp(Snap(start + delta), lo, Math.Max(lo, end - min));
                     }
                     else if (edge == 1)
                     {
                         double hi = d.Length;
-                        if (item is { Kind: "video" or "audio", Frozen: false } && d.AssetById(item.AssetId) is { } asset)
+                        if (item is { Kind: "video" or "audio" or "html", Frozen: false } && d.AssetById(item.AssetId) is { } asset)
                             hi = Math.Min(hi, start + (asset.Duration - item.Offset) / item.Speed);
                         b = Math.Clamp(Snap(end + delta), start + min, Math.Max(start + min, hi));
                     }
@@ -296,14 +349,19 @@ internal sealed partial class Editor
                     Canvas.SetLeft(pill, a / d.Length * TrackWidth());
                     pill.Width = Math.Max(12, (b - a) / d.Length * TrackWidth() - 2);
                     pill.BorderThickness = new Thickness(1.6);
-                    ShowDragHud(x, 2, $"{Timecode(a)} – {Timecode(b)}");
+                    ShowDragHud(x, 2, OverPrimary(e) ? Text("移至主轨", "Move to main track") : $"{Timecode(a)} – {Timecode(b)}");
                 };
-                pill.LostMouseCapture += (_, _) => { isTimelineDragging = false; HideDragHud(); HideSnapGuide(); };
                 pill.MouseLeftButtonUp += (_, e) =>
                 {
                     if (!pill.IsMouseCaptured) return;
-                    pill.ReleaseMouseCapture(); e.Handled = true;
+                    ReleaseTimelineDrag(pill); e.Handled = true;
                     if (!moved) { Select(); return; }
+                    if (item != null && OverPrimary(e))
+                    {
+                        DrawLanes();
+                        Promote(item, Math.Clamp(start + (e.GetPosition(primaryTrack).X - anchor) / TrackWidth() * d.Length, 0, d.Length));
+                        return;
+                    }
                     ClearSecondarySelection();
                     Change(() =>
                     {
@@ -328,9 +386,10 @@ internal sealed partial class Editor
                     var menu = new ContextMenu();
                     void Add(string label, Action action) { var entry = new MenuItem { Header = label }; entry.Click += (_, _) => action(); menu.Items.Add(entry); }
                     if (cue != null) Add(Text("编辑字幕", "Edit caption"), () => EditCaption(cue, false));
+                    if (item?.CanMoveToMain == true) Add(Text("移至主轨", "Move to main track"), () => Promote(item));
                     if (item?.Kind == "title") Add(Text("编辑文字", "Edit text"), () => EditLayerText(item));
                     if (item is { Kind: "video", Frozen: false }) Add(Text("定格帧", "Freeze frame"), FreezeSelection);
-                    if (item is { Kind: "video" or "audio", Frozen: false })
+                    if (item is { Kind: "video" or "audio" or "html", Frozen: false })
                         foreach (var speed in new[] { .5, 1, 1.5, 2 }) Add($"{speed:0.##}×", () => LayerSpeed(item, speed));
                     Add(Text("分割", "Split"), SplitSelection);
                     Add(Text("复制", "Copy"), CopySelection);

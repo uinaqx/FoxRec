@@ -111,7 +111,7 @@ internal static class DS
         return outer;
     }
 
-    public static FrameworkElement Disclosure(string title, string detail, Func<UIElement> buildBody, bool initiallyOpen = false)
+    public static FrameworkElement Disclosure(string title, string detail, Func<UIElement> buildBody, bool initiallyOpen = false, Action<bool>? expanded = null)
     {
         bool open = initiallyOpen;
         var container = new StackPanel();
@@ -130,6 +130,7 @@ internal static class DS
         var btn = SwiftViews.Hit(title, "disclosure." + title, headerRow, _ =>
         {
             open = !open;
+            expanded?.Invoke(open);
             if (open && bodyHost.Child == null) bodyHost.Child = buildBody();
             bodyHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             UpdateChevron();
@@ -177,7 +178,9 @@ internal static class DS
         {
             Background = bg, CornerRadius = new CornerRadius(16), Height = 32,
             Padding = new Thickness(12, 0, 12, 0), BorderBrush = variant == "quiet" ? Hairline : Brushes.Transparent,
-            BorderThickness = new Thickness(variant == "quiet" ? 0.75 : 0), Child = row
+            BorderThickness = new Thickness(variant == "quiet" ? 0.75 : 0),
+            // Keep the full translated label and icon inside a narrow inspector.
+            Child = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = row }
         };
         var btn = SwiftViews.Hit(label, id ?? label, shell, _ => onClick());
         btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -855,7 +858,8 @@ internal static class DS
         glyph.Margin = new Thickness(0, 0, 6, 0);
         header.Children.Add(glyph);
         header.Children.Add(Text(title, 12.5, available ? PrimaryText : SecondaryText, FontWeights.Medium));
-        col.Children.Add(header);
+        col.Children.Add(new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = header,
+            HorizontalAlignment = HorizontalAlignment.Left, ToolTip = title });
 
         if (!available)
         {

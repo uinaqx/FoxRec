@@ -7,7 +7,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest><AssemblyName>FoxRec</AssemblyName>
     <ApplicationIcon>FoxRec.ico</ApplicationIcon>
     <Product>FoxRec</Product>
-    <Version>0.3.1-windows-preview</Version>
+    <Version>0.4.0</Version>
     <SatelliteResourceLanguages>zh-Hans;zh-Hant;en</SatelliteResourceLanguages>
     <Description>FoxRec - Windows 11 screen recorder and motion editor adapted from DogSC</Description>
   </PropertyGroup>
@@ -15,12 +15,17 @@
     <PackageReference Include="SkiaSharp" Version="2.88.9"/>
     <PackageReference Include="System.Speech" Version="10.0.16"/>
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.8"/>
+    <!-- Use the native CPU runtime supplied by sherpa on both architectures. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.28.0"/>
+    <EmbeddedResource Include="../models/yunet-320.onnx" LogicalName="FoxRec.YuNet" />
     <PackageReference Include="PuppeteerSharp" Version="25.19.0"/>
     <Content Include="../native/out/$(NativeSubfolder)FoxRec.Capture.exe" Link="FoxRec.Capture.exe" CopyToOutputDirectory="PreserveNewest"/>
     <Content Condition="'$(IncludeVendor)' != 'false'" Include="../vendor/$(NativeSubfolder)*.exe;../vendor/$(NativeSubfolder)*.dll;../vendor/$(NativeSubfolder)*.onnx;../vendor/$(NativeSubfolder)*-tokens.txt;../vendor/$(NativeSubfolder)*.fst;../vendor/$(NativeSubfolder)melo-lexicon.txt" Link="tools/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../Resources/en.lproj/Localizable.strings" Link="en.strings" CopyToOutputDirectory="PreserveNewest"/>
     <EmbeddedResource Include="../source-ui/Views.json" LogicalName="DogSC.Views.json" />
     <Content Include="../../Resources/Fonts/*.otf;../../Resources/Fonts/LICENSE.txt" Link="Fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <EmbeddedResource Include="MotionRuntime.js" LogicalName="FoxRec.MotionRuntime.js" />
+    <Resource Include="MotionPreview/*.png"/>
     <Resource Include="FoxRec.png" Link="Icon.png"/>
   </ItemGroup>
 </Project>

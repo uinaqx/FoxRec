@@ -3,17 +3,26 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace DogSC;
 
-public sealed record RecordingSource(Guid Id, string Name, int Width, int Height, double Duration, double AudioLead, List<double> Markers);
+public sealed record RecordingSource(Guid Id, string Name, int Width, int Height, double Duration, double AudioLead, List<double> Markers)
+{
+    public string? ImportKey { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CameraCrop? CameraContentCrop { get; init; }
+}
 public sealed record ProjectAsset(Guid Id, string Name, string File, string Kind, double Duration, int Width, int Height, bool HasAudio)
 {
     // A recording can be reused as a silent picture-in-picture without
     // duplicating a multi-gigabyte screen.mp4 in the project folder.
     public Guid? RecordingId { get; init; }
+    public bool InBin { get; init; } = true;
     public string? Rendered { get; init; }
+    public MotionSlot? CameraSlot { get; init; }
     public Dictionary<string, string>? Fields { get; init; }
+    public Dictionary<string, MotionEdit>? ElementEdits { get; init; }
 }
 public sealed record Caption(double Start, double End, string Text)
 {
@@ -27,15 +36,38 @@ public sealed record CaptionAppearance
     public double Y { get; set; } = .9;
     public double Backdrop { get; set; } = .45;
     public string Color { get; set; } = "#FFFFFF";
+    public bool ShowTranslation { get; set; } = true;
+    public bool Bold { get; set; }
+    public string Font { get; set; } = "bundled";
+    public string? FontFamily { get; set; }
+    public string Entrance { get; set; } = "none";
+    public bool BottomAligned { get; set; }
+    public bool FitLine { get; set; }
+    public double Outline { get; set; } = .055;
+    public double TranslationScale { get; set; } = .83;
+    public string Background { get; set; } = "#000000";
+
+    // Legacy Windows documents store the centre of a wrapped caption in Y.
+    // New projects follow DogSC's bottom anchor and fit each language separately.
+    internal static CaptionAppearance Standard() => new()
+    {
+        Scale = .03 / .046, Y = .95, Backdrop = 1, Bold = true, Font = "system",
+        FitLine = true, BottomAligned = true, Outline = 0, TranslationScale = .72
+    };
     public string TranslationColor { get; set; } = "#FFFFFF";
 }
-public sealed record Layer
+public sealed partial record Layer
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public Guid AssetId { get; init; }
     public string Kind { get; init; } = "title";
     public string Text { get; set; } = "";
     public string Color { get; set; } = "#FFFFFF";
+    public string Font { get; set; } = "bundled";
+    public string? FontFamily { get; set; }
+    public bool Bold { get; set; }
+    public double Outline { get; set; }
+    public string TextAlign { get; set; } = "center";
     public double Start { get; set; }
     public double End { get; set; }
     public double Offset { get; set; }
@@ -60,6 +92,8 @@ public sealed record Layer
     public bool Muted { get; set; }
     public bool Animated { get; set; }
     public Guid? DetachedAudio { get; set; }
+    public MotionSlot? SlotOverride { get; set; }
+    public bool IgnoreSlot { get; set; }
     public double Sample(double time) => Offset + (Frozen ? 0 : Math.Max(0, time - Start) * Speed);
 }
 
@@ -69,10 +103,11 @@ public sealed partial class Project
     public List<ProjectAsset> Assets { get; set; } = [];
     public List<Caption> Captions { get; set; } = [];
     public List<Layer> Layers { get; set; } = [];
-    public CaptionAppearance CaptionStyle { get; set; } = new();
+    public CaptionAppearance CaptionStyle { get; set; } = CaptionAppearance.Standard();
     public bool DuckMusic { get; set; }
     public bool NormalizeVoice { get; set; }
-    internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json"];
+    public VoiceProcessing? Voice { get; set; }
+    internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", CameraProfile.Filename, "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json", "mic-stats.json", "system-stats.json"];
 
     public string SourceFolder(Guid id) => id == Guid.Empty ? Folder : Path.Combine(Folder, "Sources", id.ToString("N"));
     public string Track(Clip clip, string file) => Path.Combine(SourceFolder(clip.SourceId), file);
@@ -85,7 +120,7 @@ public sealed partial class Project
     {
         var asset = AssetById(layer.AssetId);
         if (asset?.RecordingId is Guid id) return Path.Combine(SourceFolder(id), "screen.mp4");
-        return Asset(layer.Kind == "html" ? asset?.Rendered : asset?.File);
+        return Asset(asset?.Kind == "html" ? asset.Rendered : asset?.File);
     }
     public Project ForSource(Clip c)
     {
@@ -93,7 +128,7 @@ public sealed partial class Project
         return new Project
         {
             Folder = SourceFolder(record.Id), Width = record.Width, Height = record.Height, Duration = record.Duration,
-            AudioLead = record.AudioLead, Markers = record.Markers
+            AudioLead = record.AudioLead, Markers = record.Markers, CameraContentCrop = record.CameraContentCrop
         };
     }
 
@@ -127,20 +162,25 @@ public sealed partial class Project
                 stream.Write(Encoding.UTF8.GetBytes(json));
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temp, file, true);
+            PublishFile(temp, file, true, default);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
     internal void Validate()
     {
-        CameraAnchors = (CameraAnchors ?? []).Where(a => a != null && a.Time >= 0 && Math.Abs(a.Offset) <= 10)
-            .OrderBy(a => a.Time).ToList();
+        static List<SyncAnchor> Points(List<SyncAnchor>? anchors) =>
+            (anchors ?? []).Where(a => a != null && a.Time >= 0 && Math.Abs(a.Offset) <= 10)
+                .DistinctBy(a => (a.SourceId, a.Time)).OrderBy(a => a.Time).ToList();
+        CameraAnchors = Points(CameraAnchors);
+        MicrophoneAnchors = Points(MicrophoneAnchors);
+        MarkerLabels = (MarkerLabels ?? []).Where(m => m != null && m.Time >= 0 && !string.IsNullOrWhiteSpace(m.Name)).ToList();
         Sources ??= []; Captions ??= []; Layers ??= []; Assets ??= []; CaptionStyle ??= new();
         static bool ValidSize(int width, int height, double duration) =>
             width is >= 2 and <= 32768 && height is >= 2 and <= 32768 && duration is > 0 and < 1e8;
         if (Version != 1 || !ValidSize(Width, Height, Duration) || !File.Exists(Media) ||
-            Clips is not { Count: > 0 } || Sources.Any(s => s == null || s.Id == Guid.Empty || s.Markers == null ||
+            CameraContentCrop is { Valid: false } || Clips is not { Count: > 0 } ||
+            Sources.Any(s => s == null || s.Id == Guid.Empty || s.Markers == null || s.CameraContentCrop is { Valid: false } ||
                 !ValidSize(s.Width, s.Height, s.Duration)) || Sources.Select(s => s.Id).Distinct().Count() != Sources.Count ||
             Clips.Any(c => c == null || c.Scene == null || c.Start < 0 || c.End <= c.Start || c.Speed is < .25 or > 100 ||
                 c.SourceId != Guid.Empty && Source(c) == null || c.End > Limit(c) + .001 ||
@@ -150,22 +190,51 @@ public sealed partial class Project
                 id != Guid.Empty && !Sources.Any(s => s.Id == id))) ||
             Assets.Select(a => a.Id).Distinct().Count() != Assets.Count)
             throw new InvalidDataException(L.Text("项目或原始素材无效", "Invalid project or source media"));
+        foreach (var a in Assets)
+        {
+            if (a.Kind != "html") continue;
+            if (a.CameraSlot is { Valid: false } || !HtmlMotion.IsPage(a.File) || a.Fields is { Count: > 128 } || a.ElementEdits is { Count: > 256 } ||
+                a.Fields?.Any(kv => kv.Key.Length > 512 || kv.Value is null or { Length: > 65536 }) == true ||
+                a.ElementEdits?.Any(kv => kv.Key.Length > 1024 || kv.Value == null || !kv.Value.Valid ||
+                    kv.Value.ImageId is Guid imageId && AssetById(imageId)?.Kind != "image") == true)
+                throw new InvalidDataException("Invalid HTML motion edits");
+        }
+        Opening = Opening?.Normalize();
+        Voice = Voice?.Normalize();
+        foreach (var clip in Clips) clip.Scene.ZoomEasing = clip.Scene.ZoomEasing?.Normalize();
+        foreach (var effect in Effects)
+        {
+            if (effect?.Scene == null) throw new InvalidDataException("Invalid effect scene");
+            effect.Scene.ZoomEasing = effect.Scene.ZoomEasing?.Normalize();
+        }
         if (Length > 1e7) throw new InvalidDataException("Invalid timeline duration");
         CompleteEdit();
         foreach (var clip in Clips.DistinctBy(c => c.SourceId))
             if (!File.Exists(Track(clip, "screen.mp4"))) throw new FileNotFoundException(L.Text("找不到录屏源文件", "Missing source recording"), Track(clip, "screen.mp4"));
         Captions = Captions.Where(c => c != null && c.Start >= 0 && c.End > c.Start && !string.IsNullOrWhiteSpace(c.Text)).OrderBy(c => c.Start).ToList();
-        if (Layers.Any(l => l == null || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
-            l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
+        if (Clips.Any(c => c.OverlayOrigin is { } origin && (origin.Kind is not ("image" or "video" or "html") ||
+                origin.MainStyle != null || !origin.ValidMotion() || AssetById(origin.AssetId)?.Kind != origin.Kind)))
+            throw new InvalidDataException("Invalid main track visual");
+        if (Layers.Any(l => l == null || l.MainStyle is { } look && (look.Scene == null ||
+                look.SourceId != Guid.Empty && !Sources.Any(source => source.Id == look.SourceId)) || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
+            l.SlotOverride is { Valid: false } || !l.ValidMotion() || l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
             (l.Kind is "image" or "video" or "audio" or "html" && AssetById(l.AssetId) == null)))
             throw new InvalidDataException(L.Text("叠加轨素材或时间无效", "Invalid overlay or timing"));
     }
 
     public void Restore(Project state)
     {
-        Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
-        Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers;
-        CameraAnchors = state.CameraAnchors; CaptionStyle = state.CaptionStyle; DuckMusic = state.DuckMusic; NormalizeVoice = state.NormalizeVoice;
+        Opening = state.Opening; Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
+        CameraContentCrop = state.CameraContentCrop;
+        Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;
+        CameraAnchors = state.CameraAnchors; MicrophoneAnchors = state.MicrophoneAnchors; CaptionStyle = state.CaptionStyle; DuckMusic = state.DuckMusic; NormalizeVoice = state.NormalizeVoice; Voice = state.Voice;
+    }
+
+    internal IEnumerable<double> CutTimes()
+    {
+        double head = 0;
+        yield return head;
+        foreach (var c in Clips) { head += c.Length; yield return head; }
     }
 
     public IEnumerable<double> MarkerTimes()
@@ -347,7 +416,7 @@ public sealed partial class Project
 
     public void ToggleLayerAudio(Layer layer)
     {
-        if (layer.Kind != "video" || layer.Frozen || AssetById(layer.AssetId)?.HasAudio != true) return;
+        if (layer.Kind is not ("video" or "html") || layer.Frozen || AssetById(layer.AssetId)?.HasAudio != true) return;
         if (layer.DetachedAudio is Guid audio)
         {
             Layers.RemoveAll(l => l.Id == audio); layer.DetachedAudio = null; layer.Muted = false;

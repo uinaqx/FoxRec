@@ -14,17 +14,31 @@ internal sealed class AppSettingsData
     public string? ProjectsFolder { get; set; }
     public string? ExportFolder { get; set; }
     public string Appearance { get; set; } = "system";
+    public bool MediaList { get; set; }
+    public double? LibraryWidth { get; set; }
+    public double? InspectorWidth { get; set; }
+    public double? TimelineHeight { get; set; }
+    public bool? LibraryVisible { get; set; }
+    public string? RecordingPreset { get; set; }
+    public bool RecorderTourSeen { get; set; }
+    public bool EditorTourSeen { get; set; }
+    public int MediaSize { get; set; } = 108;
     public bool DarkStage { get; set; }
+    public bool FloatingTransport { get; set; } = true;
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 720 : 360;
     public bool TimelineSnap { get; set; } = true;
+    public bool TimelineSkimming { get; set; }
+    public CameraProfile? Studio { get; set; }
     public bool ShowCameraPreview { get; set; } = true;
     public bool Countdown { get; set; }
+    public bool EditImmediately { get; set; }
     public bool CaptureHevc { get; set; }
     public bool CompactWindow { get; set; }
     public bool CompatibilityCapture { get; set; }
     public string RenderDevice { get; set; } = "";
     public string MicDevice { get; set; } = "";
     public string CameraDevice { get; set; } = "";
+    public bool HardwareExport { get; set; } = true;
     public bool ExportHevc { get; set; }
     public int ExportQuality { get; set; } = 1;
     public int DefaultFps { get; set; } = 30;
@@ -75,6 +89,27 @@ internal static class SettingsStore
         }
         catch { }
     }
+    internal static (double? Library, double? Inspector, double? Timeline, bool? Visible) Workspace =>
+        (data.LibraryWidth, data.InspectorWidth, data.TimelineHeight, data.LibraryVisible);
+
+    internal static void SaveWorkspace(double? library, double? inspector, double? timeline, bool? visible)
+    {
+        if (Workspace == (library, inspector, timeline, visible)) return;
+        data.LibraryWidth = library;
+        data.InspectorWidth = inspector;
+        data.TimelineHeight = timeline;
+        data.LibraryVisible = visible;
+        Save();
+    }
+
+    internal static bool TourSeen(bool recorder) => recorder ? data.RecorderTourSeen : data.EditorTourSeen;
+    internal static void FinishTour(bool recorder)
+    {
+        if (TourSeen(recorder)) return;
+        if (recorder) data.RecorderTourSeen = true; else data.EditorTourSeen = true;
+        Save();
+    }
+
     public static string ProjectsFolder
     {
         get => !string.IsNullOrWhiteSpace(data.ProjectsFolder) ? data.ProjectsFolder! : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "FoxRec");
@@ -86,14 +121,22 @@ internal static class SettingsStore
         set { data.ExportFolder = value; Save(); }
     }
     public static string Appearance { get => data.Appearance is "dark" or "light" ? data.Appearance : "system"; set { data.Appearance = value; Save(); } }
+    public static bool MediaList { get => data.MediaList; set { if (data.MediaList != value) { data.MediaList = value; Save(); } } }
+    public static int MediaSize { get => Math.Clamp(data.MediaSize, 70, 160); set { if (data.MediaSize != value) { data.MediaSize = Math.Clamp(value, 70, 160); Save(); } } }
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
+    public static bool FloatingTransport { get => data.FloatingTransport; set { data.FloatingTransport = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
+    public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
+    public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
     public static bool ShowCameraPreview { get => data.ShowCameraPreview; set { data.ShowCameraPreview = value; Save(); } }
+    public static bool EditImmediately { get => data.EditImmediately; set { data.EditImmediately = value; Save(); } }
     public static bool Countdown { get => data.Countdown; set { data.Countdown = value; Save(); } }
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
     public static bool CompatibilityCapture { get => data.CompatibilityCapture; set { data.CompatibilityCapture = value; Save(); } }
     public static bool CompactWindow { get => data.CompactWindow; set { data.CompactWindow = value; Save(); } }
+    internal static string? RecordingPreset { get => data.RecordingPreset; set { data.RecordingPreset = value; Save(); } }
+    public static bool HardwareExport { get => data.HardwareExport; set { data.HardwareExport = value; Save(); } }
     public static bool ExportHevc { get => data.ExportHevc; set { data.ExportHevc = value; Save(); } }
     public static int ExportQuality { get => Math.Clamp(data.ExportQuality, 0, 2); set { data.ExportQuality = value; Save(); } }
     public static string Device(int bit) => (bit switch { 1 => data.RenderDevice, 2 => data.MicDevice, _ => data.CameraDevice }) ?? "";
@@ -131,7 +174,7 @@ internal static class SettingsStore
     };
 }
 
-internal sealed class SettingsWindow : Window
+internal sealed partial class SettingsWindow : Window
 {
     readonly Action onChanged;
     readonly Action onNewRecording;
@@ -225,7 +268,9 @@ internal sealed class SettingsWindow : Window
         {
             page.Children.Add(DS.Section(Text("工作区外观", "Stage appearance"), [
                 DS.Segmented([(false, Text("浅色画布", "Light stage"), "sun"), (true, Text("深色画布", "Dark stage"), "moon")],
-                    SettingsStore.DarkStage, v => { SettingsStore.DarkStage = v; onChanged(); Render(); }, insideTile: true)
+                    SettingsStore.DarkStage, v => { SettingsStore.DarkStage = v; onChanged(); Render(); }, insideTile: true),
+                DS.Segmented([(true, Text("悬浮播放栏", "Floating bar"), "box"), (false, Text("宽播放栏", "Wide bar"), "layout")],
+                    SettingsStore.FloatingTransport, v => { SettingsStore.FloatingTransport = v; onChanged(); Render(); }, insideTile: true)
             ]));
             page.Children.Add(DS.Section(Text("预览画质", "Preview quality"), [
                 DS.Segmented([(360, Text("流畅 (360p)", "Fast (360p)"), (string?)null), (720, Text("高清 (720p)", "Sharp (720p)"), (string?)null)],
@@ -250,6 +295,7 @@ internal sealed class SettingsWindow : Window
             ]));
             page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
                 DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),
+                DS.ToggleRow(Text("录完直接进入编辑器", "Go straight to editing"), SettingsStore.EditImmediately, v => SettingsStore.EditImmediately = v),
                 DS.ToggleRow(Text("开始前倒计时 3 秒", "3-second countdown"), SettingsStore.Countdown, v => SettingsStore.Countdown = v),
                 DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", (string?)null)],
                     SettingsStore.CaptureHevc, v => { SettingsStore.CaptureHevc = v; Render(); }, insideTile: true),
@@ -297,9 +343,10 @@ internal sealed class SettingsWindow : Window
             hero.Children.Add(new Image { Source = Owner?.Icon, Width = 58, Height = 58, Margin = new Thickness(0, 0, 0, 10) });
             var name = DS.Text("FoxRec", 17, DS.PrimaryText, FontWeights.SemiBold); name.HorizontalAlignment = HorizontalAlignment.Center;
             string arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString();
-            var ver = DS.Text($"0.3.1 Windows Preview  ·  Windows 11 {arch}", 11.5, DS.SecondaryText); ver.HorizontalAlignment = HorizontalAlignment.Center; ver.Margin = new Thickness(0, 3, 0, 0);
+            var ver = DS.Text($"{typeof(App).Assembly.GetName().Version?.ToString(3)}  ·  Windows 11 {arch}", 11.5, DS.SecondaryText); ver.HorizontalAlignment = HorizontalAlignment.Center; ver.Margin = new Thickness(0, 3, 0, 0);
             hero.Children.Add(name); hero.Children.Add(ver);
             page.Children.Add(hero);
+            ReleaseControls(page);
             page.Children.Add(DS.InfoNote("info", Text("桌面采集采用 Windows Graphics Capture / D3D11 与 WASAPI，合成渲染与导出由 SkiaSharp 与 FFmpeg 驱动。", "Captured via Windows Graphics Capture / D3D11 & WASAPI; compositing and export powered by SkiaSharp & FFmpeg.")));
             page.Children.Add(DS.InfoNote("sparkle", Text("基于 神烦老狗 原作 DogSC (laogou717/dogsc, MIT) 进行 Windows 11 深度适配与增强 · 仓库：github.com/uinaqx/FoxRec", "Adapted and enhanced for Windows 11 from DogSC by laogou717 (MIT License) · Repository: github.com/uinaqx/FoxRec")));
         }

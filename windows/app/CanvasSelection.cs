@@ -25,6 +25,9 @@ internal sealed partial class Editor
             handles.Add(handle);
         }
         stageHost.Children.Add(layerOutline);
+        quickBar.Child = quickContents;
+        quickHost.Children.Add(quickBar);
+        stageHost.Children.Add(quickHost);
         // Letterboxing and sidebar visibility can change the image origin,
         // without necessarily changing the source bitmap.
         still.SizeChanged += (_, _) => RefreshLayerOutline();
@@ -35,21 +38,61 @@ internal sealed partial class Editor
     {
         if (doc == null || still.Source is not BitmapSource source || still.ActualWidth < 1 || still.ActualHeight < 1)
             return Rect.Empty;
-        var bounds = Composer.MeasureLayer(item, doc.AssetById(item.AssetId), seek.Value, source.PixelWidth, source.PixelHeight).Box;
+        SkiaSharp.SKRect bounds;
+        if (item.SourceAttached)
+        {
+            var (index, t) = doc.Map(seek.Value);
+            var clip = doc.Clips[index];
+            if (doc.SceneAt(clip, t).ScreenHidden) return Rect.Empty;
+            var take = doc.Source(clip);
+            int w = take?.Width ?? doc.Width, h = take?.Height ?? doc.Height;
+            var r = Composer.MeasureLayer(item, null, seek.Value, w, h).Bounds;
+            using var layout = new Composer(doc);
+            bounds = layout.ScreenMatrix(seek.Value, source.PixelWidth, source.PixelHeight)
+                .MapRect(new SkiaSharp.SKRect(r.Left / w, r.Top / h, r.Right / w, r.Bottom / h));
+            bounds.Intersect(SkiaSharp.SKRect.Create(source.PixelWidth, source.PixelHeight));
+            if (bounds.IsEmpty) return Rect.Empty;
+        }
+        else
+        {
+            OpeningPose? opening = null;
+            if (item.Kind == "image" && doc.Opening?.Enabled == true)
+            {
+                using var context = new Composer(doc);
+                opening = context.StickerOpening(item, seek.Value);
+            }
+            bounds = Composer.MeasureLayer(item, doc.AssetById(item.AssetId), seek.Value, source.PixelWidth, source.PixelHeight, opening).Bounds;
+        }
         double sx = still.ActualWidth / source.PixelWidth, sy = still.ActualHeight / source.PixelHeight;
         return new Rect(bounds.Left * sx, bounds.Top * sy, bounds.Width * sx, bounds.Height * sy);
     }
 
+    (Caption Cue, Rect Bounds)? CaptionRect(Point? hit = null, Guid? id = null)
+    {
+        if (doc == null || !doc.CaptionStyle.Visible || doc.Captions.Count == 0 ||
+            still.Source is not BitmapSource source || still.ActualWidth < 1 || still.ActualHeight < 1) return null;
+        double sx = still.ActualWidth / source.PixelWidth, sy = still.ActualHeight / source.PixelHeight;
+        SkiaSharp.SKPoint? point = hit is Point p ? new((float)(p.X / sx), (float)(p.Y / sy)) : null;
+        using var layout = new Composer(doc);
+        if (layout.CaptionAt(source.PixelWidth, source.PixelHeight, seek.Value, point, id) is not { } match) return null;
+        var r = match.Bounds;
+        return (match.Cue, new Rect(r.Left * sx, r.Top * sy, r.Width * sx, r.Height * sy));
+    }
+
     void RefreshLayerOutline()
     {
-        if (handles.Count != 4 || playing || ActiveLayer is not { } layer || layer.Kind == "audio" ||
-            seek.Value < layer.Start || seek.Value >= layer.End || LayerRect(layer) is not { IsEmpty: false } box)
-        {
-            layerOutline.Visibility = Visibility.Collapsed;
-            return;
-        }
-        layerOutline.Visibility = Visibility.Visible;
+        if (handles.Count != 4 || playing || skimTarget.HasValue) { layerOutline.Visibility = Visibility.Collapsed; HideQuickEditor(); return; }
+        Rect box;
+        bool caption = selectedCue != null;
+        if (caption && CaptionRect(id: selectedCue) is { } match) box = match.Bounds;
+        else if (!caption && ActiveLayer is { } layer && layer.Kind != "audio" && seek.Value >= layer.Start && seek.Value < layer.End)
+            box = LayerRect(layer);
+        else box = Rect.Empty;
         var origin = still.TranslatePoint(new Point(), stageHost);
+        ShowQuickEditor(box, origin);
+        if (box.IsEmpty) { layerOutline.Visibility = Visibility.Collapsed; return; }
+        foreach (var grip in handles) grip.Visibility = caption ? Visibility.Collapsed : Visibility.Visible;
+        layerOutline.Visibility = Visibility.Visible;
         Canvas.SetLeft(selectionBox, origin.X + box.Left);
         Canvas.SetTop(selectionBox, origin.Y + box.Top);
         selectionBox.Width = box.Width;
@@ -71,11 +114,15 @@ internal sealed partial class Editor
         return (left < right ? 0 : 1) + (top < bottom ? 0 : 2);
     }
 
-    static void ScaleLayer(Layer layer, double width, double height, double factor)
+    static void ScaleLayer(Layer layer, double width, double height, double factor, double time = 0)
     {
         if (!double.IsFinite(factor) || factor <= 0) return;
-        layer.Size = Math.Clamp(width * factor, .02, 1);
-        if (layer.Shape == "rect" && layer.Kind != "title") layer.Height = Math.Clamp(height * factor, .02, 1);
+        var pose = layer.Pose(time);
+        layer.SetPose(pose with
+        {
+            Size = Math.Clamp(width * factor, .01, layer.Kind == "image" ? 2 : 1),
+            Height = layer.Shape == "rect" && layer.Kind != "title" ? Math.Clamp(height * factor, .01, 1) : pose.Height
+        });
     }
 
     // A pair of neighboring objects (or a canvas edge and an object)

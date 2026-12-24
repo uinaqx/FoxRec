@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using SkiaSharp;
 
 namespace DogSC;
 
@@ -20,7 +21,7 @@ internal sealed partial class Editor
     {
         var file = cachedPreviewMix;
         cachedPreviewMix = previewMixKey = null;
-        if (file != null) try { File.Delete(file); } catch (IOException) { }
+        if (file != null) _ = PreviewAudio.Remove(file);
     }
     async Task<string> PreviewMix(Project snap, CancellationToken ct)
     {
@@ -50,6 +51,7 @@ internal sealed partial class Editor
     }
     void PausePlayer(bool refreshUi = true)
     {
+        EndSkim();
         bool wasPlaying = playing; playing = false;
         playback?.Cancel(); playback = null; CloseAudio();
         if (wasPlaying && refreshUi) { RefreshTransport(); SelectAt(seek.Value); RefreshLayerOutline(); }
@@ -96,12 +98,12 @@ internal sealed partial class Editor
             catch { }
         }
     }
-    readonly record struct PreviewFrame(int Number, int ClipIndex, double Source, byte[] Bytes);
+    readonly record struct PreviewFrame(int Number, int ClipIndex, double Source, SKBitmap Bitmap);
 
     // Render a small, bounded number of frames ahead of the UI. Decoding and
     // starting the next clip never block the WPF dispatcher or its media clock.
     static void ProducePreview(Project snap, double start, int width, int height, int fps,
-        ChannelWriter<PreviewFrame> frames, BlockingCollection<byte[]> available, CancellationToken ct)
+        ChannelWriter<PreviewFrame> frames, BlockingCollection<SKBitmap> available, CancellationToken ct)
     {
         try
         {
@@ -117,12 +119,10 @@ internal sealed partial class Editor
                 {
                     if (image.Width != width || image.Height != height || image.ByteCount < bytes)
                         throw new IOException("Unexpected preview frame size");
-                    var buffer = available.Take(ct);
-                    System.Runtime.InteropServices.Marshal.Copy(image.GetPixels(), buffer, 0, bytes);
                     double source = range.Source + n * clip.Speed / fps;
-                    if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, buffer)))
+                    if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, image)))
                         throw new OperationCanceledException(ct);
-                }, range.ClipIndex, sequence);
+                }, range.ClipIndex, sequence, () => available.Take(ct));
             }
             frames.TryComplete();
         }
@@ -138,7 +138,9 @@ internal sealed partial class Editor
     async void Play()
     {
         if (doc == null || operation != null) return;
+        EndSkim();
         if (playing) { PausePlayer(); return; }
+        StopAudition();
         stillTask?.Cancel();
         var p = doc;
         var snap = p.Snapshot();
@@ -147,6 +149,7 @@ internal sealed partial class Editor
         playback = src;
         playing = true;
         layerOutline.Visibility = Visibility.Collapsed;
+        HideQuickEditor();
         RefreshTransport();
         try
         {
@@ -158,20 +161,34 @@ internal sealed partial class Editor
             var display = previewBitmap;
             var bounds = new Int32Rect(0, 0, width, height);
             int byteCount = checked(width * height * 4);
-            string? mix = AudioMix.NeedsMix(snap) ? await PreviewMix(snap, ct) : null;
+            bool mixed = AudioMix.NeedsMix(snap);
+            await using var windows = mixed && snap.Length > 60 ? new PreviewAudio(snap, start, ct) : null;
             ct.ThrowIfCancellationRequested();
 
             // Every enqueued frame holds one of these buffers. There is no
             // per-frame allocation on the large object heap during playback.
-            using var available = new BlockingCollection<byte[]>();
+            using var available = new BlockingCollection<SKBitmap>();
             int capacity = Math.Clamp(36 * 1024 * 1024 / byteCount, 2, 12);
-            for (int i = 0; i < capacity; ++i) available.Add(GC.AllocateUninitializedArray<byte>(byteCount));
+            var pool = new List<SKBitmap>(capacity);
+            // The producer writes into a free slot. A slot stays exclusively
+            // owned by the UI until WritePixels or a deliberate frame drop.
+            for (int i = 0; i < capacity; ++i)
+            {
+                var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                pool.Add(bitmap); available.Add(bitmap);
+            }
             var queue = Channel.CreateUnbounded<PreviewFrame>(new() { SingleReader = true, SingleWriter = true });
             var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, queue.Writer, available, ct));
             try
             {
                 int current = snap.Map(start).Index;
-                OpenAudio(snap, snap.Clips[current], mix);
+                if (windows != null) await windows.Advance();
+                else
+                {
+                    string? mix = mixed ? await PreviewMix(snap, ct) : null;
+                    ct.ThrowIfCancellationRequested();
+                    OpenAudio(snap, snap.Clips[current], mix);
+                }
                 var clock = new Stopwatch();
                 double stalled = 0;
                 while (await queue.Reader.WaitToReadAsync(ct))
@@ -195,21 +212,30 @@ internal sealed partial class Editor
                         var clip = snap.Clips[frame.ClipIndex];
                         if (frame.ClipIndex != current)
                         {
-                            if (mix == null && (frame.ClipIndex != current + 1 || !CanContinueAudio(snap.Clips[current], clip)))
+                            if (!mixed && (frame.ClipIndex != current + 1 || !CanContinueAudio(snap.Clips[current], clip)))
                             {
                                 OpenAudio(snap, clip, null);
                                 resync = true;
                             }
                             current = frame.ClipIndex;
                         }
-                        display.WritePixels(bounds, frame.Bytes, width * 4, 0);
+                        if (windows != null && start + t >= windows.End - .000001)
+                        {
+                            double waiting = clock.Elapsed.TotalSeconds;
+                            await windows.Advance();
+                            ct.ThrowIfCancellationRequested();
+                            stalled += clock.Elapsed.TotalSeconds - waiting;
+                            resync = true;
+                        }
+                        display.WritePixels(bounds, frame.Bitmap.GetPixels(), byteCount, frame.Bitmap.RowBytes);
                         if (!ReferenceEquals(still.Source, display)) still.Source = display;
                         if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
                         double lead = snap.Source(clip)?.AudioLead ?? snap.AudioLead;
-                        SyncAudio(mix == null ? frame.Source + lead : start + t, frame.Number == 0 || resync);
+                        if (windows != null) windows.Sync(start + t, frame.Number == 0 || resync);
+                        else SyncAudio(!mixed ? frame.Source + lead : start + t, frame.Number == 0 || resync);
                         SetTime(start + t, false);
                     }
-                    finally { available.Add(frame.Bytes); }
+                    finally { available.Add(frame.Bitmap); }
                 }
                 double tail = snap.Length - start + stalled - clock.Elapsed.TotalSeconds;
                 if (tail > .001) await Task.Delay(TimeSpan.FromSeconds(tail), ct);
@@ -218,7 +244,8 @@ internal sealed partial class Editor
             finally
             {
                 src.Cancel();
-                await producer;
+                try { await producer; }
+                finally { foreach (var bitmap in pool) bitmap.Dispose(); }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

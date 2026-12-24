@@ -1,0 +1,61 @@
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ARCH -eq 'arm64') {
+  & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture window,window-1080-60 -Output "$env:RUNNER_TEMP/window-check"
+  & ./windows/qa/ChartDesktop.cmd
+  if ($LASTEXITCODE) { throw "Isolated desktop verification failed ($LASTEXITCODE)" }
+} else {
+  & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,wgc,window,window-1080-60 -Output "$env:RUNNER_TEMP/chart"
+}
+
+# Validate the original file, not the downscaled 12 fps sample used in the
+# editor check. Media Foundation may deliver VFR when the CPU falls behind.
+$root = if ($env:RUNNER_ARCH -eq 'arm64') { 'window-check' } else { 'chart' }
+$folder = "$env:RUNNER_TEMP/$root/window-1080-60"
+$movie = "$folder/screen.mp4"
+$stats = Get-Content -Raw -LiteralPath "$folder/capture-stats.json" | ConvertFrom-Json
+$probe = & "$env:FOXREC_APP/tools/ffprobe.exe" -v error -select_streams v:0 -show_entries 'stream=width,height,codec_name,duration:frame=best_effort_timestamp_time' -of json $movie | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Cannot read window recording' }
+$video = $probe.streams[0]
+if ($stats.source -ne 'wgc' -or $stats.targetFps -ne 60 -or $video.width -ne 1920 -or $video.height -ne 1080 -or $video.codec_name -ne 'h264') {
+    throw 'Expected a 1920x1080 WGC recording with 60 fps selected'
+}
+$pts = @($probe.frames | ForEach-Object { [double]$_.best_effort_timestamp_time })
+$maximum = 0.0
+for ($i = 1; $i -lt $pts.Count; $i++) {
+    $gap = $pts[$i] - $pts[$i-1]
+    if ($gap -le 0) { throw "Non-increasing timestamp at frame $i" }
+    $maximum = [Math]::Max($gap, $maximum)
+}
+# Media Foundation can fill a missed scheduler tick with a repeated frame.
+# Verify the complete tick grid in that case and retain the true submitted
+# count separately. A file with a missing sample must still fail this test.
+$expected = [int][Math]::Round([double]$stats.seconds * $stats.targetFps)
+$inputTimes = @(Import-Csv "$folder/pointer.csv" | ForEach-Object { [double]$_.time })
+if ($inputTimes.Count -ne $stats.samples -or $stats.submitted -gt $stats.samples -or $stats.submitted -lt 30 -or
+    [Math]::Abs($inputTimes[-1] - [double]$video.duration) -ge .22) { throw 'Capture and cursor samples do not agree' }
+if ($pts.Count -lt $stats.submitted -or $pts.Count -gt $expected -or $pts[0] -gt .1 -or $maximum -ge .5 -or
+    [Math]::Abs([double]$video.duration - [double]$stats.seconds) -gt .035 -or [Math]::Abs([double]$video.duration - $pts[-1]) -ge .25) {
+    throw "Incomplete or stalled recording: $($stats.submitted) submitted, $($pts.Count) decoded, $expected ticks, $maximum s max gap"
+}
+if ($pts.Count -ne $stats.submitted) {
+    if ($pts.Count -ne $expected) { throw 'Incomplete CFR presentation grid' }
+    for ($i = 0; $i -lt $pts.Count; $i++) {
+        if ([Math]::Abs($pts[$i] - $i / $stats.targetFps) -gt .001) { throw "Off-grid timestamp at frame $i" }
+    }
+}
+# Check opposite colors above and below the midline on every decoded frame.
+& "$env:FOXREC_APP/tools/ffmpeg.exe" -nostdin -v error -xerror -i $movie -map 0:v -vf 'crop=64:400,scale=1:2:flags=neighbor,format=rgb24' -fps_mode passthrough -f rawvideo "$folder/chart.rgb"
+if ($LASTEXITCODE) { throw 'Full HD recording decode failed' }
+$pixels = [IO.File]::ReadAllBytes("$folder/chart.rgb")
+if ($pixels.Length -ne $pts.Count * 6) { throw 'Missing RGB samples' }
+$flipped = $false
+for ($i = 0; $i -lt $pts.Count; $i++) {
+    $k = $i * 6
+    $top = [int]$pixels[$k+2] - $pixels[$k+1]
+    $bottom = [int]$pixels[$k+5] - $pixels[$k+4]
+    if ($top -lt -45 -and $bottom -gt 45 -and $i -gt 0) { $flipped = $true }
+    elseif ($flipped -or $top -lt 45 -or $bottom -gt -45) { throw "Unexpected or paused color at frame $i" }
+}
+if (!$flipped) { throw 'No post-pause transition' }
+$report = 'PASS 1920x1080, 60 fps target, {0} submitted, {1} decoded, {2:F2} fps encoded, maximum timestamp gap {3:F4} s, all colors correct' -f $stats.submitted, $pts.Count, ($pts.Count / [double]$video.duration), $maximum
+$report | Tee-Object -FilePath "$folder/test.txt" -Append

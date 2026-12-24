@@ -2,12 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace DogSC;
 
-internal readonly record struct ExportProfile(bool Hevc, int Quality)
+internal readonly record struct ExportProfile(bool Hevc, int Quality, bool Hardware = false)
 {
     internal static ExportProfile Default => new(false, 1);
     internal const int AudioRate = 192_000;
@@ -49,14 +48,14 @@ internal static partial class Media
         return Same(p.ProjectFile) || p.Sources.Select(a => a.Id).Prepend(Guid.Empty).Any(id =>
             Project.RawFiles.Any(n => Same(Path.Combine(p.SourceFolder(id), n)))) ||
             p.Assets.Any(a => Same(p.Asset(a.File)) || Same(p.Asset(a.Rendered))) ||
-            p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene))
+            p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene)).Concat(p.Layers.Where(l => l.MainStyle != null).Select(l => l.MainStyle!.Scene))
                 .Any(s => Same(p.Asset(s.BackgroundImage)) || Same(p.Asset(s.Sticker)));
     }
-    internal static void ValidateMedia(Project p, bool audioOnly)
+    internal static void ValidateMedia(Project p, bool audioOnly, ExportInterval? region = null)
     {
-        foreach (var layer in p.Layers.Where(l => !audioOnly || l.Kind == "audio" || l.Kind == "video" && !l.Muted))
+        foreach (var layer in p.Layers.Where(l => !audioOnly || l.Kind == "audio" || l.Kind is "video" or "html" && !l.Muted && p.AssetById(l.AssetId)?.HasAudio == true))
         {
-            if (layer.AssetId == Guid.Empty) continue;
+            if (layer.AssetId == Guid.Empty || region is { } r && (layer.Start >= r.End || layer.End <= r.Start)) continue;
             var path = p.LayerFile(layer);
             if (layer.Kind == "html" && (path == null || !File.Exists(path)))
                 throw new IOException(L.Text("请在素材栏先渲染动效 ", "Render motion in the media panel before exporting ") + p.AssetById(layer.AssetId)?.Name);
@@ -66,79 +65,79 @@ internal static partial class Media
                 throw new IOException(L.Text("无法读取图片 ", "Cannot read image ") + path);
         }
         if (audioOnly) return;
-        var scenes = p.Clips.Select(c => c.Scene).Concat(p.Effects.Where(e => e.Kind == EffectKind.Canvas &&
-            p.Clips.Any(c => c.Group == e.Group && c.Start < e.End && c.End > e.Start)).Select(e => e.Scene));
+        var clips = p.Clips;
+        if (region is { } subset)
+        {
+            double head = 0;
+            clips = [];
+            foreach (var clip in p.Clips)
+            {
+                double from = Math.Max(0, subset.Start - head), to = Math.Min(clip.Length, subset.End - head);
+                if (from < to) clips.Add(clip with { Start = clip.Start + from * clip.Speed, End = clip.Start + to * clip.Speed });
+                head += clip.Length;
+            }
+        }
+        var scenes = clips.Select(c => c.Scene).Concat(p.Effects.Where(e => e.Kind == EffectKind.Canvas &&
+            clips.Any(c => c.Group == e.Group && c.Start < e.End && c.End > e.Start)).Select(e => e.Scene));
         foreach (string? image in scenes.SelectMany(s => new[] { s.Sticker, s.BackgroundImage }).Distinct())
             if (!string.IsNullOrWhiteSpace(image) && (p.VideoBackground(image) != null ? !File.Exists(p.Asset(image)) : !Composer.ImageReadable(p.Asset(image))))
                 throw new IOException(L.Text("找不到贴图或背景，请重新连接或移除 ", "Relink or remove missing sticker or background ") + image);
     }
 
     public static void ExportWithProfile(Project p, string destination, int height, int fps, bool audioOnly, ExportProfile profile,
-        CancellationToken ct, Action<double> progress)
+        CancellationToken ct, Action<double> progress, ExportInterval? region = null, Action<string>? reportEncoder = null)
     {
         ct.ThrowIfCancellationRequested();
+        var interval = region ?? new ExportInterval(0, p.Length);
+        interval.Validate(p);
         if (fps is not (30 or 60) || height < 0) throw new ArgumentOutOfRangeException(nameof(fps));
         if (ProtectedFile(p, destination)) throw new IOException(L.Text("无法覆盖工程原始素材。", "Cannot overwrite source media."));
-        ValidateMedia(p, audioOnly);
-        string parent = Path.GetDirectoryName(Path.GetFullPath(destination))!;
-        string temp = Path.Combine(parent, ".foxrec-" + Guid.NewGuid().ToString("N") + (audioOnly ? ".m4a" : ".mp4"));
+        ValidateMedia(p, audioOnly, region);
+        string temp = TempFor(destination, audioOnly ? ".m4a" : ".mp4");
         var work = Directory.CreateTempSubdirectory("FoxRec-");
         try
         {
             string audio = audioOnly ? temp : Path.Combine(work.FullName, "mix.m4a");
-            int total = Math.Max(1, (int)Math.Round(p.Length * fps));
-            double duration = audioOnly ? p.Length : total / (double)fps;
-            AudioMix.Render(p, audio, work.FullName, duration, ct);
+            int total = Math.Max(1, (int)Math.Round(interval.Duration * fps));
+            double duration = audioOnly ? interval.Duration : total / (double)fps;
+            AudioMix.Render(p, audio, work.FullName, duration, ct, interval.Start);
             ct.ThrowIfCancellationRequested();
             progress(audioOnly ? .95 : .03);
             if (!audioOnly)
             {
                 var (w, h) = p.Size(height);
                 int bitrate = profile.VideoRate(w, h, fps);
-                var args = new List<string>
+                bool staticMovie = total > 1 && p.Clips.Count == 1 && CanHold(p, p.Clips[0]);
+                var filter = "scale=out_color_matrix=bt709";
+                if (staticMovie) filter += $",tpad=stop_mode=clone:stop={total - 1}";
+                string hardware = profile.Hardware ? HardwareEncoder.Select(profile.Hevc, w, h, fps, ct) : "";
+                void Encode(string device)
                 {
-                    "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgra",
-                    "-video_size", $"{w}x{h}", "-framerate", fps.ToString(), "-i", "pipe:0", "-i", audio,
-                    "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy", "-c:v", profile.Hevc ? "libx265" : "libx264",
-                    "-threads", "4", "-preset", "veryfast", "-b:v", bitrate.ToString(), "-pix_fmt", "yuv420p",
-                    "-vf", "scale=out_color_matrix=bt709", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"
-                };
-                if (profile.Hevc) args.AddRange(["-tag:v", "hvc1", "-x265-params", "pools=4:frame-threads=2:log-level=error"]);
-                args.AddRange(["-movflags", "+faststart", temp]);
-                using var composer = new Composer(p);
-                using var encoder = Tools.Start("ffmpeg", args, input: true);
-                using var reg = ct.Register(() => Tools.Kill(encoder));
-                var errors = encoder.StandardError.ReadToEndAsync();
-                try
-                {
-                    var bytes = new byte[checked(w * h * 4)];
-                    using var sequence = new FrameSequence();
-                    int done = 0;
-                    foreach (var range in Ranges(p, 0, total, fps))
+                    bool accelerated = device.Length > 0;
+                    string codec = accelerated ? device : profile.Hevc ? "libx265" : "libx264";
+                    reportEncoder?.Invoke(codec);
+                    var args = RawInput(w, h, fps);
+                    args.AddRange(["-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy", "-c:v", codec]);
+                    if (accelerated) args.AddRange(HardwareEncoder.Options(device));
+                    else
                     {
-                        ct.ThrowIfCancellationRequested();
-                        Frames(p, p.Clips[range.ClipIndex], range.Source, range.Count, w, h, fps, composer, ct, (frame, i) =>
-                        {
-                            Marshal.Copy(frame.GetPixels(), bytes, 0, bytes.Length);
-                            encoder.StandardInput.BaseStream.Write(bytes);
-                            done++;
-                            if (done % 6 == 0 || done == total) progress(.03 + .95 * done / total);
-                        }, range.ClipIndex, sequence);
+                        args.AddRange(["-threads", Math.Clamp(Environment.ProcessorCount, 2, 12).ToString(), "-preset", "veryfast"]);
+                        if (profile.Hevc) args.AddRange(["-x265-params", "pools=4:frame-threads=2:log-level=error"]);
                     }
-                    encoder.StandardInput.Close();
-                    encoder.WaitForExit();
-                    ct.ThrowIfCancellationRequested();
-                    if (encoder.ExitCode != 0 || done != total) throw new IOException(errors.GetAwaiter().GetResult());
+                    args.AddRange(["-b:v", bitrate.ToString(), "-pix_fmt", accelerated ? "nv12" : "yuv420p",
+                        "-vf", filter, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
+                    if (profile.Hevc) args.AddRange(["-tag:v", "hvc1"]);
+                    args.AddRange(["-movflags", "+faststart", temp]);
+                    EncodePipe(p, args, w, h, interval.Start, staticMovie ? 1 : total, fps, ct, staticMovie ? _ => { } : progress);
                 }
-                catch (IOException e)
+                try { Encode(hardware); }
+                catch (IOException) when (hardware.Length > 0 && !ct.IsCancellationRequested)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (!encoder.WaitForExit(500)) throw;
-                    var detail = errors.GetAwaiter().GetResult();
-                    if (string.IsNullOrWhiteSpace(detail)) throw;
-                    throw new IOException(detail.Trim(), e);
+                    // The driver can reject a real stream even after the probe.
+                    // Restart only the temporary video, retaining the same mix.
+                    progress(.03);
+                    Encode("");
                 }
-                finally { Tools.Kill(encoder); }
             }
             ct.ThrowIfCancellationRequested();
             File.Move(temp, destination, true);
@@ -146,7 +145,7 @@ internal static partial class Media
         }
         finally
         {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+            try { RemoveStagedFile(temp); } catch (IOException) { }
             try { work.Delete(true); } catch (IOException) { }
         }
     }
@@ -166,7 +165,7 @@ internal static partial class Media
         foreach (var asset in p.Assets.Where(a => a.RecordingId == null))
             foreach (var name in new[] { asset.File, asset.Rendered })
                 if (p.Asset(name) is { } path && File.Exists(path) && files.All(f => !StringComparer.OrdinalIgnoreCase.Equals(path, f.Source))) files.Add((path, name!));
-        foreach (string? name in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene))
+        foreach (string? name in p.Clips.Select(c => c.Scene).Concat(p.Effects.Select(e => e.Scene)).Concat(p.Layers.Where(l => l.MainStyle != null).Select(l => l.MainStyle!.Scene))
                      .SelectMany(s => new[] { s.BackgroundImage, s.Sticker }).Distinct())
             if (p.Asset(name) is { } path && File.Exists(path) && files.All(f => f.Source != path)) files.Add((path, name!));
         try

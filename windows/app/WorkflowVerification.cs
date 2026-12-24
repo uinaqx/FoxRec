@@ -10,6 +10,52 @@ namespace DogSC;
 
 internal static partial class Verification
 {
+    static void VerifyPrimaryCamera(string folder, CancellationToken ct)
+    {
+        using (var source = new SKBitmap(8, 8))
+        using (var destination = new SKBitmap(8, 8))
+        using (var canvas = new SKCanvas(destination))
+        {
+            foreach (var level in new[] { 0, 16, 64, 128, 192, 240, 255 })
+            {
+                source.Erase(new SKColor((byte)level, (byte)level, (byte)level));
+                foreach (var intensity in new[] { 0d, .01, .2, .7, 1d })
+                {
+                    using var filter = CameraProfile.Brighten(intensity);
+                    using var paint = new SKPaint { ColorFilter = filter };
+                    canvas.DrawBitmap(source, 0, 0, paint);
+                    var sample = destination.GetPixel(3, 3);
+                    double expected = level + (255 - level) * intensity * 46 / 255;
+                    Check(Math.Abs(sample.Red - expected) <= 1 && sample.Red == sample.Green && sample.Green == sample.Blue,
+                        $"camera exposure {level} at {intensity} was {sample}");
+                }
+            }
+        }
+        var dir = Directory.CreateDirectory(Path.Combine(folder, "camera-primary")).FullName;
+        var path = Path.Combine(dir, "screen.mp4");
+        Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i",
+            "color=c=0xc0201d:size=320x180:rate=30:duration=1,drawbox=x=160:y=0:w=160:h=180:c=0x1933b2:t=fill",
+            "-c:v", "libx264", "-crf", "16", path], ct);
+        var original = File.ReadAllBytes(path);
+        new CameraProfile(720, true, .45, .7).Save(dir, true);
+        var p = Project.Open(Project.Create(dir, recorded: true).ProjectFile);
+        Check(p.Clips[0] is { PrimaryCamera: true, Scene: { CameraMirror: true, CameraBeauty: .45, CameraLight: .7, Padding: 0 } },
+            "primary camera appearance did not survive recovery");
+        using var shown = Media.RenderStillBitmap(p, .2, 180, ct);
+        var a = shown.GetPixel(50, 90); var b = shown.GetPixel(250, 90);
+        Check(a.Blue > a.Red + 70 && b.Red > b.Blue + 70 && b.Green > 50, $"camera appearance, mirror and brightness {a} / {b}");
+        var output = Path.Combine(dir, "edited.mp4");
+        Media.Export(p, output, 180, 30, false, ct, _ => { });
+        using var check = new Decoder(output, 0, 320, 180, 30, ct);
+        Check(check.Next() && Math.Abs(check.Frame.GetPixel(50, 90).Blue - a.Blue) < 7 &&
+            Math.Abs(check.Frame.GetPixel(250, 90).Red - b.Red) < 7, "primary camera export disagrees with preview");
+        var scene = p.Clips[0].Scene;
+        scene.CameraMirror = false; scene.CameraLight = scene.CameraBeauty = 0;
+        using var reset = Media.RenderStillBitmap(p, .2, 180, ct);
+        Check(reset.GetPixel(50, 90).Red > 170 && reset.GetPixel(50, 90).Green < 42 &&
+            reset.GetPixel(250, 90).Blue > 145 && File.ReadAllBytes(path).SequenceEqual(original), "reset changed original camera video");
+    }
+
     static void VerifyCameraTransitions(string folder, CancellationToken ct)
     {
         var dir = Directory.CreateDirectory(Path.Combine(folder, "camera-transitions")).FullName;
@@ -61,7 +107,7 @@ internal static partial class Verification
 
     // This suite is also runnable against the Windows assembly using a Linux
     // .NET host with native Skia and FFmpeg. It does not initialize WPF or WGC.
-    internal static int Workflow(string example, string folder)
+    internal static int Workflow(string example, string folder, string? cameraReference = null)
     {
         if (!Directory.Exists(example) || Directory.Exists(folder)) return 2;
         Directory.CreateDirectory(folder);
@@ -74,6 +120,8 @@ internal static partial class Verification
         }
         try
         {
+            VerifyPromptScript();
+            Pass("script layout, caret, off-script speech, retakes, duplicate cues, Mandarin and English alignment");
             SKBitmap view;
             using (var producer = new SKBitmap(230, 114))
             {
@@ -85,8 +133,25 @@ internal static partial class Verification
             using (view) Check(view.GetPixel(111, 33) == SKColors.Lime, "frame was released before the draw");
             Pass("shared immutable frame survives cache eviction without copying pixels");
 
+            Pass(CheckPeaks(folder, ct));
+            Pass(VerifyRetouch(cameraReference));
+            VerifyPrimaryCamera(folder, ct);
+            Pass("camera-only mirror, smoothing and brightness, save and reopen, export, reset and untouched source");
+            VerifyColor(folder, ct);
+            Pass("color controls, alpha, unmodified bypass, independent image and screen grades and all frames around timed effect boundaries");
+            VerifyRecentProjects(folder, ct);
+            Pass("pinned and external projects, damaged and legacy manifests, recovery race protection and history removal");
             VerifyCameraTransitions(folder, ct);
             Pass("camera fade out/in, hidden frames, zero-duration cuts and still/playback/export parity");
+            Pass(CheckCameraSampling(folder, ct));
+            CheckSolidCards(folder, ct);
+            Pass("black and solid cards, original-clock cut proposals, ripple of voice, captions and markers, reopen and full export");
+            Pass("MCP pages for 50000 captions, bounded replies, IDs and metadata only, manual caption protection and reviewable edits");
+            Pass("MCP reviewed PNG and M4A, import selection, scoped words, pauses, waveform permissions, captions and media validation");
+            if (Environment.GetEnvironmentVariable("FOXREC_TEST_PUBLIC_MEDIA") == "1")
+                Pass("MCP reviewed HTTPS image download of the public FoxRec icon");
+            VerifyCameraLetterbox(folder, ct);
+            Pass("camera aperture, dark and damaged frames, grey padding, source scope, bypass, undo and 30 exported frames");
 
             var original = Project.Open(Path.Combine(example, "project.dogscwin"));
             var files = new[] { "screen.mp4", "system.wav", "pointer.csv" };
@@ -94,6 +159,35 @@ internal static partial class Verification
             var p = Project.Create(folder);
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
+            Pass(CheckVersions(p, folder));
+            string video = Path.Combine(folder, "素材 test.mp4");
+            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
+                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
+            CheckTransfers(p, folder, video, ct);
+            Pass("main and overlay round trips, detached and linked audio, editable HTML, keyframes, speech sync and project merging");
+            CheckChapterExport(p, folder, ct);
+            Pass("frame-aligned MP4 chapters, M4A CLI, clipped bilingual SRT, Unicode, duplicate names and atomic cancellation");
+            Pass(CheckVoiceProcessing(p, folder, ct));
+            CheckZoom(p, folder);
+            Pass("six zoom curves, custom tangent fallback, asymmetric exit, editable click groups, stop button, speed and cut continuity");
+            CheckPointerMotion(folder);
+            Pass("cursor click anchoring, 240 Hz spring, direction, idle jump, four motion styles and 17 cursor glyphs");
+            CheckMotionData(p, folder, ct);
+            Pass("DogSC motion sound envelopes, mono and stereo sample banks, timestamps, camera slot framing and adjacent cuts");
+            CheckPresets(p);
+            Pass("portable scene with embedded video and sticker, selected clips, preserved mix and sync, cancellation and rollback");
+            CheckOpening(p);
+            Pass("opening participants, 27 element/style/easing combinations, minimum duration and identical pixels after splitting");
+            CheckSchedule(p);
+            Pass("indexed cuts and overlap precedence match reference over 1024 clips, 800 effects and three sources");
+            CheckLayerMotion(p);
+            Pass("source-locked privacy mask through crop, tilt and zoom, keyframes, transitions and continuous suppression");
+            VerifyDelivery(p, folder, ct);
+            Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and six mid/last-frame cancellations");
+            VerifyMicSync(p, folder, ct);
+            Pass("microphone sync anchors, offset interpolation, range mix and exact sample count");
+            CheckCaptionTools(p);
+            Pass("WebVTT, split-language export, number-safe cleanup, fonts, caption entrance, cached raster and 50k cue seek");
             var samples = Subtitles.Parse("\uFEFF1\r\n00:00:00,100 --> 00:00:01,050\r\n开始录制\r\nStart recording\r\n\r\n2\n00:00:02.000 --> 00:00:04.5\n继续编辑\n", 4);
             var roundTrip = Subtitles.Parse(Subtitles.Format(samples), 4);
             Check(samples.Count == 2 && roundTrip.Count == 2 && roundTrip[0].Text == "开始录制\nStart recording" && roundTrip[1].End == 4, "bilingual SRT");
@@ -144,6 +238,22 @@ internal static partial class Verification
                 Math.Abs(changed.Length - 3.7) < .0001 && changed.Layers.Count == 1 && changed.Effects.Count == 1, "edit plan");
             changed.Restore(p.Snapshot());
             Check(changed.Length == 4 && changed.Layers.Count == 0 && changed.Captions.Count == 2, "restore project state");
+            var helper = p.Snapshot();
+            helper.Markers = []; helper.MarkerLabels = [];
+            var local = LocalPlans.Build(helper, "标题 入门\nmarker Chapter 1\n3d 1.6\n马赛克", .1, (.2, 1.6));
+            local.Apply(helper);
+            Check(helper.Layers.Any(l => l.Kind == "title" && l.Text == "入门" && l.Start == .2 && l.End == 1.6) &&
+                helper.Layers.Any(l => l.Kind == "pixelate" && !l.Animated) && helper.Effects.Any(e => e.Scene.MotionMode == "screen3D" && e.Scene.PushIn) &&
+                helper.VisibleMarkers().Single() is { Name: "Chapter 1", Time: .2 }, "local commands with selected range");
+            helper.Captions = [new(.08, .35, "嗯"), new(.55, .81, "uh") { Edited = true }, new(1, 1.45, "开始了！"),
+                new(1.65, 2.2, "开始了。"), new(2.4, 3, "嗯嗯"), new(3.3, 3.6, "准备")];
+            var repeated = LocalPlans.Repetitions(helper, true);
+            Check(repeated.Operations.Count == 2 && repeated.Operations[0].Start == 1 && repeated.Operations[1].Start == 2.4, "duplicate review protected edits");
+            repeated.Apply(helper);
+            Check(helper.Captions.Any(c => c.Edited && c.Text == "uh") && helper.Captions.Any(c => c.Text == "开始了。") &&
+                helper.MarkerTimes().Any() && Math.Abs(helper.Length - 2.95) < .0001, "local repeat ripple");
+            try { LocalPlans.Build(p, "zoom NaN", 0, null); throw new Exception("invalid local zoom"); } catch (InvalidDataException) { }
+            Pass("range-aware offline editing, 3D push, named chapters, full-strength mosaic, duplicate and filler review");
             try { EditPlan.Parse("""{"operations":[{"kind":"run"}]}""", p); throw new Exception("unknown operation"); } catch (InvalidDataException) { }
             try { EditPlan.Parse("""{"operations":[{"kind":"cut","start":0,"end":4}]}""", p); throw new Exception("cut everything"); } catch (InvalidDataException) { }
             var cuts = Speech.Pauses([new(.1, .7, "hello", ""), new(2.1, 3.75, "world", "")], 4, .9);
@@ -166,6 +276,8 @@ internal static partial class Verification
             Check(part1.Text == "点击开始，\nClick to record," && Subtitles.Join(part1, part2).Text == originalCue.Text, "bilingual clause boundaries");
             Pass("timed Mandarin segmentation, long bilingual cue review and reversible clause edits");
 
+            CheckSoundScore(p, folder, ct);
+            Pass("17 stereo presets, overlapping events, 440/880 Hz hard pan, silence, limiter, reproducibility and preview cleanup");
             var narration = p.Snapshot();
             narration.Clips[0].Scene.SystemMuted = true;
             using (var media = new Imports(narration, ct))
@@ -174,7 +286,7 @@ internal static partial class Verification
                 {
                     var sound = media.CreateAudio(new(key, .35));
                     var bytes = File.ReadAllBytes(narration.Asset(sound.File)!);
-                    Check(bytes.Length == 44 + 2 * .35 * AudioCreation.SampleRate && bytes.Skip(44).Any(b => b != 0), "empty sound " + key);
+                    Check(bytes.Length == 44 + 4 * .35 * AudioCreation.SampleRate && bytes.Skip(44).Any(b => b != 0), "empty sound " + key);
                 }
                 var soundPlan = EditPlan.Parse("""
                     {"summary":"Audio test","operations":[
@@ -186,11 +298,20 @@ internal static partial class Verification
                 Check(narration.Layers.Count == 2 && narration.Layers[1].AudioRole == "voice" && narration.Layers[0].AudioRole == "effect", "generated layers");
                 narration.Layers[0].FadeIn = .03; narration.Layers[0].FadeOut = .1;
                 AudioMix.Render(narration, Path.Combine(folder, "narration.m4a"), folder, narration.Length, ct);
-                var detected = Speech.Analyze(narration.Snapshot(), "speech", "zh", ct);
+                using var transcriptTask = Job("audio_analyze_edits", new { revision = "v1", language = "zh", includeWaveform = true, includeWords = true }, narration);
+                transcriptTask.Start();
+                transcriptTask.Execute(narration, media, [], null, ct).GetAwaiter().GetResult();
+                transcriptTask.Complete("v1");
+                var detected = transcriptTask.Transcript!.Evidence.Speech;
+                Check(Result(transcriptTask, "waveform").GetProperty("items").EnumerateArray().Any(bin => bin.GetProperty("peakDbFS").GetDouble() > -60) &&
+                    Result(transcriptTask, "words").GetProperty("total").GetInt32() > 0, "MCP voice analysis");
+                Pass("MCP measured speech waveform and timed tokens from an offline Mandarin voice");
                 string transcript = string.Concat(detected.Select(s => s.Text));
                 Check(transcript.Contains("录制") || transcript.Contains("软件"), "could not re-transcribe narration " + transcript);
                 File.WriteAllText(Path.Combine(folder, "transcript.txt"), transcript);
-                Pass("eight generated effects, audio fades, offline Mandarin narration, speech mix and local ASR");
+                Pass("generated effects, audio fades, offline Mandarin narration, speech mix and local ASR");
+                VerifyLivePrompt(folder, ct);
+                Pass("on-device voice following from a growing simulated microphone track without replaying old audio");
             }
             var lesson = p.Snapshot();
             var localPlan = EditPlan.SpeechEdit(lesson, [new(.15, 1.12, "auto", ""), new(2.63, 3.8, "完成录制", "Recording complete")], .9, true);
@@ -223,6 +344,11 @@ internal static partial class Verification
             Check(pasted.Clips.Count == 3 && pasted.SceneAt(pasted.Clips[copy], .6).Zoom == 3 && pasted.SceneAt(pasted.Clips[0], .6).Zoom == 2, "duplicate independent effects");
             var append = p.Snapshot();
             using (var batch = new Imports(append, ct)) { batch.AppendProject(original.ProjectFile); batch.Commit(); }
+            using (var secondImport = new Imports(append, ct))
+            {
+                var matched = secondImport.AppendProject(original.ProjectFile);
+                Check(matched == append.Sources.Single().Id && append.Clips.Count == 3, "duplicate recording project");
+            }
             Check(append.Sources.Count == 1 && append.Clips.Count == 3 && append.Source(append.Clips[1])!.AudioLead == original.AudioLead &&
                 append.SceneAt(append.Clips[1], .65).Zoom == original.SceneAt(original.Clips[0], .65).Zoom, "source isolation");
             Check(append.SceneAt(append.Clips[2], 5.75).Background == "#493A75" && append.Track(append.Clips[1], "system.wav") != append.Track(append.Clips[0], "system.wav"), "secondary tracks and effects");
@@ -269,9 +395,6 @@ internal static partial class Verification
             }
             Pass("100 subframe cuts, nonzero start and uninterrupted primary decoder matched uncut pixels");
 
-            string video = Path.Combine(folder, "素材 test.mp4");
-            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
-                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
             var dog = Directory.CreateDirectory(Path.Combine(folder, "演示.dogscproject"));
             string originalAsset = Path.Combine(dog.FullName, "take.mp4");
             File.Copy(video, originalAsset);
@@ -280,27 +403,42 @@ internal static partial class Verification
                 {"time":0.3,"location":{"x":0.4,"y":0.85},"kind":"leftClick","cursorAssetID":"system.pointing-hand"}
                 """);
             const string manifest = """
-                {"version":28,"title":"DogSC 多段工程","media":{"screen":{"relativePath":"take.mp4"},
+                {"version":28,"title":"DogSC 多段工程","cameraContentCrop":{"x":0,"y":0.1,"width":1,"height":0.8},
+                "media":{"screen":{"relativePath":"take.mp4"},
                 "camera":{"relativePath":"take.mp4","sourceStartTime":0.1,"startOffset":0.15,
                     "syncAnchors":[{"sourceTime":0.5,"offset":0.05},{"sourceTime":1.2,"offset":0.02}]},
-                "microphone":{"relativePath":"take.mp4","startOffset":0.08},"pointerEvents":{"relativePath":"points.jsonl"}},
+                "microphone":{"relativePath":"take.mp4","startOffset":0.08,"syncAnchors":[{"sourceTime":0.7,"offset":0.02}]},"pointerEvents":{"relativePath":"points.jsonl"}},
                 "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54},
+                "openingSequence":{"isEnabled":true,"preset":"侧滑","duration":2.4,"stagger":0.34,"motionCurve":"gentle",
+                    "includedElements":["摄像头","屏幕"],"elementOrder":["摄像头","屏幕","贴图"]},
+                "motion":{"defaultZoomEasing":"五次平滑","screenSpringMass":4.2,"screenSpringDamping":51},
                 "cursorStyle":{"size":1.1,"clickEffectStyle":"glow"},"recordingMarkers":[{"sourceTime":0.25}],
                 "timeline":{"sourceSequence":{"kind":"edited","segments":[{"sourceStart":0,"sourceDuration":0.6,"playbackRate":1},
                 {"sourceStart":0.8,"sourceDuration":0.6,"playbackRate":2}]},"subtitleCues":[{"timing":{"startTime":0.1,"duration":0.4},"text":"演示","secondaryText":"Demo"}],
+                "subtitleStyle":{"fontScale":0.035,"bottomMargin":0.07,"backgroundOpacity":0.9,"showsSecondary":false,
+                  "textColor":"#FFCC11","font":"mono","fontFamily":"Consolas","bold":true,"entrance":"rise"},
                 "cameraMotionClips":[{"timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
                   "target":{"layout":{"kind":"fullscreen"},"size":0.7,"position":{"x":0.3,"y":0.4},"opacity":0.8}}],
-                "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进"}]}}
+                "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进","easing":"自定义曲线",
+                  "customCurve":{"x1":0.1,"x2":0.4,"y1":0.6,"y2":0.7}}]}}
                 """;
             var manifestPath = Path.Combine(dog.FullName, "project.json");
             File.WriteAllText(manifestPath, manifest);
             var converted = DogPackage.Import(manifestPath, Path.Combine(folder, "converted"), ct);
             Check(converted.Clips.Count == 2 && Math.Abs(converted.Length - .9) < 1e-6 &&
+                converted.CameraContentCrop == new CameraCrop(0, .1, 1, .8) &&
                 converted.Captions.Single().Text == "演示\nDemo" && converted.Effects[0].Scene.PushIn &&
                 converted.Ratio == "9:16" && converted.Clips[0].Scene.MockupStyle == "browserDark" &&
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&
                 File.Exists(Path.Combine(converted.Folder, "mic.wav")) && File.Exists(Path.Combine(converted.Folder, "camera.mp4")) &&
                 File.ReadAllText(manifestPath) == manifest, "DogSC conversion");
+            Check(converted.Clips[0].Scene.ZoomEasing is { Preset: "quintic", Mass: 4.2, Damping: 51 } &&
+                converted.Effects[0].Scene.ZoomEasing is { Preset: "custom", X1: .1, X2: .4, Y1: .6, Y2: .7 }, "imported zoom curve");
+            Check(converted.Opening is { Enabled: true, Curve: "gentle", Duration: 2.4, Stagger: .34, Preset: "sideSlide" } &&
+                converted.Opening.Order[0] == "camera" && converted.Opening.Included.Length == 2, "imported opening timing");
+            Check(converted.CaptionStyle is { ShowTranslation: false, BottomAligned: true, Bold: true, Entrance: "rise",
+                Font: "mono", FontFamily: "Consolas", Color: "#FFCC11" }, "DogSC imported caption style");
+            Check(Math.Abs(converted.MicCorrection(Guid.Empty, .35).Shift - .01) < .0001, "DogSC microphone sync");
             var shift = converted.CameraCorrection(Guid.Empty, .25);
             Check(Math.Abs(shift.Shift - .025) < .0001 && Math.Abs(shift.Rate - 1.1) < .0001 &&
                 Math.Abs(converted.CameraCorrection(Guid.Empty, 1.3).Shift - .02) < .0001, "camera sync anchors");
@@ -319,6 +457,8 @@ internal static partial class Verification
             Tools.Run(["-v", "error", "-nostdin", "-i", video, "-frames:v", "1", Path.Combine(insertDog.FullName, "image.png")], ct);
             File.WriteAllText(Path.Combine(insertDog.FullName, "title.html"), """
                 <meta name="dogsc-duration" content="2"><script id="dogsc-params" type="application/json">{"title":"Demo"}</script>
+                <script type="application/json" id="dogsc-sound">[{"at":0.02,"type":"air","volume":0.7}]</script>
+                <script id="dogsc-camera-slot" type="application/json">{"x":0.1,"y":0.15,"width":0.3,"height":0.4,"aspect":1.777778,"radius":0.5,"aboveGraphics":true}</script>
                 <span data-param="title">Demo</span>
                 """);
             File.WriteAllText(Path.Combine(insertDog.FullName, "project.json"), """
@@ -326,17 +466,48 @@ internal static partial class Verification
                 "canvas":{"aspectRatio":"16:9","backgroundSource":{"kind":"projectVideo","relativePath":"screen.mp4"}},
                 "timeline":{"sourceSequence":{"kind":"edited","segments":[
                     {"sourceStart":0,"sourceDuration":1.2,"media":{"path":"clock.mp4","imagePath":"image.png","usesFrameStyle":true}},
-                    {"sourceStart":0,"sourceDuration":1.4,"media":{"path":"clock.mp4","motionPath":"title.html","properties":{"title":{"string":{"_0":"编辑标题"}}}}}]},
-                "animationClips":[{"timing":{"startTime":0,"duration":0.6},"sourcePath":"title.html","timeOffset":0.2}],
+                    {"sourceStart":0,"sourceDuration":1.4,"media":{"path":"clock.mp4","motionPath":"title.html","properties":{"title":{"string":{"_0":"编辑标题"}},"visible":{"boolean":{"_0":true}}},
+                    "elementEdits":{"param:title":{"dx":21.5,"dy":-3,"fontWeight":600,"image":"image.png","rotation":5,"fill":"#321ABC","opacity":0.8},"#external":{"image":"/private/not-in-package.png"}}}}]},
+                "animationClips":[{"timing":{"startTime":0,"duration":0.6},"sourcePath":"title.html","timeOffset":0.2,
+                    "cameraSlot":{"x":0.2,"y":0.2,"width":0.4,"height":0.4,"radius":0.1,"aspect":1.77778,"aboveGraphics":false},
+                    "soundtrack":{"path":"screen.mp4","volume":0.46,"fadeIn":0.16,"fadeOut":0.25}}],
+                "stickerClips":[{"timing":{"startTime":0,"duration":1},"relativePath":"image.png","width":0.22,"cornerRadius":18,
+                    "rotationDegrees":11,"animation":"slideTopLeft","exitAnimation":"pop","animationCurve":"gentle","borderWidth":3,"layerIndex":4}],
+                "mosaicClips":[{"timing":{"startTime":0.3,"duration":0.45},"sourceRect":{"x":0.32,"y":0.12,"width":0.3,"height":0.28},
+                    "style":"spotlight","spotlightDimming":0.46,"transitionStyle":"smooth"}],
                 "audioClips":[{"timing":{"startTime":0,"duration":0.5},"sourcePath":"screen.mp4","kind":"effect","fadeIn":0.1,"fadeOut":0.2}]}}
                 """);
             Check(DogPackage.HasMotions(insertDog.FullName), "failed to detect motion scripts");
             var inserts = DogPackage.Import(insertDog.FullName, Path.Combine(folder, "inserts"), ct);
             var motionAsset = inserts.Assets.First(a => a.Kind == "html");
             Check(inserts.Clips.Count == 2 && inserts.Clips.All(c => c.Frozen) && Math.Abs(inserts.Length - 2.6) < .001 &&
+                inserts.Clips[0].OverlayOrigin?.Kind == "image" && inserts.Clips[1].OverlayOrigin?.Kind == "html" &&
+                inserts.VisualCompanions(inserts.Clips[1], 1.2).Any(l => l.Kind == "html") &&
                 inserts.Layers.Count(l => l.Kind == "html") == 2 && inserts.Layers.Any(l => l.AudioRole == "effect" && l.FadeOut == .2) &&
                 motionAsset.Fields?["title"] == "编辑标题" && motionAsset.Rendered == null && File.Exists(inserts.Asset(motionAsset.File)),
                 "deferred scene inserts");
+            Check(motionAsset.HasAudio && motionAsset.CameraSlot is { AboveGraphics: true } &&
+                inserts.Layers.Any(l => l.Kind == "html" && l.BehindCamera && Math.Abs(l.Volume - .65) < .001) &&
+                inserts.Layers.Any(l => l.Kind == "html" && l.SlotOverride is { AboveGraphics: false } && l.DetachedAudio != null && l.Muted) &&
+                inserts.Layers.Any(l => l.AudioRole == "effect" && l.Kind == "audio" && l.Volume == .46 && l.FadeOut == .25), "separate soundtrack import");
+            Check(motionAsset.Fields?["visible"] == "1" && motionAsset.ElementEdits?["param:title"] is
+                { Dx: 21.5, Dy: -3, Scale: 1, FontWeight: 600, ImageId: Guid picture, Rotation: 5, Fill: "#321ABC", Opacity: .8 } &&
+                inserts.AssetById(picture)?.Kind == "image" && motionAsset.ElementEdits["#external"].ImageId == null,
+                "motion edits and package image reference");
+            Check(inserts.Layers.Any(l => l.Kind == "image" && l.Rotation == 11 && l.CornerPixels == 18 &&
+                l.Entrance == "slideTopLeft" && l.Exit == "pop" && l.BorderWidth == 3 && l.AnimationCurve == "gentle") &&
+                inserts.Layers.Any(l => l.Kind == "spotlight" && l.SourceAttached && l.Animated && l.SpotlightDimming == .46),
+                "DogSC sticker and spotlight import");
+            var another = original.Snapshot();
+            using (var merge = new Imports(another, ct))
+            {
+                merge.AppendProject(inserts.ProjectFile);
+                var remapped = another.Assets.First(a => a.Kind == "html").ElementEdits!["param:title"];
+                Check(remapped.ImageId != motionAsset.ElementEdits!["param:title"].ImageId &&
+                    another.AssetById(remapped.ImageId!.Value)?.Kind == "image", "motion image remapping");
+                another.Validate();
+            }
+            Pass("motion properties, local image edits, external image isolation, merging projects without running scripts");
             Check(inserts.VideoBackground(inserts.Clips[0].Scene.BackgroundImage) != null, "background video not linked");
             using (var insertPreview = Media.RenderStillBitmap(inserts, .8, 270, ct))
                 Check(insertPreview.Width == 480 && Media.TryFastStill(inserts, .8, 270) != null, "video background preview cache");
@@ -352,6 +523,7 @@ internal static partial class Verification
             using (var batch = new Imports(film, ct))
             {
                 var asset = batch.ImportAsset(video);
+                Check(batch.ImportAsset(video).Id == asset.Id && film.Assets.Count == 1, "duplicate video");
                 Check(asset.HasAudio && asset.Height == 320 && asset.Width == 180, "video import");
                 var overlay = new Layer { Start = .1, End = .95, AssetId = asset.Id, Kind = "video", X = .79, Y = .5, Shape = "circle", Size = .22 };
                 film.Layers.Add(overlay);
@@ -363,6 +535,15 @@ internal static partial class Verification
                 batch.AppendVideo(video);
                 batch.Commit();
             }
+            Check(Imports.Inspect(video, ct).CanRemux, "plain MP4 should not be transcoded");
+            CheckPhoneMedia(folder, ct);
+            Pass("phone display matrix, 30000/1001 fps, portrait decoded pixels and square-pixel conversion");
+            using (var inputFrames = new Decoder(video, 0, 180, 320, 30, ct))
+            using (var importedFrames = new Decoder(film.Track(film.Clips[^1], "screen.mp4"), 0, 180, 320, 30, ct))
+                for (int i = 0; i < 45; ++i)
+                    Check(inputFrames.Next() && importedFrames.Next() &&
+                        inputFrames.Frame.GetPixelSpan().SequenceEqual(importedFrames.Frame.GetPixelSpan()), "changed remux frame " + i);
+            Pass("MP4 fast import preserves all 45 frames, duplicate files and projects reuse existing records");
             film.Sources[^1].Markers.Add(.4);
             Check(Math.Abs(film.MarkerTimes().Last() - 1.5) < .001, "source markers");
             Check(film.Clips.Count == 2 && File.Exists(film.Track(film.Clips[1], "system.wav")), "video audio extraction");

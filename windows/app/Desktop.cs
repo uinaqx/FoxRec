@@ -39,6 +39,36 @@ internal static class Desktop
     [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32")] public static extern short GetAsyncKeyState(int vKey);
     public sealed record Source(string Name, string Kind, IntPtr Handle, Rect Bounds, uint ProcessId = 0) { public override string ToString() => Name; }
+
+    // All coordinates are physical pixels. A window may span two displays
+    // without falling off screen, or cross a gap in an L-shaped desktop.
+    internal static bool FullyOnScreen(Rect window, IReadOnlyList<Rect> displays)
+    {
+        if (window.R <= window.L || window.B <= window.T) return false;
+        var edges = displays.SelectMany(r => new[] { r.L, r.R })
+            .Where(x => x > window.L && x < window.R).Append(window.L).Append(window.R)
+            .Distinct().Order().ToArray();
+        var topDown = displays.OrderBy(r => r.T).ToArray();
+        for (int i = 1; i < edges.Length; ++i)
+        {
+            int covered = window.T;
+            foreach (var r in topDown)
+            {
+                if (r.T > covered) break;
+                if (r.L <= edges[i - 1] && r.R >= edges[i]) covered = Math.Max(covered, r.B);
+                if (covered >= window.B) break;
+            }
+            if (covered < window.B) return false;
+        }
+        return true;
+    }
+    // After capture has started a hidden or minimized window is still
+    // owned by the same application. Only an invalid or reassigned HWND
+    // should route the recording bar into the save-and-timeout path.
+    internal static bool WindowEnded(Source source) =>
+        source.Kind == "window" && (GetWindowThreadProcessId(source.Handle, out var pid) == 0 ||
+            source.ProcessId != 0 && pid != source.ProcessId);
+
     public static bool StillAvailable(Source source)
     {
         if (source.Kind == "camera") return true;
@@ -69,7 +99,7 @@ internal static class Desktop
             return true;
         }, IntPtr.Zero); return list;
     }
-    public static void PositionOverlay(Window window, Source source, bool upperRight = false)
+    public static void PositionOverlay(Window window, Source source, bool upperRight = false, bool topCenter = false)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         var monitor = source.Kind == "monitor" ? source.Handle : MonitorFromWindow(source.Kind == "window" ? source.Handle : hwnd, 2);
@@ -82,7 +112,7 @@ internal static class Desktop
             int gap = (int)(24 * Math.Max(1, GetDpiForWindow(hwnd) / 96d));
             int w = rect.R - rect.L, h = rect.B - rect.T;
             int x = upperRight ? area.R - w - gap : (area.L + area.R - w) / 2;
-            int y = upperRight ? area.T + gap : area.B - h - gap;
+            int y = upperRight || topCenter ? area.T + gap : area.B - h - gap;
             SetWindowPos(hwnd, new IntPtr(-1), Math.Max(area.L, x), Math.Max(area.T, y), 0, 0, 0x11);
         }
         Position();
@@ -118,11 +148,17 @@ internal sealed class RecordingBar : Window
     Border? focusPill;
     TextBlock? focusPillText;
     ContentControl? focusIconHost;
-    Window? notes;
+    Teleprompter? notes;
+    readonly string? micTrack;
     readonly Desktop.Source target;
     readonly CameraMonitor? preview;
+    readonly CaptureStatus? stats;
+    internal CaptureStatus? Statistics => stats;
+    bool spaceWarned;
+    double? stopAt;
     bool finished, isPaused, stopPending, acknowledgedPause, affinityOk;
-    long logLength;
+    readonly CaptureJournal journal = new();
+    readonly MicrophoneNotice micNotice = new();
     double acknowledgedSeconds;
     TextBlock? notification;
     readonly long startup = Stopwatch.GetTimestamp();
@@ -140,6 +176,7 @@ internal sealed class RecordingBar : Window
     {
         target = source;
         folder = dir; Directory.CreateDirectory(dir);
+        if ((mask & 2) != 0) micTrack = Path.Combine(dir, "mic.wav");
         manualMotion = source.Kind != "camera" && (manual ?? SettingsStore.ManualMotionMode);
         if (manualMotion)
         {
@@ -158,6 +195,16 @@ internal sealed class RecordingBar : Window
         Content = RecorderIsland.Shell(controls);
         panel.Children.Add(statusDot);
         clock.MinWidth = 56; clock.FontSize = 15; clock.Margin = new Thickness(0, 0, 8, 0); panel.Children.Add(clock);
+        try { stats = new CaptureStatus(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Warn(e.Message); }
+        if (stats != null)
+        {
+            stats.Attach(panel, mask);
+            controls.Children.Add(stats.Report);
+            clock.Cursor = Cursors.Hand;
+            clock.ToolTip = L.Text("点击查看实际帧率和磁盘余量", "Click for frame rate and free disk space");
+            clock.MouseLeftButtonUp += (_, _) => { stats.Visible = !stats.Visible; stats.Update(epoch == 0 ? 0 : Elapsed(), isPaused, stopAt); };
+        }
 
         if (manualMotion)
         {
@@ -193,7 +240,7 @@ internal sealed class RecordingBar : Window
         var markerBtn = SwiftViews.Hit(L.Text("标记", "Mark"), "recorder.recording.marker", markerFace, _ => Mark());
         markerBtn.Width = markerBtn.Height = 36; panel.Children.Add(markerBtn);
 
-        var notesBtn = SwiftViews.Hit(L.Text("提词器", "Notes"), "recorder.recording.notes", SwiftViews.Shared.Icon("pencil", 15, DS.PrimaryText), _ => Notes());
+        var notesBtn = SwiftViews.Hit(L.Text("提词器", "Teleprompter"), "recorder.recording.notes", SwiftViews.Shared.Icon("pencil", 15, DS.PrimaryText), _ => Notes());
         notesBtn.Width = notesBtn.Height = 36; panel.Children.Add(notesBtn);
 
         pauseBtn = SwiftViews.Hit(L.Text("暂停录制", "Pause recording"), "recorder.recording.pause-resume", SwiftViews.Shared.Icon("pause", 15, DS.PrimaryText), _ => TogglePause());
@@ -202,7 +249,11 @@ internal sealed class RecordingBar : Window
         var moreBtn = SwiftViews.Hit(L.Text("更多录制操作", "More recording actions"), "recorder.recording.more", MoreDots(), ShowMoreMenu);
         moreBtn.Width = 32; moreBtn.Height = 36; panel.Children.Add(moreBtn);
 
-        var stopEl = SwiftViews.Shared.Draw(SwiftViews.Shared.Stop, new() { Invoke = (_, _, _) => Stop("complete") });
+        var stopEl = SwiftViews.Shared.Draw(SwiftViews.Shared.Stop, new() { Invoke = (_, _, _) =>
+        {
+            if (!stopPending && epoch != 0 && !isPaused) LastStopClick = Elapsed();
+            Stop("complete");
+        } });
         stopEl.Margin = new Thickness(4, 0, 0, 0);
         panel.Children.Add(stopEl);
 
@@ -224,11 +275,16 @@ internal sealed class RecordingBar : Window
             (hevc ?? SettingsStore.CaptureHevc) ? "hevc" : "h264", SettingsStore.CompactWindow ? "1" : "0" }) psi.ArgumentList.Add(v);
         if ((mask & 4) != 0)
         {
-            try { preview = new CameraMonitor(); psi.ArgumentList.Add(preview.Name); }
+            try { SettingsStore.Studio.Save(dir, source.Kind == "camera"); }
+            catch (Exception ex) { Warn(ex.Message); }
+            try { preview = new CameraMonitor { Profile = SettingsStore.Studio }; }
             catch (Exception ex) { Warn(ex.Message); }
         }
+        psi.ArgumentList.Add(preview?.Name ?? "");
+        psi.ArgumentList.Add(stats?.Name ?? "");
+        if ((mask & 4) != 0) psi.ArgumentList.Add(SettingsStore.Studio.Height.ToString());
         try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
-        catch { preview?.Dispose(); throw; }
+        catch { preview?.Dispose(); stats?.Dispose(); throw; }
         if (preview != null && SettingsStore.ShowCameraPreview)
             Loaded += (_, _) => { if (!preview.Show(source)) Warn(L.Text("摄像头预览无法排除，已隐藏。", "Camera preview hidden. Exclusion unavailable.")); };
         SourceInitialized += (_, _) =>
@@ -238,8 +294,10 @@ internal sealed class RecordingBar : Window
             if (!affinityOk) Warn(L.Text("无法排除悬浮窗，请将录制条移出录制区域。", "Move this bar outside the capture area. Overlay exclusion failed."));
             if (!Desktop.RegisterHotKey(h, 1, 0x4003, 0x4D))
                 Warn(L.Text("标记快捷键被占用，请点击标记按钮。", "Marker shortcut is in use. Use the marker button."));
-            Desktop.RegisterHotKey(h, 3, 0x4003, 0x50);
-            Desktop.RegisterHotKey(h, 4, 0x4003, 0x53);
+            if (!Desktop.RegisterHotKey(h, 3, 0x4003, 0x50))
+                Warn(L.Text("暂停快捷键被占用，请点击暂停按钮。", "Pause shortcut is in use. Use the pause button."));
+            if (!Desktop.RegisterHotKey(h, 4, 0x4003, 0x53))
+                Warn(L.Text("停止快捷键被占用，请点击停止按钮。", "Stop shortcut is in use. Use the stop button."));
             if (manualMotion)
             {
                 focusHotkeyRegistered = Desktop.RegisterHotKey(h, 2, focusKey.Mod | 0x4000u, focusKey.Vk);
@@ -268,6 +326,29 @@ internal sealed class RecordingBar : Window
     void ShowMoreMenu(Button anchor)
     {
         var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Top };
+        var memo = new MenuItem { Header = L.Text("悬浮备忘录", "Floating memo") };
+        memo.Click += (_, _) => FloatingMemo.Open(this, Stamp, true, Warn);
+        menu.Items.Add(memo);
+        var duration = new MenuItem { Header = L.Text("定时停止", "Stop after"), IsEnabled = ReadyForCommands };
+        foreach (int minutes in new[] { 0, 1, 5, 10, 15, 30, 60, 90, 120 })
+        {
+            var opt = new MenuItem { Header = minutes == 0 ? L.Text("不限时", "No time limit") : L.Text($"再录 {minutes} 分钟", $"{minutes} more min") };
+            opt.Click += (_, _) => SetStopTimer(minutes * 60);
+            duration.Items.Add(opt);
+        }
+        duration.SubmenuOpened += (_, _) =>
+        {
+            if (PresentationSource.FromVisual((MenuItem)duration.Items[0]) is HwndSource flyout)
+                Desktop.SetWindowDisplayAffinity(flyout.Handle, 0x11);
+        };
+        menu.Items.Add(duration);
+        if (stats != null)
+        {
+            var details = new MenuItem { Header = L.Text("帧率和磁盘余量", "Frame rate and free space"), IsCheckable = true, IsChecked = stats.Visible };
+            details.Click += (_, _) => stats.Visible = details.IsChecked;
+            menu.Items.Add(details);
+        }
+        menu.Items.Add(new Separator());
         var restart = new MenuItem { Header = L.Text("重新录制…", "Restart recording…") };
         restart.Click += (_, _) =>
         {
@@ -298,11 +379,21 @@ internal sealed class RecordingBar : Window
         menu.IsOpen = true;
     }
 
+    internal void SetStopTimer(double activeSeconds)
+    {
+        if (!ReadyForCommands) return;
+        stopAt = activeSeconds > 0 ? Elapsed() + activeSeconds : null;
+        if (stats != null) stats.Visible = true;
+        if (stopAt == null && stats == null) Warn(L.Text("已取消定时停止", "Time limit cancelled"));
+    }
+    internal double? StopTime => stopAt;
+
     internal bool IsPaused => isPaused;
     internal bool Saving => stopPending || finished;
     internal bool ReadyForCommands => !Saving && epoch != 0;
     internal void TrayPause() { if (ReadyForCommands) TogglePause(); }
     internal void TrayMark() { if (ReadyForCommands) Mark(); }
+    internal double? LastStopClick { get; private set; }
     internal void TrayStop() { if (!Saving) Stop("complete"); }
 
     void TogglePause()
@@ -332,6 +423,7 @@ internal sealed class RecordingBar : Window
             pauseBtn.ToolTip = L.Text("暂停录制", "Pause recording");
             System.Windows.Automation.AutomationProperties.SetName(pauseBtn, L.Text("暂停录制", "Pause recording"));
         }
+        notes?.RecordingPause(isPaused);
     }
 
     IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
@@ -401,13 +493,17 @@ internal sealed class RecordingBar : Window
             lines.Add($"{Tools.N(s)},{Tools.N(e)}");
         try { File.WriteAllLines(Path.Combine(folder, "manual-focus.txt"), lines); } catch { }
     }
-    void Mark()
+    void Mark() => Stamp();
+    double? Stamp()
     {
-        if (epoch <= 0 || stopPending || isPaused) return;
-        File.AppendAllText(Path.Combine(folder, "markers.txt"), Tools.N(Elapsed()) + Environment.NewLine);
+        if (epoch <= 0 || stopPending || isPaused) return null;
+        double value = Elapsed();
+        try { File.AppendAllText(Path.Combine(folder, "markers.txt"), Tools.N(value) + Environment.NewLine); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Warn(e.Message); return null; }
         markerCount++;
         markerBadge.Text = markerCount.ToString();
         markerBadge.Visibility = Visibility.Visible;
+        return value;
     }
     double Elapsed()
     {
@@ -425,9 +521,10 @@ internal sealed class RecordingBar : Window
     void Notes()
     {
         if (notes != null) { notes.Activate(); return; }
-        var prompt = new Teleprompter();
+        var prompt = new Teleprompter(microphone: micTrack);
         prompt.Closed += (_, _) => notes = null;
         notes = prompt;
+        prompt.RecordingPause(isPaused);
         prompt.Show();
         if (!prompt.Excluded)
         {
@@ -460,6 +557,8 @@ internal sealed class RecordingBar : Window
         exitAction = mode;
         string sFile = Path.Combine(folder, ".stop");
         stopPending = true;
+        micNotice.Dismiss();
+        notes?.Close();
         stopRequestedTicks = Stopwatch.GetTimestamp();
         statusDot.Fill = DS.SecondaryText;
         pauseBtn.IsEnabled = false;
@@ -479,7 +578,8 @@ internal sealed class RecordingBar : Window
             Desktop.UnregisterHotKey(hwnd, 3);
             Desktop.UnregisterHotKey(hwnd, 4);
             if (focusHotkeyRegistered) { Desktop.UnregisterHotKey(hwnd, 2); focusHotkeyRegistered = false; }
-            notes?.Close(); preview?.Dispose(); capture.Dispose(); Close();
+            micNotice.Dismiss();
+            notes?.Close(); preview?.Dispose(); stats?.Dispose(); capture.Dispose(); Close();
             if (exitAction is "discard" or "restart")
             {
                 try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(folder, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); }
@@ -490,6 +590,8 @@ internal sealed class RecordingBar : Window
             Completed?.Invoke(folder);
             return;
         }
+        if (!stopPending && Desktop.WindowEnded(target))
+            Stop("complete");
         if (stopPending)
         {
             double waitSec = (Stopwatch.GetTimestamp() - stopRequestedTicks) / (double)Stopwatch.Frequency;
@@ -507,22 +609,36 @@ internal sealed class RecordingBar : Window
             Warn(L.Text("录制初始化超时，请检查设备与系统权限。", "Capture timed out. Check your device and Windows permissions."));
             Stop("complete");
         }
-        try
+        string? warning = null;
+        MicrophoneNotice.State? micState = null;
+        foreach (string message in journal.Read(Path.Combine(folder, "capture.log")))
         {
-            var log = new FileInfo(Path.Combine(folder, "capture.log"));
-            if (log.Exists && log.Length > logLength)
-            {
-                using var reader = new StreamReader(new FileStream(log.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-                var message = reader.ReadToEnd().Trim().Split('\n').LastOrDefault();
-                if (!string.IsNullOrEmpty(message)) Warn(CaptureMessages.Explain(message));
-                logLength = log.Length;
-            }
+            warning = CaptureMessages.Explain(message);
+            if (!stopPending && micTrack != null && MicrophoneNotice.Parse(message) is { } state)
+                micState = state;
         }
-        catch (IOException) { }
+        if (micState != null)
+        {
+            micNotice.Show(micState.Value);
+            if (micState == MicrophoneNotice.State.Lost)
+                warning = L.Text("麦克风录音已停止。录制仍在继续，请检查设备与权限。", "Microphone stopped. Recording continues. Check device and permissions.");
+            else if (micState == MicrophoneNotice.State.Reconnecting)
+                warning = L.Text("麦克风已断开，正在重连原设备。", "Microphone disconnected. Reconnecting to the same device.");
+            else warning = L.Text("麦克风已重新连接。", "Microphone reconnected.");
+        }
+        if (warning != null) Warn(warning);
         if (epoch > 0)
         {
             ReadClock();
-            clock.Text = Editor.Timecode(Elapsed())[..^3];
+            double seconds = Elapsed();
+            clock.Text = Editor.Timecode(seconds)[..^3];
+            stats?.Update(seconds, isPaused, stopAt);
+            if (!spaceWarned && stats?.FreeMiB is >= 0 and < 1024)
+            {
+                spaceWarned = true;
+                Warn(L.Text("可用空间不足 1 GB，建议尽快保存。", "Less than 1 GB free. Save the take soon."));
+            }
+            if (!isPaused && stopAt is double limit && seconds >= limit) Stop("complete");
         }
     }
 }

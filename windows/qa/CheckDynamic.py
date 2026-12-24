@@ -1,0 +1,93 @@
+"""Decode frame identifiers from a moving full-HD chart. No audio input."""
+import csv
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def check(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def decode_id(row):
+    check(len(row) == 16 and row[0] < 65 and row[-1] > 190, "missing sync cells")
+    check(all(value < 65 or value > 190 for value in row), "mixed frame identifier")
+    gray = sum((value > 128) << bit for bit, value in enumerate(row[1:-1]))
+    result = 0
+    while gray:
+        result ^= gray
+        gray >>= 1
+    return result
+
+
+def verify(folder, fps, seconds, tools):
+    path = folder / "screen.mp4"
+    stats = json.loads((folder / "capture-stats.json").read_text())
+    print(stats)
+    check(stats["source"] == "wgc" and stats["targetFps"] == fps, "wrong capture settings")
+    check(not list(folder.glob("*.wav")) and not list(folder.glob("camera*")), "unexpected input track")
+    with (folder / "presented.csv").open(newline="") as stream:
+        presented = {int(r["id"]) for r in csv.DictReader(stream)} | {0}
+    with (folder / "pointer.csv").open(newline="") as stream:
+        pointer = [float(r["time"]) for r in csv.DictReader(stream)]
+    check(len(pointer) == stats["samples"] and abs(pointer[-1] - seconds) < .5, "sample drift")
+    # pointer.csv carries the actual sample time before encoding, rounded to
+    # 1 microsecond. Assign each sample to the same grid as the C++ writer.
+    due = 0
+    late = []
+    for t in pointer:
+        slot = max(due, int((t + .000001) * fps))
+        late.append(max(0, t - slot / fps))
+        due = slot + 1
+    late.sort()
+    print(f"Sample timing p50 {late[len(late) // 2] * 1000:.3f} ms, "
+          f"p95 {late[int(.95 * len(late))] * 1000:.3f} ms, "
+          f"missed slots {due - len(pointer)}")
+    probe = json.loads(subprocess.check_output([
+        tools / "ffprobe.exe", "-v", "error", "-show_entries",
+        "stream=width,height,duration,codec_name:frame=best_effort_timestamp_time", "-of", "json", path
+    ]))
+    check(len(probe["streams"]) == 1, "unexpected stream")
+    video = probe["streams"][0]
+    check((video["width"], video["height"], video["codec_name"]) == (1920, 1080, "h264"), "wrong video format")
+    span = float(video["duration"])
+    times = [float(frame["best_effort_timestamp_time"]) for frame in probe["frames"]]
+    check(abs(span - seconds) < .35 and times and times[0] < .1 and abs(span - times[-1]) < .35, "video clock drift")
+    check(all(0 < b - a < .5 for a, b in zip(times, times[1:])), "stalled or reversed timestamps")
+    chart = subprocess.check_output([
+        tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-i", path,
+        "-an", "-vf", "crop=1920:60:0:510,scale=16:1:flags=neighbor,format=gray",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-"
+    ])
+    check(len(chart) == 16 * len(times), "incomplete frame decode")
+    ids, bad = [], []
+    for i in range(0, len(chart), 16):
+        row = chart[i:i + 16]
+        try:
+            ids.append(decode_id(row))
+        except ValueError as exc:
+            bad.append((i // 16, str(exc), list(row)))
+    print(f"Identifier rows {len(ids)} valid, {len(bad)} invalid. Start {ids[:4]}, end {ids[-4:]}")
+    if bad:
+        print("First bad identifiers", bad[:4])
+        print("Last bad identifier", bad[-1])
+        raise ValueError("Invalid chart presentation")
+    check(set(ids) <= presented, "decoded an identifier that was never drawn")
+    check(all(b >= a for a, b in zip(ids, ids[1:])), "non-monotonic scene content")
+    unique = len(set(ids))
+    fresh = [0.0] + [t for i, t in enumerate(times) if i > 0 and ids[i] > ids[i - 1]] + [span]
+    gaps = [b - a for a, b in zip(fresh, fresh[1:])]
+    lag = sorted(abs(t - frame / fps) for t, frame in zip(times, ids))
+    print(f"Encoded {len(ids)} frames in {span:.3f} s, {len(ids) / span:.2f} fps. "
+          f"Distinct scene IDs {unique} ({unique / span:.2f}/s). "
+          f"Presented {len(presented)} IDs ({len(presented) / seconds:.2f}/s).")
+    print(f"Longest gap without new content {max(gaps):.4f} s. "
+          f"Chart to video absolute time difference p95 {lag[int(.95 * len(lag))]:.4f} s, max {lag[-1]:.4f} s.")
+    check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")
+    print("PASS 1920x1080 WGC window, complete decode, frame IDs, pointer and video time")
+
+
+if __name__ == "__main__":
+    verify(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]))

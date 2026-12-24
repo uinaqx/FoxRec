@@ -23,13 +23,13 @@ if ($Arch -eq 'arm64') {
     $native = Join-Path $native 'arm64'
     $dist = Join-Path $dist 'arm64'
     $machine = 43620
-    if ($Installer) { throw 'Use -Arch arm64 -Zip for a native ARM64 portable build. The NSIS installer targets x64.' }
 }
 if ($Compact) { $dist = Join-Path $dist 'compact' }
 $packageName = if ($Compact) { "FoxRec-Windows-$Arch-compact.zip" } else { "FoxRec-Windows-$Arch.zip" }
 $stage = Join-Path $dist ('.build-' + [Guid]::NewGuid().ToString('N'))
 $out = Join-Path $stage "FoxRec-win-$Arch"
 $notices = Join-Path $out 'notices'
+$guide = Join-Path $out 'guide'
 $tools = Join-Path $out 'tools'
 $demo = Join-Path $stage 'Demo'
 
@@ -87,8 +87,9 @@ try {
     if ($Offline) { $argsPublish += @('-p:RestoreIgnoreFailedSources=true', '-p:NuGetAudit=false') }
     & $Dotnet @argsPublish
     if ($LASTEXITCODE) { throw 'Windows publish failed' }
-    $null = New-Item -ItemType Directory -Force -Path $tools, $notices, $demo
-    Copy-Item -LiteralPath (Join-Path $win '../LICENSE'), (Join-Path $win 'README.md'), (Join-Path $win '交接.md'), (Join-Path $win '验收记录.md') -Destination $out
+    $null = New-Item -ItemType Directory -Force -Path $tools, $notices, $demo, $guide
+    Get-ChildItem -LiteralPath (Join-Path $win 'guide') -File -Filter '*.png' | Copy-Item -Destination $guide
+    Copy-Item -LiteralPath (Join-Path $win '../LICENSE'), (Join-Path $win 'README.md'), (Join-Path $win 'README.en.md'), (Join-Path $win '交接.md'), (Join-Path $win '验收记录.md'), (Join-Path $win 'PARITY.md') -Destination $out
     Copy-Item -LiteralPath (Join-Path $win 'qa/VerifyWindows.ps1') -Destination $out
     Get-ChildItem -LiteralPath (Join-Path $win 'example') | Copy-Item -Destination $demo -Recurse
     Get-ChildItem -File -LiteralPath (Join-Path $win 'notices') | Copy-Item -Destination $notices
@@ -122,7 +123,8 @@ try {
     $assets = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $win 'app/obj/project.assets.json') | ConvertFrom-Json
     $packages = @($assets.packageFolders.PSObject.Properties.Name)[0]
     foreach ($key in $assets.libraries.PSObject.Properties.Name) {
-        if ($key -match 'macOS|android|linux|osx|win-arm64|win-x86') { continue }
+        if ($key -match 'macOS|android|linux|osx|win-x86') { continue }
+        if ($key -match 'win-(x64|arm64)/' -and $Matches[1] -ne $Arch) { continue }
         Copy-PackageNotices ($key -replace '/', '-') (Join-Path $packages $key.ToLowerInvariant())
     }
     $settings = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $out 'FoxRec.runtimeconfig.json') | ConvertFrom-Json
@@ -136,7 +138,7 @@ try {
     if ($Zip) { Write-PortableZip }
     if ($Installer) {
         $setupName = $packageName.Replace('.zip', '-Setup.exe')
-        & (Join-Path $win 'build-installer.ps1') -MakeNSIS $MakeNSIS -Stage $stage -Output (Join-Path $release $setupName)
+        & (Join-Path $win 'build-installer.ps1') -MakeNSIS $MakeNSIS -Arch $Arch -Stage $stage -Output (Join-Path $release $setupName)
     }
     foreach ($item in Get-ChildItem -LiteralPath $stage) {
         $destination = Join-Path $dist $item.Name

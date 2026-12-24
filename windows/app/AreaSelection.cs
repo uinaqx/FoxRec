@@ -32,6 +32,7 @@ internal sealed class AreaSelection : Window
     readonly Path shade = new() { Fill = SwiftViews.ColorBrush("#85000000"), IsHitTestVisible = false };
     readonly Rectangle outline = new() { Stroke = Brushes.White, StrokeThickness = 1.5, IsHitTestVisible = false };
     readonly Border toolbar;
+    readonly int inputs;
     readonly TextBlock label = DS.Text("", 12, Brushes.White, FontWeights.Medium);
     readonly Ellipse[] grips = new Ellipse[8];
     readonly int maxW, maxH, fps;
@@ -45,8 +46,9 @@ internal sealed class AreaSelection : Window
     bool valid => width >= 16 && height >= 16;
     readonly TextBlock prompt = DS.Text("", 14, Brushes.White, FontWeights.Medium);
 
-    public AreaSelection(Window owner, Desktop.Source display, int fps)
+    public AreaSelection(Window owner, Desktop.Source display, int fps, int inputs = 0)
     {
+        this.inputs = inputs;
         Owner = owner;
         this.fps = fps;
         var r = display.Bounds;
@@ -185,7 +187,7 @@ internal sealed class AreaSelection : Window
                     Place(dot, rect.X + i * rect.Width / 2 - 5, rect.Y + j * rect.Height / 2 - 5);
                 }
         if (!valid) return;
-        label.Text = $"{width} × {height}   ·   ≈ {CaptureDevices.Estimate(width, height, fps, false)}";
+        label.Text = $"{width} × {height}   ·   ≈ {CaptureDevices.Estimate(width, height, fps, false, inputs)}";
         toolbar.Measure(new Size(w, h));
         var size = toolbar.DesiredSize;
         double top = rect.Bottom + size.Height + 12 <= h ? rect.Bottom + 10 : rect.Top > size.Height + 12 ? rect.Top - size.Height - 10 : h - size.Height - 12;

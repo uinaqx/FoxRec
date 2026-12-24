@@ -10,6 +10,8 @@ namespace DogSC;
 
 public sealed record Scene
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ColorGrade? Grade { get; set; }
     public string Background { get; set; } = "#173657";
     public string? Material { get; set; }
     public double MaterialScale { get; set; } = 1;
@@ -41,6 +43,10 @@ public sealed record Scene
     public double FocusY { get; set; } = .5;
     public bool AutoZoom { get; set; } = true;
     public bool FollowCursor { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClickFocus { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ZoomCurve? ZoomEasing { get; set; }
     public string MotionMode { get; set; } = "zoom";
     public double Tilt { get; set; }
     public double TiltY { get; set; }
@@ -53,6 +59,11 @@ public sealed record Scene
     public double OpeningDuration { get; set; } = .7;
     public string Cursor { get; set; } = "Recorded";
     public double CursorScale { get; set; } = 1;
+    public string CursorMotion { get; set; } = "smooth";
+    public double CursorTilt { get; set; } = 2;
+    public double CursorMass { get; set; } = 2.8;
+    public double CursorStiffness { get; set; } = 450;
+    public double CursorDamping { get; set; } = 66;
     public bool Clicks { get; set; } = true;
     public string ClickColor { get; set; } = "#5BDBF2";
     public string ClickStyle { get; set; } = "ripple";
@@ -101,6 +112,10 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     public Guid Group { get; init; }
     public Guid Lineage { get; init; } = Guid.NewGuid();
     public double? FreezeFrame { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PrimaryCamera { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Layer? OverlayOrigin { get; init; }
     [JsonIgnore] public bool Frozen => FreezeFrame.HasValue;
     public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;
@@ -115,6 +130,15 @@ public sealed partial class Project
     public double Duration { get; set; }
     public double AudioLead { get; set; }
     public string Ratio { get; set; } = "Source";
+    // null keeps the per-clip entrance used by earlier Windows projects.
+    public OpeningSequence? Opening { get; set; }
+    internal OpeningSequence OpeningStyle()
+    {
+        if (Opening != null) return Opening;
+        return Clips.FirstOrDefault()?.Scene is { Intro: true } legacy
+            ? new OpeningSequence { Enabled = true, Duration = legacy.OpeningDuration, Preset = legacy.OpeningPreset,
+                Included = ["screen"] }.Normalize() : new();
+    }
     public List<Clip> Clips { get; set; } = [];
     public List<EffectSpan> Effects { get; set; } = [];
     public Scene SceneAt(Clip clip, double source)
@@ -123,7 +147,15 @@ public sealed partial class Project
         foreach (var e in Effects) if (clip.Group == e.Group && source >= e.Start && source < e.End) scene = e.Apply(scene);
         return scene;
     }
-    public EffectSpan? EffectAt(EffectKind kind, double t, Guid group = default) => Effects.FindLast(e => e.Group == group && e.Kind == kind && t >= e.Start && t < e.End);
+    public EffectSpan? EffectAt(EffectKind kind, double t, Guid group = default)
+    {
+        for (int i = Effects.Count - 1; i >= 0; --i)
+        {
+            var e = Effects[i];
+            if (e.Group == group && e.Kind == kind && t >= e.Start && t < e.End) return e;
+        }
+        return null;
+    }
     public double EffectStart(EffectKind kind, Clip clip, double t) => EffectAt(kind, t, clip.Group)?.Start ?? clip.Start;
     public List<double> Markers { get; set; } = [];
     [JsonIgnore] public string Folder { get; private set; } = "";
@@ -131,9 +163,9 @@ public sealed partial class Project
     [JsonIgnore] public string ProjectFile => Path.Combine(Folder, ProjectFileName);
     [JsonIgnore] public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? Path.GetFileName(Folder) : Title!;
     [JsonIgnore] public string Media => Path.Combine(Folder, "screen.mp4");
-    [JsonIgnore] public double Length => Clips.Sum(c => c.Length);
+    [JsonIgnore] public double Length => Begin(Clips.Count);
     internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    public static Project Create(string folder)
+    public static Project Create(string folder, bool recorded = false, double? stopClick = null, bool recover = false)
     {
         var meta = Tools.Probe(Path.Combine(folder, "screen.mp4"));
         var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds };
@@ -171,16 +203,29 @@ public sealed partial class Project
                 });
             }
         }
+        else if (recorded && File.Exists(Path.Combine(folder, "pointer.csv")))
+        {
+            var clip = p.Clips[0];
+            clip.Scene.AutoZoom = false;
+            clip.Scene.ZoomEasing = new ZoomCurve();
+            p.Effects.AddRange(Composer.CachedPointer(folder).Plan(clip, p.Effects, stopClick));
+        }
+        p.Clips[0] = CameraProfile.Restore(folder, p.Clips[0]);
+        if (recorded && !p.Clips[0].PrimaryCamera)
+            p.CameraContentCrop = CameraLetterbox.Detect(Path.Combine(folder, "camera.mp4"), default);
         var markerFile = Path.Combine(folder, "markers.txt");
         if (File.Exists(markerFile)) p.Markers = File.ReadLines(markerFile)
             .Select(v => double.TryParse(v, CultureInfo.InvariantCulture, out double seconds) ? seconds : -1)
             .Where(t => t >= 0 && t <= p.Duration).Order().ToList();
-        p.Save(); return p;
+        if (recover) { p.CompleteEdit(); p.SaveDocument(default, false, createOnly: true); }
+        else p.Save();
+        return p;
     }
-    public static Project Open(string file)
+    public static Project Open(string file) => ReadDocument(file, Path.GetFullPath(file));
+    static Project ReadDocument(string file, string full)
     {
-        var full = Path.GetFullPath(file);
-        var p = JsonSerializer.Deserialize<Project>(File.ReadAllText(full), Json) ?? throw new InvalidDataException("Empty project");
+        using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var p = JsonSerializer.Deserialize<Project>(input, Json) ?? throw new InvalidDataException("Empty project");
         p.Folder = Path.GetDirectoryName(full)!;
         p.ProjectFileName = Path.GetFileName(full);
         p.Effects = (p.Effects ?? []).Where(e => e != null && e.Scene != null).ToList();
@@ -197,29 +242,32 @@ public sealed partial class Project
         Height = Height,
         Duration = Duration,
         AudioLead = AudioLead,
+        CameraContentCrop = CameraContentCrop,
         Ratio = Ratio,
+        Opening = Opening == null ? null : Opening with { Order = [..Opening.Order], Included = [..Opening.Included] },
         Folder = Folder,
         ProjectFileName = ProjectFileName,
-        Clips = Clips.Select(c => c with { Scene = c.Scene with { } }).ToList(),
+        Clips = Clips.Select(c => c with { Scene = c.Scene with { }, OverlayOrigin = c.OverlayOrigin?.CopyForSnapshot() }).ToList(),
         Effects = Effects.Select(e => e with { Scene = e.Scene with { } }).ToList(),
-        Markers = [.. Markers],
+        Markers = [.. Markers], MarkerLabels = [.. MarkerLabels],
         Sources = Sources.Select(a => a with { Markers = [.. a.Markers] }).ToList(),
         Captions = Captions.Select(a => a with { }).ToList(),
-        CaptionStyle = CaptionStyle with { }, CameraAnchors = [.. CameraAnchors],
-        Assets = Assets.Select(a => a with { Fields = a.Fields == null ? null : new(a.Fields) }).ToList(),
-        Layers = Layers.Select(a => a with { }).ToList(),
-        DuckMusic = DuckMusic, NormalizeVoice = NormalizeVoice
+        CaptionStyle = CaptionStyle with { }, CameraAnchors = [.. CameraAnchors], MicrophoneAnchors = [.. MicrophoneAnchors],
+        Assets = Assets.Select(a => a with { Fields = a.Fields == null ? null : new(a.Fields),
+            ElementEdits = a.ElementEdits == null ? null : new(a.ElementEdits) }).ToList(),
+        Layers = Layers.Select(a => a.CopyForSnapshot()).ToList(),
+        DuckMusic = DuckMusic, NormalizeVoice = NormalizeVoice, Voice = Voice
     };
     public void Save()
     {
         // An import, CLI operation or recovery can save without an editor transaction.
         // Persist the final per-clip IDs so reopening never changes clip identity.
         CompleteEdit();
-        SaveJson(ProjectFile, JsonSerializer.Serialize(this, Json));
+        SaveDocument(default, false);
     }
     public (int Index, double Source) Map(double time)
     {
-        var t = Math.Clamp(time, 0, Length);
+        var t = Math.Max(time, 0);
         for (int i = 0; i < Clips.Count; i++)
         {
             var c = Clips[i]; if (t < c.Length || i == Clips.Count - 1) return (i, Math.Clamp(c.Start + t * c.Speed, c.Start, c.End));
@@ -227,7 +275,13 @@ public sealed partial class Project
         }
         throw new InvalidDataException();
     }
-    public double Begin(int i) => Clips.Take(i).Sum(c => c.Length);
+    public double Begin(int i)
+    {
+        int end = Math.Min(i, Clips.Count);
+        double total = 0;
+        for (int j = 0; j < end; j++) total += Clips[j].Length;
+        return total;
+    }
     public void Split(double t)
     {
         var (i, s) = Map(t); var c = Clips[i];
@@ -252,7 +306,7 @@ public sealed partial class Project
         name.IndexOfAny(['/', '\\', ':', '\0']) < 0 && !Path.IsPathRooted(name) && name == Path.GetFileName(name);
 }
 public readonly record struct CursorSample(double T, double X, double Y, int Buttons, bool Visible, string Shape);
-public sealed class PointerTrack
+public sealed partial class PointerTrack
 {
     readonly List<CursorSample> points = [];
     readonly List<double> motion = [], clicks = [];
@@ -261,14 +315,17 @@ public sealed class PointerTrack
     public PointerTrack(string folder)
     {
         var path = Path.Combine(folder, "pointer.csv"); if (!File.Exists(path)) return;
+        Span<Range> fields = stackalloc Range[7];
         foreach (var line in File.ReadLines(path).Skip(1))
         {
-            var a = line.Split(','); if (a.Length != 6) continue;
-            if (!double.TryParse(a[0], CultureInfo.InvariantCulture, out var t) ||
-               !double.TryParse(a[1], CultureInfo.InvariantCulture, out var x) || !double.TryParse(a[2], CultureInfo.InvariantCulture, out var y) || !int.TryParse(a[3], out var buttons)) continue;
+            var a = line.AsSpan();
+            if (a.Split(fields, ',') != 6) continue;
+            if (!double.TryParse(a[fields[0]], CultureInfo.InvariantCulture, out var t) ||
+               !double.TryParse(a[fields[1]], CultureInfo.InvariantCulture, out var x) || !double.TryParse(a[fields[2]], CultureInfo.InvariantCulture, out var y) ||
+               !int.TryParse(a[fields[3]], out var buttons)) continue;
             if (!double.IsFinite(t) || t < 0 || (points.Count != 0 && t < points[^1].T) ||
                 !double.IsFinite(x) || !double.IsFinite(y)) continue;
-            var p = new CursorSample(t, Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), buttons, a[4] == "1", a[5]); var previous = points.Count > 0 ? points[^1] : default;
+            var p = new CursorSample(t, Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), buttons, a[fields[4]].SequenceEqual("1"), Shape(a[fields[5]])); var previous = points.Count > 0 ? points[^1] : default;
             if (p.Visible && (p.Buttons & ~previous.Buttons) != 0) clicks.Add(t);
             if (Math.Abs(p.X - previous.X) + Math.Abs(p.Y - previous.Y) > .001 || p.Buttons != previous.Buttons) motion.Add(t);
             points.Add(p);

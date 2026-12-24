@@ -1,6 +1,8 @@
 using System;
 using System.IO.MemoryMappedFiles;
 using System.Threading;
+using System.Runtime.InteropServices;
+using SkiaSharp;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -24,6 +26,22 @@ internal sealed partial class CameraMonitor : IDisposable
     Window? window;
     WriteableBitmap? bitmap;
     int serial;
+    CameraProfile profile = new();
+    readonly CameraRetouch retouch = new();
+    SKBitmap? raw, styled;
+    public CameraProfile Profile
+    {
+        get => profile;
+        set { profile = value.Valid(); if (bitmap != null) Display(); }
+    }
+    internal int InputWidth { get; private set; }
+    internal int InputHeight { get; private set; }
+    internal event Action? Frame;
+    internal FrameworkElement Inline()
+    {
+        timer.Start();
+        return image;
+    }
     public bool Visible => window != null;
     public CameraMonitor()
     {
@@ -37,17 +55,46 @@ internal sealed partial class CameraMonitor : IDisposable
         if (before == serial || (before & 1) != 0) return;
         int w = view.ReadInt32(4), h = view.ReadInt32(8);
         if (w is < 1 or > 320 || h is < 1 or > 240) return;
+        int size = view.ReadInt32(12);
         int length = w * h * 4;
         view.ReadArray(16, pixels, 0, length);
         Thread.MemoryBarrier();
         if (before != view.ReadInt32(0)) return;
-        serial = before;
+        serial = before; InputWidth = size >> 16; InputHeight = size & 65535;
         if (bitmap == null || w != bitmap.PixelWidth || h != bitmap.PixelHeight)
         {
             image.Source = bitmap = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
             if (window != null) window.Height = Math.Clamp(window.Width * h / w, 110, 320);
         }
-        bitmap.WritePixels(new Int32Rect(0, 0, w, h), pixels, w * 4, 0);
+        Display();
+        Frame?.Invoke();
+    }
+    void Display()
+    {
+        if (bitmap == null) return;
+        int w = bitmap.PixelWidth, h = bitmap.PixelHeight;
+        if (profile is { Mirror: false, Smooth: 0, Light: 0 })
+        {
+            bitmap.WritePixels(new Int32Rect(0, 0, w, h), pixels, w * 4, 0);
+            return;
+        }
+        if (raw == null || styled == null || raw.Width != w || raw.Height != h)
+        {
+            raw?.Dispose(); styled?.Dispose();
+            var info = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            raw = new SKBitmap(info); styled = new SKBitmap(info);
+        }
+        Marshal.Copy(pixels, 0, raw.GetPixels(), raw.ByteCount);
+        raw.NotifyPixelsChanged();
+        using var canvas = new SKCanvas(styled);
+        using var filter = CameraProfile.Brighten(profile.Light);
+        using var paint = new SKPaint { ColorFilter = filter };
+        if (profile.Mirror) { canvas.Translate(w, 0); canvas.Scale(-1, 1); }
+        var rect = SKRect.Create(w, h);
+        canvas.DrawBitmap(raw, rect, paint);
+        retouch.Apply(canvas, raw, rect, rect, paint, profile.Smooth, Environment.TickCount64 / 1000d, Guid.Empty, live: true);
+        canvas.Flush();
+        bitmap.WritePixels(new Int32Rect(0, 0, w, h), styled.GetPixels(), styled.ByteCount, styled.RowBytes);
     }
     public void Hide() => window?.Close();
     public bool Show(Desktop.Source target)
@@ -92,5 +139,5 @@ internal sealed partial class CameraMonitor : IDisposable
         if (excluded) timer.Start(); else win.Close();
         return excluded;
     }
-    public void Dispose() { timer.Stop(); Hide(); view.Dispose(); mapping.Dispose(); }
+    public void Dispose() { timer.Stop(); Hide(); raw?.Dispose(); styled?.Dispose(); view.Dispose(); mapping.Dispose(); }
 }

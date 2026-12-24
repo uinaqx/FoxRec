@@ -12,7 +12,7 @@ namespace DogSC;
 
 // Run model loading and inference in an isolated worker. A missing CPU feature,
 // invalid native library or interrupted model load cannot close the editor.
-internal static class Speech
+internal static partial class Speech
 {
     internal sealed record Segment(double Start, double End, string Text, string English, double[]? TokenTimes = null);
     const int Rate = 16000;
@@ -20,11 +20,11 @@ internal static class Speech
     static readonly string[] WhisperParts = ["-tokens.txt", "-encoder.int8.onnx", "-decoder.int8.onnx"];
     static string? WhisperModel => new[] { "small", "base", "tiny" }.FirstOrDefault(model =>
         WhisperParts.All(part => File.Exists(Path.Combine("tools", model + part))));
-    static OfflineRecognizer Recognizer(string language, string task)
+    static OfflineRecognizer Recognizer(string language, string task, int? threads = null)
     {
         var config = new OfflineRecognizerConfig();
         config.FeatConfig.SampleRate = Rate; config.FeatConfig.FeatureDim = 80;
-        config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        config.ModelConfig.NumThreads = threads ?? Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
         config.ModelConfig.Provider = "cpu";
         if (language == "zh" && task == "transcribe" && HasMandarin)
         {
@@ -116,7 +116,7 @@ internal static class Speech
         }
     }
 
-    internal static List<Segment> Analyze(Project p, string mode, string language, CancellationToken ct)
+    internal static List<Segment> Analyze(Project p, string mode, string language, CancellationToken ct, Action<PeakIndex?>? peaks = null)
     {
         var work = Directory.CreateTempSubdirectory("FoxRec-speech-");
         try
@@ -128,8 +128,9 @@ internal static class Speech
             foreach (var c in p.Clips)
                 if (!c.Scene.MicMuted && c.Scene.MicVolume > .001 && File.Exists(p.Track(c, "mic.wav")))
                     c.Scene.SystemMuted = true;
-            p.Layers.RemoveAll(l => l.Kind is not ("audio" or "video") || l.AudioRole != "voice");
+            p.Layers.RemoveAll(l => l.Kind is not ("audio" or "video" or "html") || l.AudioRole != "voice");
             AudioMix.Render(p, audio, work.FullName, p.Length, ct);
+            peaks?.Invoke(PeakIndex.Read(audio, ct));
             ct.ThrowIfCancellationRequested();
             var psi = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FoxRec.exe"))
             {

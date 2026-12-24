@@ -29,13 +29,18 @@ internal sealed partial class Editor
         var status = DS.Text("", 11.5, DS.SecondaryText);
         status.TextWrapping = TextWrapping.Wrap; status.MaxHeight = 66;
         status.Margin = new Thickness(0, 3, 0, 8);
-        var form = new StackPanel(); panel.Children.Add(form);
+        var form = new StackPanel();
+        panel.Children.Add(new ScrollViewer
+        {
+            Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = Math.Max(150, SystemParameters.WorkArea.Height - 185)
+        });
         var cue = ActiveCue ?? original.Captions.FirstOrDefault(c => c.Start <= seek.Value && c.End > seek.Value);
         var words = Input(cue?.Text.Split('\n')[0] ?? "", Text("输入要朗读的文字", "Text to read"), true);
         words.MaxLength = 3000;
         int rate = 0;
-        double duration = .55, pitch = 1;
-        string style = "chime";
+        SoundPalette? palette = null;
         var voices = new ComboBox { MinHeight = 30, MaxDropDownHeight = 220 };
         if (AudioCreation.HasLocalVoice)
         {
@@ -67,26 +72,7 @@ internal sealed partial class Editor
                 catch (Exception e) { if (voices.Items.Count == 0) status.Text = e.Message; }
             };
         }
-        else
-        {
-            var choices = new StackPanel();
-            void Styles()
-            {
-                choices.Children.Clear();
-                foreach (var group in AudioCreation.Styles.Chunk(4))
-                {
-                    var controls = DS.Segmented(group.Select(item => (item.Key, item.Label, (string?)null)).ToArray(), style,
-                        v => { style = v; Styles(); });
-                    controls.Margin = new Thickness(0, 0, 0, 5);
-                    choices.Children.Add(controls);
-                }
-            }
-            Styles();
-            form.Children.Add(DS.Section(Text("音效", "Sound effect"), [choices,
-                DS.BarSlider(Text("时长", "Duration"), duration, .1, 4, .05, v => $"{v:0.00} s", v => duration = v),
-                DS.BarSlider(Text("音高", "Pitch"), pitch, .5, 2, .05, v => $"{v:0.00}×", v => pitch = v)
-            ]));
-        }
+        else form.Children.Add(palette = new SoundPalette());
         panel.Children.Add(status);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         panel.Children.Add(actions);
@@ -100,16 +86,17 @@ internal sealed partial class Editor
             if (!form.IsEnabled || !ReferenceEquals(original, doc)) return;
             var voice = voices.SelectedItem as AudioCreation.VoiceChoice;
             if (narration && voice == null) { status.Text = Text("请先选择语音。", "Choose a voice first."); return; }
-            var spec = new AudioCreation(narration ? "voice" : style, duration, pitch, words.Text.Trim(), voice?.Name ?? "", rate);
+            var spec = new AudioCreation("voice", 0, Words: words.Text.Trim(), Voice: voice?.Name ?? "", Rate: rate);
+            var score = palette?.Score;
             var next = original.Snapshot();
             using var batch = new Imports(next, ct);
             try
             {
-                spec.Validate();
+                if (score == null) spec.Validate(); else score.Validate();
                 StopPreview();
                 form.IsEnabled = actions.IsEnabled = false;
                 status.Text = Text("正在本机生成音频…", "Creating audio locally…");
-                var asset = await Task.Run(() => batch.CreateAudio(spec), ct);
+                var asset = await Task.Run(() => score == null ? batch.CreateAudio(spec) : batch.CreateScore(score), ct);
                 ct.ThrowIfCancellationRequested();
                 if (preview)
                 {
