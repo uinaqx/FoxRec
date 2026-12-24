@@ -58,7 +58,12 @@ internal sealed partial class Editor
             if (!clip.Frozen && System.IO.File.Exists(p.Track(clip, "mic.wav")))
                 Add("sync.mic", "麦克风同步轨", "Microphone sync lane", "", () => ToggleSyncLane(clip, true), "声音 延迟 drift audio");
             Add("split", "在播放头处分割", "Split at playhead", "S", SplitSelection, "切割 cut");
-            Add("zoom", "添加缩放运镜", "Add zoom motion", "", () => AddEffect(EffectKind.Motion));
+            Add("zoom", "添加缩放运镜", "Add zoom motion", "Z",
+                () => ZoomScreen(new Point(still.ActualWidth / 2, still.ActualHeight / 2), 120), "滚轮 放大 手动 wheel zoom at playhead");
+            if (!clip.IsGap)
+                Add("place", "移动片段到指定时间", "Move clip to time", "", () => MoveToDialog(Index), "位置 移动片段 拖动 放置 place position");
+            if (p.Clips.Any(c => c.IsGap))
+                Add("close.gaps", "合拢全部空白", "Close all gaps", "", () => CloseSpaces(true), "删除空白 remove empty time");
             if (p.FrontVideo(seek.Value) != null)
                 Add("videozoom", "放大叠加视频", "Zoom overlay video", "", () => AddEffect(EffectKind.Motion, videoZoom: true));
             Add("3d", "添加 3D 运镜", "Add 3D screen motion", "", () => AddEffect(EffectKind.Motion, threeD: true), "透视 perspective tilt");

@@ -99,7 +99,7 @@ internal sealed partial class Editor
 
     bool ZoomScreen(Point position, int delta)
     {
-        if (doc == null || doc.Clips.Count == 0 || operation != null || pendingUndo != null ||
+        if (doc == null || future.HasValue || doc.Clips.Count == 0 || operation != null || pendingUndo != null ||
             isTimelineDragging || still.IsMouseCaptured || delta == 0) return false;
         double time = seek.Value;
         if (time >= doc.Length) time = Math.Max(0, doc.Length - Math.Min(1d / 60, doc.Clips[^1].Length / 2));

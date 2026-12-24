@@ -83,6 +83,7 @@ internal sealed partial class Editor
         if (copiedGroup != null) { PasteGroup(); return; }
         if (copiedEffect != null) { PasteEffects(false); return; }
         double at = CursorTime;
+        double previousLength = doc.Length;
         if (copiedClip != null)
         {
             ClearSecondarySelection();
@@ -96,23 +97,25 @@ internal sealed partial class Editor
                 doc.ReconcileTiming(previous);
                 doc.PasteCompanions(slot, copiedCompanions);
             }, retime: false);
+            if (at > previousLength) { KeepTimeScale(previousLength); JumpTo(at); }
         }
         else if (copiedCue != null || copiedLayer != null)
         {
-            if (doc.Length - at < .02) { ShowToast(Text("请将播放头移到片尾前。", "Move the playhead before the end.")); return; }
             ClearSecondarySelection();
             if (copiedCue is { } cue)
             {
-                var copy = cue with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + cue.End - cue.Start) };
+                var copy = cue with { Id = Guid.NewGuid(), Start = at, End = at + cue.End - cue.Start };
                 selectedCue = copy.Id;
-                Change(() => { doc.Captions.Add(copy); doc.Captions.Sort((a, b) => a.Start.CompareTo(b.Start)); });
+                Change(() => { doc.ExtendTo(copy.End); doc.Captions.Add(copy); doc.Captions.Sort((a, b) => a.Start.CompareTo(b.Start)); }, retime: false);
             }
             else if (copiedLayer is { } l)
             {
-                var copy = l with { Id = Guid.NewGuid(), Start = at, End = Math.Min(doc.Length, at + l.End - l.Start), DetachedAudio = null, MainGroup = null };
+                var copy = l with { Id = Guid.NewGuid(), Start = at, End = at + l.End - l.Start, DetachedAudio = null, MainGroup = null };
                 selectedLayer = copy.Id;
-                Change(() => doc.Layers.Add(copy));
+                Change(() => { doc.ExtendTo(copy.End); doc.Layers.Add(copy); }, retime: false);
             }
+            KeepTimeScale(previousLength);
+            if (at > previousLength) JumpTo(at);
         }
         else PasteEffects(false);
     }
@@ -302,12 +305,7 @@ internal sealed partial class Editor
                 double anchor = 0, a = start, b = end;
                 int edge = 0;
                 bool moved = false;
-                bool OverPrimary(MouseEventArgs e)
-                {
-                    var point = e.GetPosition(primaryTrack);
-                    return edge == 0 && item?.CanMoveToMain == true && point.Y >= 0 && point.Y <= primaryTrack.ActualHeight &&
-                        point.X >= 0 && point.X <= primaryTrack.ActualWidth;
-                }
+                bool OverPrimary(Point point) => edge == 0 && item?.CanMoveToMain == true && OnMainRow(point);
                 int Edge(double x) => x <= Math.Min(8, pill.ActualWidth / 4) ? -1 : x >= pill.ActualWidth - Math.Min(8, pill.ActualWidth / 4) ? 1 : 0;
                 void Select()
                 {
@@ -331,11 +329,9 @@ internal sealed partial class Editor
                     anchor = e.GetPosition(lane).X; edge = Edge(e.GetPosition(pill).X);
                     isTimelineDragging = BeginTimelineDrag(pill, () => { a = start; b = end; moved = false; });
                 };
-                pill.MouseMove += (_, e) =>
+                void Drag(double x, bool toMain)
                 {
-                    if (!pill.IsMouseCaptured) { pill.Cursor = Edge(e.GetPosition(pill).X) == 0 ? Cursors.Hand : Cursors.SizeWE; return; }
-                    double x = e.GetPosition(lane).X;
-                    if (!moved && Math.Abs(x - anchor) < 4 && !OverPrimary(e)) return;
+                    if (!moved && Math.Abs(x - anchor) < 2.5 && !toMain) return;
                     moved = true;
                     double delta = (x - anchor) / TrackWidth() * duration;
                     double Snap(double value)
@@ -344,7 +340,7 @@ internal sealed partial class Editor
                         var targets = d.CutTimes().Concat(d.MarkerTimes()).Append(seek.Value)
                             .Concat(lane.Edges(cue?.Id ?? item!.Id));
                         double best = targets.MinBy(n => Math.Abs(n - value));
-                        if (Math.Abs(best - value) * TrackWidth() / duration > 7) return value;
+                        if (Math.Abs(best - value) * TrackWidth() / duration > 4) return value;
                         ShowSnapGuide(best / duration * TrackWidth()); return best;
                     }
                     HideSnapGuide();
@@ -356,7 +352,7 @@ internal sealed partial class Editor
                     }
                     else if (edge == 1)
                     {
-                        double hi = duration;
+                        double hi = 1e7;
                         if (item is { Kind: "video" or "audio" or "html", Frozen: false } && d.AssetById(item.AssetId) is { } asset)
                             hi = Math.Min(hi, start + (asset.Duration - item.Offset) / item.Speed);
                         b = Math.Clamp(Snap(end + delta), start + min, Math.Max(start + min, hi));
@@ -365,27 +361,36 @@ internal sealed partial class Editor
                     {
                         double left = Snap(start + delta);
                         if (left == start + delta) left = Snap(end + delta) - (end - start);
-                        a = Math.Clamp(left, 0, Math.Max(0, duration - (end - start))); b = a + end - start;
+                        a = Math.Clamp(left, 0, Math.Max(0, 1e7 - (end - start))); b = a + end - start;
                     }
                     Canvas.SetLeft(pill, a / duration * TrackWidth());
                     pill.Width = SegmentWidth((b - a) / duration * TrackWidth());
                     pill.BorderThickness = new Thickness(1.6);
-                    ShowDragHud(x, 2, OverPrimary(e) ? Text("移至主轨", "Move to main track") : $"{Timecode(a)} – {Timecode(b)}");
+                    ShowDragHud(x, 2, toMain ? Text("移至主轨", "Move to main track") : $"{Timecode(a)} – {Timecode(b)}");
+                }
+                void RefreshDrag() => Drag(Mouse.GetPosition(lane).X, OverPrimary(Mouse.GetPosition(primaryTrack)));
+                pill.MouseMove += (_, e) =>
+                {
+                    if (!pill.IsMouseCaptured) { pill.Cursor = Edge(e.GetPosition(pill).X) == 0 ? Cursors.Hand : Cursors.SizeWE; return; }
+                    Drag(e.GetPosition(lane).X, OverPrimary(e.GetPosition(primaryTrack)));
+                    if (moved) FollowDrag(RefreshDrag);
                 };
                 pill.MouseLeftButtonUp += (_, e) =>
                 {
                     if (!pill.IsMouseCaptured) return;
+                    Drag(e.GetPosition(lane).X, OverPrimary(e.GetPosition(primaryTrack)));
                     ReleaseTimelineDrag(pill); e.Handled = true;
                     if (!moved) { Select(); return; }
-                    if (item != null && OverPrimary(e))
+                    if (item != null && OverPrimary(e.GetPosition(primaryTrack)))
                     {
                         DrawLanes();
-                        Promote(item, Math.Clamp(start + (e.GetPosition(primaryTrack).X - anchor) / TrackWidth() * duration, 0, duration));
+                        Promote(item, a);
                         return;
                     }
                     ClearSecondarySelection();
                     Change(() =>
                     {
+                        d.ExtendTo(b);
                         if (cue != null)
                         {
                             selectedCue = cue.Id;
@@ -398,7 +403,9 @@ internal sealed partial class Editor
                             if (edge == -1 && !item.Frozen) item.Offset = Math.Max(0, item.Offset + (a - start) * item.Speed);
                             item.Start = a; item.End = b;
                         }
-                    });
+                    }, retime: false);
+                    KeepTimeScale(duration);
+                    if (a >= duration) JumpTo(a);
                 };
                 pill.MouseRightButtonUp += (_, e) =>
                 {

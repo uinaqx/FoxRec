@@ -449,8 +449,8 @@ internal sealed partial class Editor : Window
             {
                 var point = e.GetPosition(filmTracks);
                 double y = e.GetPosition(primaryTrack).Y;
-                return !c.IsGap && doc.CanRemove(clipIdx) && doc.Length + .000001 >= c.Length * 2 &&
-                    (y > primaryTrack.ActualHeight + 16 || y < -16) && point.Y >= 24 &&
+                return (y > primaryTrack.ActualHeight + 16 || y < -16) && point.Y >= 24 && !c.IsGap &&
+                    group.Count == 0 && doc.CanRemove(clipIdx) && totalLen + .000001 >= c.Length * 2 &&
                     point.Y < filmTracks.ActualHeight && point.X >= 0 && point.X <= filmTracks.ActualWidth;
             }
 
@@ -571,7 +571,7 @@ internal sealed partial class Editor : Window
                         hoverGuide.Visibility = Visibility.Collapsed;
                         card.BorderBrush = DS.Highlight;
                         card.BorderThickness = new Thickness(2);
-                        placement = new PrimaryPlacement(doc, clipIdx, clipIdx, seek.Value);
+                        placement = DragPlacement(clipIdx);
                     }
                     bool demote = OverSecondary(e);
                     if (demote) StopEdgePan(); else FollowDrag(UpdatePlacement);
@@ -627,8 +627,8 @@ internal sealed partial class Editor : Window
                 if (mode == 1 && (dragged || Math.Abs(distance) >= 2.5))
                 {
                     dragged = true;
-                    placement ??= new PrimaryPlacement(doc, clipIdx, clipIdx, seek.Value);
-                    placement.Move(placement.Start + distance / pixels, ShouldSnap ? 4 / pixels : 0);
+                    placement ??= DragPlacement(clipIdx);
+                    placement.Move(placement.Start + distance / pixels, MainSnapRadius(pixels));
                 }
                 dragMode = 0; isTimelineDragging = false;
                 ReleaseTimelineDrag(card);
@@ -653,7 +653,7 @@ internal sealed partial class Editor : Window
                         Demote(clipIdx, move.Destination);
                         return;
                     }
-                    ApplyPlacement(move, (startMouseX - leftX) / pixels);
+                    ApplyPlacement(move, startMouseX / pixels - move.Start);
                 }
                 else
                 {

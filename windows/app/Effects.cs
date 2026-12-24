@@ -494,6 +494,7 @@ internal sealed partial class Editor
                     int dragMode = 0; // 0=none, 1=move, 2=left, 3=right
                     double dragStartX = 0, origStart = span.Start, origEnd = span.End;
                     bool moved = false, lifted = false;
+                    int sourceIndex = i;
                     var capturedClip = c; var capturedSpan = span;
                     TimeEdit? timing = null;
 
@@ -544,17 +545,10 @@ internal sealed partial class Editor
                         return best;
                     }
 
-                    pill.MouseMove += (_, e) =>
+                    void MoveSpan(double mouse)
                     {
-                        if (dragMode == 0)
-                        {
-                            double lx = e.GetPosition(pill).X;
-                            double edge = Math.Min(9, pill.ActualWidth * 0.25);
-                            pill.Cursor = (lx <= edge || lx >= pill.ActualWidth - edge) ? Cursors.SizeWE : Cursors.Hand;
-                            return;
-                        }
-                        double dx = e.GetPosition(lane).X - dragStartX;
-                        if (Math.Abs(dx) > 4) moved = true;
+                        double dx = mouse - dragStartX;
+                        if (Math.Abs(dx) >= 2.5) moved = true;
                         if (!moved) return;
                         if (!lifted)
                         {
@@ -562,11 +556,9 @@ internal sealed partial class Editor
                             isTimelineDragging = true;
                             hoverGuide.Visibility = Visibility.Collapsed;
                             Panel.SetZIndex(pill, 100);
-                            pill.Effect = DS.SoftShadow(14, 4, 0.24);
                             pill.BorderThickness = new Thickness(2.0);
                             if (dragMode == 1)
                             {
-                                AnimateDouble(scale, ScaleTransform.ScaleXProperty, 1.035, 100);
                                 AnimateDouble(scale, ScaleTransform.ScaleYProperty, 1.035, 100);
                                 AnimateDouble(shift, TranslateTransform.YProperty, -2.5, 100);
                             }
@@ -574,7 +566,7 @@ internal sealed partial class Editor
 
                         double lw = Math.Max(1, TrackWidth());
                         double dtSrc = (dx / lw) * duration * capturedClip.Speed;
-                        double tolSrc = (duration * 8 / Math.Max(100, lw)) * capturedClip.Speed;
+                        double tolSrc = MainSnapRadius(lw / duration) * capturedClip.Speed;
                         bool snapped = false;
                         double snapX = 0;
 
@@ -633,8 +625,23 @@ internal sealed partial class Editor
                             Canvas.SetLeft(pill, newLeftPx);
                             pill.Width = newWidthPx;
                         }
-                        ShowDragHud(newLeftPx + newWidthPx / 2, 2, $"{Timecode(nb)} – {Timecode(neOut)} · {neOut - nb:0.00}s");
+                        ShowDragHud(mouse, 2, $"{Timecode(nb)} – {Timecode(neOut)} · {neOut - nb:0.00}s");
+                        if (capturedSpan.DirectZoom && dragMode == 1)
+                            SetTime(Math.Clamp(mouse / lw * duration, nb, Math.Max(nb, neOut - .00001)));
                         RenderScrubPreview();
+                    }
+                    void RepeatMove() => MoveSpan(Mouse.GetPosition(lane).X);
+                    pill.MouseMove += (_, e) =>
+                    {
+                        if (dragMode == 0)
+                        {
+                            double lx = e.GetPosition(pill).X;
+                            double edge = Math.Min(9, pill.ActualWidth * 0.25);
+                            pill.Cursor = (lx <= edge || lx >= pill.ActualWidth - edge) ? Cursors.SizeWE : Cursors.Hand;
+                            return;
+                        }
+                        MoveSpan(e.GetPosition(lane).X);
+                        if (moved) FollowDrag(RepeatMove, intoEmptyTime: false);
                     };
 
                     pill.MouseLeftButtonDown += (_, e) =>
@@ -659,7 +666,9 @@ internal sealed partial class Editor
                     pill.MouseLeftButtonUp += (_, e) =>
                     {
                         if (dragMode == 0) return;
+                        MoveSpan(e.GetPosition(lane).X);
                         dragMode = 0; isTimelineDragging = false;
+                        selectedClipIndex = sourceIndex;
                         ReleaseTimelineDrag(pill);
                         pill.Effect = null;
                         Panel.SetZIndex(pill, 0);
@@ -679,7 +688,8 @@ internal sealed partial class Editor
                             ClearSecondarySelection(); selectedEffect = capturedSpan.Id; overview = false;
                             tabKey = TabFor(kind);
                             // Reveal span only if playhead is outside it
-                            if (seek.Value < start || seek.Value > end) SetTime(start + Math.Min(0.25, (end - start) * 0.25), false);
+                            if (future.HasValue || seek.Value < start || seek.Value >= end)
+                                SetTime(start + Math.Min(0.4, (end - start) * 0.4), false);
                             RefreshClipSelectionVisuals();
                             Inspect();
                             DrawLanes();
@@ -689,6 +699,7 @@ internal sealed partial class Editor
 
                     pill.MouseRightButtonUp += (_, e) =>
                     {
+                        selectedClipIndex = sourceIndex;
                         ClearSecondarySelection(); selectedEffect = capturedSpan.Id; overview = false; tabKey = TabFor(kind); RefreshClipSelectionVisuals(); DrawLanes(); Inspect();
                         var menu = new ContextMenu();
                         void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }

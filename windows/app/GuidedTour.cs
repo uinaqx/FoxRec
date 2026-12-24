@@ -159,12 +159,12 @@ internal sealed partial class Editor
         steps.Add(new(inspectorHost, "sliders", Text("全片和片段设置", "Scene and clip settings"),
             Text("单击一项调整画面。选中时间线片段后，这里会切换到对应的运镜、声音或字幕设置。",
                 "Choose a setting for the scene. Select an item on the timeline to adjust motion, audio or captions."), PlacementMode.Left));
-        steps.Add(new(hudControls, "play", Text("画布与播放", "Canvas and playback"),
-            Text("调整比例、裁切或添加图层。按空格播放，按 F11 全屏。流畅预览不会降低导出画质。",
-                "Change aspect ratio, crop or add layers. Space plays the preview, F11 opens full screen. Preview quality is separate from export."), PlacementMode.Top));
+        steps.Add(new(hudControls, "zoom", Text("指向哪里，放大哪里", "Zoom at the pointer"),
+            Text("在画面上向上滚动就能添加缩放。拖动画面调整焦点，拖动缩放条两端调整时长。按空格播放，按 Ctrl+Z 撤销。",
+                "Scroll up on the picture to add a zoom. Drag the picture to reframe or drag the ends of the zoom to change its duration. Space plays, Ctrl+Z undoes."), PlacementMode.Top));
         steps.Add(new(filmHost, "film", Text("在时间线上剪辑", "Edit on the timeline"),
-            Text("拖动播放头定位，按 S 分割。拖动片段边缘可以修剪。按 I 和 O 设置只导出一段的范围。",
-                "Move the playhead and press S to split. Drag clip edges to trim. Use I and O to mark a range for export."), PlacementMode.Top));
+            Text("拖动片段中间可自由移动，拖边缘修剪，按 S 分割。按住中键平移时间线。双击片段间的空白就能合拢。",
+                "Drag the middle of a clip to move it, its edges to trim. Press S to split. Middle-drag to pan. Double-click a gap to close it."), PlacementMode.Top));
         if (RecorderIsland.FindButton(workspaceRoot, "导出") is { } export)
             steps.Add(new(export, "download", Text("完成后导出", "Export your work"),
                 Text("按 Ctrl+E 选择视频、音频、GIF 或单帧图片。工程自动保存，随时可回来修改。按 F1 重看引导。",

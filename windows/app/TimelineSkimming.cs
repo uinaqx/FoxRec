@@ -164,6 +164,9 @@ internal sealed partial class Editor
             Padding = timelineIconsOnly ? new Thickness(6, 0, 6, 0) : new Thickness(9, 0, 9, 0), Child = panel
         }, _ => toggle());
         AutomationProperties.SetItemStatus(button, enabled ? Text("已开启", "On") : Text("已关闭", "Off"));
+        if (id == "timeline.snap")
+            button.ToolTip = enabled ? Text("已开启吸附 · 开始拖动后按住 Ctrl 可暂时关闭", "Snapping on · Hold Ctrl after starting a drag to bypass") :
+                Text("已关闭吸附 · 点击可对齐附近的边缘和标记", "Snapping off · Click to align with nearby edges and markers");
         button.Margin = new Thickness(0, 0, 2, 0);
         return button;
     }

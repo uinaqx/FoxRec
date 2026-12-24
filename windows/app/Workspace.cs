@@ -455,6 +455,7 @@ internal sealed partial class Editor
                 double t = OutputAt(x);
                 SeekTimeline(t, forcePreview);
                 ShowDragHud(x, 2, Timecode(t));
+                if (forcePreview) return;
                 FollowDrag(() =>
                 {
                     double at = Math.Clamp(Mouse.GetPosition(ruler).X, 0, ruler.ActualWidth);

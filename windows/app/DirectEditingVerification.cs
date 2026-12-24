@@ -102,6 +102,28 @@ internal sealed partial class Editor
             SetTime(.3, true);
             ClickUi(this, "timeline.gap.close");
             Check(d.Clips.Count == 1 && d.Clips[0].Lineage == clip.Lineage && d.Length == oldLength, "close gap");
+            d.Split(d.Length * .5);
+            d.CompleteEdit(); Refresh(0);
+            SelectClipRange(1);
+            MoveGroup(1.75);
+            Check(d.Clips is [{ IsGap: true }, _, _] && group.Count == 2 && d.Begin(1) == 1.75 &&
+                Math.Abs(d.Begin(2) - 1.75 - oldLength / 2) < 1e-6, "group move with no cuts");
+            ClearSecondarySelection();
+            d.Captions.Add(new(.3, .48, "Keep opening"));
+            var before = d.Snapshot();
+            int inserted = d.InsertAt(.25, Take(.5)); d.ReconcileTiming(before); d.CompleteEdit();
+            Check(inserted == 1 && d.Clips[0].IsGap && d.Clips[2].IsGap && d.Begin(3) == 1.75 &&
+                d.Captions.Any(cue => cue.Text == "Keep opening" && cue.Start == .3 && cue.End == .48),
+                "dropping in blank space should not push later material");
+            Refresh(1); SeekTimeline(d.Length + .5, false);
+            var destination = CursorTime;
+            NewLayer("blur");
+            Check(ActiveLayer is { Kind: "blur" } overlay && overlay.Start == destination && overlay.End == destination + 3 &&
+                Math.Abs(overlay.End - d.Length) < 1e-6, "create overlay beyond the end");
+            group.Add(new(Part.Layer, ActiveLayer!.Id));
+            MoveGroup(.75);
+            Check(ActiveLayer.Start == destination + .75 && Math.Abs(d.Length - (destination + 3.75)) < .000001,
+                "move layer past end without clipping");
         }
         finally
         {

@@ -224,6 +224,7 @@ internal static partial class Verification
             Pass(CheckCameraSampling(folder, ct));
             CheckSolidCards(folder, ct);
             Pass("black and solid cards, original-clock cut proposals, ripple of voice, captions and markers, reopen and full export");
+            Pass("single-take placement, 30 empty frames with camera and sound, direct zoom and 90 checked frames at 60 FPS");
             Pass("MCP pages for 50000 captions, bounded replies, IDs and metadata only, manual caption protection and reviewable edits");
             Pass("MCP reviewed PNG and M4A, import selection, scoped words, pauses, waveform permissions, captions and media validation");
             if (Environment.GetEnvironmentVariable("FOXREC_TEST_PUBLIC_MEDIA") == "1")

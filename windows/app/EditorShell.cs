@@ -295,7 +295,8 @@ internal sealed partial class Editor
         var opening = doc.OpeningStyle();
         Row("opening", Text("开场", "Opening"), opening.Enabled ? $"{opening.Duration:0.##} s" : Text("未启用", "Off"), "开场");
         int count = doc.Effects.Count(e => e.Kind == EffectKind.Motion && e.Group == c.Group && e.Start < c.End && e.End > c.Start);
-        Row("target", Text("运镜", "Motion"), count > 0 ? Text($"{count} 段", $"{count} clips") : s.AutoZoom ? Text("自动", "Automatic") : Text("手动", "Manual"), "运镜");
+        Row("target", Text("运镜", "Motion"), count > 0 ? Text($"{count} 段", $"{count} clips") :
+            s.AutoZoom ? Text("自动 · 滚轮放大", "Auto · Scroll to zoom") : Text("滚轮放大", "Scroll to zoom"), "运镜");
     }
 
     internal static string Timecode(double t)

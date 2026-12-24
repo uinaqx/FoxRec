@@ -231,7 +231,7 @@ internal sealed partial class Editor
                         };
                         if (!missing && !deferred && a.Kind is "video" or "image" or "html")
                         {
-                            items.Add((Text("插入主轨到播放头", "Insert on main at playhead"), () => InsertVisual(a, seek.Value)));
+                            items.Add((Text("插入主轨到播放头", "Insert on main at playhead"), () => InsertVisual(a, CursorTime)));
                             items.Add((Text("追加到主轨", "Append to main track"), () => InsertVisual(a, d.Length)));
                         }
                         if (a.Kind is "video" or "image")
@@ -309,17 +309,22 @@ internal sealed partial class Editor
         PreviewDrop += (_, e) =>
         {
             if (operation != null) return;
+            var pointer = e.GetPosition(timelineScroll);
+            bool inTimeline = doc != null && timelineScroll.IsVisible && pointer.X >= 0 && pointer.Y >= 0 &&
+                pointer.X < timelineScroll.ViewportWidth && pointer.Y < timelineScroll.ViewportHeight;
+            bool onTrack = inTimeline && OnMainRow(e.GetPosition(primaryTrack));
+            double at = inTimeline ? OutputAt(e.GetPosition(filmTracks).X) : CursorTime;
             if (doc != null && e.Data.GetData(DragRecording) is string key && Guid.TryParse(key, out var take) &&
                 ProjectRecordings(doc).FirstOrDefault(r => r.Id == take) is { } source)
             {
-                if (filmTracks.IsMouseOver) SetTime(Math.Clamp(e.GetPosition(filmTracks).X / TrackWidth(), 0, 1) * doc.Length);
-                AddRecording(source, !primaryTrack.IsMouseOver, seek.Value); e.Handled = true;
+                if (inTimeline) SeekTimeline(at, false);
+                AddRecording(source, !onTrack, at); e.Handled = true;
             }
             else if (e.Data.GetData(DragAsset) is string raw && Guid.TryParse(raw, out var id) && doc?.AssetById(id) is { } a)
             {
-                if (filmTracks.IsMouseOver) SetTime(Math.Clamp(e.GetPosition(filmTracks).X / TrackWidth(), 0, 1) * doc.Length);
-                if (primaryTrack.IsMouseOver && a.Kind is "video" or "image" or "html")
-                    InsertVisual(a, seek.Value);
+                if (inTimeline) SeekTimeline(at, false);
+                if (onTrack && a.Kind is "video" or "image" or "html")
+                    InsertVisual(a, at);
                 else NewLayer(a.Kind, a);
                 e.Handled = true;
             }
@@ -327,15 +332,13 @@ internal sealed partial class Editor
             {
                 e.Handled = true;
                 if (DogPackage.IsPackage(paths[0])) ImportDogSC(paths[0]);
-                else if (Imports.IsProject(paths[0]) && (doc == null || !filmTracks.IsMouseOver)) Open(paths[0]);
+                else if (Imports.IsProject(paths[0]) && (doc == null || !inTimeline)) Open(paths[0]);
                 else if (doc == null) CreateFromVideo(paths[0]);
                 else if (Path.GetExtension(paths[0]).ToLowerInvariant() is ".srt" or ".vtt") LoadSrt(paths[0]);
                 else
                 {
-                    bool onTrack = primaryTrack.IsMouseOver;
-                    double? at = onTrack && paths.All(f => !Imports.IsProject(f)) ?
-                        Math.Clamp(e.GetPosition(filmTracks).X / TrackWidth(), 0, 1) * doc.Length : null;
-                    ImportFiles(paths, onTrack || paths.Any(Imports.IsProject), insertAt: at);
+                    ImportFiles(paths, onTrack || paths.Any(Imports.IsProject),
+                        insertAt: onTrack && paths.All(f => !Imports.IsProject(f)) ? at : null);
                 }
             }
         };
@@ -429,7 +432,9 @@ internal sealed partial class Editor
                 ShowToast(Text("已定位到现有录屏", "Located the existing recording"));
                 return;
             }
+            double previous = doc.Length;
             Change(() => doc.Restore(next), append && next.Clips.Count > first ? first : null, retime: false);
+            if (insertAt > previous) KeepTimeScale(previous);
             batch.Commit();
             OpenSide("media");
             ShowToast(Text($"已导入 {paths.Length} 个文件", $"Imported {paths.Length} files"));

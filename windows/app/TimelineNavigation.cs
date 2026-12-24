@@ -100,6 +100,7 @@ internal sealed partial class Editor
 
     readonly DispatcherTimer edgePan = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     Action? repeatDrag;
+    bool allowTail;
     static double EdgeStep(double x, double width)
     {
         const double edge = 36;
@@ -107,8 +108,9 @@ internal sealed partial class Editor
         double distance = x < edge ? x - edge : x > width - edge ? x - width + edge : 0;
         return Math.Clamp(distance * .45, -24, 24);
     }
-    void FollowDrag(Action update)
+    void FollowDrag(Action update, bool intoEmptyTime = true)
     {
+        allowTail = intoEmptyTime;
         repeatDrag = update;
         if (!edgePan.IsEnabled) edgePan.Start();
     }
@@ -181,7 +183,10 @@ internal sealed partial class Editor
                 doc == null || repeatDrag == null) { StopEdgePan(); return; }
             double step = EdgeStep(Mouse.GetPosition(timelineScroll).X, timelineScroll.ViewportWidth);
             if (Math.Abs(step) < .2 || step < 0 && timelineScroll.HorizontalOffset <= 0) return;
-            PanTimeline(timelineScroll.HorizontalOffset + step);
+            double next = timelineScroll.HorizontalOffset + step;
+            if (!allowTail && step > 0) next = Math.Min(next, Math.Max(timelineScroll.HorizontalOffset, TrackWidth() - timelineScroll.ViewportWidth));
+            if (Math.Abs(next - timelineScroll.HorizontalOffset) < .2) return;
+            PanTimeline(next);
             repeatDrag?.Invoke();
         };
         Closed += (_, _) => StopEdgePan();

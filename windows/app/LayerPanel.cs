@@ -29,10 +29,12 @@ internal sealed partial class Editor
     void NewLayer(string kind, ProjectAsset? asset = null)
     {
         if (doc == null || operation != null) return;
-        double a = Math.Min(seek.Value, Math.Max(0, doc.Length - .1));
+        double a = future ?? Math.Min(seek.Value, Math.Max(0, doc.Length - .1));
+        bool beyond = future != null;
+        double oldLength = doc.Length;
         double duration = asset is { Duration: > 0 } ? asset.Duration : 3;
         if (Range is { } r) { a = r.Start; duration = Math.Min(duration, r.End - r.Start); }
-        else if (asset == null || duration <= 0 || kind == "image") duration = Math.Min(duration, doc.Length - a);
+        else if (!beyond && (asset == null || duration <= 0 || kind == "image")) duration = Math.Min(duration, doc.Length - a);
         var item = new Layer
         {
             Kind = kind, AssetId = asset?.Id ?? Guid.Empty, Start = a, End = a + duration,
@@ -48,10 +50,12 @@ internal sealed partial class Editor
         Change(() =>
         {
             if (asset?.RecordingId != null && doc.AssetById(asset.Id) == null) doc.Assets.Add(asset);
-            if (item.End > doc.Length + .001) doc.Freeze(doc.Length, item.End - doc.Length);
+            if (beyond) doc.ExtendTo(item.End);
+            else if (item.End > doc.Length + .001) doc.Freeze(doc.Length, item.End - doc.Length);
             item.End = Math.Min(doc.Length, item.End);
             doc.Layers.Add(item);
         }, retime: false);
+        if (beyond) KeepTimeScale(oldLength);
         SelectLayer(item, true);
         if (kind == "title") EditLayerText(item);
     }

@@ -21,13 +21,30 @@ internal sealed partial class Editor
             protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.ListItem;
         }
     }
+    (int First, int Last)? SelectedPrimary()
+    {
+        if (doc == null || group.Count < 2 || group.Any(t => t.Track != Part.Clip)) return null;
+        int from = doc.Clips.FindIndex(c => !c.IsGap && Selected(Part.Clip, c.Lineage));
+        int to = doc.Clips.FindLastIndex(c => !c.IsGap && Selected(Part.Clip, c.Lineage));
+        if (from < 0 || from >= to) return null;
+        for (int i = from; i <= to; ++i)
+            if (!doc.Clips[i].IsGap && !Selected(Part.Clip, doc.Clips[i].Lineage)) return null;
+        return (from, to);
+    }
+    PrimaryPlacement DragPlacement(int index)
+    {
+        if (SelectedPrimary() is { } block && index >= block.First && index <= block.Last)
+            return new PrimaryPlacement(doc!, block.First, block.Last, seek.Value);
+        return new PrimaryPlacement(doc!, index, index, seek.Value);
+    }
     // A move translates the full card by the pointer delta. Source trims
     // and the grab offset do not affect the destination on the output axis.
     void PreviewPlacement(PrimaryPlacement move, double distance, double pixels, double mouse, Border line, bool overlay)
     {
         if (doc == null || clipViews.Count != doc.Clips.Count) return;
         double requested = move.Start + distance / pixels;
-        move.Move(requested, ShouldSnap ? 4 / pixels : 0);
+        move.Move(requested, MainSnapRadius(pixels));
+        if (group.Count > 0) groupArt.RenderTransform = new TranslateTransform((move.Destination - move.Start) * pixels, 0);
         for (int i = 0; i < clipViews.Count; ++i)
         {
             var view = clipViews[i];
@@ -42,12 +59,17 @@ internal sealed partial class Editor
         Canvas.SetLeft(line, Math.Max(0, move.Destination * pixels - 1.5));
         string label = Timecode(move.Destination) + " – " + Timecode(move.Destination + move.Length);
         if (overlay) label = Text("移至叠加轨", "Move to overlay");
+        else if (move.Guide.HasValue) label += Text("  ·  已吸附，按住 Ctrl 解除", "  ·  Snapped, hold Ctrl to release");
         else if (move.Pushed) label += Text("  ·  推开后续片段", "  ·  Shift later clips");
         ShowDragHud(mouse, 2, label);
     }
+    // Fit view can put minutes of video into a few pixels. Limit the
+    // magnet in time as well as distance so it cannot pull a long edit back.
+    double MainSnapRadius(double pixels) => ShouldSnap ? Math.Min(.08, 4 / pixels) : 0;
 
     void ResetPlacement()
     {
+        groupArt.RenderTransform = Transform.Identity;
         foreach (var view in clipViews)
         {
             view.Shift.X = view.Shift.Y = 0;
@@ -64,7 +86,9 @@ internal sealed partial class Editor
         if (doc == null || !move.Moved || !move.Fits(doc)) return;
         var (order, index) = move.Build();
         double oldLength = doc.Length;
+        var block = SelectedPrimary() != null ? group.ToArray() : [];
         ClearSecondarySelection();
+        group.UnionWith(block);
         Change(() => doc.Clips = order, index, keepBlankTime: true);
         if (doc.Clips != order) return;
         KeepTimeScale(oldLength);

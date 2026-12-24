@@ -247,6 +247,18 @@ public sealed partial class Project
         time = Math.Clamp(time, 0, Length);
         var (i, source) = Map(time);
         var clip = Clips[i];
+        if (clip.IsGap && !insert.IsGap && clip.End - source > .00001)
+        {
+            // Dragging into empty space fills it first. Only the portion
+            // that does not fit moves subsequent material.
+            Clips.RemoveAt(i);
+            if (source - clip.Start > .00001) Clips.Insert(i++, clip with { End = source });
+            Clips.Insert(i, insert);
+            double resume = source + insert.Length * clip.Speed;
+            if (clip.End - resume > .00001)
+                Clips.Insert(i + 1, clip with { Start = resume, Scene = GapScene() });
+            return i;
+        }
         if (source - clip.Start > .00001 && clip.End - source > .00001)
         {
             Clips[i] = clip with { End = source };
@@ -345,6 +357,13 @@ public sealed partial class Project
             pair.First.Lineage == pair.Second.Lineage && pair.First.Start == pair.Second.Start &&
             pair.First.End == pair.Second.End && pair.First.Speed == pair.Second.Speed)) return;
         var mapping = new List<Slice>();
+        // Placing new media over an empty region keeps overlay titles,
+        // captions and independent sound that were already on the gap.
+        if (!keepBlankTime && old.Clips.Any(c => c.IsGap))
+        {
+            var material = old.Clips.Where(c => !c.IsGap).Select(c => c.Lineage).ToHashSet();
+            keepBlankTime = Clips.Any(c => !c.IsGap && !material.Contains(c.Lineage));
+        }
         double oldHead = 0;
         var prior = old.Clips.Select(c => { double at = oldHead; oldHead += c.Length; return (c, at); }).ToLookup(p => p.c.Lineage);
         double newHead = 0;

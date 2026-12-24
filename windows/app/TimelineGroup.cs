@@ -124,6 +124,7 @@ internal sealed partial class Editor
                 DrawGroup(); RefreshClipSelectionVisuals(); Inspect();
                 return;
             }
+            if (clicked is { Track: Part.Clip } primary && group.Contains(primary) && SelectedPrimary() != null) return;
             moving = clicked.HasValue && group.Contains(clicked.Value) && CanMoveGroup();
             if (!moving && clicked != null)
             {
@@ -166,7 +167,7 @@ internal sealed partial class Editor
                         .SelectMany(t => new[] { t - limits.Start, t - limits.End }).MinBy(d => Math.Abs(d - distance));
                     if (Math.Abs(target - distance) * TrackWidth() / doc.Length < 7) distance = target;
                 }
-                delta = Math.Clamp(distance, -limits.Start, Math.Max(0, doc.Length - limits.End));
+                delta = Math.Clamp(distance, -limits.Start, Math.Max(0, 1e7 - limits.End));
                 DrawGroup(hits, delta * TrackWidth() / doc.Length);
                 ShowDragHud(at.X, 2, $"{delta:+0.00;-0.00;0.00} s");
             }
@@ -200,7 +201,7 @@ internal sealed partial class Editor
         };
     }
 
-    bool CanMoveGroup() => group.Count > 0 && group.All(t => t.Track is Part.Caption or Part.Layer);
+    bool CanMoveGroup() => group.Count > 0 && (group.All(t => t.Track is Part.Caption or Part.Layer) || SelectedPrimary() != null);
     static ExportInterval GroupExtent(Project p, HashSet<Target> selected)
     {
         double lo = p.Length, hi = 0;
@@ -224,16 +225,26 @@ internal sealed partial class Editor
     void MoveGroup(double seconds)
     {
         if (doc is not { } p || !CanMoveGroup()) return;
+        if (SelectedPrimary() is { } primary)
+        {
+            var move = new PrimaryPlacement(p, primary.First, primary.Last, CursorTime);
+            move.Move(move.Start + seconds);
+            ApplyPlacement(move);
+            return;
+        }
         var limits = GroupExtent(p, group);
-        double shift = Math.Clamp(seconds, -limits.Start, Math.Max(0, p.Length - limits.End));
+        double shift = Math.Clamp(seconds, -limits.Start, Math.Max(0, 1e7 - limits.End));
         if (Math.Abs(shift) < .000001) return;
+        double previousLength = p.Length;
         Change(() =>
         {
+            p.ExtendTo(limits.End + shift);
             p.Captions = p.Captions.Select(c => Selected(Part.Caption, c.Id) ?
                 c with { Start = Math.Max(0, c.Start + shift), End = c.End + shift, Edited = true } : c).OrderBy(c => c.Start).ToList();
             foreach (var layer in p.Layers.Where(l => Selected(Part.Layer, l.Id)))
             { layer.Start = Math.Max(0, layer.Start + shift); layer.End += shift; }
         }, retime: false);
+        KeepTimeScale(previousLength);
     }
 
     void DeleteGroup()
@@ -270,12 +281,10 @@ internal sealed partial class Editor
         if (old.Layers.Any(l => selected.Contains(new(Part.Layer, l.Id)) && l.AssetId != Guid.Empty && d.AssetById(l.AssetId) == null) ||
             old.Clips.Any(c => selected.Contains(new(Part.Clip, c.Lineage)) && c.SourceId != Guid.Empty && d.Source(c) == null))
         { ShowToast(Text("已找不到原素材，请重新复制", "Source missing. Copy the selection again.")); return; }
-        double at = seek.Value;
-        if (d.Length - at < .001 && !selected.Any(s => s.Track == Part.Clip))
-        {
-            ShowToast(Text("请将播放头移至片尾之前。", "Move the playhead before the end.")); return;
-        }
-        double offset = at - GroupExtent(old, selected).Start;
+        double at = CursorTime;
+        var bounds = GroupExtent(old, selected);
+        double offset = at - bounds.Start;
+        double oldLength = d.Length;
         ClearSecondarySelection();
         Change(() =>
         {
@@ -293,6 +302,8 @@ internal sealed partial class Editor
             }
             d.ReconcileTiming(before);
             foreach (var (slot, children) in companions) d.PasteCompanions(slot, children);
+            if (!selected.Any(s => s.Track == Part.Clip) && selected.Any(s => s.Track is Part.Layer or Part.Caption))
+                d.ExtendTo(at + bounds.End - bounds.Start);
             var owned = companions.SelectMany(x => x.Children).Select(l => l.Id).ToHashSet();
             foreach (var cue in old.Captions.Where(c => selected.Contains(new(Part.Caption, c.Id))))
             {
@@ -330,6 +341,7 @@ internal sealed partial class Editor
                 d.Effects.Add(copy); group.Add(new(Part.Effect, copy.Id));
             }
         }, retime: false);
+        if (at >= oldLength) { KeepTimeScale(oldLength); JumpTo(at); }
     }
 
     void GroupInspector()

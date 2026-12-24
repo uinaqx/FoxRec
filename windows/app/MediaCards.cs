@@ -152,7 +152,9 @@ internal sealed partial class Editor
             var take = new Clip(0, source.Duration, 1, sourceScene) { SourceId = source.Id, Group = Guid.NewGuid() };
             if (at is double t)
             {
+                double before = doc.Length;
                 Change(() => doc.InsertAt(t, take));
+                if (t > before) KeepTimeScale(before);
                 SetTime(t, true); QueueStill(true);
             }
             else Change(() => doc.Clips.Add(take), doc.Clips.Count);
@@ -187,7 +189,7 @@ internal sealed partial class Editor
             ? Text("单击恢复到主轨", "Click to restore to the timeline")
             : Text("单击定位，拖到主轨插入，拖到画布添加画中画", "Click to locate. Drop on the main track to insert or on the canvas to overlay."));
         var card = BrowserCard(source.Name, detail, "media.take." + source.Id.ToString("N"), preview, Locate, () => [
-            (Text("插入到播放头", "Insert at playhead"), () => AddRecording(source, false, seek.Value)),
+            (Text("插入到播放头", "Insert at playhead"), () => AddRecording(source, false, CursorTime)),
             (Text("添加为无声画中画", "Add as silent overlay"), () => AddRecording(source, true)),
             (Text("将完整录屏追加到主轨", "Append full recording"), () => AddRecording(source, false)),
             (Text("录制详情", "Recording details"), () => ShowRecordingDetails(source.Id)),
@@ -197,7 +199,7 @@ internal sealed partial class Editor
             (Text("在文件夹中显示", "Show in folder"), () => FileLocations.OpenFolder(folder))
         ], drag: DragRecording, dragId: source.Id, favorite: SaveVideo, help: help,
             monitor: () => PreviewSource(file, "video", source.Name + Text(" · 录屏原画", " · Screen only"),
-                Text("插入主轨", "Insert"), () => AddRecording(source, false, seek.Value)));
+                Text("插入主轨", "Insert"), () => AddRecording(source, false, CursorTime)));
         if (clip != null)
         {
             var input = d.ForSource(clip);

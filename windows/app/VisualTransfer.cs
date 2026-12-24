@@ -241,8 +241,10 @@ internal sealed partial class Editor
             stop.Token.ThrowIfCancellationRequested();
             if (doc != current) return;
             operation = null;
+            double previous = current.Length;
             ClearSecondarySelection();
             Change(() => current.Restore(next), index, retime: false);
+            if (at > previous) KeepTimeScale(previous);
             if (ReferenceEquals(current.Clips, next.Clips)) batch.Commit();
         }
         catch (OperationCanceledException) { }

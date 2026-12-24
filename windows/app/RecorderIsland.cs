@@ -121,7 +121,13 @@ internal sealed class RecorderIsland : Window
                     Numbers = new() { ["width"] = 40, ["height"] = 44 },
                     Children = [new ViewNode { Kind = "ink", Value = "secondary", Children = [views.Icons["settings"]] }] }, node] }
             : node with { Children = node.Children.Select(WithSettings).ToArray() };
-        return views.Draw(WithSettings(setup), new() { Invoke = Act, Drag = DragMove });
+        var toolbar = views.Draw(WithSettings(setup), new() { Invoke = Act, Drag = DragMove });
+        if (FindButton(toolbar, "recorder.settings") is { } gear)
+        {
+            AutomationProperties.SetAcceleratorKey(gear, "Ctrl+,");
+            gear.ToolTip = Text("设置   Ctrl+,", "Settings   Ctrl+,");
+        }
+        return toolbar;
     }
     void Render()
     {

@@ -59,5 +59,54 @@ internal static partial class Verification
         }
         Check(!SolidCard.Valid(double.NaN, "#FFFFFF") && !SolidCard.Valid(-1, "#111111") &&
             !SolidCard.Valid(1, "white") && !SolidCard.Valid(1, "#000000AA"), "invalid card accepted");
+        CheckEmptyLead(folder, p.Asset(audio.File)!, ct);
+    }
+
+    static void CheckEmptyLead(string folder, string existingFixture, CancellationToken ct)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(folder, "positioned-media")).FullName;
+        var chart = Path.Combine(folder, "camera-primary", "screen.mp4");
+        File.Copy(chart, Path.Combine(dir, "screen.mp4"));
+        File.Copy(chart, Path.Combine(dir, "camera.mp4"));
+        File.Copy(existingFixture, Path.Combine(dir, "system.wav"));
+        var project = Project.Create(dir);
+        var clip = new Clip(0, 1, 1, new Scene { CameraHidden = true, Intro = false, AutoZoom = false, Padding = 0, Shadow = false });
+        project.Clips = [clip];
+        project.SmoothCuts = true;
+        var zoom = Editor.NewDirectZoom(project, clip, .4)!;
+        zoom.Scene.Zoom = 2; zoom.Scene.FocusX = .25;
+        project.Effects.Add(zoom);
+        var move = new PrimaryPlacement(project, 0, 0, 0);
+        move.Move(.5);
+        project.PlacePrimary(move.Build().Clips, project.Snapshot());
+        project.Save();
+        var reopened = Project.Open(project.ProjectFile);
+        Check(reopened.Clips is [{ IsGap: true, Frozen: true }, { IsGap: false }] && reopened.Length == 1.5,
+            "material gap persistence");
+        string movie = Path.Combine(dir, "moved.mp4");
+        Media.Export(reopened, movie, 180, 60, false, ct, _ => { });
+        using var decoded = new Decoder(movie, 0, 320, 180, 60, ct);
+        for (int n = 0; n < 90; ++n)
+        {
+            Check(decoded.Next(), "short positioned export at frame " + n);
+            var left = decoded.Frame.GetPixel(84, 90);
+            var right = decoded.Frame.GetPixel(238, 90);
+            if (n < 30)
+                Check(left.Red + left.Blue + right.Red + right.Blue < 20, "camera or screen visible inside gap at " + n);
+            else Check(left.Red > 145 && left.Blue < 70, "missing left half after gap at " + n);
+            if (n is 30 or 89) Check(right.Blue > 115 && right.Red < 80, "missing right half at " + n);
+            if (n is >= 54 and <= 62) Check(right.Red > 145 && right.Blue < 70, "wheel zoom missing in MP4 at " + n);
+        }
+        string pcm = Path.Combine(dir, "timing.pcm");
+        Tools.Run(["-v", "error", "-nostdin", "-i", movie, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", pcm], ct);
+        var data = File.ReadAllBytes(pcm);
+        int Peak(int from, int to)
+        {
+            int peak = 0;
+            for (int n = from; n < to; ++n) peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(data, n * 2)));
+            return peak;
+        }
+        Check(data.Length >= 48000 * 2 * 1.48 && Peak(0, 22000) < 8 && Peak(24000, 47000) > 200,
+            "source sound did not move by half a second");
     }
 }

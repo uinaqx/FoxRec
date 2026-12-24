@@ -24,7 +24,7 @@ internal sealed partial class Editor
     {
         if (doc is not { } project || operation != null) return;
         PausePlayer();
-        double at = seek.Value;
+        double at = CursorTime;
         var next = project.Snapshot();
         using var cancel = operation = new CancellationTokenSource();
         using var files = new Imports(next, cancel.Token);
@@ -32,6 +32,7 @@ internal sealed partial class Editor
         {
             int selected = await Task.Run(() =>
             {
+                next.ExtendTo(at);
                 int i = files.InsertSolid(at, seconds, color);
                 next.Validate();
                 return i;
@@ -39,8 +40,10 @@ internal sealed partial class Editor
             cancel.Token.ThrowIfCancellationRequested();
             if (doc != project) return;
             operation = null;
+            double previous = project.Length;
             ClearSecondarySelection();
             Change(() => project.Restore(next), selected, retime: false);
+            if (at > previous) KeepTimeScale(previous);
             if (ReferenceEquals(project.Clips, next.Clips)) files.Commit();
         }
         catch (OperationCanceledException) { }
@@ -105,8 +108,8 @@ internal sealed partial class Editor
                 CultureInfo.InvariantCulture, out seconds) && SolidCard.Valid(seconds, color);
             help.Foreground = insert.IsEnabled ? DS.SecondaryText : DS.DestructiveInk;
             help.Text = insert.IsEnabled
-                ? Text($"从 {Timecode(seek.Value)} 开始，后续画面与声音后移 {seconds:0.##} 秒。",
-                    $"Start at {Timecode(seek.Value)} and move later clips and audio forward by {seconds:0.##} s.")
+                ? Text($"从 {Timecode(CursorTime)} 开始，时长 {seconds:0.##} 秒，优先填入空白。",
+                    $"Start at {Timecode(CursorTime)} for {seconds:0.##} s. Fills available space first.")
                 : Text("请输入 6 位十六进制颜色和 0.05 至 3600 秒的时长。", "Enter a six-digit hex colour and 0.05 to 3600 seconds.");
         }
         duration.TextChanged += (_, _) => RefreshCard();
