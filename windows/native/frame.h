@@ -45,8 +45,27 @@ struct StageTiming {
     }
 };
 
+// A feature-level or vendor check cannot tell us how long a particular
+// adapter will block on readback. Measure real-size work in QPC ticks, keep
+// headroom for encoding, and catch devices that slow down during a take.
+struct ColorBudget {
+    int64_t cpu = 0, gpu = 0;
+    int strikes = 0;
+    bool fallback = false;
+    bool worthUsing(int fps) const noexcept {
+        return cpu > 0 && gpu > 0 && gpu * fps <= 5000000 && gpu * 100 < cpu * 95;
+    }
+    bool overloaded(int64_t cost, int fps) noexcept {
+        if (cost * fps > 7500000) ++strikes;
+        else if (strikes > 0) --strikes;
+        if (strikes >= 3) fallback = true;
+        return fallback;
+    }
+};
+
 struct CaptureTiming {
     StageTiming readback, conversion;
+    ColorBudget color;
     int64_t lastUpdate = -1, lateArrivals = 0, held = 0, longestHold = 0, prefetched = 0;
     int64_t missed = 0, currentHold = 0, slowWrites = 0, maxWrite = 0;
     void sampled(bool fresh, bool waited, int64_t at, int64_t gaps) noexcept {

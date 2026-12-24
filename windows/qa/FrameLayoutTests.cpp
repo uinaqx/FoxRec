@@ -42,6 +42,15 @@ int main() {
     assert(arrivalBudget(30, 333333, 333333, 0) == 60000);
     assert(!arrivalBudget(30, 333333, 400000, 0));
     assert(!arrivalBudget(15, 333333, 333333, 0));
+    assert((!ColorBudget{40000,246000}.worthUsing(60)));
+    assert((!ColorBudget{40000,39200}.worthUsing(60)));
+    assert((ColorBudget{32000,21600}.worthUsing(60)));
+    assert((!ColorBudget{140000,99000}.worthUsing(60)));
+    assert((ColorBudget{140000,99000}.worthUsing(30)));
+    ColorBudget load;
+    assert(!load.overloaded(246000, 60) && !load.overloaded(10000, 60) && !load.strikes);
+    assert(!load.overloaded(246000, 60) && !load.overloaded(246000, 60) && load.overloaded(246000, 60));
+    assert(load.overloaded(0, 60));
     CaptureTiming timing;
     assert(timing.readback.p95Ms() == 0 && timing.readback.meanMs() == 0);
     for (int i = 0; i < 19; ++i) timing.readback.add(24999);

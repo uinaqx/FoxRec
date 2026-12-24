@@ -365,15 +365,21 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         close(session);
         close(pool);
     };
+    CaptureTiming timing;
     ScreenOutput movie(w, h, fps, compatibility, followSource);
     if (gpuColor && movie.acceptsNV12() && gpu420::hardware(gpu.get()) &&
         int64_t(w) * h >= 1280 * 720 && int64_t(w) * h <= 4096 * 2304) {
         try {
             compact = gpu420::Converter::create(gpu.get(), context.get(), w, h);
-            if (!compact) report("GPU colour self-test did not match. Using CPU conversion.");
+            if (compact) {
+                timing.color = compact->benchmark(context.get(), staging.get());
+                if (!timing.color.worthUsing(fps)) compact.reset();
+            } else report("GPU colour self-test did not match. Using CPU conversion.");
         } catch (const winrt::hresult_error&) {
+            compact.reset();
             report("GPU colour conversion unavailable. Using CPU conversion.");
         } catch (const std::bad_alloc&) {
+            compact.reset();
             report("GPU colour conversion unavailable. Using CPU conversion.");
         }
     }
@@ -385,7 +391,6 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     cadence << "ticks,samples,updated,submitted,identical,checkpoints,missed,writerDropped\n";
     FrameWait wait;
     Take take;
-    CaptureTiming timing;
     CaptureResources resources;
     take.prepareAudio(mask, parent);
     Presentation desktopItems;
@@ -528,6 +533,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 // the very same pixels on the CPU, then stay on that path.
                 context->CopyResource(staging.get(), compact->image.get());
                 compact.reset();
+                timing.color.fallback = true;
                 stagedPlanar = false;
                 report("GPU colour readback failed. Using CPU conversion.");
                 resource = staging.get();
@@ -540,7 +546,13 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                                          stagedPlanar ? compact->stride : map.RowPitch, stagedPlanar); }
             catch (...) { context->Unmap(resource, 0); throw; }
             context->Unmap(resource, 0);
-            timing.conversion.add(clock100() - mappedAt);
+            auto convertedAt = clock100();
+            timing.conversion.add(convertedAt - mappedAt);
+            if (stagedPlanar && timing.color.overloaded(copyCost + convertedAt - beginMap, fps)) {
+                // This picture is complete. Switch the next one, retaining
+                // the same NV12 queue, source clock and comparison buffer.
+                compact.reset();
+            }
             staged = false;
             ++delivered;
             fresh = true;

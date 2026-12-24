@@ -300,6 +300,8 @@ public:
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
             << ",\"mapped\":" << timing.readback.count
             << ",\"gpuConverted\":" << gpuFrames
+            << ",\"gpuTrialMs\":" << timing.color.gpu / 1e4 << ",\"cpuTrialMs\":" << timing.color.cpu / 1e4
+            << ",\"gpuFallback\":" << (timing.color.fallback ? "true" : "false")
             << ",\"readbackMs\":" << timing.readback.meanMs() << ",\"readbackP95Ms\":" << timing.readback.p95Ms()
             << ",\"convertMs\":" << timing.conversion.meanMs() << ",\"convertP95Ms\":" << timing.conversion.p95Ms()
             << ",\"slowWrites\":" << timing.slowWrites << ",\"maxWriteMs\":" << timing.maxWrite / 1e4

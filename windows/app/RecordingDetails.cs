@@ -99,6 +99,10 @@ internal sealed class RecordingDetails
                     {
                         if (Counter("gpuConverted", out var accelerated) && accelerated <= countMapped)
                             stats.Add((Text("GPU 转换 / 总回读", "GPU converted / total reads"), $"{accelerated} / {countMapped}"));
+                        if (Number(video, "gpuTrialMs") is > 0 and var gpu && Number(video, "cpuTrialMs") is > 0 and var cpu)
+                            stats.Add((Text("录前测速 · GPU / CPU", "Before capture · GPU / CPU"), $"{gpu:0.##} / {cpu:0.##} ms"));
+                        if (video.TryGetProperty("gpuFallback", out var fallback) && fallback.ValueKind == JsonValueKind.True)
+                            stats.Add((Text("转换路径", "Colour conversion"), Text("已切回 CPU", "Switched to CPU")));
                         string Cost(string key) => $"{Number(video, key + "Ms"):0.##} / " +
                             (Number(video, key + "P95Ms") >= 50 ? "≥50" : $"{Number(video, key + "P95Ms"):0.##}") + " ms";
                         stats.Add((Text("画面回读 · 均值 / P95", "Readback · mean / P95"), Cost("readback")));

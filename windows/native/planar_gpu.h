@@ -3,9 +3,11 @@
 #include <d3dcompiler.h>
 #include <winrt/base.h>
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <vector>
 #include "planar.h"
+#include "frame.h"
 
 // Compute the same BT.709 limited-range bytes as planar::convert<true>.
 // This is an optimization for hardware D3D11 devices. WARP is used by the
@@ -149,6 +151,32 @@ struct Converter {
             same = !std::memcmp(expected.data() + y * width, static_cast<const BYTE*>(map.pData) + y * stride, width);
         context->Unmap(staging.get(), 0);
         return same;
+    }
+
+    ColorBudget benchmark(ID3D11DeviceContext* context, ID3D11Texture2D* cpuStaging) const {
+        // No desktop content is read. Warm both paths at the final resolution
+        // before publishing the recording epoch. The private image starts as a
+        // BGRA test pattern, reused as scratch space after it is uploaded.
+        std::vector<uint8_t> scratch(size_t(width) * height * 4, 0x53);
+        context->UpdateSubresource(image.get(), 0, nullptr, scratch.data(), width * 4, 0);
+        auto measure = [&](bool useGpu) {
+            const auto start = std::chrono::steady_clock::now();
+            ID3D11Resource* resource = cpuStaging;
+            if (useGpu) { convert(context); resource = staging.get(); }
+            else context->CopyResource(cpuStaging, image.get());
+            D3D11_MAPPED_SUBRESOURCE map{};
+            check_hresult(context->Map(resource, 0, D3D11_MAP_READ, 0, &map));
+            if (useGpu) std::memcpy(scratch.data(), map.pData, size_t(stride) * height * 3 / 2);
+            else planar::convert<true>(static_cast<const BYTE*>(map.pData), width, height, scratch.data(), map.RowPitch);
+            context->Unmap(resource, 0);
+            using Ticks = std::chrono::duration<int64_t, std::ratio<1,10000000>>;
+            return std::chrono::duration_cast<Ticks>(std::chrono::steady_clock::now() - start).count();
+        };
+        // Best of two excludes one-time resource and shader initialization.
+        auto cpu = measure(false), gpu = measure(true);
+        gpu = std::min(gpu, measure(true));
+        cpu = std::min(cpu, measure(false));
+        return {cpu, gpu};
     }
 
     static std::unique_ptr<Converter> create(ID3D11Device* device, ID3D11DeviceContext* context, UINT w, UINT h) {

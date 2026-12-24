@@ -117,7 +117,7 @@ jobs:
           $dir = "$env:RUNNER_TEMP/control-source"
           New-Item -Type Directory -Force "$control/tools" | Out-Null
           Copy-Item "windows/vendor$part/*.exe","windows/vendor$part/*.dll" "$control/tools"
-          ./DynamicCapture.exe "$control/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
+          ./DynamicCapture.exe "$control/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source-cpu
           if ($LASTEXITCODE) { throw 'Control recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$control/tools" --source
       - name: Measure original frame IDs without an encoder

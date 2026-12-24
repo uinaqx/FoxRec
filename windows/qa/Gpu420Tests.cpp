@@ -33,6 +33,16 @@ int main() {
         test(3840, 2160);
         auto checked = gpu420::Converter::create(device.get(), context.get(), 134, 66);
         if (!checked || !checked->verify(context.get())) throw std::runtime_error("Production adapter self-test");
+        D3D11_TEXTURE2D_DESC desc{};
+        checked->image->GetDesc(&desc);
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        desc.Usage = D3D11_USAGE_STAGING;
+        winrt::com_ptr<ID3D11Texture2D> cpu;
+        winrt::check_hresult(device->CreateTexture2D(&desc, nullptr, cpu.put()));
+        auto budget = checked->benchmark(context.get(), cpu.get());
+        if (!budget.cpu || !budget.gpu || !checked->verify(context.get(), 66))
+            throw std::runtime_error("Benchmark or first frame after warm-up");
         try {
             gpu420::Converter invalid(device.get(), shader, 193, 480);
             throw std::runtime_error("Odd width accepted");
