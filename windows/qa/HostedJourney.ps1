@@ -5,14 +5,6 @@ param([Parameter(Mandatory)][string]$Exe,[Parameter(Mandatory)][string]$Output,[
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     (Test-Path -LiteralPath $Output)) { throw 'Use a clean hosted test profile and a new scratch directory.' }
-if ($env:RUNNER_ARCH -eq 'arm64' -and !$ChartDesktop) {
-    # CheckCharts built this VM-only helper. Keep pointer input isolated
-    # from onboarding windows that may cover a hosted ARM desktop.
-    & "$env:RUNNER_TEMP/ChartDesktop.exe" $Exe $Output $PSCommandPath
-    if ($LASTEXITCODE) { throw "Isolated pointer and editor checks failed ($LASTEXITCODE)" }
-    Get-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
-    return
-}
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @"
 using System;
@@ -136,76 +128,86 @@ function Press-Control($Root,[string]$Key,[switch]$ByName) {
     Write-Host "Invoked $Key"
 }
 try {
-    $projects = Join-Path $Output '录屏 project'
-    $settings = @{ ProjectsFolder=$projects; DefaultSystemAudio=$false; DefaultCamera=$false; DefaultMicrophone=$false; PreviewHeight=360; EditorTourSeen=$true; TimelineSnap=$false }
-    [IO.File]::WriteAllText("$profileDir/settings.json", ($settings | ConvertTo-Json))
-    [IO.File]::WriteAllText("$profileDir/language",'zh')
-    [IO.File]::WriteAllText("$profileDir/recorder.mode",'display')
-    $signalHost = (Get-Command pwsh.exe).Source
-    $fixture = Start-Process $signalHost -WindowStyle Hidden -PassThru -RedirectStandardError "$Output/signal-error.txt" -RedirectStandardOutput "$Output/signal-output.txt" -ArgumentList @('-NoProfile','-NonInteractive','-Sta','-ExecutionPolicy','RemoteSigned','-File',('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $Output),'-Seconds',180)
-    $null = Wait-For 'synthetic window' {
-        if ($fixture.HasExited) { throw "Chart process exited with $($fixture.ExitCode)" }
-        Test-Path -LiteralPath "$Output/handle"
-    }
-    $app = Start-Process $Exe -PassThru
-    $island = Find-Window 'FoxRec'
-    $startHandle = [IntPtr]$island.Current.NativeWindowHandle
-    foreach ($section in 'recording','editor') {
-        Press-Control $island 'recorder.settings'
-        $preferences = Find-Window '设置 · FoxRec'
-        $handle = [IntPtr]$preferences.Current.NativeWindowHandle
-        if ([AffinityQA]::GetWindow($handle,4) -ne $startHandle -or $preferences.Current.IsOffscreen) {
-            throw 'Settings must be visible and owned by the original recorder'
+    if ($ChartDesktop) {
+        # Use only a fresh copy of this job's just-recorded synthetic window.
+        # WGC capture itself and the normal launch continue on the shell desktop.
+        $take = Join-Path (Split-Path -Parent $Output) 'pointer-input'
+        $doc = Join-Path $take 'project.foxrec'
+        if (!(Test-Path -LiteralPath $doc -PathType Leaf)) { throw 'Missing chart recording for pointer test' }
+        $app = Start-Process $Exe -PassThru -ArgumentList ('"{0}"' -f $doc)
+        $editor = Find-Window '* · FoxRec'
+    } else {
+        $projects = Join-Path $Output '录屏 project'
+        $settings = @{ ProjectsFolder=$projects; DefaultSystemAudio=$false; DefaultCamera=$false; DefaultMicrophone=$false; PreviewHeight=360; EditorTourSeen=$true; TimelineSnap=$false }
+        [IO.File]::WriteAllText("$profileDir/settings.json", ($settings | ConvertTo-Json))
+        [IO.File]::WriteAllText("$profileDir/language",'zh')
+        [IO.File]::WriteAllText("$profileDir/recorder.mode",'display')
+        $signalHost = (Get-Command pwsh.exe).Source
+        $fixture = Start-Process $signalHost -WindowStyle Hidden -PassThru -RedirectStandardError "$Output/signal-error.txt" -RedirectStandardOutput "$Output/signal-output.txt" -ArgumentList @('-NoProfile','-NonInteractive','-Sta','-ExecutionPolicy','RemoteSigned','-File',('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $Output),'-Seconds',180)
+        $null = Wait-For 'synthetic window' {
+            if ($fixture.HasExited) { throw "Chart process exited with $($fixture.ExitCode)" }
+            Test-Path -LiteralPath "$Output/handle"
         }
-        Press-Control $preferences "settings.section.$section"
-        $null = Find-Control $preferences $(if ($section -eq 'editor') { 'settings.workspace.reset' } else { '60 FPS' })
-        $preferences.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
-        $null = Wait-For 'return to recorder' { ![AffinityQA]::Titles($app.Id).ContainsKey($handle) -and $island.Current.IsEnabled }
-        if ($island.Current.IsOffscreen -or $app.HasExited) { throw 'Recorder disappeared when closing Settings' }
+        $app = Start-Process $Exe -PassThru
+        $island = Find-Window 'FoxRec'
+        $startHandle = [IntPtr]$island.Current.NativeWindowHandle
+        foreach ($section in 'recording','editor') {
+            Press-Control $island 'recorder.settings'
+            $preferences = Find-Window '设置 · FoxRec'
+            $handle = [IntPtr]$preferences.Current.NativeWindowHandle
+            if ([AffinityQA]::GetWindow($handle,4) -ne $startHandle -or $preferences.Current.IsOffscreen) {
+                throw 'Settings must be visible and owned by the original recorder'
+            }
+            Press-Control $preferences "settings.section.$section"
+            $null = Find-Control $preferences $(if ($section -eq 'editor') { 'settings.workspace.reset' } else { '60 FPS' })
+            $preferences.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+            $null = Wait-For 'return to recorder' { ![AffinityQA]::Titles($app.Id).ContainsKey($handle) -and $island.Current.IsEnabled }
+            if ($island.Current.IsOffscreen -or $app.HasExited) { throw 'Recorder disappeared when closing Settings' }
+        }
+        Write-Host 'PASS launch to settings twice, visible ownership, recording and editing pages and same recorder after close'
+        for ($i=0; $i -lt 5; $i++) {
+            $source = Find-Control $island 'recorder.source'
+            if ($source.Current.Name -eq '窗口') { break }
+            Press-Control $island 'recorder.source'
+            Start-Sleep -Milliseconds 200
+        }
+        if ($source.Current.Name -ne '窗口') { throw 'Window mode required' }
+        Press-Control $island 'recorder.start'
+        $picker = Find-Window '录制来源'
+        $list = Find-Control $picker 'recorder.targets'
+        $items = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)
+        $fixtureItem = Wait-For 'test chart' {
+            $list.FindAll([Windows.Automation.TreeScope]::Descendants,$items) | Where-Object { $_.Current.Name -like '*DogSC Signal Studio*' } | Select-Object -First 1
+        }
+        $pattern = $fixtureItem.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+        $pattern.Select()
+        if (!$pattern.Current.IsSelected) { throw 'Test chart not selected' }
+        Press-Control $picker 'recorder.confirm'
+        $null = Wait-For 'recorder ready' { Get-ChildItem -Path "$projects/*/.ready" -Force -ErrorAction SilentlyContinue }
+        $bar = Find-Window 'FoxRec'
+        Start-Sleep -Seconds 2
+        Press-Control $bar 'recorder.recording.marker'
+        Press-Control $bar 'recorder.recording.notes'
+        $notes = Find-Window '悬浮提词器'
+        foreach ($window in $bar,$notes) {
+            [uint32]$affinity=0
+            if (![AffinityQA]::GetWindowDisplayAffinity([intptr]$window.Current.NativeWindowHandle,[ref]$affinity) -or $affinity -ne 17) { throw 'Missing capture exclusion' }
+        }
+        Press-Control $bar 'recorder.recording.pause-resume'
+        Start-Sleep -Milliseconds 1000
+        Press-Control $bar 'recorder.recording.pause-resume'
+        Start-Sleep -Seconds 4
+        $endTake = [Diagnostics.Stopwatch]::StartNew()
+        Press-Control $bar 'recorder.stop'
+        $completion = Find-Window '录制完成'
+        $null = Find-Control $completion 'recording.completion.save'
+        Write-Host "Stop to usable completion card $($endTake.ElapsedMilliseconds) ms"
+        Press-Control $completion 'recording.completion.edit'
+        $editor = Find-Window '* · FoxRec'
+        $doc = (Wait-For 'new project' { Get-ChildItem -Path "$projects/*/project.foxrec" -File }).FullName
+        $take = Split-Path -Parent $doc
+        if ((Test-Path "$take/system.wav") -or (Test-Path "$take/mic.wav") -or (Test-Path "$take/camera.mp4")) { throw 'Unexpected device tracks' }
     }
-    Write-Host 'PASS launch to settings twice, visible ownership, recording and editing pages and same recorder after close'
-    for ($i=0; $i -lt 5; $i++) {
-        $source = Find-Control $island 'recorder.source'
-        if ($source.Current.Name -eq '窗口') { break }
-        Press-Control $island 'recorder.source'
-        Start-Sleep -Milliseconds 200
-    }
-    if ($source.Current.Name -ne '窗口') { throw 'Window mode required' }
-    Press-Control $island 'recorder.start'
-    $picker = Find-Window '录制来源'
-    $list = Find-Control $picker 'recorder.targets'
-    $items = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem)
-    $fixtureItem = Wait-For 'test chart' {
-        $list.FindAll([Windows.Automation.TreeScope]::Descendants,$items) | Where-Object { $_.Current.Name -like '*DogSC Signal Studio*' } | Select-Object -First 1
-    }
-    $pattern = $fixtureItem.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
-    $pattern.Select()
-    if (!$pattern.Current.IsSelected) { throw 'Test chart not selected' }
-    Press-Control $picker 'recorder.confirm'
-    $null = Wait-For 'recorder ready' { Get-ChildItem -Path "$projects/*/.ready" -Force -ErrorAction SilentlyContinue }
-    $bar = Find-Window 'FoxRec'
-    Start-Sleep -Seconds 2
-    Press-Control $bar 'recorder.recording.marker'
-    Press-Control $bar 'recorder.recording.notes'
-    $notes = Find-Window '悬浮提词器'
-    foreach ($window in $bar,$notes) {
-        [uint32]$affinity=0
-        if (![AffinityQA]::GetWindowDisplayAffinity([intptr]$window.Current.NativeWindowHandle,[ref]$affinity) -or $affinity -ne 17) { throw 'Missing capture exclusion' }
-    }
-    Press-Control $bar 'recorder.recording.pause-resume'
-    Start-Sleep -Milliseconds 1000
-    Press-Control $bar 'recorder.recording.pause-resume'
-    Start-Sleep -Seconds 4
-    $endTake = [Diagnostics.Stopwatch]::StartNew()
-    Press-Control $bar 'recorder.stop'
-    $completion = Find-Window '录制完成'
-    $null = Find-Control $completion 'recording.completion.save'
-    Write-Host "Stop to usable completion card $($endTake.ElapsedMilliseconds) ms"
-    Press-Control $completion 'recording.completion.edit'
-    $editor = Find-Window '* · FoxRec'
-    $doc = (Wait-For 'new project' { Get-ChildItem -Path "$projects/*/project.foxrec" -File }).FullName
-    $take = Split-Path -Parent $doc
-    if ((Test-Path "$take/system.wav") -or (Test-Path "$take/mic.wav") -or (Test-Path "$take/camera.mp4")) { throw 'Unexpected device tracks' }
     function Read-Project {
         # Observe the manifest as a single snapshot. The Windows PowerShell
         # file provider can otherwise block an atomic rename during polling.
@@ -229,63 +231,82 @@ try {
     }
     $range.SetValue(1)
     $null = Wait-For 'playhead at split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
-    $editorHandle = [IntPtr]$editor.Current.NativeWindowHandle
-    function Surface([string]$Key) {
-        $control = Find-Control $editor $Key
-        Wait-For "$Key layout" {
-            $r = $control.Current.BoundingRectangle
-            if (!$r.IsEmpty -and $r.Width -gt 30 -and $r.Height -gt 15) { return $r }
+    if (!$ChartDesktop -and $env:RUNNER_ARCH -eq 'arm64') {
+        # Some hosted Windows 11 images put onboarding above the shell.
+        # Exercise the same editor with real pointer input on a clean desktop.
+        $copy = (New-Item -ItemType Directory -Path "$Output/pointer-input").FullName
+        foreach ($file in 'project.foxrec','screen.mp4','pointer.csv','capture-stats.json') {
+            Copy-Item -LiteralPath "$take/$file" -Destination $copy
         }
-    }
-    $canvas = Surface 'editor.preview'
-    $x = [int]($canvas.Left + $canvas.Width * .62)
-    $y = [int]($canvas.Top + $canvas.Height * .44)
-    $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,0,120,$false)
-    Write-Host "Zooming from overview using $inputMode at $x $y"
-    $null = Wait-For 'wheel zoom without selecting or splitting' {
-        $p = Read-Project
-        $lens = @($p.Effects | Where-Object { $_.DirectZoom -and $_.Start -le 1 -and $_.End -gt 1 })
-        $p.Clips.Count -eq 1 -and $lens.Count -eq 1 -and $lens[0].Scene.Zoom -gt 1.1 -and
-            !$lens[0].Scene.AutoZoom -and $lens[0].Scene.FocusX -gt .53 -and $lens[0].Scene.FocusX -lt .95
-    }
-    Press-Control $editor 'timeline.undo'
-    $null = Wait-For 'undo direct zoom' { @((Read-Project).Effects | Where-Object DirectZoom).Count -eq 0 }
-    Press-Control $editor 'inspector.back'
-    Write-Host "PASS direct canvas wheel at 1 second, pointer focus, one clip, no split, saved zoom and undo with $inputMode"
-    foreach ($magnet in $false,$true) {
-        if ($magnet) { Press-Control $editor 'timeline.snap' }
-        $clip = Surface 'timeline.clip.0'
-        $x = [int]($clip.Left + $clip.Width * .24)
-        $y = [int]($clip.Top + $clip.Height / 2)
-        $dx = [int]($clip.Width * .23)
-        $distance = $duration * $dx / ($clip.Width + 2)
-        $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$false)
-        Write-Host "Dragging the only clip $dx px by $inputMode, expecting $distance seconds, snap $magnet"
-        $null = Wait-For 'single clip moved with a gap' {
-            $c = (Read-Project).Clips
-            $c.Count -eq 2 -and $c[0].IsGap -and [Math]::Abs($c[0].End - $distance) -lt .06 -and
-                !$c[1].IsGap -and $c[1].Start -eq 0 -and [Math]::Abs($c[1].End - $duration) -lt .001
+        & "$env:RUNNER_TEMP/ChartDesktop.exe" $Exe "$Output/pointer" $PSCommandPath
+        if ($LASTEXITCODE) { throw "Isolated pointer checks failed ($LASTEXITCODE)" }
+        Get-Content -Encoding UTF8 -LiteralPath "$Output/pointer/test.txt"
+    } else {
+        $editorHandle = [IntPtr]$editor.Current.NativeWindowHandle
+        function Surface([string]$Key) {
+            $control = Find-Control $editor $Key
+            Wait-For "$Key layout" {
+                $r = $control.Current.BoundingRectangle
+                if (!$r.IsEmpty -and $r.Width -gt 30 -and $r.Height -gt 15) { return $r }
+            }
         }
-        $after = Surface 'timeline.clip.1'
-        if ([Math]::Abs($after.Left - $clip.Left - $dx) -gt 6) { throw "Card moved $($after.Left - $clip.Left) px instead of $dx" }
+        $canvas = Surface 'editor.preview'
+        $x = [int]($canvas.Left + $canvas.Width * .62)
+        $y = [int]($canvas.Top + $canvas.Height * .44)
+        $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,0,120,$false)
+        Write-Host "Zooming from overview using $inputMode at $x $y"
+        $null = Wait-For 'wheel zoom without selecting or splitting' {
+            $p = Read-Project
+            $lens = @($p.Effects | Where-Object { $_.DirectZoom -and $_.Start -le 1 -and $_.End -gt 1 })
+            $p.Clips.Count -eq 1 -and $lens.Count -eq 1 -and $lens[0].Scene.Zoom -gt 1.1 -and
+                !$lens[0].Scene.AutoZoom -and $lens[0].Scene.FocusX -gt .53 -and $lens[0].Scene.FocusX -lt .95
+        }
         Press-Control $editor 'timeline.undo'
-        $null = Wait-For 'single clip restored' {
-            (Read-Project).Clips.Count -eq 1 -and [Math]::Abs($range.Current.Maximum - $duration) -lt .001
+        $null = Wait-For 'undo direct zoom' { @((Read-Project).Effects | Where-Object DirectZoom).Count -eq 0 }
+        Press-Control $editor 'inspector.back'
+        Write-Host "PASS direct canvas wheel at 1 second, pointer focus, one clip, no split, saved zoom and undo with $inputMode"
+        foreach ($magnet in $false,$true) {
+            if ($magnet) { Press-Control $editor 'timeline.snap' }
+            $clip = Surface 'timeline.clip.0'
+            $x = [int]($clip.Left + $clip.Width * .24)
+            $y = [int]($clip.Top + $clip.Height / 2)
+            $dx = [int]($clip.Width * .23)
+            $distance = $duration * $dx / ($clip.Width + 2)
+            $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$false)
+            Write-Host "Dragging the only clip $dx px by $inputMode, expecting $distance seconds, snap $magnet"
+            $null = Wait-For 'single clip moved with a gap' {
+                $c = (Read-Project).Clips
+                $c.Count -eq 2 -and $c[0].IsGap -and [Math]::Abs($c[0].End - $distance) -lt .06 -and
+                    !$c[1].IsGap -and $c[1].Start -eq 0 -and [Math]::Abs($c[1].End - $duration) -lt .001
+            }
+            $after = Surface 'timeline.clip.1'
+            if ([Math]::Abs($after.Left - $clip.Left - $dx) -gt 6) { throw "Card moved $($after.Left - $clip.Left) px instead of $dx" }
+            Press-Control $editor 'timeline.undo'
+            $null = Wait-For 'single clip restored' {
+                (Read-Project).Clips.Count -eq 1 -and [Math]::Abs($range.Current.Maximum - $duration) -lt .001
+            }
+            Write-Host "PASS moving the only clip $dx px, exact source bounds, stable scale, snap $magnet and undo with $inputMode"
         }
-        Write-Host "PASS moving the only clip $dx px, exact source bounds, stable scale, snap $magnet and undo with $inputMode"
+        Press-Control $editor 'timeline.snap'
+        $clip = Surface 'timeline.clip.0'
+        $x = [int]($clip.Left + $clip.Width * .64)
+        $dx = [int]($clip.Width * -.21)
+        $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$true)
+        $null = Wait-For 'pan beyond end at fit' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
+        Press-Control $editor 'timeline.fit'
+        $null = Wait-For 'back to fit' { [Math]::Abs((Surface 'timeline.clip.0').Left - $clip.Left) -lt 3 }
+        if ((Read-Project).Clips.Count -ne 1 -or [Math]::Abs($range.Current.Maximum - $duration) -gt .001) { throw 'Pan changed duration' }
+        Write-Host "PASS pan beyond final clip without changing export duration and fit with $inputMode"
+        $range.SetValue(1)
+        $null = Wait-For 'playhead restored before split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
+        if ($ChartDesktop) {
+            $editor.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+            if (!$app.WaitForExit(15000) -or $app.ExitCode) { throw 'Isolated editor failed to close' }
+            'PASS isolated real desktop mouse, canvas wheel, single clip placement, snap and pan' |
+                Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
+            return
+        }
     }
-    Press-Control $editor 'timeline.snap'
-    $clip = Surface 'timeline.clip.0'
-    $x = [int]($clip.Left + $clip.Width * .64)
-    $dx = [int]($clip.Width * -.21)
-    $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$true)
-    $null = Wait-For 'pan beyond end at fit' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
-    Press-Control $editor 'timeline.fit'
-    $null = Wait-For 'back to fit' { [Math]::Abs((Surface 'timeline.clip.0').Left - $clip.Left) -lt 3 }
-    if ((Read-Project).Clips.Count -ne 1 -or [Math]::Abs($range.Current.Maximum - $duration) -gt .001) { throw 'Pan changed duration' }
-    Write-Host "PASS pan beyond final clip without changing export duration and fit with $inputMode"
-    $range.SetValue(1)
-    $null = Wait-For 'playhead restored before split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
     Write-Host "Editing at $($range.Current.Value) / $duration seconds"
     Press-Control $editor '分割'
     $null = Wait-For 'split displayed' { $seek.Current.ItemStatus -eq '主轨 2 段' }
@@ -343,6 +364,7 @@ try {
     Write-Host $summary
 } catch {
     $failure = $_
+    Get-ChildItem -Path "$Output/*/*/capture.log" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 8 }
     try {
         if ($app -and !$app.HasExited) {
             $app.Refresh()
@@ -362,7 +384,7 @@ try {
     throw $failure
 } finally {
     if (Test-Path -LiteralPath "$Output/signal-error.txt") { Get-Content -LiteralPath "$Output/signal-error.txt" -Tail 30 }
-    [IO.File]::WriteAllText("$Output/end-signal",'')
+    if (!$ChartDesktop) { [IO.File]::WriteAllText("$Output/end-signal",'') }
     if ($app -and !$app.HasExited) { $null = $app.CloseMainWindow() }
     foreach ($file in 'settings.json','language','recorder.mode','recent.json') {
         $path = Join-Path $profileDir $file
