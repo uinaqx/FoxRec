@@ -184,23 +184,29 @@ internal sealed partial class Editor
                 Inspect(); DrawLanes();
             }
             else framing = false;
-            if (mode == null && tabKey == "运镜" && !overview)
+            if (mode == null && (overview || tabKey == "运镜"))
             {
                 var activeZoom = doc.EffectAt(EffectKind.Motion, t, clip.Group);
-                if (activeZoom is { DirectZoom: true } && activeZoom.Id == selectedEffect)
+                // Revisiting a zoom after scrubbing, undo or reopen should
+                // not require finding and selecting a small timeline handle.
+                if (activeZoom is { DirectZoom: true, Scene.MotionMode: "zoom" } &&
+                    (activeZoom.Id == selectedEffect || selectedCue == null && selectedLayer == null &&
+                     group.Count == 0 && Range == null && ActiveEffect?.IsIndependentMotion != true))
                 {
                     // Treat the enlarged scene like a photograph. Drag the pixels
                     // under the hand, leaving the focus in cropped source units.
                     using var view = new Composer(doc);
                     var projection = view.ScreenMatrix(seek.Value, (float)still.ActualWidth, (float)still.ActualHeight);
                     if (!projection.TryInvert(out var inverse)) return;
+                    if (selectedEffect != activeZoom.Id || overview || Index != index)
+                        SelectZoomAt(activeZoom, index, seek.Value);
                     var crop = Composer.SourceCrop(doc.SceneAt(clip, t));
                     toSource = SkiaSharp.SKMatrix.Concat(SkiaSharp.SKMatrix.CreateScale(-1 / crop.Width, -1 / crop.Height), inverse);
                     var current = view.InspectCamera(seek.Value);
                     baseX = current.Left + current.Span / 2; baseY = current.Top + current.Span / 2;
                     target = activeZoom.Scene; mode = "lens";
                 }
-                else
+                else if (!overview)
                 {
                     mode = "motion";
                     baseX = pt.X; baseY = pt.Y;

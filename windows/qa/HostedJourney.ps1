@@ -61,14 +61,17 @@ public class AffinityQA {
     public static string Stretch(uint process, IntPtr window, int x, int y, int dx) {
         return Drive(process, window, x, y, dx, 0, false, true);
     }
-    static string Drive(uint process, IntPtr window, int x, int y, int dx, int wheel, bool middle, bool control) {
+    public static string SideScroll(uint process, IntPtr window, int x, int y, int wheel) {
+        return Drive(process, window, x, y, 0, wheel, false, false, true);
+    }
+    static string Drive(uint process, IntPtr window, int x, int y, int dx, int wheel, bool middle, bool control, bool horizontal = false) {
         uint id;
         GetWindowThreadProcessId(window, out id);
         if (id != process || !IsWindowVisible(window)) throw new Exception("Not the chart editor");
         SetForegroundWindow(window);
         System.Threading.Thread.Sleep(100);
         if (!Aim(window, x, y)) throw new Exception("Mouse did not reach the synthetic chart editor");
-        if (wheel != 0) mouse_event(0x800, 0, 0, wheel, UIntPtr.Zero);
+        if (wheel != 0) mouse_event(horizontal ? 0x1000u : 0x800u, 0, 0, wheel, UIntPtr.Zero);
         else {
             try {
                 if (control) { keybd_event(0x11, 0x1d, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); }
@@ -273,6 +276,8 @@ try {
                 !$lens[0].Scene.AutoZoom -and $lens[0].Scene.FocusX -gt .53 -and $lens[0].Scene.FocusX -lt .95
         }
         $startFocus = @((Read-Project).Effects | Where-Object DirectZoom)[0].Scene.FocusX
+        Press-Control $editor 'inspector.back'
+        $null = Find-Control $editor 'editor.workspace.tool.运镜'
         $dx = [int]([Math]::Min(36, $canvas.Width * .06))
         $null = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$false)
         $null = Wait-For 'wheel zoom reframe by dragging' {
@@ -284,7 +289,7 @@ try {
             $zoom = @((Read-Project).Effects | Where-Object DirectZoom)
             $zoom.Count -eq 1 -and [Math]::Abs($zoom[0].Scene.FocusX - $startFocus) -lt .0001
         }
-        Write-Host 'PASS actual picture drag reframes a wheel zoom and undo restores only its focus'
+        Write-Host 'PASS actual picture drag from overview reframes a wheel zoom and undo restores only its focus'
         Press-Control $editor 'timeline.undo'
         $null = Wait-For 'undo direct zoom' { @((Read-Project).Effects | Where-Object DirectZoom).Count -eq 0 }
         Press-Control $editor 'inspector.back'
@@ -329,6 +334,11 @@ try {
         Write-Host "PASS Ctrl and right edge drag by $dx px, custom speed and stable scale, source range and undo"
         $clip = Surface 'timeline.clip.0'
         $x = [int]($clip.Left + $clip.Width * .64)
+        $null = [AffinityQA]::SideScroll($app.Id,$editorHandle,$x,$y,120)
+        $null = Wait-For 'horizontal wheel pan' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
+        $null = [AffinityQA]::SideScroll($app.Id,$editorHandle,$x,$y,-120)
+        $null = Wait-For 'horizontal wheel reversed' { [Math]::Abs((Surface 'timeline.clip.0').Left - $clip.Left) -lt 3 }
+        Write-Host 'PASS native horizontal wheel in both directions'
         $dx = [int]($clip.Width * -.21)
         $inputMode = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$true)
         $null = Wait-For 'pan beyond end at fit' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
@@ -397,7 +407,7 @@ try {
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
-    $pointer = 'PASS real desktop mouse, wheel zoom without a split, drag to reframe, clip placement with snap off and on, Ctrl stretch, middle-button pan and fit'
+    $pointer = 'PASS real desktop mouse, wheel zoom without a split, drag to reframe from overview, clip placement with snap off and on, Ctrl stretch, horizontal wheel, middle-button pan and fit'
     $entry = 'PASS direct settings from the launch bar twice, same window after close'
     $entry, $pointer, $restored, $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
     Write-Host $summary

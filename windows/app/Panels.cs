@@ -52,6 +52,7 @@ internal sealed partial class Editor
 
     void Inspect(bool preserveScroll = false)
     {
+        zoomReadout = null;
         if (!preserveScroll) HideInspectorValue();
         double savedScroll = preserveScroll ? inspectorScroll.VerticalOffset : 0;
         inspector.Children.Clear(); if (doc == null || Index < 0) return;
@@ -317,13 +318,20 @@ internal sealed partial class Editor
             if (ActiveEffect == null)
             {
                 inspector.Children.Add(DS.PillButton(Text("在播放头放大   Z", "Zoom at playhead   Z"),
-                    () => ZoomScreen(new Point(still.ActualWidth / 2, still.ActualHeight / 2), 120), "zoom", id: "motion.direct"));
+                    () =>
+                    {
+                        if (!ZoomScreen(new Point(still.ActualWidth / 2, still.ActualHeight / 2), 120))
+                            ShowToast(Text("请将播放头放在可见主画面上", "Move the playhead to a visible picture."));
+                    }, "zoom", "primary", id: "effect.add.Motion"));
                 inspector.Children.Add(DS.InfoNote("cursorMotion", Text("把鼠标移到想放大的位置，向上滚动就会生成缩放片段。拖动两端调整时长。",
                     "Scroll up over the spot you want to enlarge. Drag either end of the new zoom to change its duration.")));
             }
-            else if (ActiveEffect.DirectZoom && !ActiveEffect.IsIndependentMotion)
+            else if (ActiveEffect.DirectZoom && !ActiveEffect.IsIndependentMotion && s.MotionMode == "zoom")
+            {
+                QuickZoom(ActiveEffect, c);
                 inspector.Children.Add(DS.InfoNote("cursorMotion", Text("滚轮调整倍数，拖动画面调整焦点。滚回 1× 可移除这段缩放。",
                     "Scroll to zoom and drag the picture to reframe. Scroll back to 1× to remove this zoom.")));
+            }
             void EditMotion(Action<Scene> fn, bool rebuild = true) => CommitScene(() => fn(EnsureMotionEffectForEdit().Scene), rebuildInspector: rebuild);
             void LiveMotion(Action<Scene> fn) => PreviewScene(() => fn(EnsureMotionEffectForEdit().Scene));
 

@@ -98,7 +98,7 @@ internal sealed partial class Editor
         if (span.Kind == EffectKind.Motion)
         {
             if (s.MotionMode == "screen3D") return Text($"屏幕 3D · {s.Tilt:0}°", $"3D · {s.Tilt:0}°");
-            double z = s.Zoom > 1.01 ? s.Zoom : 1.4;
+            double z = Math.Clamp(s.Zoom, 1, 6);
             if (span.IsVideoZoom) return Text($"视频缩放 {z:0.##}×", $"Overlay zoom {z:0.##}×");
             if (s.PushIn) return Text($"缓缓推进 {z:0.##}×", $"Slow push {z:0.##}×");
             if (s.FollowCursor && s.ClickFocus) return Text($"自动缩放 {z:0.##}×", $"Auto zoom {z:0.##}×");
@@ -225,13 +225,17 @@ internal sealed partial class Editor
         var kind = tabKey switch { "画面" => EffectKind.Canvas, "运镜" => EffectKind.Motion, "光标" => EffectKind.Pointer, _ => EffectKind.Camera };
         if (active == null)
         {
+            if (kind == EffectKind.Motion) return;
             string addLabel = TrackName(kind) + Text("效果片段", " effect clip");
             var addBtn = DS.PillButton(addLabel, () => AddEffect(kind), icon: "plus", variant: kind == EffectKind.Motion ? "primary" : "quiet", id: "effect.add." + kind);
             addBtn.Margin = new Thickness(0, 2, 0, 10);
             inspector.Children.Add(addBtn);
             return;
         }
-        string detail = Text($"开始 {active.Start:0.#}s · 范围 {Math.Max(0, active.End - active.Start):0.#}s", $"Start {active.Start:0.#}s · Span {Math.Max(0, active.End - active.Start):0.#}s");
+        var clip = doc.Clips[Index];
+        double begin = doc.Begin(Index) + Math.Max(0, active.Start - clip.Start) / clip.Speed;
+        double length = Math.Max(0, Math.Min(clip.End, active.End) - Math.Max(clip.Start, active.Start)) / clip.Speed;
+        string detail = Text($"开始 {begin:0.##}s · 时长 {length:0.##}s", $"Start {begin:0.##}s · Length {length:0.##}s");
         if (doc.Partner(active) != null)
         {
             var unlink = DS.PillButton(Text("解除相机与屏幕联动", "Unlink camera and screen"),
@@ -263,7 +267,7 @@ internal sealed partial class Editor
             RefreshClipSelectionVisuals(); DrawLanes();
         }, icon: "trash", variant: "destructive");
         del.Margin = new Thickness(0, 0, 0, 8);
-        inspector.Children.Add(del);
+        if (!active.DirectZoom || active.IsIndependentMotion || active.Scene.MotionMode != "zoom") inspector.Children.Add(del);
         if (active.Kind == EffectKind.Motion)
         {
             var addMore = DS.PillButton(Text("添加新运镜片段", "Add another motion clip"),

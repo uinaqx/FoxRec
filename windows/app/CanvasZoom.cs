@@ -14,18 +14,18 @@ internal sealed partial class Editor
 {
     // Zoom is an independent edit on the source clock. Place the hold, not the
     // first easing frame, under the playhead, even on a retimed or very short shot.
-    internal static EffectSpan? NewDirectZoom(Project project, Clip clip, double source)
+    internal static EffectSpan? NewDirectZoom(Project project, Clip clip, double source, double seconds = 2.5, EffectSpan? replacing = null)
     {
         double left = clip.Start, right = clip.End;
         foreach (var other in project.Effects)
         {
-            if (other.Group != clip.Group || other.Kind != EffectKind.Motion || other.IsIndependentMotion) continue;
+            if (other.Group != clip.Group || other.Kind != EffectKind.Motion || other.IsIndependentMotion || other.Id == replacing?.Id) continue;
             if (other.End <= source) left = Math.Max(left, other.End);
             else if (other.Start > source) right = Math.Min(right, other.Start);
             else return null;
         }
         if (right - left < .011 || source < left || source >= right) return null;
-        double length = Math.Min(2.5 * clip.Speed, right - left);
+        double length = Math.Min(seconds * clip.Speed, right - left);
         double start = Math.Clamp(source - .32 * clip.Speed, left, Math.Max(left, right - length));
         double end = Math.Min(right, start + length);
         double enter = Math.Min(.32, (source - start) / clip.Speed);
@@ -39,6 +39,69 @@ internal sealed partial class Editor
                 EnterDuration = enter < .04 ? 0 : enter, ExitDuration = exit < .04 ? 0 : exit
             }
         };
+    }
+
+    void ResizeDirectZoom(EffectSpan span, Clip clip, double seconds)
+    {
+        if (doc == null || Index < 0 || ActiveEffect != span || !span.DirectZoom || span.Group != clip.Group) return;
+        var (index, source) = doc.Map(seek.Value);
+        if (index != Index || source < span.Start || source >= span.End)
+            source = span.Start + Math.Min(.32 * clip.Speed, (span.End - span.Start) / 2);
+        if (NewDirectZoom(doc, clip, source, seconds, span) is not { } proposal)
+        {
+            ShowToast(Text("这段时间已有运镜，请拖动缩放条两端微调", "A zoom already covers this point. Drag the ends to adjust."));
+            return;
+        }
+        double length = (proposal.End - proposal.Start) / clip.Speed;
+        SetTime(doc.Begin(Index) + (source - clip.Start) / clip.Speed);
+        CommitScene(() =>
+        {
+            span.Start = proposal.Start; span.End = proposal.End;
+            span.Scene.EnterDuration = Math.Min(span.Scene.EnterDuration, proposal.Scene.EnterDuration);
+            span.Scene.ExitDuration = Math.Min(span.Scene.ExitDuration, proposal.Scene.ExitDuration);
+        }, true);
+        RevealTimelinePosition(seek.Value);
+        if (length < seconds - .001)
+            ShowToast(Text($"到相邻运镜或剪口还有 {length:0.##} 秒，已放满这段时间",
+                $"Used the {length:0.##} s available between nearby cuts and zooms."));
+    }
+
+    TextBlock? zoomReadout;
+    static string ZoomReading(EffectSpan span, Clip clip) =>
+        $"{span.Scene.Zoom:0.##}× · {(Math.Min(clip.End, span.End) - Math.Max(clip.Start, span.Start)) / clip.Speed:0.##} s";
+
+    void QuickZoom(EffectSpan span, Clip clip)
+    {
+        var s = span.Scene;
+        var choices = new StackPanel();
+        var strength = DS.Segmented(new[] { 1.25, 1.5, 2, 3 }.Select(value =>
+            (value, $"{value:0.##}×", (string?)null)).ToArray(), s.Zoom,
+            value => CommitScene(() => s.Zoom = value, true), insideTile: true);
+        AutomationProperties.SetName(strength, Text("缩放倍率", "Magnification"));
+        choices.Children.Add(strength);
+        if (span.Start >= clip.Start && span.End <= clip.End && span.Timing == null)
+        {
+            double length = (span.End - span.Start) / clip.Speed;
+            var timing = DS.Segmented(new[] { 1d, 2.5, 5 }.Select(value =>
+                (value, $"{value:0.##} s", (string?)null)).ToArray(), Math.Round(length, 3),
+                value => ResizeDirectZoom(span, clip, value), insideTile: true);
+            AutomationProperties.SetName(timing, Text("缩放时长", "Zoom duration"));
+            timing.Margin = new Thickness(0, 7, 0, 0);
+            choices.Children.Add(timing);
+        }
+        var bar = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var remove = DS.PillButton(Text("移除缩放", "Remove zoom"), () =>
+        {
+            CommitScene(() => { doc!.Effects.Remove(span); selectedEffect = null; }, true);
+            RefreshClipSelectionVisuals();
+        }, "trash", id: "motion.remove");
+        DockPanel.SetDock(remove, Dock.Right); bar.Children.Add(remove);
+        zoomReadout = DS.Text(ZoomReading(span, clip), 11, DS.SecondaryText, FontWeights.Medium);
+        zoomReadout.VerticalAlignment = VerticalAlignment.Center;
+        zoomReadout.TextWrapping = TextWrapping.Wrap;
+        bar.Children.Add(zoomReadout);
+        choices.Children.Add(bar);
+        inspector.Children.Add(DS.Section(Text("快速调整", "Quick adjustments"), [choices]));
     }
 
     Point LensPosition(Point position, double time)
@@ -97,6 +160,19 @@ internal sealed partial class Editor
         lane.BringIntoView(new Rect(Math.Max(0, left - 2), 0, 4, lane.Height));
     }
 
+    void SelectZoomAt(EffectSpan? span, int index, double time)
+    {
+        ClearSecondarySelection();
+        selectedClipIndex = index;
+        selectedEffect = span?.Id;
+        overview = false; tabKey = "运镜"; framing = false;
+        still.Focus();
+        RefreshClipSelectionVisuals();
+        UpdateChromeState(rebuildHud: false);
+        RevealZoom(time);
+        Inspect();
+    }
+
     bool ZoomScreen(Point position, int delta)
     {
         if (doc == null || future.HasValue || doc.Clips.Count == 0 || operation != null || pendingUndo != null ||
@@ -145,18 +221,7 @@ internal sealed partial class Editor
         wheelTime = time;
         wheelSpan = remove ? null : span;
         zoomUndo = undo.Head;
-        if (!sameBurst || remove)
-        {
-            ClearSecondarySelection();
-            selectedClipIndex = index;
-            selectedEffect = wheelSpan?.Id;
-            overview = false; tabKey = "运镜"; framing = false;
-            still.Focus();
-            RefreshClipSelectionVisuals();
-            UpdateChromeState(rebuildHud: false);
-            RevealZoom(time);
-            Inspect();
-        }
+        if (!sameBurst || remove) SelectZoomAt(wheelSpan, index, time);
         ScheduleSave(deferSnapshot: true);
         RenderPreviewFast();
         zoomSettle.Stop(); zoomSettle.Start();
@@ -164,6 +229,7 @@ internal sealed partial class Editor
         else
         {
             if (directZoomLabel != null) directZoomLabel.Text = SpanTitle(span);
+            if (zoomReadout != null && span.DirectZoom) zoomReadout.Text = ZoomReading(span, clip);
             string hint = Text($"缩放 {next:0.##}×   ·   拖动画面调整焦点   ·   Ctrl+Z 撤销",
                 $"Zoom {next:0.##}×   ·   Drag to reframe   ·   Ctrl+Z to undo");
             if (!sameBurst || !toastBorder.IsVisible) ShowToast(hint);

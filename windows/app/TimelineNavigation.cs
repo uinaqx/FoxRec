@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using static DogSC.L;
@@ -127,8 +128,46 @@ internal sealed partial class Editor
     }
     void StopEdgePan() { edgePan.Stop(); repeatDrag = null; }
 
+    // ScrollViewer applies a requested offset in a later layout pass. Add up
+    // all high-resolution input arriving in between, including subpixel steps.
+    double horizontalDelta;
+    bool panQueued;
+    void ScrollTimelineBy(double distance)
+    {
+        if (doc == null || operation != null || timelineDrag != null || !double.IsFinite(distance)) return;
+        horizontalDelta += distance;
+        if (panQueued) return;
+        panQueued = true;
+        var current = doc;
+        Dispatcher.InvokeAsync(() =>
+        {
+            panQueued = false;
+            double delta = horizontalDelta;
+            horizontalDelta = 0;
+            if (doc != current || timelineDrag != null || operation != null || !timelineScroll.IsVisible || delta == 0) return;
+            FlushZoom();
+            PanTimeline(timelineScroll.HorizontalOffset + delta);
+        }, DispatcherPriority.Render);
+    }
+    IntPtr HorizontalWheel(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_MOUSEHWHEEL = 0x020E;
+        if (message != WM_MOUSEHWHEEL || doc == null || !timelineScroll.IsVisible || !IsEnabled ||
+            operation != null || timelineDrag != null || Mouse.Captured != null || sourcePreview != null || cropSurface != null)
+            return IntPtr.Zero;
+        // The signed coordinates are physical screen pixels even on a
+        // secondary display to the left of the primary one.
+        long pos = lParam.ToInt64();
+        var local = timelineScroll.PointFromScreen(new Point(unchecked((short)pos), unchecked((short)(pos >> 16))));
+        if (!new Rect(timelineScroll.RenderSize).Contains(local)) return IntPtr.Zero;
+        ScrollTimelineBy(unchecked((short)(wParam.ToInt64() >> 16)) * .7);
+        handled = true;
+        return IntPtr.Zero;
+    }
+
     void ConnectTimelineNavigation()
     {
+        SourceInitialized += (_, _) => (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(HorizontalWheel);
         AutomationProperties.SetAutomationId(timelineScroll, "timeline.surface");
         AutomationProperties.SetAutomationId(openTime, "timeline.empty");
         AutomationProperties.SetAutomationId(ruler, "timeline.ruler");

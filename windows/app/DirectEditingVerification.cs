@@ -31,6 +31,22 @@ internal sealed partial class Editor
             d.Effects.Clear(); d.Layers.Clear(); d.Captions.Clear(); d.Markers.Clear();
             sourceFps = 60;
             Refresh(0); ZoomAt(1); UpdateLayout();
+            void Wheel(Point point, int delta, bool expected)
+            {
+                var screen = timelineScroll.PointToScreen(point);
+                int xy = ((int)Math.Round(screen.X) & 0xffff) | ((int)Math.Round(screen.Y) << 16);
+                bool handled = false;
+                HorizontalWheel(IntPtr.Zero, 0x20e, (IntPtr)(delta << 16), (IntPtr)xy, ref handled);
+                Check(handled == expected, "horizontal wheel hit test");
+            }
+            Wheel(new Point(-15, 24), 120, false);
+            for (int n = 0; n < 40; ++n) Wheel(new Point(30, 24), 3, true);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(timelineScroll.HorizontalOffset - 84) <= 1 && d.Length == 3600 && timelineZoom == 1,
+                "forty precision horizontal deltas");
+            Wheel(new Point(30, 24), -120, true);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(timelineScroll.HorizontalOffset < .51, "reverse wheel");
             double pivot = timelineScroll.ViewportWidth * .32;
             double old = OutputAt(pivot);
             RequestZoom(1.24, pivot, true);
@@ -53,13 +69,18 @@ internal sealed partial class Editor
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             UpdateLayout(); RefreshVisibleStrips();
             double x = TrackWidth() * seek.Value / d.Length;
-            Check(timelineZoom == 4096 && TrackWidth() > 4_000_000 && timelineScroll.HorizontalOffset > 4_000_000 &&
-                x >= timelineScroll.HorizontalOffset && x <= timelineScroll.HorizontalOffset + timelineScroll.ViewportWidth,
+            // A 1024-pixel desktop has 924 usable pixels, while a wide
+            // monitor has more. Assert the scale and the last visible frames.
+            double viewport = timelineScroll.ViewportWidth;
+            double full = Math.Round((viewport - 4) * 4096);
+            Check(timelineZoom == 4096 && TrackWidth() == full && timelineScroll.HorizontalOffset >= full - viewport &&
+                x >= timelineScroll.HorizontalOffset && x <= timelineScroll.HorizontalOffset + viewport,
                 $"one-hour filmstrip end at {x}, {timelineScroll.HorizontalOffset} of {TrackWidth()}");
             Check(ruler.Children.Count < 650 && ruler.Children.OfType<TextBlock>().Any(t => t.Text.StartsWith("00:59:", StringComparison.Ordinal) ||
                 t.Text.StartsWith("59:", StringComparison.Ordinal)) &&
-                clipViews[0].Thumb.Tag is StripPart { Full: > 4000000, Width: < 2400 } &&
-                clipViews[0].Thumb.Source is System.Windows.Media.Imaging.BitmapSource { PixelWidth: < 2500 },
+                clipViews[0].Thumb.Tag is StripPart strip && Math.Abs(strip.Full - full) <= 4 &&
+                strip.Offset + strip.Width == strip.Full && strip.Width > 0 && strip.Width <= viewport + 642 &&
+                clipViews[0].Thumb.Source is System.Windows.Media.Imaging.BitmapSource bmp && bmp.PixelWidth <= viewport + 642,
                 $"bounded visible tiles and ticks at 4096x ({ruler.Children.Count}, {clipViews[0].Thumb.Tag})");
             CaptureUi((FrameworkElement)Content, Path.Combine(output, "hour-end.png"));
             ZoomAt(1); UpdateLayout();
@@ -237,6 +258,10 @@ internal sealed partial class Editor
                 new() { Kind = EffectKind.Motion, Start = 3, End = 15, Scene = new() { ZoomOverlay = true } }] };
             var inserted = NewDirectZoom(bounded, trimmed, 7.5)!;
             Check(inserted.Start == 6 && inserted.End == 9 && NewDirectZoom(bounded, trimmed, 5) == null, "adjacent and overlapping effects");
+            bounded.Effects.Add(inserted);
+            var shortened = NewDirectZoom(bounded, trimmed, 7.5, 1, inserted)!;
+            Check(Math.Abs(shortened.End - shortened.Start - 2) < .000001 && shortened.Start < 7.5 && shortened.End > 7.5,
+                "manual duration on a 2x clip");
             var sped = NewDirectZoom(bounded, trimmed, 16.99)!;
             Check(sped.Start == 12 && sped.End == 17 && sped.Scene.ExitDuration == 0, "2.5 seconds at 2x near the end");
             d.Opening = null; d.Layers.Clear(); d.Captions.Clear(); d.Effects.Clear();
@@ -266,6 +291,7 @@ internal sealed partial class Editor
             Check(ZoomScreen(pt, 120) && ZoomScreen(pt, 120) && undo.Count == count + 1 &&
                 d.Effects.Count == 1 && Math.Abs(span.Scene.Zoom - 1.728) < .001 &&
                 !hiddenRows.Contains("Motion") && selectedEffect == span.Id && !overview && tabKey == "运镜" && directZoomLabel?.Text == SpanTitle(span) &&
+                zoomReadout?.Text == ZoomReading(span, d.Clips[0]) &&
                 effectLanes.Children.OfType<Canvas>().Any(c => AutomationProperties.GetAutomationId(c) == "effect.track.Motion"),
                 "one edit per wheel burst and visible zoom lane");
             Check(FlushSave(true) && Project.Open(d.ProjectFile).Effects.Single() is { DirectZoom: true }, "save and reopen");
@@ -277,6 +303,11 @@ internal sealed partial class Editor
             Check(ZoomScreen(pt, -360) && d.Effects.Count == 0 && d.Clips.Count == 1, "wheel removal");
             Undo();
             Check(d.Effects.Count == 1, "undo removal");
+            selectedEffect = d.Effects[0].Id; tabKey = "运镜"; overview = false;
+            Inspect(); ClickUi(this, "2×"); ClickUi(this, "1 s");
+            Check(ActiveEffect?.Scene.Zoom == 2 && ActiveEffect.Start == 0 && ActiveEffect.End == 1, "one-click magnification and duration");
+            ClickUi(this, "motion.remove");
+            Check(d.Effects.Count == 0 && d.Clips.Count == 1, "remove only the zoom");
             d.Effects.Clear();
             var first = new Clip(0, d.Duration * .5, 1, new Scene());
             var second = new Clip(d.Duration * .5, d.Duration, .75, new Scene()) { Group = Guid.NewGuid() };

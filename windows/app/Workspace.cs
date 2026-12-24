@@ -288,7 +288,7 @@ internal sealed partial class Editor
         timelineScroll.ManipulationStarting += (_, e) =>
         {
             e.ManipulationContainer = timelineScroll;
-            e.Mode = ManipulationModes.Scale;
+            e.Mode = ManipulationModes.Scale | ManipulationModes.TranslateX;
             e.IsSingleTouchEnabled = false;
             e.Handled = true;
         };
@@ -297,8 +297,11 @@ internal sealed partial class Editor
             if (doc == null || operation != null || timelineDrag != null) { e.Complete(); return; }
             var scale = e.DeltaManipulation.Scale;
             double change = Math.Sqrt(Math.Abs(scale.X * scale.Y));
-            if (double.IsFinite(change) && change > .01 && Math.Abs(change - 1) > .0001)
+            double dx = e.DeltaManipulation.Translation.X;
+            if (double.IsFinite(change) && change > .01 && Math.Abs(change - 1) > .0001 &&
+                (Math.Abs(dx) < .1 || Math.Abs(change - 1) * timelineScroll.ViewportWidth > Math.Abs(dx)))
                 RequestZoom(change, Math.Clamp(e.ManipulationOrigin.X, 0, timelineScroll.ViewportWidth), relative: true);
+            else if (Math.Abs(dx) > 0) ScrollTimelineBy(-dx);
             e.Handled = true;
         };
         timelineScroll.PreviewMouseWheel += (_, e) =>
@@ -306,8 +309,7 @@ internal sealed partial class Editor
             if (timelineDrag != null) { e.Handled = true; return; }
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
             {
-                FlushZoom();
-                PanTimeline(timelineScroll.HorizontalOffset - e.Delta * 0.7);
+                ScrollTimelineBy(-e.Delta * .7);
                 e.Handled = true;
             }
             else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || timelineScroll.ScrollableHeight < 1)

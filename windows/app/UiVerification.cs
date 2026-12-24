@@ -130,7 +130,7 @@ internal sealed partial class Editor
         log("PASS free placement, 400 offsets, moving one long clip, linked timing, stable pixel scale, pan past end, gaps, save, undo and redo");
         await VerifyLongTimeline(d, output);
         await Ready(true);
-        log("PASS one-hour 60 FPS timeline, coalesced wheel, 4096x end, visible ticks, bounded filmstrip, control stretch and fit");
+        log("PASS one-hour 60 FPS timeline, horizontal and coalesced wheel, 4096x end, visible ticks, bounded filmstrip, control stretch and fit");
         Assert(PreviewTiming.Fit((3840, 2160), 1080, 600, 60) == (1152, 648) &&
             PreviewTiming.Fit((3840, 2160), 3840, 2160, 60) == (1600, 900) &&
             PreviewTiming.Fit((2160, 3840), 2160, 3840, 30) == (1080, 1920) &&
