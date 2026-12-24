@@ -26,7 +26,9 @@ internal sealed class CaptureStatus : IDisposable
     internal int SourceUpdates => Math.Max(0, view.ReadInt32(36));
     internal int Missed => Math.Max(0, view.ReadInt32(40));
     internal int Dropped => Math.Max(0, view.ReadInt32(44));
-    int prevFrames, prevUpdates, prevMissed, prevDropped;
+    internal bool FollowsSource => IsWgc && view.ReadInt32(60) == 1;
+    internal int Accepted => view.ReadInt32(32) != 0 ? Math.Max(0, view.ReadInt32(56)) : Frames;
+    int prevFrames, prevUpdates, prevMissed, prevDropped, prevAccepted;
     double previous;
     double? rate, updateRate;
     readonly CaptureHealth health = new();
@@ -123,13 +125,14 @@ internal sealed class CaptureStatus : IDisposable
         mic?.Update(MicSamples, view.ReadInt32(12), paused);
         if (paused || seconds < previous || seconds - previous >= 1)
         {
-            int samples = Frames, updated = SourceUpdates, missed = Missed, dropped = Dropped;
+            int samples = Frames, updated = SourceUpdates, missed = Missed, dropped = Dropped, accepted = Accepted;
             double duration = seconds - previous;
             if (!paused && duration >= 1 && samples >= prevFrames && missed >= prevMissed && dropped >= prevDropped)
             {
-                rate = Math.Max(0, samples - prevFrames - (dropped - prevDropped)) / duration;
+                rate = Math.Max(0, accepted - prevAccepted) / duration;
                 updateRate = IsWgc ? Math.Max(0, updated - prevUpdates) / duration : null;
-                health.Observe(duration, samples - prevFrames, missed - prevMissed, dropped - prevDropped, missed + dropped);
+                health.Observe(duration, Math.Max(0, accepted - prevAccepted + dropped - prevDropped),
+                    missed - prevMissed, dropped - prevDropped, missed + dropped);
                 warning.Visibility = health.Current == null ? Visibility.Collapsed : Visibility.Visible;
                 if (health.Current is { } issue)
                 {
@@ -139,6 +142,7 @@ internal sealed class CaptureStatus : IDisposable
             }
             else { health.Pause(); rate = updateRate = null; }
             previous = seconds; prevFrames = samples; prevUpdates = updated; prevMissed = missed; prevDropped = dropped;
+            prevAccepted = accepted;
         }
         if (!Visible) return;
         int space = FreeMiB;
@@ -149,7 +153,7 @@ internal sealed class CaptureStatus : IDisposable
         string source = updateRate is double fresh ? Text($"  ·  更新 {fresh:0.0}/秒", $"  ·  {fresh:0.0} updates/s") : "";
         int memory = view.ReadInt32(52);
         string load = memory > 0 ? $"  ·  CPU {view.ReadInt32(48) / 10d:0.#}%" : "";
-        Report.Text = fps + source + load + capacity + left;
+        Report.Text = (FollowsSource ? "VFR  ·  " : "") + fps + source + load + capacity + left;
         Report.ToolTip = Text($"采样 {Frames} 帧，漏采 {Missed} 帧，写入队列丢弃 {Dropped} 帧",
             $"{Frames} sampled, {Missed} missed, {Dropped} dropped in queue") +
             (memory > 0 ? Text($"\n采集进程内存 {memory} MiB", $"\nRecorder memory {memory} MiB") : "") +

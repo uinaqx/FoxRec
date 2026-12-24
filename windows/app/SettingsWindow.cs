@@ -35,13 +35,14 @@ internal sealed class AppSettingsData
     public bool CaptureHevc { get; set; }
     public bool CompactWindow { get; set; }
     public bool CompatibilityCapture { get; set; }
+    public bool SourceTiming { get; set; } = true;
     public string RenderDevice { get; set; } = "";
     public string MicDevice { get; set; } = "";
     public string CameraDevice { get; set; } = "";
     public bool HardwareExport { get; set; } = true;
     public bool ExportHevc { get; set; }
     public int ExportQuality { get; set; } = 1;
-    public int DefaultFps { get; set; } = 30;
+    public int DefaultFps { get; set; } = 60;
     public bool DefaultSystemAudio { get; set; } = true;
     public bool DefaultMicrophone { get; set; }
     public bool DefaultCamera { get; set; }
@@ -134,6 +135,7 @@ internal static class SettingsStore
     public static bool Countdown { get => data.Countdown; set { data.Countdown = value; Save(); } }
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
     public static bool CompatibilityCapture { get => data.CompatibilityCapture; set { data.CompatibilityCapture = value; Save(); } }
+    public static bool SourceTiming { get => data.SourceTiming; set { data.SourceTiming = value; Save(); } }
     public static bool CompactWindow { get => data.CompactWindow; set { data.CompactWindow = value; Save(); } }
     internal static string? RecordingPreset { get => data.RecordingPreset; set { data.RecordingPreset = value; Save(); } }
     public static bool HardwareExport { get => data.HardwareExport; set { data.HardwareExport = value; Save(); } }
@@ -291,7 +293,14 @@ internal sealed partial class SettingsWindow : Window
             }
             page.Children.Add(DS.Section(Text("默认帧率", "Default frame rate"), [
                 DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
-                    SettingsStore.DefaultFps, v => { SettingsStore.DefaultFps = v; onChanged(); Render(); }, insideTile: true)
+                    SettingsStore.DefaultFps, v => { SettingsStore.DefaultFps = v; onChanged(); Render(); }, insideTile: true),
+                DS.Segmented([(true, Text("跟随源画面", "Source timing"), (string?)null), (false, Text("固定采样", "Fixed sampling"), (string?)null)],
+                    SettingsStore.SourceTiming, v => { SettingsStore.SourceTiming = v; Render(); }, insideTile: true),
+                DS.InfoNote("info", SettingsStore.SourceTiming
+                    ? Text("标准录屏使用源画面的时间戳，合并相同画面。静止时保留少量恢复帧。光标独立采样，导出帧率可另选。仅摄像头、兼容模式和旧编码器保持原有时序。",
+                        "Uses source timestamps and combines identical pictures. Idle frames are kept for recovery. The pointer and export use separate clocks. Camera-only, compatibility and older encoders keep their own timing.")
+                    : Text("按所选帧率采样。画面未更新时沿用上一帧，方便使用只接受固定采样的工作流。",
+                        "Samples at the selected rate and reuses the previous picture when there is no update."))
             ]));
             page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
                 DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),

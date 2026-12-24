@@ -178,6 +178,14 @@ internal sealed class RecorderIsland : Window
             });
             fpsSeg.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(fpsSeg);
+            if (mode != "camera" && (mode is "window" or "mirror" || !SettingsStore.CompatibilityCapture))
+            {
+                var cadence = DS.ToggleRow(Text("跟随源画面", "Source timing"), SettingsStore.SourceTiming, v => SettingsStore.SourceTiming = v);
+                cadence.Margin = new Thickness(6, 0, 6, 6);
+                cadence.ToolTip = Text("合并相同帧，按源画面时刻保存。导出时再选择固定帧率。",
+                    "Combines identical frames and uses source timing. Choose a fixed rate at export.");
+                panel.Children.Add(cadence);
+            }
             var countdown = DS.ToggleRow(Text("3 秒倒计时", "3-second countdown"), SettingsStore.Countdown, enabled => SettingsStore.Countdown = enabled);
             countdown.Margin = new Thickness(6, 0, 6, 8);
             panel.Children.Add(countdown);

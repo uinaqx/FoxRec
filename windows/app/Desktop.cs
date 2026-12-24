@@ -172,7 +172,7 @@ internal sealed class RecordingBar : Window
     public Action? RestartRequested;
 
     public RecordingBar(string dir, Desktop.Source source, Desktop.Rect? crop, int fps, int mask,
-        bool? compatibility = null, bool? hevc = null, bool? manual = null)
+        bool? compatibility = null, bool? hevc = null, bool? manual = null, bool? sourceTiming = null)
     {
         target = source;
         folder = dir; Directory.CreateDirectory(dir);
@@ -282,7 +282,8 @@ internal sealed class RecordingBar : Window
         }
         psi.ArgumentList.Add(preview?.Name ?? "");
         psi.ArgumentList.Add(stats?.Name ?? "");
-        if ((mask & 4) != 0) psi.ArgumentList.Add(SettingsStore.Studio.Height.ToString());
+        psi.ArgumentList.Add((mask & 4) != 0 ? SettingsStore.Studio.Height.ToString() : "0");
+        psi.ArgumentList.Add(backend is "monitor" or "window" && (sourceTiming ?? SettingsStore.SourceTiming) ? "source" : "fixed");
         try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
         catch { preview?.Dispose(); stats?.Dispose(); throw; }
         if (preview != null && SettingsStore.ShowCameraPreview)

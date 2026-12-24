@@ -100,7 +100,7 @@ internal sealed partial class Editor
     // complete test region. No microphone, loopback or camera is requested.
     internal static int VerifyCapture(Application app, string mode, string output)
     {
-        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60") || Directory.Exists(output)) return 2;
+        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60" or "window-1080-source-60") || Directory.Exists(output)) return 2;
         Directory.CreateDirectory(output);
         void Log(string line) => File.AppendAllText(Path.Combine(output, "test.txt"), line + Environment.NewLine);
         void Require(bool condition, string why) { if (!condition) throw new InvalidOperationException(why); }
@@ -116,6 +116,7 @@ internal sealed partial class Editor
                 bool window = mode.StartsWith("window", StringComparison.Ordinal);
                 bool fullHd = mode.Contains("1080", StringComparison.Ordinal);
                 bool hevc = mode.EndsWith("hevc", StringComparison.Ordinal);
+                bool adaptive = mode == "window-1080-source-60";
                 int fps = hevc || mode.EndsWith("-60", StringComparison.Ordinal) ? 60 : 30;
                 int width = fullHd ? 1920 : 320, height = fullHd ? 1080 : 180;
                 var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && (window ||
@@ -141,7 +142,7 @@ internal sealed partial class Editor
                 }
                 Log($"Starting {mode} {display.Name} ({x},{y})");
                 bar = new RecordingBar(output, display, crop, fps, 0,
-                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: hevc, manual: true);
+                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: hevc, manual: true, sourceTiming: adaptive);
                 bar.Completed += _ => completed.TrySetResult();
                 bar.Show();
                 async Task Until(Func<bool> condition, string what)
@@ -173,6 +174,7 @@ internal sealed partial class Editor
                 Require(bar.Statistics is { Available: true, Frames: > 0, MicSamples: 0, SystemSamples: 0 }, "live frame and disabled audio reporting");
                 Require(bar.Statistics is { SourceUpdates: > 0, Missed: >= 0, Dropped: >= 0 } &&
                     bar.Statistics.IsWgc == !mode.StartsWith("gdi", StringComparison.Ordinal), "live source and sampling counters");
+                Require(bar.Statistics!.FollowsSource == adaptive && bar.Statistics.Accepted > 0, "source timing and live delivery");
                 bar.SetStopTimer(12);
                 Require(bar.StopTime is > 12 and < 17, "active time limit");
                 var commands = WindowsTray.WhileRecording(bar).ToList();
@@ -244,6 +246,7 @@ internal sealed partial class Editor
                         project.Width, project.Height, project.Duration, project.AudioLead, project.Markers));
                     Require(report.Sections.Count >= 2 && !report.Summary.Contains("private-qa-window") &&
                         (report.Summary.Contains("GDI") || report.Summary.Contains("WGC")), "recording summary");
+                    Require(!adaptive || report.Summary.Contains("VFR"), "VFR summary");
                 }
                 Log($"Video {project.Width}x{project.Height} {project.Duration:F3}s, normal {normal}, reversed {reversed}, other {invalid}");
                 Log($"Markers {project.Markers[0]:F3}s and {project.Markers[1]:F3}s, pause {ClockState()[0] / 1e7:F3}s, pointer samples {times.Length}");

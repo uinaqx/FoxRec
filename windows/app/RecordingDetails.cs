@@ -71,14 +71,21 @@ internal sealed class RecordingDetails
             }
             if (Label(video, "pixelFormat") is "nv12" or "rgb32" or "i420")
                 stats.Add((Text("编码器输入", "Encoder input"), Label(video, "pixelFormat").ToUpperInvariant()));
-            if (Counter("missed", out long skipped) && Counter("writerDropped", out long lost) &&
-                Counter("samples", out long samples) && samples - lost == submitted)
+            bool adaptive = Label(video, "timing") == "source";
+            long omitted = 0;
+            if ((!adaptive || Counter("omitted", out omitted)) && Counter("missed", out long skipped) &&
+                Counter("writerDropped", out long lost) && Counter("samples", out long samples) &&
+                samples - lost - omitted == submitted)
             {
+                stats.Add((Text("画面时序", "Frame timing"), adaptive
+                    ? Text("跟随源画面 · VFR", "Source timing · VFR") : Text("固定采样", "Fixed sampling")));
+                if (adaptive && Counter("checkpoints", out long checkpoints))
+                    stats.Add((Text("省去重复帧 / 恢复帧", "Omitted / recovery frames"), $"{omitted} / {checkpoints}"));
                 stats.Add((Text("漏采 / 写入队列丢弃", "Missed / queue drops"), $"{skipped} / {lost}"));
                 if (backend == "WGC" && Counter("held", out var held) && held <= samples && Counter("lateArrivals", out var waited))
                 {
                     stats.Add((Text("画面更新率", "Source updates"), $"{Number(video, "updated") / duration:0.00} / s"));
-                    stats.Add((Text("等待到新画面 / 沿用上帧", "Late updates / holds"), $"{waited} / {held}"));
+                    stats.Add((Text("等待到新画面 / 无更新", "Late updates / no updates"), $"{waited} / {held}"));
                 }
                 if (Counter("slowWrites", out var slow))
                     stats.Add((Text("跨帧写入次数 / 最长用时", "Slow submissions / longest"), $"{slow} / {Number(video, "maxWriteMs"):0.##} ms"));

@@ -32,6 +32,7 @@ internal static class CaptureMessages
             "Low disk space. Recording stopped and saved." => "剩余磁盘空间不足，已停止录制并保存。",
             "Unable to save pointer data. Check disk space." => "无法保存光标数据，请检查磁盘空间。",
             "No screen frames were recorded." => "没有录到画面，请重新选择来源。",
+            "NV12 input unavailable. Trying RGB32." => "当前编码器不支持 NV12 输入，已改用 RGB32 固定采样。",
             "HEVC encoder unavailable. Using H.264 for this recording." => "HEVC 不可用，本次录制已使用 H.264。",
             "Windows video encoder unavailable. Recording with software encoding." => "Windows 视频编码器不可用，已启用软件编码。",
             "Desktop copy failed. Check the selected monitor." => "无法读取桌面，请检查已选显示器。",
