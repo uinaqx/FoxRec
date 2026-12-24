@@ -321,7 +321,9 @@ internal static class DogPackage
                     ContentScale = screen.Num("contentScale", 1), ContentX = screen.Get("contentPosition").Num("x", .5), ContentY = screen.Get("contentPosition").Num("y", .5),
                     CropLeft = crop.Num("x"), CropTop = crop.Num("y"), CropRight = Math.Max(0, 1 - crop.Num("x") - crop.Num("width", 1)),
                     CropBottom = Math.Max(0, 1 - crop.Num("y") - crop.Num("height", 1)),
-                    FrameTitle = screen.Str("screenFrame").StartsWith("browser") ? screen.Str("screenFrameBrowserAddress") : screen.Str("screenFrameTitle"),
+                    FrameTitle = screen.Str("screenFrameTitle"),
+                    BrowserAddress = screen.Str("screenFrameBrowserAddress"),
+                    BorderOpacity = Math.Clamp(screen.Num("insetOpacity", 1), 0, 1),
                     FrameScale = screen.Num("screenFrameScale", 1), MockupStyle = screen.Str("screenFrame") switch
                     {
                         "windowLight" => "window", "windowDark" => "windowDark", "browserLight" => "browser", "browserDark" => "browserDark",
@@ -361,6 +363,15 @@ internal static class DogPackage
                     ClickColor = cursor.Str("clickColor", "#5BDBF2"), ClickScale = cursor.Num("clickScale", 1),
                     ClickOpacity = cursor.Num("clickOpacity", .82), PressOnClick = cursor.Flag("pressesOnClick", true)
                 };
+                if (scene.MockupStyle is { Length: > 0 } styleName)
+                {
+                    var defaults = FrameAppearance.Defaults(styleName);
+                    string decoration = screen.Str("screenFrame");
+                    scene.FrameDetail = new(Math.Clamp(screen.Num("screenFrameToolbarScale", defaults.Toolbar), .65, 1.6),
+                        Math.Clamp(screen.Num("screenFrameOuterCornerRadius", defaults.OuterRadius), 0, 160),
+                        Math.Clamp(screen.Num("screenFrameContentCornerRadius", defaults.ContentRadius), 0, 160),
+                        decoration.EndsWith("Portrait") ? "portrait" : decoration.EndsWith("Landscape") ? "landscape" : "auto");
+                }
                 if (background.Str("kind") is "projectImage" or "projectVideo") scene.BackgroundImage = Media(background.Str("relativePath")).File;
                 else if (background.Str("kind") is "systemImage" or "systemVideo")
                     notes.Add(Text("请在 Windows 重新选择背景。", "Choose a replacement for the original wallpaper or movie."));

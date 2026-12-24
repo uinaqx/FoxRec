@@ -404,7 +404,8 @@ internal sealed partial class Composer : IDisposable
             var layout = LayoutScreen(clip, source, s, w, h, camTiltX, camTiltY, opening);
             var (crop, mockup, window, _, _, frameBox, box, radius, projection) = layout;
             float sw = box.Width, sh = box.Height;
-            var style = new Chrome(layout, s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0, s.FrameTitle);
+            string title = mockup.StartsWith("browser", StringComparison.Ordinal) ? s.BrowserAddress ?? s.FrameTitle : s.FrameTitle;
+            var style = new Chrome(layout, s.Shadow ? Math.Clamp(s.ShadowStrength, 0, 1) : 0, title);
             var spatialGroup = Group(clip.Group);
             int spatialIndex = spatialGroup?.ActiveSpatial(source) ?? -1;
             var blurScene = spatialIndex >= 0 && spatialGroup!.Spatial[spatialIndex].Scene.FocusBlur
@@ -423,7 +424,7 @@ internal sealed partial class Composer : IDisposable
                 src.Right <= screen.Width && src.Bottom <= screen.Height && sw > 96 && sh > 96;
             if (cover)
             {
-                var centre = CoveredCore(box, radius, projection);
+                var centre = CoveredCore(box, Math.Max(radius, layout.Trim?.Outer ?? 0), projection);
                 if (!(centre.Width > 0 && centre.Height > 0 && centre.Width * centre.Height >= w * h * .16f)) cover = false;
                 else
                 {
@@ -437,7 +438,7 @@ internal sealed partial class Composer : IDisposable
             canvas.Save(); canvas.Concat(ref projection);
             if (!bake) DrawChrome(canvas, unit, style);
             using var clipPath = new SKPath();
-            if (window)
+            if (window && layout.Trim == null)
             {
                 using var rrect = new SKRoundRect();
                 rrect.SetRectRadii(box, [new(0, 0), new(0, 0), new(radius, radius), new(radius, radius)]);
@@ -445,6 +446,11 @@ internal sealed partial class Composer : IDisposable
             }
             else clipPath.AddRoundRect(box, radius, radius);
             canvas.Save();
+            if (layout.Trim is { Outer: > 0 } trim && trim.Outer > radius + trim.Bezel)
+            {
+                using var outside = new SKRoundRect(frameBox, trim.Outer);
+                canvas.ClipRoundRect(outside, SKClipOperation.Intersect, true);
+            }
             canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
             float px = box.Left + (float)((p.X * screen.Width - src.Left) / src.Width) * sw;
             float py = box.Top + (float)((p.Y * screen.Height - src.Top) / src.Height) * sh;
@@ -481,18 +487,36 @@ internal sealed partial class Composer : IDisposable
                 float cursorPx = Math.Max(10, unit * .037f * (float)(Math.Clamp(s.CursorScale, .25, 4) * down));
                 DrawCursor(canvas, px, py, cursorPx, s.Cursor == "Recorded" ? p.Shape : s.Cursor, (float)rotation, sample);
             }
-            if (mockup == "phone")
+            if (mockup == "phone" && (layout.Trim == null ||
+                Math.Min(sw, sh) > 4 && Math.Max(sw, sh) >= 1.75 * Math.Min(sw, sh)))
             {
                 using var island = new SKPaint { Color = SKColors.Black, IsAntialias = true };
-                float a = Math.Min(sw, sh) * .22f, b = a * .25f;
-                canvas.DrawRoundRect(SKRect.Create(box.MidX - a / 2, box.Top + b * .35f, a, b), b / 2, b / 2, island);
+                float edge = Math.Min(sw, sh);
+                float a = edge * (layout.Trim == null ? .22f : .32f);
+                float b = layout.Trim == null ? a * .25f : edge * .095f;
+                float gap = layout.Trim == null ? b * .35f : edge * .028f;
+                bool landscape = layout.Trim is { Landscape: true };
+                var cutout = landscape ? SKRect.Create(box.Left + gap, box.MidY - a / 2, b, a)
+                    : SKRect.Create(box.MidX - a / 2, box.Top + gap, a, b);
+                canvas.DrawRoundRect(cutout, b / 2, b / 2, island);
+                if (layout.Trim != null)
+                {
+                    float lensX = landscape ? cutout.MidX : cutout.Right - b / 2;
+                    float lensY = landscape ? cutout.Top + b / 2 : cutout.MidY;
+                    island.Color = new SKColor(18, 20, 31);
+                    canvas.DrawCircle(lensX, lensY, b * .20f, island);
+                    island.Color = new SKColor(140, 158, 217, 89);
+                    canvas.DrawCircle(lensX - b * .032f, lensY - b * .072f, b * .064f, island);
+                }
             }
             canvas.Restore();
             if (s.BorderWidth > .05)
             {
                 if (!SKColor.TryParse(s.BorderColor, out var bc)) bc = SKColors.White;
-                using var bp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = (float)(s.BorderWidth * opening.Scale) * unit / 600f, Color = bc.WithAlpha(220), IsAntialias = true };
-                canvas.DrawRoundRect(frameBox, radius, radius, bp);
+                using var bp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = (float)(s.BorderWidth * opening.Scale) * unit / 600f,
+                    Color = bc.WithAlpha((byte)Math.Round(255 * Math.Clamp(s.BorderOpacity, 0, 1))), IsAntialias = true };
+                float outside = layout.Trim?.Outer ?? radius;
+                canvas.DrawRoundRect(frameBox, outside, outside, bp);
             }
             canvas.Restore();
             if (screenTreatment != null) canvas.Restore();

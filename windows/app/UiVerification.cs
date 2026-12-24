@@ -662,6 +662,45 @@ internal sealed partial class Editor
         Assert(d.Clips[1].Scene.Background == "#775588" && d.Clips[1].Scene.Zoom == otherZoom, "copy pane without overwriting zoom");
         Undo(); Undo();
         log("PASS apply background across clips without overwriting motion, undo");
+        await CheckWallpapers(output);
+        materialKey = "壁纸";
+        ShowInspector("画面", "背景");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        for (int i = 0; i < 50 && !Buttons(this).Any(b => AutomationProperties.GetAutomationId(b) == "wash-iris"); ++i)
+            await Task.Delay(25);
+        Click("wash-iris"); await Ready();
+        Assert(d.Clips[0].Scene is { Material: "wash-iris", BackgroundImage: null }, "gradient backdrop");
+        inspectorScroll.ScrollToBottom(); UpdateLayout();
+        Capture("wallpaper-gallery");
+        Undo();
+        log("PASS album discovery beyond nine items, asynchronous thumbs, gradients, duplicate content, name collision and undo");
+        ShowInspector("画面", "样机");
+        Click("mockup.browserDark");
+        var authored = d.Clips[0].Scene;
+        Assert(authored.FrameDetail == FrameAppearance.Defaults("browserDark"), "browser defaults");
+        CommitScene(() =>
+        {
+            authored.BrowserAddress = "example.local"; authored.FrameTitle = "FoxRec";
+            authored.FrameDetail = new(1.24, 46, 16); authored.BorderOpacity = .55;
+        }, true);
+        await Ready();
+        inspectorScroll.ScrollToBottom(); UpdateLayout();
+        Capture("frame-controls");
+        Click("frame.appearance.reset");
+        Assert(authored.FrameDetail == FrameAppearance.Defaults("browserDark") && authored.BrowserAddress == "example.local" &&
+            authored.FrameTitle == "FoxRec", "reset erased title or address");
+        Undo();
+        Click("inspector.applyAll");
+        Assert(d.Clips[1].Scene.FrameDetail == new FrameAppearance(1.24, 46, 16) &&
+            d.Clips[1].Scene.BrowserAddress == "example.local" && d.Clips[1].Scene.Zoom == otherZoom, "frame appearance scope");
+        Undo(); Undo(); Undo();
+        ShowInspector("画面", "样机");
+        Click("mockup.phone"); await Ready();
+        Assert(d.Clips[0].Scene.FrameDetail == FrameAppearance.Defaults("phone"), "phone defaults");
+        Capture("phone-frame");
+        Undo();
+        ShowInspector("画面", "背景");
+        log("PASS frame defaults, toolbar, inner and outer corners, phone, browser fields, apply to all and undo");
         VerifyInspectorValues(d, output);
         log("PASS inspector percent, time, pixel and angle units, exact knob entry, preview readout, cancellation and undo");
         ShowInspector("画面", "背景");

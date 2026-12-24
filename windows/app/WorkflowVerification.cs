@@ -187,7 +187,7 @@ internal static partial class Verification
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             VerifyFrameCache(p);
-            Pass("54 cached versus direct pixel renders plus 54 translucent, title, shadow, bezel, wallpaper reload, color and animation");
+            Pass("72 cached versus direct pixel renders plus 72 translucent, independent frame radii, title, shadow, bezel, wallpaper reload, color and animation");
             Pass("72 opaque projected renders, perspective, corners and rotated crop match uncached pixels");
             VerifyScreenMotion(p);
             Pass("independent zoom and 3D, projection, parallax, transitions, indexed hit tests and freeze");
@@ -444,7 +444,9 @@ internal static partial class Verification
                 "camera":{"relativePath":"take.mp4","sourceStartTime":0.1,"startOffset":0.15,
                     "syncAnchors":[{"sourceTime":0.5,"offset":0.05},{"sourceTime":1.2,"offset":0.02}]},
                 "microphone":{"relativePath":"take.mp4","startOffset":0.08,"syncAnchors":[{"sourceTime":0.7,"offset":0.02}]},"pointerEvents":{"relativePath":"points.jsonl"}},
-                "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54},
+                "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54,
+                    "screenFrameTitle":"window","insetOpacity":0.42,"screenFrameToolbarScale":1.27,
+                    "screenFrameContentCornerRadius":24,"screenFrameOuterCornerRadius":59},
                 "openingSequence":{"isEnabled":true,"preset":"侧滑","duration":2.4,"stagger":0.34,"motionCurve":"gentle",
                     "includedElements":["摄像头","屏幕"],"elementOrder":["摄像头","屏幕","贴图"]},
                 "motion":{"defaultZoomEasing":"五次平滑","screenSpringMass":4.2,"screenSpringDamping":51},
@@ -480,6 +482,8 @@ internal static partial class Verification
                 converted.CameraContentCrop == new CameraCrop(0, .1, 1, .8) &&
                 converted.Captions.Single().Text == "演示\nDemo" && converted.Effects[0].Scene.PushIn &&
                 converted.Ratio == "9:16" && converted.Clips[0].Scene.MockupStyle == "browserDark" &&
+                converted.Clips[0].Scene is { FrameTitle: "window", BrowserAddress: "example", BorderOpacity: .42,
+                    FrameDetail: { Toolbar: 1.27, ContentRadius: 24, OuterRadius: 59 } } &&
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&
                 File.Exists(Path.Combine(converted.Folder, "mic.wav")) && File.Exists(Path.Combine(converted.Folder, "camera.mp4")) &&
                 File.ReadAllText(manifestPath) == manifest, "DogSC conversion");

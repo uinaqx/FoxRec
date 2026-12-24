@@ -66,11 +66,20 @@ internal static partial class Verification
             basis with { BackgroundImage = name }, basis with { BackgroundImage = name, BackgroundBlur = .17 },
             basis with { Material = "auroraFluid" }, basis with { Material = "cyberDriftGrid" },
             basis with { Intro = true, OpeningPreset = "light3D" }, basis with { TiltY = 12, Zoom = 1.3 },
+            basis with { FrameDetail = new(1.1, 65, 30), BrowserAddress = "example.com" },
+            basis with { FrameDetail = new(.75, 160, 0), BorderOpacity = .15, BorderWidth = 8 },
+            basis with { FrameDetail = new(1.5, 0, 152), BorderOpacity = .6, BorderWidth = 5 },
+            basis with { FrameDetail = new(1, 64, 40, "portrait"), MockupStyle = "phone" },
+            basis with { FrameDetail = new(1, 128, 50), MockupStyle = "phone" },
+            basis with { FrameDetail = new(1, 48, 24), MockupStyle = "tablet" },
             basis with { ScreenHidden = true }, basis with { BackgroundImage = name }
         ];
         try
         {
             Wallpaper(SKColors.Purple);
+            var phone = FrameAppearance.Defaults("phone");
+            Check(phone.Resolve("phone", 960, 500, 1080, 1, 1) is { Inner: 72.5f, Outer: 90.5f, Bezel: 18, Landscape: true } &&
+                phone.Resolve("phone", 500, 960, 1080, 1, 1).Landscape == false, "device metrics or orientation");
             for (int i = 0; i < layouts.Length; ++i)
             {
                 if (i == layouts.Length - 1)

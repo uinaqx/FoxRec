@@ -132,11 +132,16 @@ internal sealed partial class Editor
             }
             else if (frameKey == "布局")
             {
+                void SetRadius(double px)
+                {
+                    if (s.FrameDetail is { } trim) s.FrameDetail = trim with { ContentRadius = px };
+                    else s.Radius = px / 1000;
+                }
                 inspector.Children.Add(DS.Section(Text("画面与外观", "Appearance"), [
                     DS.ToggleRow(Text("显示主画面", "Show main footage"), !s.ScreenHidden, v => Edit(() => s.ScreenHidden = !v)),
                     DS.KnobRow(
                         DS.DialKnob(Text("边距", "Padding"), s.Padding * 100, 0, 35, 1, v => $"{v:0}%", v => EditSoft(() => s.Padding = v / 100), 40, v => Live(() => s.Padding = v / 100)),
-                        DS.DialKnob(Text("圆角", "Radius"), s.Radius * 1000, 0, 120, 2, v => $"{v:0}px", v => EditSoft(() => s.Radius = v / 1000), 40, v => Live(() => s.Radius = v / 1000)),
+                        DS.DialKnob(Text("圆角", "Radius"), s.FrameDetail?.ContentRadius ?? s.Radius * 1000, 0, 160, 2, v => $"{v:0}px", v => EditSoft(() => SetRadius(v)), 40, v => Live(() => SetRadius(v))),
                         DS.DialKnob(Text("描边", "Border"), s.BorderWidth, 0, 24, 1, v => $"{v:0}px", v => EditSoft(() => s.BorderWidth = v), 40, v => Live(() => s.BorderWidth = v)),
                         DS.DialKnob(Text("阴影", "Shadow"), s.Shadow ? s.ShadowStrength * 100 : 0, 0, 100, 5, v => $"{v:0}%", v => EditSoft(() => { s.Shadow = v > 0; s.ShadowStrength = v / 100; }), 40, v => Live(() => { s.Shadow = v > 0; s.ShadowStrength = v / 100; }))
                     ),
@@ -167,7 +172,8 @@ internal sealed partial class Editor
                 inspector.Children.Add(DS.Section(Text("画面位置", "Screen placement"), [
                     DS.BarSlider(Text("内容缩放", "Scale"), s.ContentScale, .1, 3, .01, v => $"{v:P0}", v => Edit(() => s.ContentScale = v), onPreview: v => Live(() => s.ContentScale = v)),
                     Percent("X", s.ContentX, 1, v => s.ContentX = v), Percent("Y", s.ContentY, 1, v => s.ContentY = v),
-                    ColorChoices(Text("描边", "Stroke"), s.BorderColor, value => Edit(() => s.BorderColor = value))
+                    ColorChoices(Text("描边", "Stroke"), s.BorderColor, value => Edit(() => s.BorderColor = value)),
+                    Percent(Text("描边不透明度", "Border opacity"), s.BorderOpacity, 1, v => s.BorderOpacity = v)
                 ]));
                 var stickerPanel = new StackPanel();
                 ImportAsset(stickerPanel, Text("添加贴图…", "Add sticker…"), "sticker", v => s.Sticker = v);
@@ -204,7 +210,7 @@ internal sealed partial class Editor
                     var cap = DS.Text(name, 11.5, active ? DS.PrimaryText : DS.SecondaryText, active ? FontWeights.SemiBold : FontWeights.Normal);
                     cap.HorizontalAlignment = HorizontalAlignment.Center; cap.Margin = new Thickness(0, 5, 0, 0);
                     card.Children.Add(cap);
-                    var btn = SwiftViews.Hit(name, "mockup." + (key == "" ? "none" : key), card, _ => Edit(() => { s.MockupStyle = key; s.Frame = key != ""; }));
+                    var btn = SwiftViews.Hit(name, "mockup." + (key == "" ? "none" : key), card, _ => Edit(() => FrameAppearance.Select(s, key)));
                     btn.HorizontalContentAlignment = HorizontalAlignment.Stretch; btn.Margin = new Thickness(3);
                     grid.Children.Add(btn);
                 }
@@ -256,14 +262,49 @@ internal sealed partial class Editor
                 inspector.Children.Add(DS.Section(Text("样机外框", "Device mockup"), [grid]));
                 if (currentMockup.Length != 0)
                 {
-                    var title = Input(s.FrameTitle, Text("窗口标题或网址", "Title or address"));
-                    title.MaxLength = 128;
-                    title.LostKeyboardFocus += (_, _) => { if (title.Text != s.FrameTitle) EditSoft(() => s.FrameTitle = title.Text); };
-                    title.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Keyboard.ClearFocus(); e.Handled = true; } };
-                    inspector.Children.Add(DS.Section(Text("样机设置", "Frame settings"), [
-                        DS.BarSlider(Text("边框倍率", "Frame scale"), s.FrameScale, .4, 2, .05, v => $"{v:0.##}×", v => Edit(() => s.FrameScale = v), onPreview: v => Live(() => s.FrameScale = v)),
-                        DS.Text(Text("窗口标题或网址", "Title or address"), 12, DS.SecondaryText), title
-                    ]));
+                    var controls = new List<UIElement> {
+                        DS.BarSlider(Text("边框倍率", "Frame scale"), s.FrameScale, .4, 2, .05, v => $"{v:0.##}×",
+                            v => Edit(() => s.FrameScale = v), onPreview: v => Live(() => s.FrameScale = v))
+                    };
+                    if (currentMockup != "dark")
+                    {
+                        FrameAppearance Current() => s.FrameDetail ?? FrameAppearance.Defaults(currentMockup);
+                        var detail = Current();
+                        FrameworkElement Parameter(string text, double value, double min, double max, double step,
+                            Func<double, string> format, Func<FrameAppearance, double, FrameAppearance> adjust)
+                        {
+                            void Set(double v) => s.FrameDetail = adjust(Current(), v);
+                            return DS.BarSlider(text, value, min, max, step, format, v => Edit(() => Set(v)), onPreview: v => Live(() => Set(v)));
+                        }
+                        if (currentMockup == "phone")
+                            controls.Add(DS.Segmented([("auto", Text("自动", "Auto"), (string?)null),
+                                ("portrait", Text("竖向", "Portrait"), (string?)null), ("landscape", Text("横向", "Landscape"), (string?)null)],
+                                detail.Direction, value => Edit(() => s.FrameDetail = Current() with { Direction = value }), insideTile: true));
+                        else if (currentMockup != "tablet")
+                            controls.Add(Parameter(Text("工具栏高度", "Toolbar height"), detail.Toolbar, .65, 1.6, .01, v => $"{v:P0}", (d,v) => d with { Toolbar = v }));
+                        controls.Add(Parameter(Text("外框圆角", "Outer corners"), detail.OuterRadius, 0, 160, 1, v => $"{v:0} px", (d,v) => d with { OuterRadius = v }));
+                        controls.Add(Parameter(Text("内容圆角", "Content corners"), detail.ContentRadius, 0, 160, 1, v => $"{v:0} px", (d,v) => d with { ContentRadius = v }));
+                        if (currentMockup is not ("phone" or "tablet"))
+                        {
+                            bool browser = currentMockup.StartsWith("browser", StringComparison.Ordinal);
+                            string label = browser ? Text("浏览器地址", "Browser address") : Text("窗口标题", "Window title");
+                            string CurrentTitle() => browser ? s.BrowserAddress ?? s.FrameTitle : s.FrameTitle;
+                            var title = Input(CurrentTitle(), label);
+                            title.MaxLength = browser ? 240 : 120;
+                            title.LostKeyboardFocus += (_, _) =>
+                            {
+                                if (title.Text != CurrentTitle()) EditSoft(() =>
+                                {
+                                    if (browser) s.BrowserAddress = title.Text; else s.FrameTitle = title.Text;
+                                });
+                            };
+                            title.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Keyboard.ClearFocus(); e.Handled = true; } };
+                            controls.Add(DS.Text(label, 12, DS.SecondaryText)); controls.Add(title);
+                        }
+                        controls.Add(DS.PillButton(Text("恢复样机默认值", "Reset frame style"), () => Edit(() => FrameAppearance.Select(s, currentMockup)),
+                            "refresh", id: "frame.appearance.reset"));
+                    }
+                    inspector.Children.Add(DS.Section(Text("样机设置", "Frame settings"), [.. controls]));
                 }
             }
         }

@@ -158,17 +158,28 @@ internal sealed partial class Editor
             field.Children.Add(views.Icon("search", 16, DS.SecondaryText));
             DockPanel.SetDock(count, Dock.Right);
             field.Children.Add(count);
-            field.Children.Add(Filter);
+            var search = new Grid();
+            search.Children.Add(Filter);
+            var hint = DS.Text(Text("搜索命令、标记、字幕，或输入时间", "Find commands, markers, captions or a time"), 14, DS.SecondaryText);
+            hint.Margin = new Thickness(12, 0, 0, 0);
+            hint.IsHitTestVisible = false;
+            hint.TextTrimming = TextTrimming.CharacterEllipsis;
+            search.Children.Add(hint);
+            field.Children.Add(search);
             root.Children.Add(new Border { Padding = new Thickness(13, 2, 13, 2), Background = DS.PanelRaised,
                 BorderBrush = DS.Highlight, BorderThickness = new Thickness(1.2), CornerRadius = new CornerRadius(10), Child = field });
-            list.Height = rows * 40; list.Margin = new Thickness(0, 8, 0, 8);
+            list.Margin = new Thickness(0, 8, 0, 8);
             root.Children.Add(list);
             var tip = DS.Text(Text("↑ ↓ 选择    Enter 执行    Esc 退出       跳转时间可输入 1:23 或 +5",
                 "↑ ↓ Select    Enter Run    Esc Close      Jump by entering 1:23 or +5"), 11.5, DS.SecondaryText);
             tip.TextWrapping = TextWrapping.Wrap;
             tip.Margin = new Thickness(4, 4, 4, 0);
             root.Children.Add(tip);
-            Filter.TextChanged += (_, _) => Refresh();
+            Filter.TextChanged += (_, _) =>
+            {
+                hint.Visibility = Filter.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                Refresh();
+            };
             Window.Loaded += (_, _) => Filter.Focus();
             Window.PreviewKeyDown += (_, e) => { if (Handle(e.Key)) e.Handled = true; };
             Refresh();
@@ -201,6 +212,7 @@ internal sealed partial class Editor
         void Refresh()
         {
             hits = owner.FindCommands(commands, Filter.Text);
+            list.Height = Math.Clamp(hits.Count, 2, rows) * 40;
             selection = 0;
             Draw();
         }

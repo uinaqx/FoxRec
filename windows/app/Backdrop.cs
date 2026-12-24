@@ -42,23 +42,42 @@ internal sealed partial class Composer
     static void DrawChrome(SKCanvas canvas, float unit, Chrome style)
     {
         var (_, mockup, window, frameScale, titleBarH, frameBox, box, radius, _) = style.Shape;
+        var outer = style.Shape.Trim?.Outer ?? radius;
         var shadowStrength = style.Shadow;
         if (shadowStrength > .01)
         {
             using var shadow = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(210 * shadowStrength)), IsAntialias = true };
             using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .018f * (float)(.6 + shadowStrength * .6)));
             shadow.MaskFilter = blur;
-            var r = frameBox; r.Offset(0, unit * .014f); canvas.DrawRoundRect(r, radius, radius, shadow);
+            var r = frameBox; r.Offset(0, unit * .014f); canvas.DrawRoundRect(r, outer, outer, shadow);
         }
         if (mockup is "dark" or "phone" or "tablet")
         {
-            float inset = unit * frameScale * (mockup == "tablet" ? .026f : .011f);
+            float inset = style.Shape.Trim?.Bezel ?? unit * frameScale * (mockup == "tablet" ? .026f : .011f);
+            float corner = style.Shape.Trim?.Outer ?? (radius + inset);
             using var bezel = new SKPaint { Color = new SKColor(23, 23, 25), IsAntialias = true };
-            var r = box; r.Inflate(inset, inset); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
+            var r = box; r.Inflate(inset, inset); canvas.DrawRoundRect(r, corner, corner, bezel);
             bezel.Style = SKPaintStyle.Stroke; bezel.StrokeWidth = Math.Max(1, inset * .21f);
-            bezel.Color = new SKColor(100, 100, 103); canvas.DrawRoundRect(r, radius + inset, radius + inset, bezel);
+            bezel.Color = new SKColor(100, 100, 103); canvas.DrawRoundRect(r, corner, corner, bezel);
+            if (mockup == "tablet" && style.Shape.Trim != null)
+            {
+                float x = box.MidX, y = box.Top - inset / 2, d = Math.Max(1, inset * .26f);
+                bezel.Style = SKPaintStyle.Fill;
+                bezel.Color = new SKColor(36, 38, 43); canvas.DrawCircle(x, y, d * .68f, bezel);
+                bezel.Color = new SKColor(10, 13, 20); canvas.DrawCircle(x, y, d * .5f, bezel);
+                bezel.Color = new SKColor(255, 255, 255, 71); canvas.DrawCircle(x - d * .08f, y - d * .16f, d * .14f, bezel);
+            }
         }
-        else if (window) WindowDecoration(canvas, frameBox, radius, titleBarH, mockup, style.Title);
+        else if (window)
+        {
+            if (style.Shape.Trim != null)
+            {
+                using var body = new SKPaint { Color = mockup.EndsWith("Dark", StringComparison.Ordinal)
+                    ? new SKColor(30, 30, 33) : new SKColor(238, 238, 240), IsAntialias = true };
+                canvas.DrawRoundRect(frameBox, outer, outer, body);
+            }
+            WindowDecoration(canvas, frameBox, outer, titleBarH, mockup, style.Title);
+        }
     }
 
     // Only cache the background, never foreground content or project timing.

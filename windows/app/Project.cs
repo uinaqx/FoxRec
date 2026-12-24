@@ -29,6 +29,11 @@ public sealed record Scene
     public double ContentY { get; set; } = .5;
     public double BackgroundBlur { get; set; }
     public double FrameScale { get; set; } = 1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FrameAppearance? FrameDetail { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BrowserAddress { get; set; }
+    public double BorderOpacity { get; set; } = 220d / 255;
     public string FrameTitle { get; set; } = "";
     public double BorderWidth { get; set; }
     public string BorderColor { get; set; } = "#FFFFFF";

@@ -192,11 +192,11 @@ internal static class SnapshotRunner
                 RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 384, "snap-toolbar.png");
                 typeof(RecorderIsland).GetField("mode", flags)!.SetValue(island, "camera");
                 island.RefreshFromSettings();
-                await Task.Delay(100);
+                await Task.Delay(250);
                 RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 144, "snap-recorder-camera.png");
                 typeof(RecorderIsland).GetField("mode", flags)!.SetValue(island, "mirror");
                 island.RefreshFromSettings();
-                await Task.Delay(100);
+                await Task.Delay(250);
                 RenderVisual((FrameworkElement)island.Content, (int)Math.Ceiling(island.ActualWidth), (int)Math.Ceiling(island.ActualHeight), 144, "snap-recorder-mirror.png");
                 island.Close();
 
@@ -246,6 +246,7 @@ internal static class SnapshotRunner
                 RenderVisual((FrameworkElement)sw.Content, (int)Math.Ceiling(sw.ActualWidth), (int)Math.Ceiling(sw.ActualHeight), 144, "snap-settings-recording.png");
                 sw.Close();
 
+                await ed.CaptureNewControls(outDir);
                 File.WriteAllText(Path.Combine(outDir, "locale.txt"), L.English ? "en" : "zh");
                 ed.Close();
             }
@@ -258,5 +259,54 @@ internal static class SnapshotRunner
         };
 
         return app.Run();
+    }
+}
+
+internal sealed partial class Editor
+{
+    // Generate both language variants from the same included example.
+    // No settings, media, sync points or edits are written to that project.
+    internal async Task CaptureNewControls(string folder)
+    {
+        if (doc is not { } original) throw new InvalidOperationException("Missing sample");
+        var example = doc = original.Snapshot();
+        try
+        {
+            Width = 1400; Height = 872;
+            int index = Math.Max(0, example.Clips.FindIndex(c => !c.Scene.ScreenHidden));
+            var clip = example.Clips[index];
+            SetTime(example.Begin(index) + clip.Length * .55, true);
+            async Task CaptureInspector(string section, string name)
+            {
+                ShowInspector("画面", section);
+                QueueStill(true);
+                for (int i = 0; i < 250 && stillTask != null; ++i) await Task.Delay(60);
+                if (stillTask != null || still.Source == null) throw new TimeoutException("Example frame unavailable");
+                await Task.Delay(260);
+                inspectorScroll.ScrollToBottom();
+                UpdateLayout();
+                CaptureUi((FrameworkElement)Content, Path.Combine(folder, "snap-editor-" + name + ".png"));
+            }
+            materialKey = "壁纸";
+            clip.Scene.BackgroundImage = null;
+            clip.Scene.Material = "wash-iris";
+            await CaptureInspector("背景", "wallpapers");
+            FrameAppearance.Select(clip.Scene, "browserDark");
+            clip.Scene.BrowserAddress = "github.com/uinaqx/FoxRec";
+            await CaptureInspector("样机", "frame");
+            void CaptureDialog(Window popup, string name)
+            {
+                popup.WindowStartupLocation = WindowStartupLocation.Manual;
+                popup.Left = popup.Top = -4000;
+                popup.Show(); popup.UpdateLayout();
+                CaptureUi((FrameworkElement)popup.Content, Path.Combine(folder, "snap-editor-" + name + ".png"));
+                popup.Close();
+            }
+            var finder = new Finder(this);
+            finder.Filter.Text = L.Text("预览", "preview");
+            CaptureDialog(finder.Window, "finder");
+            CaptureDialog(OriginalDialog(ProjectRecordings(example).First()), "original");
+        }
+        finally { doc = original; }
     }
 }

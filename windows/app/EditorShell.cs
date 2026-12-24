@@ -308,10 +308,11 @@ internal sealed partial class Editor
                 Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity },
             "布局" => target with { ScreenHidden = s.ScreenHidden, Radius = s.Radius, Padding = s.Padding, Crop = s.Crop, CropLeft = s.CropLeft, CropTop = s.CropTop,
                 CropRight = s.CropRight, CropBottom = s.CropBottom, Shadow = s.Shadow, ShadowStrength = s.ShadowStrength,
-                BorderColor = s.BorderColor, BorderWidth = s.BorderWidth, ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
+                BorderColor = s.BorderColor, BorderWidth = s.BorderWidth, BorderOpacity = s.BorderOpacity, ContentX = s.ContentX, ContentY = s.ContentY, ContentScale = s.ContentScale,
                 Sticker = s.Sticker, StickerSize = s.StickerSize, StickerX = s.StickerX, StickerY = s.StickerY },
             "调色" => target with { Grade = s.Grade },
-            "样机" => target with { Frame = s.Frame, FrameScale = s.FrameScale, FrameTitle = s.FrameTitle, MockupStyle = s.MockupStyle },
+            "样机" => target with { Frame = s.Frame, FrameScale = s.FrameScale, FrameTitle = s.FrameTitle,
+                BrowserAddress = s.BrowserAddress, FrameDetail = s.FrameDetail, MockupStyle = s.MockupStyle },
             "运镜" => new EffectSpan { Kind = EffectKind.Motion, Scene = s }.Apply(target) with
                 { Intro = target.Intro, OpeningPreset = target.OpeningPreset, OpeningDuration = target.OpeningDuration },
             "光标" => new EffectSpan { Kind = EffectKind.Pointer, Scene = s }.Apply(target),
