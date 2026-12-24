@@ -194,7 +194,12 @@ int wmain(int argc, wchar_t** argv) {
             auto elapsed = now - epoch - paused;
             if (elapsed / (scale / 8) != frame) {
                 frame = elapsed / (scale / 8);
-                draw(window, elapsed, false);
+                // Even when its color is steady, the chart normally moves a
+                // progress marker every 125 ms. Deliberately leave it untouched
+                // for two seconds twice a minute to exercise recovery samples.
+                // Neither a 5 s color edge nor a pause can land in this span.
+                bool still = highRate && wgc && !rapid && frame % 240 >= 16 && frame % 240 < 32;
+                if (!still) draw(window, elapsed, false);
                 if (frame % 480 == 0) std::cout << elapsed / scale << " s / " << seconds << " s" << std::endl;
                 if (frame % 80 == 0 || elapsed >= seconds * scale)
                     log << elapsed / 1e7 << ',' << (now - epoch) / 1e7 << ',' << paused / 1e7 << ',' << pauses << std::endl;

@@ -54,7 +54,15 @@ def check_source_clock(stats, times, pts, count, duration, rapid):
           abs(duration - stats["seconds"]) < .05, "incomplete source clock endpoints")
     check(abs((stats["samples"] + stats["missed"]) / rate - stats["seconds"]) < .01,
           "source sample clock drift")
-    check(stats["omitted"] > 0 and (rapid or stats["checkpoints"] > 0), "did not omit static frames")
+    check(stats["omitted"] > 0, "did not omit redundant samples")
+    if not rapid:
+        # [2,4) in each 30 s block has no chart or indicator redraws.
+        blocks = int((duration + .25) // 30)
+        check(stats["checkpoints"] >= max(1, blocks * 5), "missing idle recovery samples")
+        for block in range(blocks):
+            first = block * 30 + 2
+            holds = [t for t in pts if first + .1 <= t <= first + 1.95]
+            check(5 <= len(holds) <= 11, f"unexpected still cadence at {first}s: {len(holds)} samples")
     print(f"Source clock: {len(times)} samples, {count} decoded, {stats['omitted']} omitted, "
           f"{stats['checkpoints']} checkpoints, {stats['missed']} missed ticks")
 
