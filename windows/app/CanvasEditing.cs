@@ -86,10 +86,12 @@ internal sealed partial class Editor
             var camera = doc.EffectAt(EffectKind.Camera, t, clip.Group)?.Scene ?? clip.Scene;
             bool hitCamera = false;
             double cameraX = .5, cameraY = .5;
-            if (!camera.CameraHidden && File.Exists(doc.Track(clip, "camera.mp4")))
+            double inset = (clip.PrimaryCamera || camera.CameraFullscreen) ? new VideoInsetTrack(doc).At(seek.Value) : -1;
+            bool primaryAsCamera = VideoInsetTrack.UsePrimary(doc, clip, t, seek.Value, inset);
+            if (!camera.CameraHidden && (primaryAsCamera || File.Exists(doc.Track(clip, "camera.mp4"))))
             {
-                var meta = Tools.Probe(doc.Track(clip, "camera.mp4"));
-                var pose = CameraLayout.At(doc, clip, t, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H);
+                var meta = Tools.Probe(doc.Track(clip, primaryAsCamera ? "screen.mp4" : "camera.mp4"));
+                var pose = CameraLayout.Display(doc, clip, t, camera, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H, inset);
                 if (Composer.SlotAt(doc, seek.Value) is { } slot && pose.Opacity > .001)
                 {
                     var frame = Composer.CameraFrame(doc, seek.Value, (float)still.ActualWidth, (float)still.ActualHeight, pose, camera);
@@ -103,7 +105,7 @@ internal sealed partial class Editor
                 }
                 if (doc.Opening is { Enabled: true } opening && seek.Value < opening.Duration)
                 {
-                    var entry = opening.At("camera", opening.Participants(doc), seek.Value);
+                    var entry = opening.At(primaryAsCamera ? "screen" : "camera", opening.Participants(doc), seek.Value);
                     pose = pose with { Box = entry.Move(pose.Box, (float)still.ActualWidth, (float)still.ActualHeight),
                         Opacity = pose.Opacity * (float)entry.Opacity };
                 }

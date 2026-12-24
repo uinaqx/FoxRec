@@ -27,6 +27,7 @@ internal sealed partial class Composer : IDisposable
     readonly SKPaint paint = new() { IsAntialias = true, FilterQuality = SKFilterQuality.Medium };
 
     public Composer(Project p) { project = p; }
+    VideoInsetTrack? videoInsets;
 
     internal static void ReleasePointer(string folder) => pointerCache.TryRemove(folder, out _);
     internal static PointerTrack CachedPointer(string folder)
@@ -367,10 +368,19 @@ internal sealed partial class Composer : IDisposable
         else scaledBg = bgFile != null ? CachedScaledWallpaper(bgFile, output.Width, output.Height) : null;
         var treatment = BackdropForLayers(timeline);
         var opening = Entrance("screen", timeline);
-        if (!s.ScreenHidden && treatment.HideScreen < 1 && opening.Opacity > 0)
+        double inset = (camera != null && s.CameraFullscreen || clip.PrimaryCamera) && project.Layers.Count > 0
+            ? (videoInsets ??= new VideoInsetTrack(project)).At(timeline) : -1;
+        bool primaryAsCamera = VideoInsetTrack.UsePrimary(project, clip, source, timeline, inset);
+        // A camera-only take has one MP4. Reuse its already decoded, masked
+        // picture instead of opening a second decoder or showing it twice.
+        if (primaryAsCamera) camera = s.ScreenHidden ? null : WithSourceMasks(screen, timeline);
+        bool hidePrimary = clip.PrimaryCamera && (s.CameraHidden || treatment.HideCamera >= 1);
+        if (!primaryAsCamera && !hidePrimary && !s.ScreenHidden && treatment.HideScreen < 1 && opening.Opacity > 0)
         {
             screen = WithSourceMasks(screen, timeline);
-            using var screenTreatment = TreatmentPaint(opening.Opacity * (1 - treatment.HideScreen), treatment.ScreenBlur, unit);
+            double alpha = opening.Opacity * (1 - treatment.HideScreen);
+            if (clip.PrimaryCamera) alpha *= s.CameraOpacity * (1 - treatment.HideCamera);
+            using var screenTreatment = TreatmentPaint(alpha, treatment.ScreenBlur, unit);
             var (_, click, idle, auto, focusX, focusY) = pointer.At(sample + s.CursorOffset);
             var (p, rotation) = pointer.Display(sample + s.CursorOffset, s);
             var smooth = pointer.SmoothCursorAt(sample + s.CursorOffset);
@@ -490,10 +500,10 @@ internal sealed partial class Composer : IDisposable
         else Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, null);
         DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct, clip, source);
         if (camera != null && s.CameraSize > 0 && treatment.HideCamera < 1 &&
-            CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height) is { Opacity: > 0 } pose)
+            CameraLayout.Display(project, clip, source, s, w, h, camera.Width / (double)camera.Height, inset) is { Opacity: > 0 } pose)
         {
             var frame = CameraFrame(project, timeline, w, h, pose, s);
-            var cameraOpening = Entrance("camera", timeline);
+            var cameraOpening = primaryAsCamera ? opening : Entrance("camera", timeline);
             var r = cameraOpening.Move(frame.Box, w, h);
             float camRadius = frame.Radius * (float)cameraOpening.Scale;
             using var cameraTransform = new SKAutoCanvasRestore(canvas);
@@ -501,7 +511,8 @@ internal sealed partial class Composer : IDisposable
             using var opacity = TreatmentPaint(pose.Opacity * cameraOpening.Opacity * (1 - treatment.HideCamera), treatment.CameraBlur, unit);
             if (opacity != null) canvas.SaveLayer(opacity);
             using var mask = new SKPath(); mask.AddRoundRect(r, camRadius, camRadius);
-            if (!s.CameraFullscreen && s.CameraShadow > 0 && frame.Decoration > 0)
+            bool insetDecoration = r.Width < w - .001 || r.Height < h - .001;
+            if (insetDecoration && s.CameraShadow > 0 && frame.Decoration > 0)
             {
                 using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(1, unit * .014f));
                 using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(200 * frame.Decoration * Math.Clamp(s.CameraShadow, 0, 1))), IsAntialias = true };
@@ -514,12 +525,12 @@ internal sealed partial class Composer : IDisposable
                 ? crop.Bounds(camera.Width, camera.Height) : SKRect.Create(camera.Width, camera.Height);
             var camDst = Cover(r, camSrc.Width, camSrc.Height, frame.Zoom, frame.PanX, frame.PanY);
             using var camPaint = new SKPaint { IsAntialias = true, FilterQuality = paint.FilterQuality };
-            using var brighten = CameraProfile.Brighten(s.CameraLight);
+            using var brighten = primaryAsCamera ? ColorGrade.Filter(s.Grade, s.CameraLight) : CameraProfile.Brighten(s.CameraLight);
             camPaint.ColorFilter = brighten;
             canvas.DrawBitmap(camera, camSrc, camDst, camPaint);
             if (!fastQuality) pipRetouch.Apply(canvas, camera, camSrc, camDst, camPaint, s.CameraBeauty, sample, clip.SourceId);
             canvas.Restore();
-            if (!s.CameraFullscreen && s.CameraBorder > 0 && frame.Decoration > 0)
+            if (insetDecoration && s.CameraBorder > 0 && frame.Decoration > 0)
             {
                 using var border = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke,
                     StrokeWidth = (float)Math.Clamp(s.CameraBorder, 0, 24) * frame.Decoration * unit / 1000 };

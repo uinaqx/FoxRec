@@ -175,7 +175,8 @@ internal sealed partial class Editor
             {
                 position.Add(DS.BarSlider(Text("旋转", "Rotation"), pose.Rotation, -180, 180, 1, n => $"{n:0}°",
                     n => Edit(() => Update(p => p with { Rotation = n })), onPreview: n => PreviewScene(() => Update(p => p with { Rotation = n }))));
-                position.Add(DS.ToggleRow(Text("放在摄像头下方", "Behind camera"), l.BehindCamera, on => Edit(() => l.BehindCamera = on)));
+                position.Add(DS.ToggleRow(l.Kind == "video" ? Text("摄像头在视频上方", "Camera above video") :
+                    Text("放在摄像头下方", "Behind camera"), l.BehindCamera, on => Edit(() => l.BehindCamera = on)));
             }
             else
             {

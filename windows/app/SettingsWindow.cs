@@ -383,8 +383,8 @@ internal sealed partial class SettingsWindow : Window
             page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
                 DS.ToggleRow(Text("使用 GPU 转换录制画面颜色", "GPU color conversion for capture"), SettingsStore.GpuCaptureColor,
                     v => SettingsStore.GpuCaptureColor = v),
-                DS.InfoNote("info", Text("标准录屏自动检测 Direct3D 11 显卡。校验不通过时改用 CPU。可在录制详情查看实际使用情况。",
-                    "Checks the hardware Direct3D 11 adapter before screen capture. Falls back to CPU. See recording details for usage.")),
+                DS.InfoNote("info", Text("开录前按实际尺寸校验颜色并比较 GPU 和 CPU 耗时。GPU 更快且留足编码时间时才启用，持续变慢会切回 CPU。结果见录制详情。",
+                    "Tests colour and speed at recording size. Uses the GPU only when faster with time to spare. Sustained stalls switch to CPU. See recording details.")),
                 DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),
                 DS.Segmented(CameraMonitor.Shapes(), SettingsStore.CameraShape, v =>
                 { SettingsStore.CameraShape = v; Render(); }, insideTile: true),

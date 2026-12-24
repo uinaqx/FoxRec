@@ -92,6 +92,10 @@ public sealed record Scene
     public double StickerSize { get; set; } = .22;
     public string? Sticker { get; set; }
     public bool CameraFullscreen { get; set; }
+    // Camera-only takes from earlier versions were always fullscreen even
+    // though CameraFullscreen was reserved for the separate camera track.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PrimaryInset { get; set; }
     public double CameraBorder { get; set; }
     public double CameraShadow { get; set; }
     public bool CameraHidden { get; set; }

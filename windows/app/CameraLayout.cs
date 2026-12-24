@@ -8,10 +8,10 @@ namespace DogSC;
 // rectangle, including intermediate positions during a camera transition.
 internal readonly record struct CameraLayout(SKRect Box, float Radius, float Opacity)
 {
-    static CameraLayout Resolve(Scene s, float w, float h, double aspect)
+    static CameraLayout Resolve(Scene s, float w, float h, double aspect, bool? forceFullscreen = null)
     {
         float alpha = s.CameraHidden ? 0 : (float)Math.Clamp(s.CameraOpacity, 0, 1);
-        if (s.CameraFullscreen) return new(SKRect.Create(w, h), 0, alpha);
+        if (forceFullscreen ?? s.CameraFullscreen) return new(SKRect.Create(w, h), 0, alpha);
         float width = w * (float)Math.Clamp(s.CameraSize, .02, .95);
         float height = s.CameraShape switch
         {
@@ -42,11 +42,11 @@ internal readonly record struct CameraLayout(SKRect Box, float Radius, float Opa
     internal static CameraLayout At(Project p, Clip clip, double source, float width, float height, double aspect)
     {
         if (p.CameraAperture(clip) is { Enabled: true } crop) aspect *= crop.Width / crop.Height;
-        var basis = Resolve(clip.Scene, width, height, aspect);
+        var basis = Resolve(clip.Scene, width, height, aspect, clip.PrimaryCamera ? !clip.Scene.PrimaryInset : null);
         var span = p.EffectAt(EffectKind.Camera, source, clip.Group);
         if (span == null)
         {
-            if (!clip.Scene.CameraIntro || clip.Scene.CameraFullscreen || clip.Frozen ||
+            if (!clip.Scene.CameraIntro || (clip.PrimaryCamera ? !clip.Scene.PrimaryInset : clip.Scene.CameraFullscreen) || clip.Frozen ||
                 p.Opening is { Enabled: true } opening && opening.Included.Contains("camera")) return basis;
             double u = Math.Clamp((source - clip.Start) / clip.Speed / .45, 0, 1);
             var rect = basis.Box;
@@ -65,5 +65,14 @@ internal readonly record struct CameraLayout(SKRect Box, float Radius, float Opa
             return Mix(basis, target, span.Phase(elapsed / enter));
         }
         return leave > .00001 && elapsed > duration - leave ? Mix(basis, target, 1 - span.Phase(1 - (duration - elapsed) / leave, true)) : target;
+    }
+
+    internal static CameraLayout Display(Project p, Clip clip, double source, Scene scene, float width, float height,
+        double aspect, double insetWeight)
+    {
+        var native = At(p, clip, source, width, height, aspect);
+        if (insetWeight <= 0 || native.Box.Width < width - .001f || native.Box.Height < height - .001f) return native;
+        if (p.CameraAperture(clip) is { Enabled: true } crop) aspect *= crop.Width / crop.Height;
+        return Mix(native, Resolve(scene, width, height, aspect, false), insetWeight);
     }
 }

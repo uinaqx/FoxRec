@@ -483,20 +483,12 @@ internal sealed partial class Editor
                 }));
             }
         }
-        else if (tabKey == "摄像头" && c.PrimaryCamera)
-        {
-            inspector.Children.Add(DS.Section(Text("摄像头主画面", "Camera as primary video"), [
-                DS.ToggleRow(Text("镜像摄像头", "Mirror camera"), s.CameraMirror, v => Edit(() => s.CameraMirror = v)),
-                DS.BarSlider(Text("柔肤", "Smooth"), s.CameraBeauty, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraBeauty = v),
-                    onPreview: v => Live(() => s.CameraBeauty = v)),
-                DS.BarSlider(Text("提亮", "Brighten"), s.CameraLight, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraLight = v),
-                    onPreview: v => Live(() => s.CameraLight = v)),
-                DS.PillButton(Text("恢复原画面", "Reset appearance"), () => Edit(() => { s.CameraMirror = false; s.CameraLight = s.CameraBeauty = 0; }), "refresh")
-            ]));
-        }
         else if (tabKey == "摄像头")
         {
+            bool primary = c.PrimaryCamera && ActiveEffect == null;
             inspector.Children.Add(LayoutSection(c));
+            if (primary)
+                inspector.Children.Add(DS.InfoNote("camera", Text("在视频上方时，全屏摄像头自动缩为画中画。可在叠加视频中切换上下顺序。", "When above a video, the full-screen camera moves into an inset. Choose the order on the video layer.")));
             inspector.Children.Add(DS.Section(null, [DS.ToggleRow(Text("显示摄像头", "Show camera"), !s.CameraHidden, v => Edit(() => s.CameraHidden = !v))]));
             if (!s.CameraHidden)
             {
@@ -509,7 +501,11 @@ internal sealed partial class Editor
                         s.CameraShape, v => Edit(() => s.CameraShape = v), insideTile: true),
                     DS.Segmented([("square", Text("方形", "Square"), (string?)null), ("portrait", Text("竖屏", "Portrait"), (string?)null),
                         ("wide", Text("宽屏", "Wide"), (string?)null)], s.CameraShape, v => Edit(() => s.CameraShape = v)),
-                    DS.ToggleRow(Text("全屏摄像头", "Full-screen camera"), s.CameraFullscreen, v => Edit(() => s.CameraFullscreen = v))
+                    DS.ToggleRow(Text("全屏摄像头", "Full-screen camera"), primary ? !s.PrimaryInset : s.CameraFullscreen, v => Edit(() =>
+                    {
+                        s.CameraFullscreen = v;
+                        if (primary) s.PrimaryInset = !v;
+                    }))
                 ]));
                 inspector.Children.Add(DS.Section(Text("外观", "Appearance"), [
                     DS.KnobRow(
@@ -527,7 +523,7 @@ internal sealed partial class Editor
                         DS.BarSlider(Text("进入", "In"), s.CameraEnterDuration, 0, 3, .05, v => $"{v:0.00} s", v => Edit(() => s.CameraEnterDuration = v)),
                         DS.BarSlider(Text("返回", "Return"), s.CameraExitDuration, 0, 3, .05, v => $"{v:0.00} s", v => Edit(() => s.CameraExitDuration = v))
                     ]));
-                if (ActiveEffect == null && File.Exists(doc.Track(c, "camera.mp4")))
+                if (!c.PrimaryCamera && ActiveEffect == null && File.Exists(doc.Track(c, "camera.mp4")))
                 {
                     var project = doc;
                     var items = new List<UIElement>();
@@ -550,9 +546,14 @@ internal sealed partial class Editor
                 inspector.Children.Add(DS.Section(Text("美颜与同步", "Appearance & sync"), [
                     DS.BarSlider(Text("柔肤", "Smooth"), s.CameraBeauty, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraBeauty = v)),
                     DS.BarSlider(Text("提亮", "Brighten"), s.CameraLight, 0, 1, .01, v => $"{v:P0}", v => Edit(() => s.CameraLight = v)),
-                    DS.BarSlider(Text("摄像头提前", "Camera advance"), s.CameraLead, -2, 2, .01, v => $"{v * 1000:+0;-0;0} ms", v => Edit(() => s.CameraLead = v))
+                    c.PrimaryCamera ? DS.PillButton(Text("恢复原画面", "Reset appearance"), () => Edit(() =>
+                    {
+                        s.CameraMirror = s.PrimaryInset = s.CameraHidden = false;
+                        s.CameraLight = s.CameraBeauty = 0;
+                        s.CameraOpacity = 1; s.CameraFullscreen = true;
+                    }), "refresh") : DS.BarSlider(Text("摄像头提前", "Camera advance"), s.CameraLead, -2, 2, .01, v => $"{v * 1000:+0;-0;0} ms", v => Edit(() => s.CameraLead = v))
                 ]));
-                TrackSyncSettings(c);
+                if (!c.PrimaryCamera) TrackSyncSettings(c);
             }
         }
         else

@@ -54,6 +54,7 @@ internal static partial class Verification
         using var reset = Media.RenderStillBitmap(p, .2, 180, ct);
         Check(reset.GetPixel(50, 90).Red > 170 && reset.GetPixel(50, 90).Green < 42 &&
             reset.GetPixel(250, 90).Blue > 145 && File.ReadAllBytes(path).SequenceEqual(original), "reset changed original camera video");
+        VerifyVideoInset(folder, dir, ct);
     }
 
     static void VerifyCameraTransitions(string folder, CancellationToken ct)
@@ -162,7 +163,7 @@ internal static partial class Verification
             Pass(CheckPeaks(folder, ct));
             Pass(VerifyRetouch(cameraReference));
             VerifyPrimaryCamera(folder, ct);
-            Pass("camera-only mirror, smoothing and brightness, save and reopen, export, reset and untouched source");
+            Pass("camera-only mirror, smoothing, brightness, DogSC mask and camera order, continuous video inset, reset, export and untouched source");
             VerifyColor(folder, ct);
             Pass("color controls, alpha, unmodified bypass, independent image and screen grades and all frames around timed effect boundaries");
             VerifyRecentProjects(folder, ct);
