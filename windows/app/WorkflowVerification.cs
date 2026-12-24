@@ -161,6 +161,7 @@ internal static partial class Verification
             Pass("overlay catch-up retained all 60 requested frames through 120 skipped ticks in one decoder, plus reverse and fractional seeks");
             Pass("40 warm frame steps match cold decodes byte for byte, including backward, off-grid, keyframe and end of track, with a separate 2x cut check");
             Pass("60 FPS jitter, all 180 preview frames, six reverse seeks and all 150 ranged MP4 frames in order");
+            Pass("6.567 ms final picture preserved in preview, direct seek, fixed and variable MP4 without extending OUT");
             VerifyVariable(folder, ct);
             Pass("VFR H.264 and HEVC, one-frame flash, duplicate cut, 12 seconds in one picture, captions, privacy boundaries, single pixel, mismatched track rejection and cancellation");
             Check(new VideoOutput(999, 13, false, 42).Valid() == new VideoOutput(), "invalid export defaults");

@@ -14,11 +14,12 @@ internal static partial class Verification
     {
         string folder = Directory.CreateDirectory(Path.Combine(parent, "presentation-clock")).FullName;
         string input = Path.Combine(folder, "screen.mp4");
-        // Alternate dark and light. The odd frames are 5.83 ms late, but none
-        // are missing. A ceil-only sampler would throw away every light frame.
+        // Alternate dark and light. The odd frames are 5.83 ms late.
+        // The final image is 10.1 ms late, leaving only 6.567 ms before OUT.
+        // A ceil-only sampler loses light frames, nearest loses the tail.
         Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i",
             "nullsrc=s=128x72:r=60:d=3,geq=lum='32+180*mod(N,2)':cb=128:cr=128",
-            "-vf", "settb=1/60000,setpts='1000*N+350*mod(N,2)'", "-fps_mode", "passthrough",
+            "-vf", "settb=1/60000,setpts='1000*N+if(eq(N,179),606,350*mod(N,2))'", "-fps_mode", "passthrough",
             "-enc_time_base", "1:60000", "-c:v", "libx264", "-g", "60", "-crf", "0",
             "-video_track_timescale", "60000", input], ct);
         Check(Decoder.CaptureGrid(input, 0) == "", "ordinary VFR media unexpectedly resampled");
@@ -34,6 +35,18 @@ internal static partial class Verification
         {
             using var shot = Media.RenderStillBitmap(p, i / 60d, 0, ct);
             Expect(i, shot.GetPixel(32, 32).Red);
+        }
+        // Hold the edit at exactly 180 ticks. The last frame must survive
+        // CFR and merged-frame delivery even when the source lies beyond
+        // the last sample centre. No phantom 181st frame is allowed.
+        foreach (bool merged in new[] { false, true })
+        {
+            string delivered = Path.Combine(folder, merged ? "tail-merged.mp4" : "tail-fixed.mp4");
+            Media.ExportWithProfile(p, delivered, 0, 60, false, new(false, 1, Variable: merged), ct, _ => { },
+                new ExportInterval(0, 3));
+            Check(Math.Abs(Tools.Probe(delivered, ct).Seconds - 3) < .00001, "rounded the late tail outside OUT");
+            using var last = new Decoder(delivered, 179 / 60d, 128, 72, 60, ct, single: true);
+            Check(last.Next() && last.Frame.GetPixel(32, 32).Red > 190, "dropped the 6.567 ms final picture");
         }
         foreach (var (first, step, phase) in new[] { (57, 1, 0d), (64, -1, 0d), (179, -1, 0d), (0, 1, .003), (125, -1, .006) })
         {

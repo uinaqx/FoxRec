@@ -240,7 +240,7 @@ def verify(folder, fps, seconds, tools, adaptive=False, editor=False, half=False
         regular = f"tpad=stop_mode=clone:stop=1,fps={fps}:start_time=0:round=up:eof_action=pass"
         sample("standard", regular, round(span * fps))
         step = 6000000 // fps
-        at = f"(round((PTS+0)/{step})*{step}-0)"
+        at = f"(floor((PTS+300)/{step})*{step})"
         stabilized = f"settb=1/6000000,setpts='if(isnan(PREV_OUTPTS),{at},min({at}+{step*5},max(PREV_OUTPTS+{step},{at})))',"
         slots = math.ceil(int(video["duration_ts"]) * Fraction(video["time_base"]) * fps)
         aligned = sample("aligned", stabilized + regular, slots)

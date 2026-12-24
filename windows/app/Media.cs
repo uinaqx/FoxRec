@@ -82,7 +82,11 @@ internal sealed class Decoder : IDisposable
         const int units = 6000000; // exact 30/60 and microsecond seek times
         long offset = (long)Math.Round(Math.Max(0, start) * units);
         int step = units / rate;
-        string time = $"(round((PTS+{offset})/{step})*{step}-{offset})";
+        // A late presentation belongs to the interval that contains it.
+        // Nearest rounding could push a 6.567 ms final picture past OUT.
+        // SourceClock never admits a timestamp in the last 1 ms of a
+        // slot. Allow just 50 us for rational time base and seek rounding.
+        string time = $"(floor((PTS+{offset}+300)/{step})*{step}-{offset})";
         // Limit drift even if a replaced file has an obsolete sidecar.
         return $"settb=1/{units},setpts='if(isnan(PREV_OUTPTS),{time},min({time}+{step * 5},max(PREV_OUTPTS+{step},{time})))',";
     }
