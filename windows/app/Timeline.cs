@@ -119,9 +119,16 @@ public sealed partial class Project
     public string? LayerFile(Layer layer)
     {
         var asset = AssetById(layer.AssetId);
-        if (asset?.RecordingId is Guid id) return Path.Combine(SourceFolder(id), "screen.mp4");
+        if (asset?.RecordingId is Guid id)
+            return ValidRecordingAsset(asset) ? Path.Combine(SourceFolder(id), asset.File) : null;
         return Asset(asset?.Kind == "html" ? asset.Rendered : asset?.File);
     }
+    static bool ValidRecordingAsset(ProjectAsset asset) => asset switch
+    {
+        { Kind: "video", File: "screen.mp4", HasAudio: false } => true,
+        { Kind: "audio", File: "system.wav" or "mic.wav", HasAudio: true, InBin: false } => true,
+        _ => false
+    };
     public Project ForSource(Clip c)
     {
         if (Source(c) is not { } record) return this;
@@ -186,7 +193,7 @@ public sealed partial class Project
                 c.SourceId != Guid.Empty && Source(c) == null || c.End > Limit(c) + .001 ||
                 c.FreezeFrame is double at && (at < 0 || at > (Source(c)?.Duration ?? Duration) + .001)) ||
             Assets.Any(a => a == null || !IsLocalFile(a.File) || a.Id == Guid.Empty || a.Rendered != null && !IsLocalFile(a.Rendered) || a.Kind is not ("image" or "video" or "audio" or "html")) ||
-            Assets.Any(a => a.RecordingId is Guid id && (a.Kind != "video" || a.File != "screen.mp4" || a.HasAudio ||
+            Assets.Any(a => a.RecordingId is Guid id && (!ValidRecordingAsset(a) ||
                 id != Guid.Empty && !Sources.Any(s => s.Id == id))) ||
             Assets.Select(a => a.Id).Distinct().Count() != Assets.Count)
             throw new InvalidDataException(L.Text("项目或原始素材无效", "Invalid project or source media"));
@@ -215,7 +222,10 @@ public sealed partial class Project
         if (Clips.Any(c => c.OverlayOrigin is { } origin && (origin.Kind is not ("image" or "video" or "html") ||
                 origin.MainStyle != null || !origin.ValidMotion() || AssetById(origin.AssetId)?.Kind != origin.Kind)))
             throw new InvalidDataException("Invalid main track visual");
-        if (Layers.Any(l => l == null || l.MainStyle is { } look && (look.Scene == null ||
+        if (Layers.Any(l => l == null || l.AudioOrigin is { } origin &&
+            (l.Kind != "audio" || origin.Group == Guid.Empty || !double.IsFinite(origin.VideoZero) ||
+             origin.VideoSecondsPerSecond is <= 0 or > 1e6 || origin.Rate is < .25 or > 100) ||
+            l.MainStyle is { } look && (look.Scene == null ||
                 look.SourceId != Guid.Empty && !Sources.Any(source => source.Id == look.SourceId)) || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
             l.SlotOverride is { Valid: false } || !l.ValidMotion() || l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
             (l.Kind is "image" or "video" or "audio" or "html" && AssetById(l.AssetId) == null)))
@@ -295,7 +305,8 @@ public sealed partial class Project
     public int PasteClip(double time, Clip original, IEnumerable<EffectSpan> effects)
     {
         Guid group = Guid.NewGuid();
-        var clone = original with { Group = group, Lineage = Guid.NewGuid(), Scene = original.Scene with { } };
+        var clone = original with { Group = group, Lineage = Guid.NewGuid(), Scene = original.Scene with { },
+            SoundBinding = original.SoundBinding is { } audio ? audio with { Group = Guid.NewGuid() } : null };
         foreach (var e in effects.Where(e => e.Group == original.Group && e.End > original.Start && e.Start < original.End).ToArray())
             Effects.Add(e with { Group = group, Id = Guid.NewGuid(), Scene = e.Scene with { } });
         return InsertAt(time, clone);
@@ -336,6 +347,8 @@ public sealed partial class Project
             var clip = Clips[i];
             if (clip.IsGap)
                 Clips[i] = clip = clip with { Scene = GapScene(), PrimaryCamera = false, FreezeFrame = 0, PlainInsert = true, OverlayOrigin = null };
+            if (clip.AudioInLayers && (!clip.Scene.MicMuted || !clip.Scene.SystemMuted))
+                Clips[i] = clip = clip with { Scene = clip.Scene with { MicMuted = true, SystemMuted = true } };
             if (clip.Lineage != Guid.Empty && seen.Add(clip.Lineage)) continue;
             var key = Guid.NewGuid();
             Clips[i] = clip with { Lineage = key }; seen.Add(key);
@@ -408,6 +421,7 @@ public sealed partial class Project
             var lane = new List<Layer>();
             foreach (var l in old.Layers)
             {
+                if (l.AudioOrigin != null) continue;
                 double a = Math.Max(slice.From, l.Start), b = Math.Min(slice.To, l.End);
                 if (b - a < .0001) continue;
                 remapped[l.Id] = Once(l.Id);
@@ -425,6 +439,15 @@ public sealed partial class Project
                 if (l.DetachedAudio is Guid audio) l.DetachedAudio = remapped.TryGetValue(audio, out Guid key) ? key : null;
             layers.AddRange(lane);
         }
+        // Detached stems own their placement until the user reattaches.
+        // Trimming or moving the picture must not split or cut off a free stem.
+        double latest = 0;
+        foreach (var sound in old.Layers.Where(l => l.AudioOrigin != null))
+        {
+            layers.Add(sound with { });
+            latest = Math.Max(latest, sound.End);
+        }
+        if (latest > 0) ExtendTo(latest);
         Captions = captions.OrderBy(c => c.Start).ToList(); Layers = layers;
     }
 

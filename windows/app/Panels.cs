@@ -619,8 +619,16 @@ internal sealed partial class Editor
         }
         else
         {
-            bool hasSys = File.Exists(doc.Track(c, "system.wav"));
-            bool hasMic = File.Exists(doc.Track(c, "mic.wav"));
+            bool hasSys = !c.AudioInLayers && File.Exists(doc.Track(c, "system.wav"));
+            bool hasMic = !c.AudioInLayers && File.Exists(doc.Track(c, "mic.wav"));
+            if (SourceSoundButton(Index) is { } separate)
+            {
+                separate.Margin = new Thickness(0, 0, 0, 10);
+                inspector.Children.Add(separate);
+            }
+            if (c.AudioInLayers)
+                inspector.Children.Add(DS.InfoNote("waveform", Text("请在音频轨上选择片段，调整音量、淡入和淡出。",
+                    "Select an audio clip on the timeline to adjust volume and fades.")));
             var mixer = new Grid { Margin = new Thickness(0, 0, 0, 12) };
             mixer.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             mixer.ColumnDefinitions.Add(new() { Width = new GridLength(8) });
@@ -631,7 +639,7 @@ internal sealed partial class Editor
                 v => Edit(() => s.MicVolume = v), m => Edit(() => s.MicMuted = m));
             Grid.SetColumn(sysStrip, 0); Grid.SetColumn(micStrip, 2);
             mixer.Children.Add(sysStrip); mixer.Children.Add(micStrip);
-            inspector.Children.Add(mixer);
+            if (!c.AudioInLayers) inspector.Children.Add(mixer);
 
             var inputSource = doc.Source(c);
             double lead = inputSource?.AudioLead ?? doc.AudioLead;

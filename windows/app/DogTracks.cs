@@ -114,7 +114,7 @@ internal static partial class DogPackage
 
     static ProjectAsset RecordingOverlay(Project p, Guid id)
     {
-        var existing = p.Assets.FirstOrDefault(a => a.RecordingId == id);
+        var existing = p.Assets.FirstOrDefault(a => a.RecordingId == id && a.Kind == "video");
         if (existing != null) return existing;
         var source = p.Sources.FirstOrDefault(s => s.Id == id);
         if (id != Guid.Empty && source == null) throw new InvalidDataException("Unknown overlay recording");

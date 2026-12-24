@@ -291,10 +291,16 @@ internal sealed partial class Editor
             var before = d.Snapshot();
             double position = at;
             var copiedTakes = new HashSet<Guid>();
+            var bindings = new Dictionary<Guid, Guid>();
             var companions = new List<(int Index, Layer[] Children)>();
             foreach (var clip in old.Clips.Where(c => selected.Contains(new(Part.Clip, c.Lineage))))
             {
                 int index = d.PasteClip(position, clip, old.Effects);
+                if (clip.SoundBinding is { } binding && d.Clips[index].SoundBinding is { } replacement)
+                {
+                    if (!bindings.TryAdd(binding.Group, replacement.Group))
+                        d.Clips[index] = d.Clips[index] with { SoundBinding = replacement with { Group = bindings[binding.Group] } };
+                }
                 group.Add(new(Part.Clip, d.Clips[index].Lineage));
                 if (clip.OverlayOrigin != null)
                     companions.Add((index, old.VisualCompanions(clip, old.Begin(old.Clips.IndexOf(clip)))));
@@ -319,6 +325,8 @@ internal sealed partial class Editor
             foreach (var layer in layers)
             {
                 var copy = layer with { Id = ids[layer.Id], MainGroup = null, Start = Math.Max(0, layer.Start + offset),
+                    AudioOrigin = layer.AudioOrigin is { } origin && bindings.TryGetValue(origin.Group, out var nextBinding)
+                        ? origin with { Group = nextBinding } : null,
                     End = Math.Min(d.Length, layer.End + offset), DetachedAudio = layer.DetachedAudio is Guid linked &&
                         ids.TryGetValue(linked, out var partner) ? partner : null };
                 d.Layers.Add(copy); group.Add(new(Part.Layer, copy.Id));

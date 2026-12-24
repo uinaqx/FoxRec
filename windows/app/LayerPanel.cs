@@ -98,6 +98,13 @@ internal sealed partial class Editor
         var d = doc;
         var asset = d.AssetById(l.AssetId);
         inspector.Children.Add(DS.InspectorHeader(LayerTitle(l.Kind), l.Frozen ? Text("定格", "Hold") : null));
+        if (l.AudioOrigin is { } origin && doc.Clips.Any(c => c.SoundBinding?.Group == origin.Group))
+        {
+            inspector.Children.Add(DS.PillButton(Text("重新关联到原视频", "Reattach to video"), () => LinkSound(origin.Group),
+                "link", id: "audio.reattach"));
+            inspector.Children.Add(DS.InfoNote("info", Text("重新关联会恢复音画同步，保留修剪、音量和淡入淡出。",
+                "Reattaching restores sync and keeps trims, volume and fades.")));
+        }
         var hint = DS.Text($"{Timecode(l.Start)} – {Timecode(l.End)}", 11, DS.TertiaryText);
         hint.Margin = new Thickness(3, 0, 0, 8); inspector.Children.Add(hint);
         if (asset != null)

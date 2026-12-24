@@ -684,6 +684,10 @@ internal sealed partial class Editor : Window
                 }
                 AddM(Text("移到播放头", "Move to playhead"), () => PositionClip(clipIdx, CursorTime));
                 AddM(Text("移动到指定时间…", "Move to time…"), () => MoveToDialog(clipIdx));
+                if (doc.Clips[clipIdx].SoundBinding is { } originalAudio)
+                    AddM(Text("重新关联到原视频", "Reattach to video"), () => LinkSound(originalAudio.Group));
+                else if (doc.CanDetachSound(clipIdx))
+                    AddM(Text("分离音频", "Detach audio"), () => SeparateSound(clipIdx));
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
                 AddM(Text("在播放头处定格 (F)", "Freeze at playhead (F)"), FreezeSelection);
                 AddM(Text("在播放头插入黑场", "Insert black at playhead"), () => _ = InsertSolid());

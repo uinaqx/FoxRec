@@ -249,6 +249,7 @@ internal static partial class Verification
             Pass(CheckVersions(p, folder));
             Pass(VerifyOriginal(p, Guid.Empty, Path.Combine(folder, "原画含音轨.mp4"), true, ct));
             CheckTransfers(p, folder, video, ct);
+            Pass("separate system and microphone WAVs with bit-exact mix, sync points, independent trim, split, reattach and archive");
             Pass("main and overlay round trips, detached and linked audio, editable HTML, keyframes, speech sync and project merging");
             CheckChapterExport(p, folder, ct);
             Pass("frame-aligned MP4 chapters, M4A CLI, clipped bilingual SRT, Unicode, duplicate names and atomic cancellation");

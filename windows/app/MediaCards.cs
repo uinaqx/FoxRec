@@ -140,7 +140,7 @@ internal sealed partial class Editor
         }
         if (overlay)
         {
-            var asset = doc.Assets.FirstOrDefault(a => a.RecordingId == source.Id) ??
+            var asset = doc.Assets.FirstOrDefault(a => a.RecordingId == source.Id && a.Kind == "video") ??
                 new ProjectAsset(Guid.NewGuid(), source.Name, "screen.mp4", "video", source.Duration, source.Width, source.Height, false)
                 { RecordingId = source.Id };
             NewLayer("video", asset);

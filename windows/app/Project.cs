@@ -147,6 +147,11 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     public bool PlainInsert { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsGap { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SoundBinding? SoundBinding { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExternalMix { get; init; }
+    [JsonIgnore] internal bool AudioInLayers => SoundBinding != null || ExternalMix;
     [JsonIgnore] public bool Frozen => IsGap || FreezeFrame.HasValue;
     public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;

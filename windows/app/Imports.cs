@@ -470,6 +470,7 @@ internal sealed class Imports : IDisposable
         double at = p.Length;
         var sourceMap = new Dictionary<Guid, Guid>();
         var groups = new Dictionary<Guid, Guid>();
+        var audioGroups = new Dictionary<Guid, Guid>();
         var lineages = new Dictionary<Guid, Guid>();
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var assets = new Dictionary<Guid, Guid>();
@@ -521,6 +522,7 @@ internal sealed class Imports : IDisposable
             Id = Batch(layerIds, layer.Id),
             AssetId = layer.AssetId == Guid.Empty ? Guid.Empty : Batch(assets, layer.AssetId),
             MainGroup = layer.MainGroup is Guid primary ? Batch(groups, primary) : null,
+            AudioOrigin = layer.AudioOrigin is { } sound ? sound with { Group = Batch(audioGroups, sound.Group) } : null,
             MainStyle = layer.MainStyle is { } look ? new(CopyRecording(look.SourceId), Batch(groups, look.Group),
                 Remap(look.Scene), incoming.AssetById(layer.AssetId)?.RecordingId.HasValue == true ? "screen.mp4" :
                     FileFor(incoming.AssetById(layer.AssetId)?.File) ?? "") : null,
@@ -531,6 +533,7 @@ internal sealed class Imports : IDisposable
         foreach (var clip in incoming.Clips)
             p.Clips.Add(clip with { SourceId = CopyRecording(clip.SourceId), Group = Batch(groups, clip.Group),
                 Lineage = Batch(lineages, clip.Lineage), Scene = Remap(clip.Scene),
+                SoundBinding = clip.SoundBinding is { } split ? split with { Group = Batch(audioGroups, split.Group) } : null,
                 OverlayOrigin = clip.OverlayOrigin is { } origin ? MappedLayer(origin) : null });
         foreach (var e in incoming.Effects)
             if (groups.TryGetValue(e.Group, out Guid group))
@@ -540,7 +543,7 @@ internal sealed class Imports : IDisposable
             {
                 Id = Batch(assets, asset.Id),
                 RecordingId = asset.RecordingId is Guid take ? CopyRecording(take) : null,
-                File = asset.RecordingId.HasValue ? "screen.mp4" : FileFor(asset.File)!,
+                File = asset.RecordingId.HasValue ? asset.File : FileFor(asset.File)!,
                 Rendered = FileFor(asset.Rendered),
                 ElementEdits = asset.ElementEdits?.ToDictionary(kv => kv.Key, kv =>
                     kv.Value.ImageId is Guid id ? kv.Value with { ImageId = Batch(assets, id) } : kv.Value)

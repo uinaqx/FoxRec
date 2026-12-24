@@ -110,7 +110,7 @@ internal sealed partial class Editor
             }
             else if (copiedLayer is { } l)
             {
-                var copy = l with { Id = Guid.NewGuid(), Start = at, End = at + l.End - l.Start, DetachedAudio = null, MainGroup = null };
+                var copy = l with { Id = Guid.NewGuid(), Start = at, End = at + l.End - l.Start, DetachedAudio = null, MainGroup = null, AudioOrigin = null };
                 selectedLayer = copy.Id;
                 Change(() => { doc.ExtendTo(copy.End); doc.Layers.Add(copy); }, retime: false);
             }
@@ -414,6 +414,8 @@ internal sealed partial class Editor
                     var menu = new ContextMenu();
                     void Add(string label, Action action) { var entry = new MenuItem { Header = label }; entry.Click += (_, _) => action(); menu.Items.Add(entry); }
                     if (cue != null) Add(Text("编辑字幕", "Edit caption"), () => EditCaption(cue, false));
+                    if (item?.AudioOrigin is { } origin && d.Clips.Any(c => c.SoundBinding?.Group == origin.Group))
+                        Add(Text("重新关联到原视频", "Reattach to video"), () => LinkSound(origin.Group));
                     if (item?.CanMoveToMain == true) Add(Text("移至主轨", "Move to main track"), () => Promote(item));
                     if (item?.Kind == "title") Add(Text("编辑文字", "Edit text"), () => EditLayerText(item));
                     if (item is { Kind: "video", Frozen: false }) Add(Text("定格帧", "Freeze frame"), FreezeSelection);

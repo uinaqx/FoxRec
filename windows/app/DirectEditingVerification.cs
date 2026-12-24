@@ -23,6 +23,17 @@ internal sealed partial class Editor
         try
         {
             Clip Take(double length) => new(0, length, 1, new Scene { AutoZoom = false }) { Group = Guid.NewGuid() };
+            if (File.Exists(Path.Combine(d.Folder, "system.wav")))
+            {
+                d.Layers.Clear(); d.Clips = [Take(d.Duration)];
+                Refresh(0); ShowInspector("声音");
+                ClickUi(this, "audio.detach");
+                Check(ActiveLayer is { Kind: "audio", AudioOrigin: not null } && d.Clips[0].SoundBinding != null, "selected detached sound");
+                ClickUi(this, "audio.reattach");
+                Check(d.Layers.Count == 0 && d.Clips[0].SoundBinding == null, "restore both native stems");
+                Undo(); Check(d.Layers.Count > 0, "undo reattach");
+                Undo(); Check(d.Layers.Count == 0, "undo detach");
+            }
             var a = Take(4); var b = Take(2); var c = Take(1);
             var space = new Project { Clips = [a, b, Project.Gap(2), c] };
             var first = new PrimaryPlacement(space, 0, 0, 0);

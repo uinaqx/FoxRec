@@ -164,7 +164,7 @@ public sealed partial class Project
         if (asset == null)
         {
             var take = Source(clip);
-            asset = Assets.FirstOrDefault(a => a.RecordingId == clip.SourceId);
+            asset = Assets.FirstOrDefault(a => a.RecordingId == clip.SourceId && a.Kind == "video");
             if (asset == null)
             {
                 asset = new ProjectAsset(Guid.NewGuid(), take?.Name ?? DisplayTitle, "screen.mp4", "video",
