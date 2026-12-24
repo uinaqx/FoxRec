@@ -154,7 +154,7 @@ public:
     }
 };
 
-void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
+void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource) {
     DWORD originalPID = 0;
     if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
     GraphicsCaptureItem item{nullptr};
@@ -258,7 +258,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         close(session);
         close(pool);
     };
-    ScreenOutput movie(w, h, fps, compatibility);
+    ScreenOutput movie(w, h, fps, compatibility, followSource);
     std::ofstream csv(folder / L"pointer.csv");
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
     FrameWait wait;
@@ -314,7 +314,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         // Reusing the time sampled before a cold BitBlt or GPU map would
         // backdate the epoch into packets already discarded during warm-up.
         std::shared_ptr<BYTE> surface;
-        bool fresh = false, waited = false;
+        bool fresh = false, waited = false, changed = false;
+        long long sourceTime = -1;
         auto acquire = [&] {
             if (arrival && *arrival) ResetEvent(arrival->get());
             auto frame = pool.TryGetNextFrame();
@@ -365,12 +366,13 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
                 context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
                 D3D11_MAPPED_SUBRESOURCE map{};
                 check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
-                try { movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
+                try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
                 catch (...) { context->Unmap(staging.get(), 0); throw; }
                 context->Unmap(staging.get(), 0);
                 ++delivered;
                 fresh = true;
                 if (!take.epoch) take.start(mask, clock100());
+                if (movie.followsSource()) sourceTime = latest.SystemRelativeTime().count() - take.epoch - pausedTotal100.load();
             }
         }
         // Start the clock on the first real frame, never write a black lead-in.
@@ -380,10 +382,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         nextDue = (frame + 1) * 10000000 / fps;
         timing.sampled(fresh, waited, elapsed, frame - frames);
         auto beforeWrite = clock100();
-        movie.write(std::move(surface), pts, nextDue - pts);
+        movie.write(std::move(surface), pts, nextDue - pts, changed, sourceTime);
         timing.writeTime(clock100() - beforeWrite, fps);
         ++samples;
-        liveStatus.screen(compatibility, compatibility ? samples : delivered, timing.missed, movie.dropped());
+        liveStatus.screen(compatibility, compatibility ? samples : delivered, timing.missed, movie.dropped(),
+                          movie.accepted(samples), movie.followsSource());
         liveStatus.frame();
         if (!frames) { signalReady(take.epoch, w, h); resources.sample(); }
         frames = frame + 1;
@@ -450,7 +453,7 @@ int wmain(int argc, wchar_t** argv) {
     bool devices = argc == 2 && std::wstring(argv[1]) == L"--devices";
     demoPreview = argc == 7 && std::wstring_view(argv[1]) == L"--demo-preview";
     previewOnly = demoPreview || (argc == 7 && std::wstring_view(argv[1]) == L"--camera-preview");
-    if (!devices && !previewOnly && (argc < 10 || argc > 19)) return 2;
+    if (!devices && !previewOnly && (argc < 10 || argc > 20)) return 2;
     if (!devices && !previewOnly) folder = argv[1];
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -488,7 +491,8 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 19) cameraHeight = _wtoi(argv[18]);
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
-        else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop");
+        else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop",
+                    argc >= 20 && std::wstring_view(argv[19]) == L"source");
         SetThreadExecutionState(ES_CONTINUOUS);
         MFShutdown();
         return 0;

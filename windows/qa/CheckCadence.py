@@ -17,11 +17,15 @@ full = [round(i / 30, 6) for i in range(ticks)]
 stats = dict(targetFps=30, submitted=len(sent), samples=len(sent))
 
 
-def verify(folder, tools):
+def verify(folder, tools, adaptive=False):
     movie = folder / "screen.mp4"
     report = json.loads((folder / "capture-stats.json").read_text())
     check(report["writer"] == "media-foundation", "expected native Media Foundation writer")
-    check(all(report[k] == v for k, v in stats.items()), "unexpected test input")
+    if adaptive:
+        check(report["timing"] == "source" and report["samples"] == 600 and report["targetFps"] == 60,
+              "expected original timestamps")
+    else:
+        check(all(report[k] == v for k, v in stats.items()), "unexpected test input")
     probe = json.loads(subprocess.check_output([
         tools / "ffprobe.exe", "-v", "error", "-show_entries",
         "stream=duration:frame=best_effort_timestamp_time", "-of", "json", movie
@@ -33,6 +37,22 @@ def verify(folder, tools):
         "-vf", "scale=16:1:flags=neighbor,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"
     ])
     ids = [decode_id(pixels[i:i + 16]) for i in range(0, len(pixels), 16)]
+    if adaptive:
+        expected = [96 if 96 <= i < 267 else min(548, i // 2 * 2) for i in range(600)]
+        changes = [key for key, _ in groupby(expected)]
+        same = len(ids) - len(changes)
+        print(f"Source timing: {len(ids)} decoded, {report['submitted']} submitted, {len(changes)} changes, "
+              f"{report['checkpoints']} checkpoints, {duration:.6f} s. Last times {pts[-4:]}")
+        check(len(ids) == report["submitted"] == len(pts) == 600 - report["omitted"], "frame delivery mismatch")
+        check([key for key, _ in groupby(ids)] == changes, "missing or reordered WGC changes")
+        check(report["identical"] == 600 - len(changes) and same == report["checkpoints"], "unexpected duplicated input")
+        check(len(ids) < 250 and abs(duration - 10) < .002, "static tail or duplicate suppression")
+        check(all(0 < b - a < .25 for a, b in zip(pts, pts[1:])), "invalid idle checkpoint spacing")
+        for i in changes:
+            expected_time = expected.index(i) / 60 - (expected.index(i) % 7) / 10000
+            check(abs(pts[ids.index(i)] - expected_time) < .001, f"source clock changed on {i}")
+        print("PASS VFR retains every distinct ID, individual timestamps, static tail and only planned checkpoints")
+        return
     check_presentations(report, times, pts, len(ids), duration)
     check([value for value, _ in groupby(ids)] == sent, "a submitted sample was lost, invented or reordered")
     print(f"PASS {len(sent)} distinct input IDs, {len(ids) - len(sent)} repeated frames, {duration:.3f} s")
@@ -67,5 +87,6 @@ class TimingTests(unittest.TestCase):
 if __name__ == "__main__":
     if len(sys.argv) == 3:
         verify(Path(sys.argv[1]), Path(sys.argv[2]))
+        verify(Path(sys.argv[1]) / "source", Path(sys.argv[2]), adaptive=True)
     else:
         unittest.main()

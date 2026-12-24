@@ -24,11 +24,13 @@ public:
     }
     bool active() const noexcept { return slots != nullptr; }
     void frame() const noexcept { if (slots) InterlockedIncrement(slots + 1); }
-    void screen(bool desktop, int64_t updates, int64_t missed, int64_t dropped) const noexcept {
+    void screen(bool desktop, int64_t updates, int64_t missed, int64_t dropped, int64_t accepted, bool source) const noexcept {
         if (!slots || !extended) return;
         InterlockedExchange(slots + 9, static_cast<LONG>(updates));
         InterlockedExchange(slots + 10, static_cast<LONG>(missed));
         InterlockedExchange(slots + 11, static_cast<LONG>(dropped));
+        InterlockedExchange(slots + 14, static_cast<LONG>(accepted));
+        InterlockedExchange(slots + 15, source ? 1 : 0);
         InterlockedExchange(slots + 8, desktop ? 2 : 1);
     }
     void resources(LONG cpu, LONG memoryMiB) const noexcept {

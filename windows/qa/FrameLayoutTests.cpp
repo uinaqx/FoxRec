@@ -1,10 +1,31 @@
 // g++ -std=c++20 -O2 windows/qa/FrameLayoutTests.cpp -o frame-test
 #include "../native/frame.h"
+#include "../native/source_clock.h"
 #include "../native/camera_modes.h"
 #include <cassert>
 #include <iostream>
 
 int main() {
+    SourceClock cadence;
+    assert(cadence.advance(true, 0, 166666, -300000) && cadence.last == 0);
+    assert(!cadence.advance(false, 166666, 166667, -1));
+    assert(cadence.advance(true, 333333, 166667, 300123) && cadence.last == 300123);
+    assert(cadence.advance(true, 500000, 166666, 280000) && cadence.last == 500000);
+    assert(cadence.advance(true, 666666, 166667, 5000000) && cadence.last == 666666);
+    assert(!cadence.advance(false, 2666665, 166666, -1));
+    assert(cadence.advance(false, 2666666, 166666, -1));
+    assert(cadence.checkpoints == 1 && cadence.admitted == 5 && cadence.adjusted == 2);
+    for (int fps : {30, 60}) {
+        SourceClock variable;
+        for (int i = 0; i < 200000; ++i) {
+            auto t = i * 10000000LL / fps, end = (i + 1) * 10000000LL / fps;
+            auto before = variable.last;
+            bool fresh = i % 15 < 8;
+            if (variable.advance(fresh, t, end - t, t + i % 800000 - 400000)) {
+                assert(variable.last > before && variable.last < end);
+            } else assert(!fresh && before == variable.last && t - before < SourceClock::checkpoint);
+        }
+    }
     assert(keepCaptureFrame(60, 1000000, 833333));
     assert(keepCaptureFrame(60, 1000000, 750001));
     assert(keepCaptureFrame(60, 1000000, 666667));

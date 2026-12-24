@@ -1,6 +1,7 @@
 #pragma once
 #include "media.h"
 #include "status.h"
+#include "source_clock.h"
 #include "desktop_sample.h"
 #include "raw_stream.h"
 #include "planar.h"
@@ -185,12 +186,24 @@ class ScreenOutput {
     com_ptr<IMFMediaBuffer> image;
     std::vector<BYTE> fallback;
     bool nv12 = false;
+    bool adaptive = false;
+    com_ptr<IMFMediaBuffer> pending;
+    SourceClock sourceClock;
+    long long same = 0;
+
+    void submit(IMFMediaBuffer* buffer, long long pts, long long duration) {
+        com_ptr<IMFSample> sample;
+        check_hresult(MFCreateSample(sample.put()));
+        check_hresult(sample->AddBuffer(buffer));
+        movie->write(sample.get(), pts, duration);
+    }
 public:
-    ScreenOutput(int w, int h, int fps, bool compatibility) {
+    ScreenOutput(int w, int h, int fps, bool compatibility, bool followSource = false) {
         if (!compatibility) {
             try {
                 movie = openMovie(folder / L"screen.mp4", w, h, fps, MFVideoFormat_NV12, true, true);
                 nv12 = true;
+                adaptive = followSource;
                 return;
             } catch (const winrt::hresult_error&) {
                 std::error_code ec;
@@ -209,13 +222,13 @@ public:
         software = std::make_unique<SoftwareEncoder>(w, h, fps, useHevc);
     }
 
-    void update(const FrameLayout& layout, const BYTE* pixels, size_t pitch) {
+    bool update(const FrameLayout& layout, const BYTE* pixels, size_t pitch) {
         const auto area = static_cast<DWORD>(layout.width * layout.height);
         const auto bytes = nv12 ? area * 3 / 2 : area * 4;
         if (software || (nv12 && (layout.width != layout.srcW || layout.height != layout.srcH))) {
             fallback.resize(area * 4);
             layout.copy(fallback.data(), pixels, pitch);
-            if (software) return;
+            if (software) return true;
             pixels = fallback.data();
             pitch = layout.width * 4;
         }
@@ -225,27 +238,48 @@ public:
         check_hresult(buffer->Lock(&dest, nullptr, nullptr));
         if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
         else layout.copy(dest, pixels, pitch);
+        bool identical = false;
+        if (adaptive && pending) {
+            BYTE* prior = nullptr;
+            if (SUCCEEDED(pending->Lock(&prior, nullptr, nullptr))) {
+                identical = std::memcmp(prior, dest, bytes) == 0;
+                check_hresult(pending->Unlock());
+            }
+        }
         check_hresult(buffer->Unlock());
+        if (identical) { ++same; return false; }
         check_hresult(buffer->SetCurrentLength(bytes));
         image = std::move(buffer);
+        return true;
     }
-    void write(std::shared_ptr<BYTE> surface, long long pts, long long duration) {
+    void write(std::shared_ptr<BYTE> surface, long long pts, long long duration, bool changed = true, long long source = -1) {
         if (software) { software->write(fallback.data(), fallback.size(), pts, std::move(surface)); return; }
-        com_ptr<IMFSample> sample;
-        check_hresult(MFCreateSample(sample.put()));
-        check_hresult(sample->AddBuffer(image.get()));
-        movie->write(sample.get(), pts, duration);
+        if (!adaptive) { submit(image.get(), pts, duration); return; }
+        const auto previous = sourceClock.last;
+        if (sourceClock.advance(changed, pts, duration, source)) {
+            if (pending) submit(pending.get(), previous, sourceClock.last - previous);
+            pending = image;
+        }
     }
+    bool followsSource() const noexcept { return adaptive; }
+    long long accepted(long long sampled) const noexcept { return adaptive ? sourceClock.admitted : sampled - dropped(); }
     long long dropped() const noexcept { return software ? software->dropped() : 0; }
     void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded,
                const desktop_sample::Statistics& checks, const CaptureTiming& timing = {}, const CaptureResources& load = {}) {
+        if (pending) {
+            submit(pending.get(), sourceClock.last, ticks - sourceClock.last);
+            pending = nullptr;
+        }
         if (movie) movie->close(samples > 0);
-        auto submitted = software && samples ? software->close() : samples;
+        auto submitted = software && samples ? software->close() : accepted(samples);
         if (samples) std::ofstream(folder / L"capture-stats.json")
             << "{\"source\":\"" << (desktop ? "gdi" : "wgc")
             << "\",\"writer\":\"" << (software ? "ffmpeg" : "media-foundation")
             << "\",\"pixelFormat\":\"" << (software ? "i420" : nv12 ? "nv12" : "rgb32")
+            << "\",\"timing\":\"" << (adaptive ? "source" : "fixed")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
+            << ",\"identical\":" << same << ",\"checkpoints\":" << sourceClock.checkpoints
+            << ",\"adjustedTimes\":" << sourceClock.adjusted << ",\"omitted\":" << (adaptive ? samples - submitted : 0)
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"superseded\":" << superseded
             << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
