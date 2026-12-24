@@ -265,7 +265,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     // Issue the readback immediately after an early presentation, returning
     // the WGC buffer to Windows while the transfer overlaps the timer wait.
     // Keep exactly one staging texture, owned by this thread.
-    auto stage = [&](const Direct3D11CaptureFrame& frame) {
+    auto stage = [&](const Direct3D11CaptureFrame& frame, long long due = 0) {
         com_ptr<ID3D11Texture2D> tex;
         check_hresult(frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
             ->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void()));
@@ -273,6 +273,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         stagedTime = frame.SystemRelativeTime().count();
         auto beginCopy = clock100();
         context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+        // With a complete early frame and at least 2 ms before the next
+        // sample, submit the queued copy before sleeping. A near-deadline
+        // Map already flushes the context, so do not pay for a second flush.
+        if (due - beginCopy >= 20000) context->Flush();
         copyCost = clock100() - beginCopy;
         tex = nullptr;
         frame.Close();
@@ -376,7 +380,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                     auto content = early.ContentSize();
                     if (content.Width == size.Width && content.Height == size.Height &&
                         keepCaptureFrame(fps, now + nextDue - elapsed, early.SystemRelativeTime().count())) {
-                        stage(early);
+                        stage(early, now + nextDue - elapsed);
                         early = nullptr;
                     }
                 }

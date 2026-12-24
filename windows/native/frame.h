@@ -37,11 +37,11 @@ struct StageTiming {
     double meanMs() const noexcept { return count ? double(total) / count / 1e4 : 0; }
     double p95Ms() const noexcept {
         int64_t rank = (count * 95 + 99) / 100;
-        for (int i = 0; i <= 500; ++i) {
+        for (int i = 0; i < 500; ++i) {
             rank -= buckets[i];
             if (rank <= 0) return std::min(maximum / 1e4, (i + 1) * .1);
         }
-        return 0;
+        return 50;
     }
 };
 
