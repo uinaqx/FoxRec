@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tune:
-        description: Compare source sampling with the previous development build
+        description: Also measure the D3D11 WARP capture adapter
         type: boolean
         required: false
         default: false
@@ -55,7 +55,7 @@ jobs:
         if: inputs.tune
         with:
           persist-credentials: false
-          ref: 196f5fc7b44e7005263a1ab42588942ecb1f3278
+          ref: adaccf4f0ea910abf1a3c7d602808ba933561bd5
           path: control
       - name: Compile the native recorder and moving chart
         shell: pwsh
@@ -105,11 +105,16 @@ jobs:
           ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
           if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
-      - name: Measure the event-only capture path on the same desktop
+      - name: Measure the WARP capture adapter on the same desktop
         if: inputs.tune
         shell: pwsh
         run: |
           $arch = '${{ matrix.arch }}'
+          $src = "$PWD/control/windows/native/capture.cpp"
+          $original = [IO.File]::ReadAllText($src)
+          $warp = $original.Replace('if (FAILED(createDevice(D3D_DRIVER_TYPE_HARDWARE))) check_hresult(createDevice(D3D_DRIVER_TYPE_WARP));', 'check_hresult(createDevice(D3D_DRIVER_TYPE_WARP));')
+          if ($warp -eq $original) { throw 'Missing test device selection' }
+          [IO.File]::WriteAllText($src, $warp)
           ./control/windows/native/build.cmd $arch
           if ($LASTEXITCODE) { throw 'Control compilation failed' }
           $part = if ($arch -eq 'arm64') { '/arm64' } else { '' }
