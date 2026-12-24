@@ -84,6 +84,13 @@ jobs:
             throw 'Recording failed'
           }
           python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools"
+      - name: Verify source timestamps and skip identical content
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP/motion-source"
+          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
+          if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
+          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
       - name: Measure original frame IDs without an encoder
         if: inputs.observe
         shell: pwsh

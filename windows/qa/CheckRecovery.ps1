@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Output,
     [string]$Recorder = "$PSScriptRoot\..\native\out\FoxRec.Capture.exe",
-    [ValidateRange(1,20)][int]$Repetitions = 1
+    [ValidateRange(1,20)][int]$Repetitions = 1,
+    [switch]$SourceTiming
 )
 $ErrorActionPreference = 'Stop'
 $Output = [IO.Path]::GetFullPath($Output)
@@ -32,9 +33,11 @@ for ($attempt = 1; $attempt -le $Repetitions; $attempt++) {
             "$name target ready in $($startup.ElapsedMilliseconds) ms"
             $hwnd = [long](Get-Content -Raw "$folder\handle")
             if (!$hwnd) { throw 'Invalid test window.' }
-            $capture = Start-Process $Recorder -WindowStyle Hidden -PassThru -ArgumentList @(
-                ('"{0}"' -f $folder),'window',$hwnd,0,0,0,0,30,0
-            )
+            $arguments = @(('"{0}"' -f $folder),'window',$hwnd,0,0,0,0)
+            if ($SourceTiming) {
+                $arguments += @(60,0,$PID,'""','""','""','h264',0,'""','""',0,'source')
+            } else { $arguments += @(30,0) }
+            $capture = Start-Process $Recorder -WindowStyle Hidden -PassThru -ArgumentList $arguments
             for ($i = 0; $i -lt 200 -and !(Test-Path "$folder\.ready") -and !$capture.HasExited; $i++) {
                 Start-Sleep -Milliseconds 100
             }
@@ -62,6 +65,9 @@ for ($attempt = 1; $attempt -le $Repetitions; $attempt++) {
                 }
                 $stats = Get-Content -Raw "$folder\capture-stats.json" | ConvertFrom-Json
                 if ($stats.source -ne 'wgc' -or $stats.submitted -le 0) { throw 'Unexpected recording mode or missing samples' }
+                if ($SourceTiming -and ($stats.timing -ne 'source' -or $stats.targetFps -ne 60)) {
+                    throw 'Expected 60 FPS source timing'
+                }
             }
             $probe = & ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$folder\screen.mp4"
             $minimum = if ($kind -eq 'closed') { 8.5 } else { 7 }

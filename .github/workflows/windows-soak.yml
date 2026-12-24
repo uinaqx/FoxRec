@@ -2,6 +2,11 @@ name: Windows extended recording
 on:
   workflow_dispatch:
     inputs:
+      source_timing:
+        description: Use 60 FPS source timing for WGC recovery checks
+        type: boolean
+        required: false
+        default: false
       virtual_audio:
         description: Run the Windows x64 recorder on an isolated Wine desktop with two synthetic audio endpoints
         type: boolean
@@ -92,7 +97,8 @@ jobs:
         run: |
           $env:Path = "$env:CAPTURE_BIN/tools;$env:Path"
           $runs = ${{ inputs.recovery_only && 8 || 1 }}
-          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery" -Repetitions $runs
+          $source = '${{ inputs.source_timing }}' -eq 'true'
+          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery" -Repetitions $runs -SourceTiming:$source
       - name: Diagnostics
         if: failure()
         shell: pwsh
