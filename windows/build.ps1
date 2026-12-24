@@ -29,6 +29,7 @@ $packageName = if ($Compact) { "FoxRec-Windows-$Arch-compact.zip" } else { "FoxR
 $stage = Join-Path $dist ('.build-' + [Guid]::NewGuid().ToString('N'))
 $out = Join-Path $stage "FoxRec-win-$Arch"
 $notices = Join-Path $out 'notices'
+$guide = Join-Path $out 'guide'
 $tools = Join-Path $out 'tools'
 $demo = Join-Path $stage 'Demo'
 
@@ -86,7 +87,8 @@ try {
     if ($Offline) { $argsPublish += @('-p:RestoreIgnoreFailedSources=true', '-p:NuGetAudit=false') }
     & $Dotnet @argsPublish
     if ($LASTEXITCODE) { throw 'Windows publish failed' }
-    $null = New-Item -ItemType Directory -Force -Path $tools, $notices, $demo
+    $null = New-Item -ItemType Directory -Force -Path $tools, $notices, $demo, $guide
+    Get-ChildItem -LiteralPath (Join-Path $win 'guide') -File -Filter '*.png' | Copy-Item -Destination $guide
     Copy-Item -LiteralPath (Join-Path $win '../LICENSE'), (Join-Path $win 'README.md'), (Join-Path $win 'README.en.md'), (Join-Path $win '交接.md'), (Join-Path $win '验收记录.md'), (Join-Path $win 'PARITY.md') -Destination $out
     Copy-Item -LiteralPath (Join-Path $win 'qa/VerifyWindows.ps1') -Destination $out
     Get-ChildItem -LiteralPath (Join-Path $win 'example') | Copy-Item -Destination $demo -Recurse

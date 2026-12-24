@@ -13,5 +13,22 @@ $extract = Join-Path $env:RUNNER_TEMP '便携包 test'
 [IO.Compression.ZipFile]::ExtractToDirectory($file, $extract)
 $dir = Join-Path $extract "FoxRec-win-$Arch"
 if (!(Test-Path -LiteralPath "$dir/tools/$Model-encoder.int8.onnx")) { throw 'Incorrect speech model' }
+# A link that works in the repository may be broken in the ZIP or after setup.
+$prefix = [IO.Path]::GetFullPath($dir) + [IO.Path]::DirectorySeparatorChar
+$checked = 0
+foreach ($doc in Get-ChildItem -LiteralPath $dir -File -Filter '*.md') {
+    $content = Get-Content -Raw -LiteralPath $doc.FullName -Encoding UTF8
+    foreach ($link in [regex]::Matches($content, '(?:\]\(|(?:src|href)=")([^#")\s]+)')) {
+        $relative = $link.Groups[1].Value
+        if ($relative -match '^https?://') { continue }
+        $target = [IO.Path]::GetFullPath([uri]::UnescapeDataString($relative), $prefix)
+        if (!$target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or !(Test-Path -LiteralPath $target -PathType Leaf)) {
+            throw "Missing portable link in $($doc.Name) to $relative"
+        }
+        $checked++
+    }
+}
+if (!$checked) { throw 'No offline documentation links found' }
+"PASS $checked local documentation links in the extracted package"
 "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
 & "$dir/VerifyWindows.ps1" -Output "$env:RUNNER_TEMP/functional" -CameraReference "$PSScriptRoot/fixtures/astronaut.png"

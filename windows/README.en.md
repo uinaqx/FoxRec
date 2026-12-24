@@ -28,6 +28,8 @@ These builds are unsigned. Download from this repository and compare the SHA-256
 
 Click or scroll over the source name to switch modes. Enable the microphone, system audio and camera separately. System audio captures the selected output device, which can include other applications even during a window recording. To record a phone or tablet, select a mirroring window already open on the PC or choose a USB video capture device.
 
+Wait for the recording timer to start before speaking. FoxRec gives slow input devices time to deliver audio and starts the shared clock at the first complete picture. With new recordings, **Recording details** shows the wait for the first audio packet and the silence inserted at the beginning of each track. An output device that starts playing later can produce legitimate leading silence.
+
 If your microphone disconnects, FoxRec retries the same device and shows a message on the recording bar. A separate alert near the pointer appears only when Windows permits capture exclusion. A gap may remain. Save the take and check the device and permissions if the recording bar reports that microphone recording has stopped.
 
 Use **…** to set the frame rate, countdown and automatic or manual zoom. Select the red button and choose the target. Camera-only mode opens Camera studio first. **Try sample video** uses a bundled file and leaves the camera off. **Preview camera** opens the selected device and shows its actual dimensions. Mirror, smoothing and brightness remain editable after recording.
@@ -72,20 +74,39 @@ Pause playback and select a mask on the canvas to switch between blur, focus and
 
 In **Opening**, drag the first row or any right grip to change total duration. Drag the body of a later row to adjust the shared stagger. Use the left and right arrow keys for small changes. Hold Shift for larger steps.
 
+## Build a stereo effect
+
+<img src="guide/foxrec-sound-en.png" width="390" alt="Layer selector, preset gallery, timing, pitch, gain and pan">
+
+In **Media → SFX**, choose one of 17 local presets. Try **Whoosh**, then click **Add layer**, choose **Chime** and set its start to 0.15 seconds. Select either layer in the list to adjust its time, duration, pitch, gain or stereo position. Start times are relative to the mix. Double-click a slider for exact input.
+
+**Preview** plays the combination. **Add at playhead** creates one 48 kHz stereo WAV in the project and places it on the audio track. A mix can contain up to 256 layers within 60 seconds, including a 50 ms tail. To move individual effects on the timeline, add them one at a time.
+
 ## Edit and deliver
 
 - Use `Ctrl+Shift+O` to search recent projects and pin favorites. `Ctrl+O` opens a project file. `Ctrl+S` saves it.
 - `Ctrl+Alt+L` toggles the sidebar. `Ctrl+Alt+I` imports recordings. `Ctrl+[` returns to project settings.
 - Use `B` for the blade, `V` for selection, `K` for a layer keyframe and `M` for a marker. Jump between markers with `[` and `]`. Use `F11` to review full screen and `Ctrl+Shift+E` to save the current frame.
 - For chapter delivery, name the markers and choose the chapter option in video or audio export. Each chapter gets its own file. A manifest and optional time-shifted SRT captions accompany them.
-- For offline speech editing, use the captions panel or open the assistant with `Ctrl+K`. External assistants and MCP are optional. Review the proposed edits before applying them. Saving conversations is opt-in. When enabled, local MCP clients running as you can read the current timeline, caption text and project media IDs, types, durations and dimensions. Use `project_summary` to get the revision, then `timeline_get` or `subtitles_get` for pages. File paths and media contents stay out of these responses.
+- For offline speech editing, use the captions panel or open the assistant with `Ctrl+K`. External assistants and MCP are optional. Review the proposed edits before applying them. Saving conversations is opt-in. When enabled, local MCP clients running as you can read the current timeline, caption text and project media IDs, types, durations and dimensions. Use `project_summary` to get the revision, then `timeline_get` or `subtitles_get` for pages. File paths and media contents stay out of these responses. **Share recorded pointer positions** is a separate opt-in switch. It resets when you disconnect. Clients can propose subtitle styles and full caption sequences, packaged motion graphics and layered sound effects. Expand the details before accepting a complete caption replacement.
 - Press `F1` for the guided tour and `Ctrl+/` for shortcuts.
+
+### Review media requests
+
+- For a snapshot, click **Preview** to see the requested frame locally. **Share once** releases that PNG to the requesting client. Source views bypass cropping, blur and privacy masks. Check the preview before sharing.
+- Approve speech, waveform analysis or M4A export separately. Speech timing is estimated when character onsets are unavailable. Review retimed captions and cuts against the audio before applying.
+- Select local files yourself. Verify the source and license before importing online media. Only run HTML from a source you trust. Scripts run in an offline browser frame.
+- Approved PNG, motion preview and audio files use temporary paths that may include your Windows user name. Choose **Clear shared result** to revoke access. Editing the project, disconnecting or starting another request also expires the previous result. Copies already made by the client are beyond the editor’s control.
 
 ## Keep your work safe
 
 Recordings default to **Videos → FoxRec**. Copy the whole project directory when moving it. The manifest, audio tracks, camera file, pointer data, assets and Sources folder belong together. Saved versions reuse the same media. To import a macOS project, copy the complete `.dogscproject` directory and select its `project.json`. Review `import-notes.txt` for missing media or unsupported paths. Only authorize rendering of HTML you trust.
 
 After an interruption, keep the originals. Open **Recent projects → Recover** to look for recordings with a readable video and a missing project manifest. A damaged project with earlier versions can be recovered as a separate copy. A recording interrupted before a readable video was written may be unrecoverable.
+
+Closing the recorded window ends the take and saves the recording. Minimizing the window alone does not trigger the controller’s automatic stop.
+
+For compatibility recordings, **Recording details** shows how often FoxRec repeated a desktop copy at a possible repaint boundary and how often the samples changed during that retry. A changed sample can also reflect normal motion.
 
 Local preferences, recent paths and the prompter draft are under `%LOCALAPPDATA%\FoxRec`. Clearing recent history keeps project files. Before sharing diagnostics, remove personal information. **Recording details → Copy diagnostics** copies technical counters without paths or device names.
 
