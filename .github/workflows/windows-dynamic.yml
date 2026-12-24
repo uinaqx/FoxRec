@@ -24,18 +24,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fps: [60]
         arch: [arm64]
-        include:
-          - arch: x64
-            runner: windows-2025
-          - arch: arm64
-            runner: windows-11-arm
-    name: 1080p ${{ matrix.fps }} fps target on ${{ matrix.arch }}
+        order: ['A213312A','31A22A13']
+    name: ARM64 1080p 60 fps worker counts ${{ matrix.order }}
     env:
       FOXREC_TEST_OBSERVER: ${{ inputs.observe }}
       DURATION: ${{ inputs.seconds || 60 }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -74,7 +69,7 @@ jobs:
         shell: pwsh
         run: |
           $i = 0
-          foreach ($v in 'A','B','C','D','E','E','D','C','B','A') {
+          foreach ($v in '${{ matrix.order }}'.ToCharArray()) {
             ++$i
             Write-Host "Variant $i $v"
             $env:FOXREC_TRIAL = $v

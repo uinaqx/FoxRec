@@ -97,10 +97,9 @@ struct Movie {
         if(input==MFVideoFormat_RGB32) type->SetUINT32(MF_MT_DEFAULT_STRIDE,w*4);
         com_ptr<IMFAttributes> parameters;
         auto variant = experiment();
-        if (variant == L'B' || variant == L'C' || variant == L'D') {
-            check_hresult(MFCreateAttributes(parameters.put(), 2));
-            if (variant != L'B') check_hresult(parameters->SetUINT32(CODECAPI_AVEncCommonQualityVsSpeed, 30));
-            if (variant != L'C') check_hresult(parameters->SetUINT32(CODECAPI_AVEncNumWorkerThreads, 2));
+        if (variant >= L'1' && variant <= L'3') {
+            check_hresult(MFCreateAttributes(parameters.put(), 1));
+            check_hresult(parameters->SetUINT32(CODECAPI_AVEncNumWorkerThreads, variant - L'0'));
         }
         check_hresult(sink->SetInputMediaType(stream,type.get(),parameters.get()));
         if (auto ex = sink.try_as<IMFSinkWriterEx>()) {
