@@ -189,9 +189,24 @@ try {
     $null = Wait-For 'playing' { $range.Current.Value -gt 1.3 }
     Press-Control $editor '暂停' -ByName
     $null = Find-Control $editor '播放' -ByName
+    # Verify OS visibility notifications on the actual top-level window.
+    # The player must stop even with decoder frames waiting for the dispatcher.
+    $range.SetValue(0)
+    $null = Wait-For 'start before minimize' { [Math]::Abs($range.Current.Value) -lt 0.001 }
+    Press-Control $editor '播放' -ByName
+    $null = Wait-For 'second playback' { $range.Current.Value -gt 0.2 }
+    $windowPattern = $editor.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+    $windowPattern.SetWindowVisualState([Windows.Automation.WindowVisualState]::Minimized)
+    $null = Wait-For 'minimized editor' { $windowPattern.Current.WindowVisualState -eq [Windows.Automation.WindowVisualState]::Minimized }
+    $rest = $range.Current.Value
+    Start-Sleep -Milliseconds 450
+    $windowPattern.SetWindowVisualState([Windows.Automation.WindowVisualState]::Normal)
+    $null = Wait-For 'restored editor' { $windowPattern.Current.WindowVisualState -eq [Windows.Automation.WindowVisualState]::Normal }
+    $null = Find-Control $editor '播放' -ByName
+    if ([Math]::Abs($range.Current.Value - $rest) -gt 0.001 -or $rest -ge $duration) { throw 'Minimized editor advanced playback' }
+    Write-Host "PASS actual window minimize and restore at $rest seconds"
     # The recording island, tips, and project are separate top-level windows.
     # Close the actual editor used above, not an arbitrary process window.
-    $windowPattern = $editor.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
     $windowPattern.Close()
     if (!$app.WaitForExit(15000)) {
         $app.Refresh()

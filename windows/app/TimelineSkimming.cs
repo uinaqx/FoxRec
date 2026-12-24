@@ -35,6 +35,7 @@ internal sealed partial class Editor
         surface.Children.Add(skimPicture);
         surface.Children.Add(StatisticsPanel());
         PrepareValuePill(surface);
+        AttachRestingCover(surface);
         skimTimer.Tick += (_, _) => RenderSkim();
         PreviewMouseDown += (_, _) => EndSkim();
         Deactivated += (_, _) => EndSkim();
@@ -59,7 +60,7 @@ internal sealed partial class Editor
         if (IsVisible) RefreshLayerOutline();
     }
 
-    bool MaySkim => skimEnabled && doc != null && !playing && !recording && operation == null &&
+    bool MaySkim => skimEnabled && !previewSleeping && doc != null && !playing && !recording && operation == null &&
         !isTimelineDragging && sourcePreview == null && cropSurface == null && pendingUndo == null;
 
     void HoverTimeline(double x)

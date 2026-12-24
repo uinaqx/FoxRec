@@ -28,6 +28,7 @@ internal sealed partial class AppSettingsData
     public bool FloatingTransport { get; set; }
     public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? -1 : 360;
     public int PreviewFps { get; set; }
+    public bool PauseOnSwitch { get; set; } = true;
     public bool TimelineSnap { get; set; }
     public bool TimelineSkimming { get; set; }
     public CameraProfile? Studio { get; set; }
@@ -166,6 +167,7 @@ internal static partial class SettingsStore
     public static bool FloatingTransport { get => data.FloatingTransport; set { data.FloatingTransport = value; Save(); } }
     public static int PreviewHeight { get => data.PreviewHeight is -1 or 0 or 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static int PreviewFps { get => data.PreviewFps is 30 or 60 ? data.PreviewFps : 0; set { data.PreviewFps = value; Save(); } }
+    public static bool PauseOnSwitch { get => data.PauseOnSwitch; set { data.PauseOnSwitch = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
     public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
     public static CameraProfile Studio { get => data.Studio?.Valid() ?? new(); set { data.Studio = value.Valid(); Save(); } }
@@ -369,6 +371,8 @@ internal sealed partial class SettingsWindow : Window
                     SettingsStore.PreviewHeight, v => { SettingsStore.PreviewHeight = v; onChanged(); Render(); }, insideTile: true),
                 DS.Segmented([(0, Text("自动帧率", "Auto FPS"), (string?)null), (30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
                     SettingsStore.PreviewFps, v => { SettingsStore.PreviewFps = v; onChanged(); Render(); }, insideTile: true),
+                DS.ToggleRow(Text("切到其他应用时暂停预览", "Pause preview when switching apps"),
+                    SettingsStore.PauseOnSwitch, v => SettingsStore.PauseOnSwitch = v),
                 DS.InfoNote("info", Text("适屏模式按窗口大小和屏幕缩放比例播放，暂停后恢复原画。自动帧率会在四核及以上设备上用 60 FPS 预览高帧率素材。导出设置独立。", "Fit view adapts playback to the window and DPI, returning to full resolution on pause. Auto uses 60 FPS for high-rate media on four or more logical processors. Exports are independent."))
             ]));
             page.Children.Add(DS.Section(Text("时间线", "Timeline"), [

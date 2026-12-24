@@ -61,7 +61,7 @@ internal sealed partial class Editor
         if (wasPlaying && refreshUi)
         {
             RefreshTransport(); SelectAt(seek.Value); RefreshLayerOutline();
-            if (SettingsStore.PreviewHeight == -1 && doc != null && previewBitmap is { } frame &&
+            if (waitingForPicture || SettingsStore.PreviewHeight == -1 && doc != null && previewBitmap is { } frame &&
                 (frame.PixelWidth, frame.PixelHeight) != doc.Size(0))
                 QueueStill();
         }
@@ -168,7 +168,7 @@ internal sealed partial class Editor
     double? syncAudition;
     async void PlayAt(int requestedFps, ExportInterval? cycle = null, double? returnTo = null, int? previewHeight = null)
     {
-        if (doc == null || operation != null) return;
+        if (previewSleeping || doc == null || operation != null) return;
         EndCanvasTransition();
         EndSkim();
         if (playing) { PausePlayer(); return; }
@@ -309,6 +309,7 @@ internal sealed partial class Editor
                         }
                         display.WritePixels(bounds, frame.Bitmap.GetPixels(), byteCount, frame.Bitmap.RowBytes);
                         if (!ReferenceEquals(still.Source, display)) still.Source = display;
+                        PreviewPictureReady();
                         if (showPreviewStats) SubmitPreview(frame.Number);
                         if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
                         if (starting)

@@ -1266,6 +1266,33 @@ internal sealed partial class Editor
         SetTime(.61, true); await Task.Delay(180);
         Assert(!playing && Math.Abs(seek.Value - .61) < .001, "a cancelled player moved the playhead");
         log("PASS playback across cuts, repeated stop/start and cancellation isolation");
+        await Ready();
+        double restingTime = seek.Value;
+        PlayAt(60);
+        PreviewActivity(true, true);
+        Assert(playing, "activation interrupted preview");
+        PreviewActivity(true, false);
+        Assert(previewSleeping && !playing && playback == null && !MaySkim && soundPlayers.Count == 0 &&
+            restingImage.Source is BitmapSource { PixelWidth: 40 } && restingCover.IsVisible, "missing preview resting surface");
+        // Interrupt a fade before it can retire the newly restored bitmap.
+        PreviewActivity(true, true);
+        await Ready();
+        for (int i = 0; i < 100 && restingCover.IsVisible; ++i) await Task.Delay(25);
+        Assert(!previewSleeping && !waitingForPicture && !restingCover.IsVisible && still.Source != null &&
+            !playing && Math.Abs(restingTime - seek.Value) < .00001, "stale cover after focus reversal");
+        PreviewActivity(true, false);
+        PreviewActivity(false, false);
+        Assert(previewSleeping && still.Source == null && previewBitmap == null && previewScratch == null &&
+            skimDisplay == null && restingCover.IsVisible, "minimized monitor retained full surfaces");
+        QueueStill(true); PlayAt(60); HoverTimeline(1);
+        Assert(!playing && still.Source == null && skimTarget == null, "hidden editor resumed work");
+        Capture("preview-rest");
+        PreviewActivity(true, true);
+        await Ready();
+        for (int i = 0; i < 100 && restingCover.IsVisible; ++i) await Task.Delay(25);
+        Assert(!restingCover.IsVisible && restingImage.Source == null && still.Source != null &&
+            !playing && Math.Abs(restingTime - seek.Value) < .00001, "restore changed playhead or retained cover");
+        log("PASS resting preview, 40px cover, foreground reversal, minimized surfaces released and playhead preserved");
         rangeStart = Math.Max(0, cutAt - .08); rangeEnd = Math.Min(d.Length, cutAt + .08);
         SetTime(rangeStart);
         Click("preview.loop");

@@ -55,7 +55,7 @@ internal sealed partial class Editor : Window
 
     void PresentBitmap(SkiaSharp.SKBitmap src)
     {
-        if (src.Width <= 0 || src.Height <= 0 || src.GetPixels() == IntPtr.Zero || src.ByteCount <= 0) return;
+        if (previewSleeping || src.Width <= 0 || src.Height <= 0 || src.GetPixels() == IntPtr.Zero || src.ByteCount <= 0) return;
         if (previewBitmap == null || previewBitmap.PixelWidth != src.Width || previewBitmap.PixelHeight != src.Height)
         {
             PrepareCanvasTransition(src.Width, src.Height);
@@ -64,6 +64,7 @@ internal sealed partial class Editor : Window
         previewBitmap.WritePixels(new Int32Rect(0, 0, src.Width, src.Height), src.GetPixels(), src.ByteCount, src.RowBytes);
         if (!ReferenceEquals(still.Source, previewBitmap)) still.Source = previewBitmap;
         if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, previewBitmap)) inspectorPreview.Source = previewBitmap;
+        PreviewPictureReady();
         RefreshLayerOutline();
     }
 
@@ -163,6 +164,7 @@ internal sealed partial class Editor : Window
 
     void Empty()
     {
+        ClearRestingCover();
         ResetPreviewStats();
         inspector.Children.Clear();
         inspector.Children.Add(DS.InspectorHeader(Text("最近项目", "Recent projects"), null));
@@ -268,6 +270,7 @@ internal sealed partial class Editor : Window
         PausePlayer(refreshUi: false);
         InvalidateMix();
         Media.ClearCache(p.Folder);
+        ClearRestingCover();
         still.Source = null;
         previewBitmap = null;
         undo.Clear(); redo.Clear(); pendingUndo = null;
@@ -1023,7 +1026,7 @@ internal sealed partial class Editor : Window
     // Use LRU or in-memory filmstrip pixels while the pointer is moving.
     void RenderScrubPreview(bool force = false)
     {
-        if (doc == null || playing || operation != null) return;
+        if (previewSleeping || doc == null || playing || operation != null) return;
         long now = Environment.TickCount64;
         if (!force && now - lastScrubMs < 16) return;
         lastScrubMs = now;
@@ -1037,7 +1040,7 @@ internal sealed partial class Editor : Window
     // Redraw from cached pixels during live edits.
     void RenderPreviewFast()
     {
-        if (doc == null || playing || operation != null) return;
+        if (previewSleeping || doc == null || playing || operation != null) return;
         stillTask?.Cancel();
         if (Media.TryRenderScrubTo(doc, seek.Value, InteractionHeight(doc), ref previewScratch) && previewScratch != null)
             PresentBitmap(previewScratch);
@@ -1046,7 +1049,7 @@ internal sealed partial class Editor : Window
 
     async void QueueStill(bool immediate = false, int step = 0)
     {
-        stillTask?.Cancel(); if (doc == null || playing || operation != null) return;
+        stillTask?.Cancel(); if (previewSleeping || doc == null || playing || operation != null) return;
         var d = doc; double t = seek.Value; int h = SettingsStore.PreviewHeight;
         int interactiveHeight = InteractionHeight(d);
         if (h == interactiveHeight && Media.TryRenderFastTo(d, t, h, ref previewScratch, fastQuality: false) && previewScratch != null)
@@ -1055,7 +1058,7 @@ internal sealed partial class Editor : Window
             return;
         }
         // Instant placeholder from RAM cache while FFmpeg decodes full-res frame in background
-        if (Media.TryRenderScrubTo(d, t, interactiveHeight, ref previewScratch) && previewScratch != null)
+        if (!waitingForPicture && Media.TryRenderScrubTo(d, t, interactiveHeight, ref previewScratch) && previewScratch != null)
             PresentBitmap(previewScratch);
 
         var src = new CancellationTokenSource(); var ct = src.Token; var snap = d.Snapshot(); stillTask = src;
@@ -1067,7 +1070,7 @@ internal sealed partial class Editor : Window
                 PresentBitmap(bmp);
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { if (!ct.IsCancellationRequested) ShowToast(e.Message); }
+        catch (Exception e) { if (!ct.IsCancellationRequested) { PreviewPictureReady(); ShowToast(e.Message); } }
         finally { if (stillTask == src) stillTask = null; src.Dispose(); }
     }
 }
