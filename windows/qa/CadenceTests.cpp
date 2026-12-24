@@ -144,8 +144,15 @@ static void cameraChart(int rate) {
     const int count = 10 * rate;
     const DWORD bytes = w * h * 3 / 2;
     auto when = [rate](int i) { return i * 10010000LL / rate; };
+    // Deliver at the source cadence. An unthrottled producer can enqueue
+    // all 600 pictures before the asynchronous MF encoder has released its
+    // first input. Retaining those samples is correct and defeats this test
+    // of steady-state recycling on a real-time camera stream.
+    using Ticks = std::chrono::duration<long long, std::ratio<1, 10000000>>;
+    const auto started = std::chrono::steady_clock::now();
     for (int i = 0; i < count; ++i) {
         if (i == 13 || i == 14 || i == count - 5) continue;
+        std::this_thread::sleep_until(started + Ticks(when(i)));
         auto buffer = pool.acquire(bytes);
         BYTE* data = nullptr;
         check_hresult(buffer->Lock(&data, nullptr, nullptr));
