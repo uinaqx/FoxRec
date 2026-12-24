@@ -7,7 +7,8 @@
 int main() {
     assert(keepCaptureFrame(60, 1000000, 833333));
     assert(keepCaptureFrame(60, 1000000, 750001));
-    assert(!keepCaptureFrame(60, 1000000, 750000));
+    assert(keepCaptureFrame(60, 1000000, 666667));
+    assert(!keepCaptureFrame(60, 1000000, 666666));
     assert(!keepCaptureFrame(60, 1000000, 1000001));
     assert(!keepCaptureFrame(60, 1000000, 0));
     assert(!keepCaptureFrame(30, 1000000, 833333));

@@ -1,5 +1,6 @@
 """Decode frame identifiers from a moving full-HD chart. No audio input."""
 import csv
+from itertools import groupby
 import json
 from pathlib import Path
 import subprocess
@@ -77,6 +78,15 @@ def verify(folder, fps, seconds, tools):
     check(set(ids) <= presented, "decoded an identifier that was never drawn")
     check(all(b >= a for a, b in zip(ids, ids[1:])), "non-monotonic scene content")
     unique = len(set(ids))
+    repeated = len(ids) - unique
+    consecutive = max(len(list(group)) for _, group in groupby(ids)) - 1
+    missed = len(presented - set(ids))
+    availability = stats["updated"] + stats["superseded"]
+    print(f"Delivery: {availability} WGC surfaces, {stats['samples']-stats['updated']} samples without an update, "
+          f"{len(ids)-stats['submitted']} clock fills, {repeated} repeated scene IDs, {consecutive} consecutive, "
+          f"{missed} presented IDs absent, retained {100*unique/len(presented):.3f}%")
+    check(0 < stats["submitted"] <= stats["samples"] and 0 < stats["updated"] <= stats["samples"],
+          "invalid recording statistics")
     fresh = [0.0] + [t for i, t in enumerate(times) if i > 0 and ids[i] > ids[i - 1]] + [span]
     gaps = [b - a for a, b in zip(fresh, fresh[1:])]
     lag = sorted(abs(t - frame / fps) for t, frame in zip(times, ids))

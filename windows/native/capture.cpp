@@ -172,7 +172,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         // lands just before the application sampling deadline. Allow nearby
         // updates without changing the requested output rate.
         if constexpr (requires { stream.MinUpdateInterval(8ms); }) {
-            try { stream.MinUpdateInterval(fps == 60 ? 8ms : 14ms); }
+            try { stream.MinUpdateInterval(fps == 60 ? 1ms : 14ms); }
             catch (const winrt::hresult_error&) { /* Older OS: use WGC defaults. */ }
         }
     };
