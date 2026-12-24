@@ -182,9 +182,19 @@ class ScreenOutput {
     // image, even when the next update has the same dimensions.
     com_ptr<IMFMediaBuffer> image;
     std::vector<BYTE> fallback;
+    bool nv12 = false;
 public:
     ScreenOutput(int w, int h, int fps, bool compatibility) {
         if (!compatibility) {
+            try {
+                movie = openMovie(folder / L"screen.mp4", w, h, fps, MFVideoFormat_NV12, true, true);
+                nv12 = true;
+                return;
+            } catch (const winrt::hresult_error&) {
+                std::error_code ec;
+                fs::remove(folder / L"screen.mp4", ec);
+                report("NV12 input unavailable. Trying RGB32.");
+            }
             try {
                 movie = openMovie(folder / L"screen.mp4", w, h, fps, MFVideoFormat_RGB32, true);
                 return;
@@ -198,17 +208,21 @@ public:
     }
 
     void update(const FrameLayout& layout, const BYTE* pixels, size_t pitch) {
-        const auto bytes = static_cast<DWORD>(layout.width * layout.height * 4ULL);
-        if (software) {
-            fallback.resize(bytes);
+        const auto area = static_cast<DWORD>(layout.width * layout.height);
+        const auto bytes = nv12 ? area * 3 / 2 : area * 4;
+        if (software || (nv12 && (layout.width != layout.srcW || layout.height != layout.srcH))) {
+            fallback.resize(area * 4);
             layout.copy(fallback.data(), pixels, pitch);
-            return;
+            if (software) return;
+            pixels = fallback.data();
+            pitch = layout.width * 4;
         }
         com_ptr<IMFMediaBuffer> buffer;
         check_hresult(MFCreateMemoryBuffer(bytes, buffer.put()));
         BYTE* dest = nullptr;
         check_hresult(buffer->Lock(&dest, nullptr, nullptr));
-        layout.copy(dest, pixels, pitch);
+        if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
+        else layout.copy(dest, pixels, pitch);
         check_hresult(buffer->Unlock());
         check_hresult(buffer->SetCurrentLength(bytes));
         image = std::move(buffer);
@@ -227,6 +241,7 @@ public:
         if (samples) std::ofstream(folder / L"capture-stats.json")
             << "{\"source\":\"" << (desktop ? "gdi" : "wgc")
             << "\",\"writer\":\"" << (software ? "ffmpeg" : "media-foundation")
+            << "\",\"pixelFormat\":\"" << (software ? "i420" : nv12 ? "nv12" : "rgb32")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"superseded\":" << superseded

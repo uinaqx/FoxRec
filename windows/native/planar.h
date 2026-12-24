@@ -63,21 +63,38 @@ inline void chroma(int16x4_t value, uint8_t* destination) {
 }
 #endif
 
-inline void convert(const uint8_t* input, int w, int h, uint8_t* output) {
-    auto* u = output + size_t(w) * h;
+// Mapped D3D textures may include row padding. Produce NV12 or I420
+// directly with the same Y samples and 2x2 chroma averaging.
+template<bool nv12 = false>
+inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t pitch = 0) noexcept {
+    if (!pitch) pitch = size_t(w) * 4;
+    auto* uv = output + size_t(w) * h;
+    auto* u = uv;
     auto* v = u + size_t(w) * h / 4;
     for (int y = 0; y < h; y += 2) {
-        const auto* a = input + size_t(y) * w * 4;
-        const auto* b = a + w * 4;
+        const auto* a = input + size_t(y) * pitch;
+        const auto* b = a + pitch;
         auto* dst = output + size_t(y) * w;
         int x = 0;
+        auto store = [&](auto cb, auto cr) {
+            if constexpr (nv12) {
+                uint8_t tempU[4], tempV[4];
+                chroma(cb, tempU); chroma(cr, tempV);
+                for (int pair = 0; pair < 4; ++pair) {
+                    uv[x + pair * 2] = tempU[pair];
+                    uv[x + pair * 2 + 1] = tempV[pair];
+                }
+            } else {
+                chroma(cb, u + x / 2); chroma(cr, v + x / 2);
+            }
+        };
 #if defined(_M_X64) || defined(__x86_64__)
         for (; x + 8 <= w; x += 8) {
             const auto first = read(a + x * 4), second = read(b + x * 4);
             luma(first, dst + x); luma(second, dst + w + x);
             const auto blue = mean(first.b, second.b), green = mean(first.g, second.g), red = mean(first.r, second.r);
-            chroma(_mm_sub_epi16(scaled(blue, 112), _mm_add_epi16(scaled(green, 86), scaled(red, 26))), u + x / 2);
-            chroma(_mm_sub_epi16(scaled(red, 112), _mm_add_epi16(scaled(green, 102), scaled(blue, 10))), v + x / 2);
+            store(_mm_sub_epi16(scaled(blue, 112), _mm_add_epi16(scaled(green, 86), scaled(red, 26))),
+                  _mm_sub_epi16(scaled(red, 112), _mm_add_epi16(scaled(green, 102), scaled(blue, 10))));
         }
 #elif defined(_M_ARM64) || defined(__aarch64__)
         for (; x + 8 <= w; x += 8) {
@@ -86,8 +103,8 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output) {
             auto blue = mean(first.val[0], second.val[0]);
             auto green = mean(first.val[1], second.val[1]);
             auto red = mean(first.val[2], second.val[2]);
-            chroma(vmls_n_s16(vmls_n_s16(vmul_n_s16(blue, 112), green, 86), red, 26), u + x / 2);
-            chroma(vmls_n_s16(vmls_n_s16(vmul_n_s16(red, 112), green, 102), blue, 10), v + x / 2);
+            store(vmls_n_s16(vmls_n_s16(vmul_n_s16(blue, 112), green, 86), red, 26),
+                  vmls_n_s16(vmls_n_s16(vmul_n_s16(red, 112), green, 102), blue, 10));
         }
 #endif
         // Odd multiples of two are valid for arbitrary window/region sizes.
@@ -99,10 +116,13 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output) {
                 dst[row * w + x + col] = uint8_t(16 + ((16 * pixel[0] + 157 * pixel[1] + 47 * pixel[2] + 128) >> 8));
             }
             blue = (blue + 2) / 4; green = (green + 2) / 4; red = (red + 2) / 4;
-            u[x / 2] = uint8_t(128 + ((112 * blue - 86 * green - 26 * red + 128) >> 8));
-            v[x / 2] = uint8_t(128 + ((112 * red - 102 * green - 10 * blue + 128) >> 8));
+            auto cb = uint8_t(128 + ((112 * blue - 86 * green - 26 * red + 128) >> 8));
+            auto cr = uint8_t(128 + ((112 * red - 102 * green - 10 * blue + 128) >> 8));
+            if constexpr (nv12) { uv[x] = cb; uv[x + 1] = cr; }
+            else { u[x / 2] = cb; v[x / 2] = cr; }
         }
-        u += w / 2; v += w / 2;
+        if constexpr (nv12) uv += w;
+        else { u += w / 2; v += w / 2; }
     }
 }
 } // namespace planar

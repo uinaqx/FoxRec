@@ -58,7 +58,7 @@ struct Movie {
     com_ptr<IMFSinkWriter> sink;
     DWORD stream{};
     int width,height,rate;
-    Movie(fs::path path,int w,int h,int fps,GUID input,bool hevc,bool compact):width(w),height(h),rate(fps) {
+    Movie(fs::path path,int w,int h,int fps,GUID input,bool hevc,bool compact,bool bt709=false):width(w),height(h),rate(fps) {
         com_ptr<IMFAttributes> attr;
         check_hresult(MFCreateAttributes(attr.put(),3));
         check_hresult(attr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4));
@@ -74,6 +74,12 @@ struct Movie {
         MFSetAttributeRatio(type.get(),MF_MT_PIXEL_ASPECT_RATIO,1,1);
         type->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive);
         type->SetUINT32(MF_MT_AVG_BITRATE,videoBitrate(w,h,fps,hevc,compact));
+        if (bt709) {
+            type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+            type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+            type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+            type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+        }
         check_hresult(sink->AddStream(type.get(),&stream));
         com_ptr<IMFMediaType> sourceType;
         check_hresult(MFCreateMediaType(sourceType.put()));
@@ -92,16 +98,16 @@ struct Movie {
     ~Movie(){ if(sink) sink->Finalize(); }
 };
 
-inline std::unique_ptr<Movie> openMovie(const fs::path& path, int w, int h, int fps, GUID input, bool primary) {
+inline std::unique_ptr<Movie> openMovie(const fs::path& path, int w, int h, int fps, GUID input, bool primary, bool bt709=false) {
     if (primary && useHevc) {
-        try { return std::make_unique<Movie>(path, w, h, fps, input, true, compactWindow); }
+        try { return std::make_unique<Movie>(path, w, h, fps, input, true, compactWindow, bt709); }
         catch (const winrt::hresult_error&) {
             report("HEVC encoder unavailable. Using H.264 for this recording.");
             std::error_code ec;
             fs::remove(path, ec);
         }
     }
-    return std::make_unique<Movie>(path, w, h, fps, input, false, false);
+    return std::make_unique<Movie>(path, w, h, fps, input, false, false, bt709);
 }
 
 inline void signalReady(long long epoch, int width, int height) {

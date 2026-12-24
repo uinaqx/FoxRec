@@ -84,6 +84,25 @@ int main(int argc, char** argv) {
             assert(planarPixels[2*w + x/2] == small[4] && planarPixels[2*w + w/2 + x/2] == small[5]);
         }
     }
+    // Compare the two capture encoders with identical visible content,
+    // padding sentinels, unaligned widths and multiple chroma rows.
+    for (int w = 2; w <= 256; w += 2) {
+        constexpr int h = 6;
+        const size_t pitch = 4 * w + 24, area = w * h;
+        raw_stream::Buffer padded(pitch * h, 241), packed(area * 4);
+        for (size_t i = 0; i < packed.size(); ++i) packed[i] = uint8_t(i * 19 + i / 11);
+        for (int i = 0; i < h; ++i)
+            std::memcpy(padded.data() + i * pitch, packed.data() + i * w * 4, w * 4);
+        raw_stream::Buffer i420(area * 3 / 2), nv12(area * 3 / 2 + 1, 173);
+        planar::convert(packed.data(), w, h, i420.data());
+        planar::convert<true>(padded.data(), w, h, nv12.data(), pitch);
+        assert(nv12.back() == 173 && !std::memcmp(i420.data(), nv12.data(), area));
+        for (size_t i = 0; i < area / 4; ++i) {
+            assert(nv12[area + i * 2] == i420[area + i]);
+            assert(nv12[area + i * 2 + 1] == i420[area + area / 4 + i]);
+        }
+    }
+    std::cout << "PASS mapped BGRA to NV12 with padded rows and scalar tails, equal to I420\n";
     std::ofstream file(argv[1], std::ios::binary);
     file.exceptions(std::ios::badbit | std::ios::failbit);
     auto emit = [&](const raw_stream::Buffer& b) { file.write(reinterpret_cast<const char*>(b.data()), b.size()); };
