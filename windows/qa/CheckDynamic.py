@@ -172,8 +172,11 @@ def verify(folder, fps, seconds, tools, adaptive=False):
 
         regular = f"tpad=stop_mode=clone:stop=1,fps={fps}:start_time=0:round=up:eof_action=pass"
         sample("standard", regular)
-        stabilized = f"settb=1/{fps},setpts='if(isnan(PREV_OUTPTS),PTS,max(PREV_OUTPTS+1,PTS))',"
-        sample("aligned", stabilized + regular)
+        step = 6000000 // fps
+        at = f"(round((PTS+0)/{step})*{step}-0)"
+        stabilized = f"settb=1/6000000,setpts='if(isnan(PREV_OUTPTS),{at},min({at}+{step*5},max(PREV_OUTPTS+{step},{at})))',"
+        aligned = sample("aligned", stabilized + regular)
+        check(set(aligned) == set(ids), "lost an acquired scene during fixed-rate sampling")
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")
     if stats.get("pixelFormat") == "nv12":
         check_chart_detail(tools, path, fps, ids)

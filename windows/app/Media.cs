@@ -68,6 +68,23 @@ internal sealed class Decoder : IDisposable
     public SKBitmap Frame { get; }
     bool seen, ended;
     readonly CancellationToken token;
+
+    // WGC can deliver successive 60 Hz presentations 15.625 ms apart. A
+    // straight fps filter can put both in one output slot and duplicate the
+    // next one. Give every acquired picture a distinct slot before applying
+    // the requested speed. Retain gaps and anchor to the original media
+    // grid, including keyframe pre-roll and non-zero or sub-frame cuts.
+    internal static string CaptureGrid(string file, double start)
+    {
+        if (PreviewTiming.CaptureRate(file) is not { } rate) return "";
+        const int units = 6000000; // exact 30/60 and microsecond seek times
+        long offset = (long)Math.Round(Math.Max(0, start) * units);
+        int step = units / rate;
+        string time = $"(round((PTS+{offset})/{step})*{step}-{offset})";
+        // Limit drift even if a replaced file has an obsolete sidecar.
+        return $"settb=1/{units},setpts='if(isnan(PREV_OUTPTS),{time},min({time}+{step * 5},max(PREV_OUTPTS+{step},{time})))',";
+    }
+
     public Decoder(string file, double start, int w, int h, double fps, CancellationToken ct, bool alpha = false, bool single = false, bool poster = false)
     {
         token = ct;
@@ -83,7 +100,7 @@ internal sealed class Decoder : IDisposable
         if (poster) args.AddRange(["-protocol_whitelist", "file", "-f", "mov"]);
         args.AddRange(["-i", file, "-an", "-vf", poster
             ? $"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bilinear,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
-            : $"tpad=stop_mode=clone:stop=1,fps={Tools.N(fps)}:start_time=0:round=up:eof_action=pass,scale={w}:{h}:flags=bilinear"]);
+            : CaptureGrid(file, start) + $"tpad=stop_mode=clone:stop=1,fps={Tools.N(fps)}:start_time=0:round=up:eof_action=pass,scale={w}:{h}:flags=bilinear"]);
         if (single) args.AddRange(["-frames:v", "1"]);
         args.AddRange(["-pix_fmt", "bgra", "-threads", "2", "-f", "rawvideo", "pipe:1"]);
         try { process = Tools.Start("ffmpeg", args, output: true); }

@@ -1,0 +1,43 @@
+using System;
+using System.IO;
+using System.Threading;
+
+namespace DogSC;
+
+internal static partial class Verification
+{
+    static void VerifyJitteredRecording(string parent, CancellationToken ct)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(parent, "presentation-clock")).FullName;
+        string input = Path.Combine(folder, "screen.mp4");
+        // Alternate dark and light. The odd frames are 5.83 ms late, but none
+        // are missing. A ceil-only sampler would throw away every light frame.
+        Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i",
+            "nullsrc=s=128x72:r=60:d=3,geq=lum='32+180*mod(N,2)':cb=128:cr=128",
+            "-vf", "settb=1/60000,setpts='1000*N+350*mod(N,2)'", "-fps_mode", "passthrough",
+            "-enc_time_base", "1:60000", "-c:v", "libx264", "-g", "60", "-crf", "0",
+            "-video_track_timescale", "60000", input], ct);
+        Check(Decoder.CaptureGrid(input, 0) == "", "ordinary VFR media unexpectedly resampled");
+        File.WriteAllText(Path.Combine(folder, "capture-stats.json"),
+            """{"timing":"source","source":"wgc","targetFps":60,"samples":180,"updated":180,"submitted":180,"seconds":3}""");
+        var p = Project.Create(folder);
+        p.Clips = [new(0, 3, 1, new() { AutoZoom = false, Padding = 0, Radius = 0, Shadow = false })];
+        void Expect(int i, int value) => Check(i % 2 == 0 ? value < 65 : value > 190, $"unexpected picture {i}: {value}");
+        using (var renderer = new Composer(p))
+            Media.Frames(p, p.Clips[0], 0, 180, 128, 72, 60, renderer, ct,
+                (bitmap, i) => Expect(i, bitmap.GetPixel(32, 32).Red));
+        foreach (int i in new[] { 121, 60, 61, 17, 4, 179 })
+        {
+            using var shot = Media.RenderStillBitmap(p, i / 60d, 0, ct);
+            Expect(i, shot.GetPixel(32, 32).Red);
+        }
+        string output = Path.Combine(folder, "ranged.mp4");
+        Media.ExportWithProfile(p, output, 0, 60, false, ExportProfile.Default, ct, _ => { }, new(11 / 60d, 161 / 60d));
+        using var movie = new Decoder(output, 0, 128, 72, 60, ct);
+        for (int i = 11; i < 161; ++i)
+        {
+            Check(movie.Next(), "truncated jittered export");
+            Expect(i, movie.Frame.GetPixel(32, 32).Red);
+        }
+    }
+}

@@ -70,13 +70,15 @@ internal sealed class PreviewTiming : IDisposable
 
     // A source-timed recording may average 5 pictures/s across long static
     // intervals. The nominal editing grid and the capture target stay at 60.
-    internal static double EditRate(string path, double measured)
+    internal static double EditRate(string path, double measured) => CaptureRate(path) ?? measured;
+
+    internal static int? CaptureRate(string path)
     {
-        if (!string.Equals(Path.GetFileName(path), "screen.mp4", StringComparison.OrdinalIgnoreCase)) return measured;
+        if (!string.Equals(Path.GetFileName(path), "screen.mp4", StringComparison.OrdinalIgnoreCase)) return null;
         try
         {
             var stats = new FileInfo(Path.Combine(Path.GetDirectoryName(path)!, "capture-stats.json"));
-            if (stats.Exists && stats.Length is > 0 and <= 65536)
+            if (stats.Exists && stats.Length is > 0 and <= 65536 && !stats.Attributes.HasFlag(FileAttributes.ReparsePoint))
             {
                 using var data = JsonDocument.Parse(File.ReadAllBytes(stats.FullName));
                 var root = data.RootElement;
@@ -87,7 +89,7 @@ internal sealed class PreviewTiming : IDisposable
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        return measured;
+        return null;
     }
 
     internal static int Rate(int choice, double nominal) =>
