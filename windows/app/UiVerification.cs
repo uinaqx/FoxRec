@@ -1235,6 +1235,9 @@ internal sealed partial class Editor
                 ClickUi(dialog, "1440p"); ClickUi(dialog, "30 FPS"); ClickUi(dialog, "HEVC");
                 ClickUi(dialog, Text("极致", "Maximum"));
                 Assert(d.VideoExport == new VideoOutput(1440, 30, true, 2), "export preference changes");
+                ClickUi(dialog, Text("合并相同帧", "Merge identical frames"));
+                Assert(d.VideoExport == new VideoOutput(1440, 30, true, 2, true), "VFR setting not stored");
+                ClickUi(dialog, Text("固定帧率", "Constant FPS"));
                 ClickUi(dialog, Text("全片", "All"));
                 ClickUi(dialog, Text("按章节", "By chapter"));
                 dialog.UpdateLayout();

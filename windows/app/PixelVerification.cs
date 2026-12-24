@@ -32,6 +32,10 @@ internal static partial class Verification
                 "incorrect BT.709 UV");
         }
         var output = new byte[a.Length];
+        Check(PixelPipe.FoxRecTimedPrefix(width, height, 60, 0, 0, 1, output, 3) == 0 &&
+            PixelPipe.FoxRecTimedPrefix(width, height, 60, 0, 0, 0, output, output.Length) == 0 &&
+            PixelPipe.FoxRecTimedPrefix(width, height, 60, 2, -1, 0, output, output.Length) == 0,
+            "invalid VFR packet, capacity or pixel format accepted");
         var p = bitmap.GetPixels();
         Check(PixelPipe.Create(11, 8, true) == null && PixelPipe.Create(4, 0, false) == null &&
             PixelPipe.FoxRecBgra420(p, bitmap.ByteCount - 1, bitmap.RowBytes, width, height, output, output.Length, 0) == 0 &&

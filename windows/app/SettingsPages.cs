@@ -42,6 +42,8 @@ internal sealed partial class SettingsWindow
                 (1440, "1440p", null), (2160, "4K", null)], defaults.Height, v => Save(defaults with { Height = v }), true),
             DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", null)], defaults.Fps,
                 v => Save(defaults with { Fps = v }), true),
+            DS.ToggleRow(Text("MP4 合并相同帧（VFR）", "Merge identical MP4 frames (VFR)"), defaults.Variable,
+                v => Save(defaults with { Variable = v })),
             DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", null)], defaults.Hevc,
                 v => Save(defaults with { Hevc = v }), true),
             DS.Segmented([(0, Text("体积优先", "Compact"), (string?)null), (1, Text("高质量", "High"), null),

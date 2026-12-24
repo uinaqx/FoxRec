@@ -53,7 +53,7 @@ internal static class ExportCommand
     {
         try
         {
-            const string usage = "FoxRec.exe --export PROJECT OUTPUT [source|360|480|720|1080|1440|2160] [FPS] [h264|hevc] [small|standard|maximum] [--from SEC] [--to SEC] [--hardware] [--chapters mp4|m4a [--captions]]";
+            const string usage = "FoxRec.exe --export PROJECT OUTPUT [source|360|480|720|1080|1440|2160] [FPS] [h264|hevc] [small|standard|maximum] [--from SEC] [--to SEC] [--hardware] [--vfr] [--chapters mp4|m4a [--captions]]";
             if (args.Length < 3 || !Imports.IsProject(args[1])) throw new ArgumentException(usage);
             var target = Path.GetFullPath(args[2]);
             if (File.Exists(target) || Directory.Exists(target)) throw new IOException("Output exists. Choose a new file.");
@@ -62,7 +62,7 @@ internal static class ExportCommand
             bool captions = false;
             var project = Project.Open(args[1]);
             double start = 0, end = project.Length;
-            bool hardware = false;
+            bool hardware = false, variable = false;
             var options = new System.Collections.Generic.List<string>();
             for (int i = 3; i < args.Length; i++)
             {
@@ -71,6 +71,7 @@ internal static class ExportCommand
                     case "--from" when i + 1 < args.Length: start = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--to" when i + 1 < args.Length: end = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--hardware": hardware = true; break;
+                    case "--vfr": variable = true; break;
                     case "--chapters" when i + 1 < args.Length: chapters = args[++i]; break;
                     case "--captions": captions = true; break;
                     default: options.Add(args[i]); break;
@@ -83,6 +84,7 @@ internal static class ExportCommand
             }
             else if (captions || extension is not (".mp4" or ".m4a" or ".png" or ".gif")) throw new ArgumentException(usage);
             bool gif = extension == ".gif";
+            if (variable && extension != ".mp4") throw new ArgumentException(usage);
             int height = options.Count > 0 ? options[0] == "source" ? 0 : int.Parse(options[0]) : gif ? 480 : 0;
             int fps = options.Count > 1 ? int.Parse(options[1]) : gif ? 15 : 30;
             string codec = options.Count > 2 ? options[2] : "h264";
@@ -91,10 +93,10 @@ internal static class ExportCommand
                 codec is not ("h264" or "hevc") || quality < 0) throw new ArgumentException(usage);
             var ct = CancellationToken.None;
             if (chapters != null) ChapterDelivery.Export(project, target, new(start, end), height, fps, chapters == "m4a",
-                captions, new(codec == "hevc", quality, hardware), ct, _ => { });
+                captions, new(codec == "hevc", quality, hardware, variable), ct, _ => { });
             else if (extension == ".png") Media.SaveFrame(project, target, start, height, ct);
             else if (gif) Media.ExportGif(project, target, new(start, end), height, fps, ct, _ => { });
-            else Media.ExportWithProfile(project, target, height, fps, extension == ".m4a", new(codec == "hevc", quality, hardware),
+            else Media.ExportWithProfile(project, target, height, fps, extension == ".m4a", new(codec == "hevc", quality, hardware, variable),
                 ct, _ => { }, new(start, end));
             return 0;
         }

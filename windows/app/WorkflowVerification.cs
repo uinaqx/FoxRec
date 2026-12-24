@@ -126,6 +126,8 @@ internal static partial class Verification
             VerifyJitteredRecording(folder, ct);
             Pass("40 warm frame steps match cold decodes byte for byte, including backward, off-grid, keyframe and end of track, with a separate 2x cut check");
             Pass("60 FPS jitter, all 180 preview frames, six reverse seeks and all 150 ranged MP4 frames in order");
+            VerifyVariable(folder, ct);
+            Pass("VFR H.264 and HEVC, one-frame flash, duplicate cut, 12 seconds in one picture, captions, privacy boundaries, single pixel, mismatched track rejection and cancellation");
             Check(new VideoOutput(999, 13, false, 42).Valid() == new VideoOutput(), "invalid export defaults");
             var largeCanvas = new Project { Width = 7680, Height = 4320 };
             Check(ExportProfile.Default.Dimensions(largeCanvas, 0) == (4096, 2304) &&
@@ -219,6 +221,7 @@ internal static partial class Verification
             CheckLayerMotion(p);
             Pass("source-locked privacy mask through crop, tilt and zoom, keyframes, transitions and continuous suppression");
             VerifyDelivery(p, folder, ct);
+            Pass("VFR and fixed-rate video match every PCM sample of the audio-only range");
             Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and six mid/last-frame cancellations");
             VerifyMicSync(p, folder, ct);
             Pass("microphone sync anchors, offset interpolation, range mix and exact sample count");

@@ -13,13 +13,21 @@ internal static partial class Media
     // the compositor, handed to one pipe writer, and recycled only after
     // the last byte is accepted. Never reuse pixels still owned by FFmpeg.
     static void StreamFrames(Project project, Stream input, int width, int height, double start, int count,
-        int fps, CancellationToken ct, Action<double> progress, PixelPipe? pixels)
+        int fps, CancellationToken ct, Action<double> progress, PixelPipe? pixels, VariableVideo? variable)
     {
         using var composer = new Composer(project);
         using var sequence = new FrameSequence();
         int sent = 0;
         void Write(SKBitmap frame, int copies, CancellationToken token)
         {
+            if (variable != null)
+            {
+                token.ThrowIfCancellationRequested();
+                variable.Add(input, frame, copies);
+                sent += copies;
+                if (sent % 6 == 0 || sent == count || copies > 1) progress(.03 + .95 * sent / count);
+                return;
+            }
             var data = pixels == null ? frame.GetPixelSpan() : pixels.Convert(frame);
             for (int i = 0; i < copies; i++)
             {
@@ -80,5 +88,6 @@ internal static partial class Media
         }
         ct.ThrowIfCancellationRequested();
         if (sent != count) throw new IOException($"Incomplete frame sequence ({sent}/{count})");
+        variable?.Finish(input, count);
     }
 }

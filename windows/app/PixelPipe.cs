@@ -19,10 +19,14 @@ internal sealed class PixelPipe
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     internal static extern int FoxRecBgra420(IntPtr pixels, int bytes, int stride, int width, int height,
         [Out] byte[] output, int capacity, int interleave);
+    [DllImport(Library, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    internal static extern int FoxRecTimedPrefix(int width, int height, int fps, int interleave, int first, int copies,
+        [Out] byte[] output, int capacity);
 
     readonly int width, height;
     readonly bool nv12;
-    readonly byte[] buffer;
+    byte[] buffer;
     internal string Format => nv12 ? "nv12" : "yuv420p";
 
     PixelPipe(int w, int h, bool interleave)
@@ -52,5 +56,21 @@ internal sealed class PixelPipe
             throw new IOException("Invalid compositor frame layout");
         GC.KeepAlive(frame);
         return buffer;
+    }
+
+    internal byte[] Exchange(byte[]? spare)
+    {
+        var image = buffer;
+        buffer = spare ?? GC.AllocateUninitializedArray<byte>(image.Length);
+        return image;
+    }
+
+    internal void Prefix(Stream stream, byte[] data, int fps, int first, int copies)
+    {
+        int size;
+        try { size = FoxRecTimedPrefix(width, height, fps, nv12 ? 1 : 0, first, copies, data, data.Length); }
+        catch (EntryPointNotFoundException e) { throw new IOException("Update FoxRec.Pixels.dll to enable VFR export.", e); }
+        if (size <= 0 || size > data.Length) throw new IOException("Invalid VFR packet");
+        stream.Write(data.AsSpan(0, size));
     }
 }

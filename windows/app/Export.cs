@@ -7,7 +7,7 @@ using System.Threading;
 namespace DogSC;
 
 // Saved with the edit, never with device-specific encoder capabilities.
-public sealed record VideoOutput(int Height = 0, int Fps = 60, bool Hevc = false, int Quality = 1)
+public sealed record VideoOutput(int Height = 0, int Fps = 60, bool Hevc = false, int Quality = 1, bool Variable = false)
 {
     internal VideoOutput Valid() => this with
     {
@@ -17,7 +17,7 @@ public sealed record VideoOutput(int Height = 0, int Fps = 60, bool Hevc = false
     };
 }
 
-internal readonly record struct ExportProfile(bool Hevc, int Quality, bool Hardware = false)
+internal readonly record struct ExportProfile(bool Hevc, int Quality, bool Hardware = false, bool Variable = false)
 {
     internal static ExportProfile Default => new(false, 1);
     internal const int AudioRate = 192_000;
@@ -137,7 +137,12 @@ internal static partial class Media
                     string codec = accelerated ? device : profile.Hevc ? "libx265" : "libx264";
                     reportEncoder?.Invoke(codec);
                     var pixels = PixelPipe.Create(w, h, accelerated);
-                    var args = RawInput(w, h, fps, pixels);
+                    VariableVideo? variable = profile.Variable
+                        ? new(pixels ?? throw new IOException(L.Text("合并相同帧需要完整的 FoxRec 像素组件。",
+                            "VFR export requires the FoxRec pixel library.")), fps) : null;
+                    List<string> args = variable == null ? RawInput(w, h, fps, pixels) :
+                        ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "matroska",
+                            "-probesize", "32", "-analyzeduration", "1", "-colorspace", "bt709", "-color_range", "tv", "-i", "pipe:0"];
                     args.AddRange(audio);
                     args.AddRange(["-c:v", codec]);
                     if (accelerated) args.AddRange(HardwareEncoder.Options(device));
@@ -153,13 +158,17 @@ internal static partial class Media
                     }
                     var filters = new List<string>();
                     if (pixels == null) filters.Add("scale=out_color_matrix=bt709");
-                    if (staticMovie) filters.Add($"tpad=stop_mode=clone:stop={total - 1}");
+                    bool pad = staticMovie && variable == null;
+                    if (pad) filters.Add($"tpad=stop_mode=clone:stop={total - 1}");
+                    if (variable != null) args.AddRange(["-fps_mode:v", "passthrough", "-enc_time_base:v", $"1:{fps}",
+                        "-video_track_timescale", "60000", "-bf:v", "0"]);
                     if (filters.Count > 0) args.AddRange(["-vf", string.Join(",", filters)]);
                     args.AddRange(["-b:v", bitrate.ToString(), "-pix_fmt", accelerated ? "nv12" : "yuv420p",
                         "-colorspace", "bt709", "-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709"]);
                     if (profile.Hevc) args.AddRange(["-tag:v", "hvc1"]);
                     args.AddRange(["-movflags", "+faststart", temp]);
-                    EncodePipe(p, args, w, h, interval.Start, staticMovie ? 1 : total, fps, ct, staticMovie ? _ => { } : progress, pixels);
+                    EncodePipe(p, args, w, h, interval.Start, pad ? 1 : total, fps, ct, pad ? _ => { } : progress, pixels, variable);
+                    variable?.Verify(temp, ct);
                 }
                 try { Encode(hardware); }
                 catch (IOException) when (hardware.Length > 0 && !ct.IsCancellationRequested)

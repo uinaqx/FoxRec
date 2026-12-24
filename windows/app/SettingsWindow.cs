@@ -51,6 +51,7 @@ internal sealed partial class AppSettingsData
     public int ExportQuality { get; set; } = 1;
     public int ExportHeight { get; set; }
     public int ExportFps { get; set; } = 60;
+    public bool ExportVariable { get; set; }
     public bool ExportSound { get; set; } = true;
     public bool NormalizeRecordings { get; set; } = true;
     public int DefaultFps { get; set; } = 60;
@@ -140,10 +141,11 @@ internal static partial class SettingsStore
     }
     public static VideoOutput DefaultVideo
     {
-        get => new VideoOutput(data.ExportHeight, data.ExportFps, data.ExportHevc, data.ExportQuality).Valid();
+        get => new VideoOutput(data.ExportHeight, data.ExportFps, data.ExportHevc, data.ExportQuality, data.ExportVariable).Valid();
         set
         {
             var choice = value.Valid();
+            data.ExportVariable = choice.Variable;
             (data.ExportHeight, data.ExportFps, data.ExportHevc, data.ExportQuality) =
                 (choice.Height, choice.Fps, choice.Hevc, choice.Quality);
             Save();

@@ -683,7 +683,7 @@ internal sealed partial class Editor
         PausePlayer(); if (!FlushSave()) return;
         var d = doc.Snapshot();
         var preset = d.VideoExport?.Valid() ?? SettingsStore.DefaultVideo;
-        var profile = new ExportProfile(preset.Hevc, preset.Quality, SettingsStore.HardwareExport);
+        var profile = new ExportProfile(preset.Hevc, preset.Quality, SettingsStore.HardwareExport, preset.Variable);
         string outputKind = initialKind;
         bool splitChapters = false, includeCaptions = false;
         int videoHeight = preset.Height, pngHeight = 0;
@@ -708,7 +708,7 @@ internal sealed partial class Editor
         int HeightPx() => outputKind switch { "gif" => gifHeight, "frame" => pngHeight, _ => videoHeight };
         void SaveVideoSettings()
         {
-            var output = new VideoOutput(videoHeight, fpsValue, profile.Hevc, profile.Quality);
+            var output = new VideoOutput(videoHeight, fpsValue, profile.Hevc, profile.Quality, profile.Variable);
             if (doc == null || doc.VideoExport == output) return;
             doc.VideoExport = d.VideoExport = output;
             ScheduleSave();
@@ -874,6 +874,9 @@ internal sealed partial class Editor
                     fpsLbl,
                     DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
                         fpsValue, v => { fpsValue = v; SaveVideoSettings(); completedPath = null; Rebuild(); }, insideTile: true),
+                    DS.Segmented([(false, Text("固定帧率", "Constant FPS"), (string?)null),
+                        (true, Text("合并相同帧", "Merge identical frames"), null)], profile.Variable,
+                        v => { profile = profile with { Variable = v }; SaveVideoSettings(); completedPath = null; Rebuild(); }, insideTile: true),
                     DS.Text(Text("编码", "Video codec"), 12, DS.SecondaryText),
                     DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", (string?)null)],
                         profile.Hevc, v => { profile = profile with { Hevc = v }; SaveVideoSettings(); completedPath = null; Rebuild(); }, insideTile: true),
@@ -884,6 +887,9 @@ internal sealed partial class Editor
                     { profile = profile with { Hardware = v }; SettingsStore.HardwareExport = v; completedPath = null; }),
                     DS.Text(Text("硬件不可用时自动使用软件编码。", "Falls back to software if unavailable."), 11, DS.TertiaryText)
                 ]));
+                if (profile.Variable) leftHost.Children.Add(DS.InfoNote("info",
+                    Text("可变帧率（VFR）只合并成片中连续相同的画面，声音和时长不变。若要导入要求固定帧率的软件，请选固定帧率。",
+                        "VFR holds identical pictures for their full duration with the same audio. Use constant FPS for editors that require it.")));
             }
             else if (outputKind == "gif")
             {
@@ -945,7 +951,8 @@ internal sealed partial class Editor
                 Row(Text("分辨率", "Resolution"), $"{outW} × {outH}");
                 if (outputKind == "video" && (outW, outH) != d.Size(heightPx))
                     summary.Children.Add(DS.InfoNote("info", Text("H.264 长边上限为 4096 像素。选择 HEVC 可保留请求尺寸。", "H.264 limits the long edge to 4096 px. Choose HEVC for the requested size.")));
-                if (outputKind != "frame") Row(Text("帧率", "Frame rate"), $"{(outputKind == "video" ? fpsValue : gifFps)} fps");
+                if (outputKind != "frame") Row(Text("帧率", "Frame rate"), outputKind == "video" && profile.Variable
+                    ? $"VFR · ≤ {fpsValue} fps" : $"{(outputKind == "video" ? fpsValue : gifFps)} fps");
                 if (outputKind == "video") Row(Text("目标码率", "Target bitrate"), $"{profile.VideoRate(outW, outH, fpsValue) / 1e6:0.##} Mbps");
                 if (d.Captions.Count > 0) Row(Text("字幕", "Captions"), d.CaptionStyle.Visible ? Text("烧录到画面", "Burned in") : Text("已隐藏", "Hidden"));
             }
