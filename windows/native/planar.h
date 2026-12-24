@@ -52,6 +52,24 @@ inline void chromaPair(__m128i cb, __m128i cr, uint8_t* target) {
 }
 
 #elif defined(_M_ARM64) || defined(__aarch64__)
+// Process 16 columns per row. Pairwise widening lets both rows contribute
+// to eight chroma samples without splitting, duplicating or zipping results.
+inline uint8x16_t luma16(uint8x16x4_t p) {
+    const auto b = vdupq_n_u8(16), g = vdupq_n_u8(157), r = vdupq_n_u8(47);
+    auto lo = vmull_u8(vget_low_u8(p.val[0]), vget_low_u8(b));
+    auto hi = vmull_u8(vget_high_u8(p.val[0]), vget_high_u8(b));
+    lo = vmlal_u8(lo, vget_low_u8(p.val[1]), vget_low_u8(g));
+    hi = vmlal_u8(hi, vget_high_u8(p.val[1]), vget_high_u8(g));
+    lo = vmlal_u8(lo, vget_low_u8(p.val[2]), vget_low_u8(r));
+    hi = vmlal_u8(hi, vget_high_u8(p.val[2]), vget_high_u8(r));
+    return vaddq_u8(vcombine_u8(vrshrn_n_u16(lo, 8), vrshrn_n_u16(hi, 8)), b);
+}
+inline int16x8_t mean16(uint8x16_t a, uint8x16_t b) {
+    return vreinterpretq_s16_u16(vrshrq_n_u16(vpadalq_u8(vpaddlq_u8(a), b), 2));
+}
+inline uint8x8_t chroma8(int16x8_t sample) {
+    return vadd_u8(vreinterpret_u8_s8(vrshrn_n_s16(sample, 8)), vdup_n_u8(128));
+}
 inline uint8x8_t luma(uint8x8x4_t p) {
     auto y = vmull_u8(p.val[0], vdup_n_u8(16));
     y = vmlal_u8(y, p.val[1], vdup_n_u8(157));
@@ -104,6 +122,20 @@ inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t 
                   _mm_sub_epi16(scaled(red, 112), _mm_add_epi16(scaled(green, 102), scaled(blue, 10))));
         }
 #elif defined(_M_ARM64) || defined(__aarch64__)
+        for (; x + 16 <= w; x += 16) {
+            const auto first = vld4q_u8(a + 4 * x), second = vld4q_u8(b + 4 * x);
+            vst1q_u8(dst + x, luma16(first)); vst1q_u8(dst + w + x, luma16(second));
+            const auto blue = mean16(first.val[0], second.val[0]);
+            const auto green = mean16(first.val[1], second.val[1]);
+            const auto red = mean16(first.val[2], second.val[2]);
+            const auto cb = chroma8(vmlsq_n_s16(vmlsq_n_s16(vmulq_n_s16(blue, 112), green, 86), red, 26));
+            const auto cr = chroma8(vmlsq_n_s16(vmlsq_n_s16(vmulq_n_s16(red, 112), green, 102), blue, 10));
+            if constexpr (nv12) {
+                uint8x8x2_t pair{};
+                pair.val[0] = cb; pair.val[1] = cr;
+                vst2_u8(uv + x, pair);
+            } else { vst1_u8(u + x / 2, cb); vst1_u8(v + x / 2, cr); }
+        }
         for (; x + 8 <= w; x += 8) {
             const auto first = vld4_u8(a + 4 * x), second = vld4_u8(b + 4 * x);
             vst1_u8(dst + x, luma(first)); vst1_u8(dst + w + x, luma(second));

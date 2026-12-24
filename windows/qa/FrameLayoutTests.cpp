@@ -43,6 +43,12 @@ int main() {
     assert(!arrivalBudget(30, 333333, 400000, 0));
     assert(!arrivalBudget(15, 333333, 333333, 0));
     CaptureTiming timing;
+    assert(timing.readback.p95Ms() == 0 && timing.readback.meanMs() == 0);
+    for (int i = 0; i < 19; ++i) timing.readback.add(24999);
+    timing.readback.add(900000);
+    assert(timing.readback.count == 20 && timing.readback.p95Ms() == 2.5 && timing.readback.meanMs() > 6);
+    timing.readback.add(900000);
+    assert(timing.readback.p95Ms() >= 50 && timing.readback.maximum == 900000);
     assert(!arrivalBudget(60, 0, 0, timing.lastUpdate));
     timing.sampled(true, false, 0, 0);
     timing.sampled(false, true, 180000, 0);

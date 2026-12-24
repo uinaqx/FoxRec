@@ -6,8 +6,6 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
-#include <icodecapi.h>
-#include <codecapi.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <winrt/base.h>
@@ -62,29 +60,6 @@ struct Movie {
     com_ptr<IMFSinkWriter> sink;
     DWORD stream{};
     int width,height,rate;
-    int complexity = -1;
-    void realtime() noexcept {
-        auto writer = sink.try_as<IMFSinkWriterEx>();
-        if (!writer) return;
-        constexpr GUID speed{STATIC_CODECAPI_AVEncCommonQualityVsSpeed};
-        for (DWORD index = 0; index < 8; ++index) {
-            GUID category{};
-            com_ptr<IMFTransform> transform;
-            if (FAILED(writer->GetTransformForStream(stream, index, &category, transform.put())) || !transform) break;
-            if (category != MFT_CATEGORY_VIDEO_ENCODER) continue;
-            auto codec = transform.try_as<ICodecAPI>();
-            if (!codec || codec->IsSupported(&speed) != S_OK) return;
-            VARIANT value{};
-            value.vt = VT_UI4;
-            value.ulVal = 33;
-            if (FAILED(codec->SetValue(&speed, &value))) return;
-            VARIANT current{};
-            if (SUCCEEDED(codec->GetValue(&speed, &current)) && current.vt == VT_UI4)
-                complexity = static_cast<int>(current.ulVal);
-            VariantClear(&current);
-            return;
-        }
-    }
     Movie(fs::path path,int w,int h,int fps,GUID input,bool hevc,bool compact,bool bt709=false):width(w),height(h),rate(fps) {
         com_ptr<IMFAttributes> attr;
         check_hresult(MFCreateAttributes(attr.put(),3));
@@ -115,7 +90,6 @@ struct Movie {
         type->SetGUID(MF_MT_SUBTYPE,input);
         if(input==MFVideoFormat_RGB32) type->SetUINT32(MF_MT_DEFAULT_STRIDE,w*4);
         check_hresult(sink->SetInputMediaType(stream,type.get(),nullptr));
-        if (bt709 && !hevc && fps == 60) realtime();
         check_hresult(sink->BeginWriting());
     }
     void write(IMFSample* sample,long long pts,long long duration) {

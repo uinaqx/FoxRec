@@ -22,7 +22,31 @@ inline int64_t arrivalBudget(int fps, int64_t due, int64_t now, int64_t lastUpda
     return std::clamp<int64_t>(60000 - (now - due), 0, 60000);
 }
 
+// Bounded histograms in tenths of a millisecond. No allocations or wall-clock
+// timestamps in the capture loop. The last bucket also counts longer stalls.
+struct StageTiming {
+    int64_t buckets[501]{};
+    int64_t count = 0, total = 0, maximum = 0;
+    void add(int64_t ticks) noexcept {
+        ticks = std::max<int64_t>(0, ticks);
+        ++buckets[std::min<int64_t>(500, ticks / 1000)];
+        total += ticks;
+        maximum = std::max(maximum, ticks);
+        ++count;
+    }
+    double meanMs() const noexcept { return count ? double(total) / count / 1e4 : 0; }
+    double p95Ms() const noexcept {
+        int64_t rank = (count * 95 + 99) / 100;
+        for (int i = 0; i <= 500; ++i) {
+            rank -= buckets[i];
+            if (rank <= 0) return std::min(maximum / 1e4, (i + 1) * .1);
+        }
+        return 0;
+    }
+};
+
 struct CaptureTiming {
+    StageTiming readback, conversion;
     int64_t lastUpdate = -1, lateArrivals = 0, held = 0, longestHold = 0, prefetched = 0;
     int64_t missed = 0, currentHold = 0, slowWrites = 0, maxWrite = 0;
     void sampled(bool fresh, bool waited, int64_t at, int64_t gaps) noexcept {

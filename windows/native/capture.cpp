@@ -181,6 +181,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     Direct3D11CaptureFrame early{nullptr};
     bool staged = false;
     long long stagedTime = 0;
+    long long copyCost = 0;
     GraphicsCaptureSession session{nullptr};
     winrt::Windows::Graphics::SizeInt32 size{};
     auto closed = std::make_shared<std::atomic_bool>(false);
@@ -270,7 +271,9 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             ->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void()));
         D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
         stagedTime = frame.SystemRelativeTime().count();
+        auto beginCopy = clock100();
         context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+        copyCost = clock100() - beginCopy;
         tex = nullptr;
         frame.Close();
         staged = true;
@@ -435,10 +438,14 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         }
         if (staged) {
             D3D11_MAPPED_SUBRESOURCE map{};
+            auto beginMap = clock100();
             check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
+            auto mappedAt = clock100();
+            timing.readback.add(copyCost + mappedAt - beginMap);
             try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
             catch (...) { context->Unmap(staging.get(), 0); throw; }
             context->Unmap(staging.get(), 0);
+            timing.conversion.add(clock100() - mappedAt);
             staged = false;
             ++delivered;
             fresh = true;

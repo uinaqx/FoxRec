@@ -134,6 +134,12 @@ def verify(folder, fps, seconds, tools, adaptive=False):
         check(stats["held"] == stats["samples"] - stats["updated"] and
               0 <= stats["lateArrivals"] <= stats["updated"] and 0 <= stats["longestHold"] <= stats["held"],
               "incorrect WGC update counters")
+    if "mapped" in stats:
+        check(stats["mapped"] == stats["updated"] and stats["readbackMs"] >= 0 and stats["convertMs"] >= 0 and
+              0 <= stats["readbackP95Ms"] <= 50.1 and 0 <= stats["convertP95Ms"] <= 50.1,
+              "invalid GPU readback or colour conversion counters")
+        print(f"Map/copy CPU {stats['readbackMs']:.3f} ms (p95 {stats['readbackP95Ms']:.2f}), "
+              f"pixel conversion {stats['convertMs']:.3f} ms (p95 {stats['convertP95Ms']:.2f})")
     if "writerDropped" in stats:
         check(stats["writerDropped"] + stats.get("omitted", 0) == stats["samples"] - stats["submitted"] and
               stats["missed"] + stats["samples"] == round(stats["seconds"] * fps), "inconsistent delivery counters")

@@ -281,7 +281,6 @@ public:
             << "\",\"pixelFormat\":\"" << (software ? "i420" : nv12 ? "nv12" : "rgb32")
             << "\",\"timing\":\"" << (adaptive ? "source" : "fixed")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
-            << ",\"encoderComplexity\":" << (movie ? movie->complexity : -1)
             << ",\"identical\":" << same << ",\"checkpoints\":" << sourceClock.checkpoints
             << ",\"adjustedTimes\":" << sourceClock.adjusted << ",\"omitted\":" << (adaptive ? samples - submitted : 0)
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
@@ -290,6 +289,9 @@ public:
             << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
             << ",\"prefetched\":" << timing.prefetched << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
+            << ",\"mapped\":" << timing.readback.count
+            << ",\"readbackMs\":" << timing.readback.meanMs() << ",\"readbackP95Ms\":" << timing.readback.p95Ms()
+            << ",\"convertMs\":" << timing.conversion.meanMs() << ",\"convertP95Ms\":" << timing.conversion.p95Ms()
             << ",\"slowWrites\":" << timing.slowWrites << ",\"maxWriteMs\":" << timing.maxWrite / 1e4
             << ",\"writerDropped\":" << dropped() << ",\"resourceSamples\":" << load.count
             << ",\"cpuPeak\":" << load.cpuPeak / 10. << ",\"systemCpuPeak\":" << load.systemPeak / 10.
