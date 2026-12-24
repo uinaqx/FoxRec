@@ -6,6 +6,8 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <icodecapi.h>
+#include <codecapi.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <winrt/base.h>
@@ -56,6 +58,10 @@ inline void report(std::string line) {
     std::lock_guard guard(logMutex);
     std::ofstream(folder / L"capture.log",std::ios::app) << line << "\n";
 }
+inline wchar_t experiment() {
+    wchar_t c[2]{};
+    return GetEnvironmentVariableW(L"FOXREC_TRIAL",c,2)==1 ? c[0] : L'A';
+}
 struct Movie {
     com_ptr<IMFSinkWriter> sink;
     DWORD stream{};
@@ -89,7 +95,29 @@ struct Movie {
         type=std::move(sourceType);
         type->SetGUID(MF_MT_SUBTYPE,input);
         if(input==MFVideoFormat_RGB32) type->SetUINT32(MF_MT_DEFAULT_STRIDE,w*4);
-        check_hresult(sink->SetInputMediaType(stream,type.get(),nullptr));
+        com_ptr<IMFAttributes> parameters;
+        auto variant = experiment();
+        if (variant == L'B' || variant == L'C' || variant == L'D') {
+            check_hresult(MFCreateAttributes(parameters.put(), 2));
+            if (variant != L'B') check_hresult(parameters->SetUINT32(CODECAPI_AVEncCommonQualityVsSpeed, 30));
+            if (variant != L'C') check_hresult(parameters->SetUINT32(CODECAPI_AVEncNumWorkerThreads, 2));
+        }
+        check_hresult(sink->SetInputMediaType(stream,type.get(),parameters.get()));
+        if (auto ex = sink.try_as<IMFSinkWriterEx>()) {
+            for (DWORD index = 0; index < 5; ++index) {
+                GUID category{};
+                com_ptr<IMFTransform> tr;
+                if(FAILED(ex->GetTransformForStream(stream,index,&category,tr.put()))) break;
+                if(auto codec = tr.try_as<ICodecAPI>()) {
+                    for (auto guid : { CODECAPI_AVEncNumWorkerThreads, CODECAPI_AVEncCommonQualityVsSpeed }) {
+                        VARIANT v{};
+                        HRESULT hr = codec->GetValue(&guid,&v);
+                        report("Property " + std::to_string(guid.Data1) + " result " + std::to_string(hr) + " vt " + std::to_string(v.vt) + " value " + std::to_string(v.ulVal));
+                        VariantClear(&v);
+                    }
+                }
+            }
+        }
         check_hresult(sink->BeginWriting());
     }
     void write(IMFSample* sample,long long pts,long long duration) {

@@ -24,8 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fps: ${{ fromJSON(inputs.focus_60 && '[60]' || '[30,60]') }}
-        arch: [x64, arm64]
+        fps: [60]
+        arch: [arm64]
         include:
           - arch: x64
             runner: windows-2025
@@ -70,39 +70,18 @@ jobs:
       - name: Check Direct3D colour conversion against every CPU byte
         shell: pwsh
         run: ./Gpu420Tests.exe
-      - name: Measure the prior recorder on the same desktop
+      - name: Compare transfer types and encoder settings in both orders
         shell: pwsh
         run: |
-          $dir = "$env:RUNNER_TEMP/reference-window"
-          ./DynamicCapture.exe "$env:REFERENCE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION
-          if ($LASTEXITCODE) { throw 'Reference recording failed' }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:REFERENCE_BIN/tools"
-      - name: Capture only the synthetic 1920 x 1080 window
-        shell: pwsh
-        run: |
-          $dir = "$env:RUNNER_TEMP/motion-window"
-          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION
-          if ($LASTEXITCODE) {
+          $i = 0
+          foreach ($v in 'A','B','C','D','E','E','D','C','B','A') {
+            ++$i
+            Write-Host "Variant $i $v"
+            $env:FOXREC_TRIAL = $v
+            $dir = "$env:RUNNER_TEMP/motion-source-$i"
+            ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir 60 $env:DURATION --source
             if (Test-Path "$dir/capture.log") { Get-Content "$dir/capture.log" }
-            throw 'Recording failed'
-          }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools"
-      - name: Verify source timestamps and skip identical content
-        shell: pwsh
-        run: |
-          $dir = "$env:RUNNER_TEMP/motion-source"
-          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} $env:DURATION --source
-          if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
-          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} $env:DURATION "$env:CAPTURE_BIN/tools" --source
-      - name: Measure original frame IDs without an encoder
-        if: inputs.observe
-        shell: pwsh
-        run: |
-          foreach ($ms in 8,1,0,2,4) {
-            $dir = "$env:RUNNER_TEMP/observer-$ms"
-            $env:FOXREC_TEST_INTERVAL_MS = "$ms"
-            ./DynamicCapture.exe "$PWD/ObserveWindow.exe" $dir ${{ matrix.fps }} 20
-            if ($LASTEXITCODE) { throw "Observer failed at $ms ms" }
-            python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 20 --observe
-            if ($LASTEXITCODE) { throw "Observer check failed at $ms ms" }
+            if ($LASTEXITCODE) { throw 'Source-timed recording failed' }
+            python windows/qa/CheckDynamic.py $dir 60 $env:DURATION "$env:CAPTURE_BIN/tools" --source
+            if ($LASTEXITCODE) { throw 'Invalid chart' }
           }

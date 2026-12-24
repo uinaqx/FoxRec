@@ -327,6 +327,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     // Issue the readback immediately after an early presentation, returning
     // the WGC buffer to Windows while the transfer overlaps the timer wait.
     // The CPU staging texture also handles in-flight resize and GPU fallback.
+    bool whole = experiment() == L'E', tried = false;
     auto stage = [&](const Direct3D11CaptureFrame& frame, long long due = 0) {
         com_ptr<ID3D11Texture2D> tex;
         check_hresult(frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
@@ -336,7 +337,14 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         auto beginCopy = clock100();
         stagedPlanar = compact && layout.srcW == w && layout.srcH == h;
         ID3D11Texture2D* input = stagedPlanar ? compact->image.get() : staging.get();
-        context->CopySubresourceRegion(input, 0, 0, 0, 0, tex.get(), 0, &box);
+        if (whole) {
+            D3D11_TEXTURE2D_DESC desc{}; tex->GetDesc(&desc);
+            whole = t.x == 0 && t.y == 0 && desc.Width == layout.srcW && desc.Height == layout.srcH
+              && desc.MipLevels == 1 && desc.ArraySize == 1 && desc.SampleDesc.Count == 1;
+            if (!tried) report(whole?"CopyResource":"box required"); tried = true;
+        }
+        if (whole) context->CopyResource(input, tex.get());
+        else context->CopySubresourceRegion(input, 0, 0, 0, 0, tex.get(), 0, &box);
         if (stagedPlanar) compact->convert(context.get());
         // With a complete early frame and at least 2 ms before the next
         // sample, submit the queued copy before sleeping. A near-deadline
