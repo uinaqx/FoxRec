@@ -53,7 +53,9 @@ internal sealed partial class Editor
             return;
         }
         double length = (proposal.End - proposal.Start) / clip.Speed;
-        SetTime(doc.Begin(Index) + (source - clip.Start) / clip.Speed);
+        double time = doc.Begin(Index) + (source - doc.Clips[Index].Start) / clip.Speed;
+        selectedClipIndex = doc.Map(time).Index;
+        SetTime(time);
         CommitScene(() =>
         {
             span.Start = proposal.Start; span.End = proposal.End;
@@ -67,11 +69,15 @@ internal sealed partial class Editor
     }
 
     TextBlock? zoomReadout;
-    static string ZoomReading(EffectSpan span, Clip clip) =>
-        $"{span.Scene.Zoom:0.##}× · {(Math.Min(clip.End, span.End) - Math.Max(clip.Start, span.Start)) / clip.Speed:0.##} s";
+    string ZoomReading(EffectSpan span, Clip clip)
+    {
+        if (doc != null && Index >= 0) clip = ZoomTake.At(doc, Index, span).Clip;
+        return $"{span.Scene.Zoom:0.##}× · {(Math.Min(clip.End, span.End) - Math.Max(clip.Start, span.Start)) / clip.Speed:0.##} s";
+    }
 
     void QuickZoom(EffectSpan span, Clip clip)
     {
+        if (doc != null) clip = ZoomTake.At(doc, Index, span).Clip;
         var s = span.Scene;
         var choices = new StackPanel();
         var strength = DS.Segmented(new[] { 1.25, 1.5, 2, 3 }.Select(value =>

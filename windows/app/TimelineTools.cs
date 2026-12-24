@@ -184,7 +184,7 @@ internal sealed partial class Editor
         if (!double.IsFinite(scale)) return;
         scale = Math.Clamp(scale, 1, MaxZoom);
         bool fit = scale == 1 && pivot == null;
-        if (fit) { ClearFuture(); extraPixels = 0; }
+        if (fit) { ClearFuture(); extraPixels = 0; horizontalDelta = 0; }
         double viewport = timelineScroll.ViewportWidth;
         double left = timelineScroll.HorizontalOffset;
         double head = doc != null ? CursorTime * TrackWidth() / doc.Length - left : 0;

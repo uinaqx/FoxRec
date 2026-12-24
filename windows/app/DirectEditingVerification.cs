@@ -24,6 +24,8 @@ internal sealed partial class Editor
         try
         {
             var material = new Clip(1, 13, 1.5, new Scene());
+            Check(EdgeStep(890, 924, 915) == 0 && EdgeStep(27, 924, 8) == 0 &&
+                EdgeStep(916, 924, 830) > 0 && EdgeStep(8, 924, 110) < 0, "edge pan against trim direction");
             Check(StretchedRate(material, -4) == 3 && StretchedRate(material, 4) == 1 &&
                 StretchedRate(material, -10) == 100 && StretchedRate(material, 100) == .25, "stretch rate bounds");
             Check(new[] { .8, 12, 20, 50, 100 }.All(CommonRates.Contains), "additional playback rate choices");
@@ -219,8 +221,10 @@ internal sealed partial class Editor
                 d.Length == oldLength && undo.Count == history, "travel past end must not affect export");
             CommitEmptyTime(); UpdateLayout();
             Check(d.Clips is [_, { IsGap: true }] && Math.Abs(d.Length - oldLength - .7) < 1e-6 && future == null, "explicit extension");
-            Undo(); ZoomAt(1); UpdateLayout();
-            Check(d.Length == oldLength && d.Clips.Count == 1, "extension undo");
+            Undo(); UpdateLayout();
+            ClickUi(this, "timeline.fit"); UpdateLayout();
+            Check(d.Length == oldLength && d.Clips.Count == 1 && timelineScroll.HorizontalOffset < .51 &&
+                Math.Abs(TrackWidth() / d.Length - oldPixels) < .3, "extension undo and fit");
             var placement = new PrimaryPlacement(d, 0, 0, 0);
             placement.Move(1.25);
             ApplyPlacement(placement, .3);
@@ -353,6 +357,44 @@ internal sealed partial class Editor
             Check(ActiveEffect?.Scene.Zoom == 2 && ActiveEffect.Start == 0 && ActiveEffect.End == 1, "one-click magnification and duration");
             ClickUi(this, "motion.remove");
             Check(d.Effects.Count == 0 && d.Clips.Count == 1, "remove only the zoom");
+            // Real cuts of one recording retain its group and source times.
+            var id = Guid.NewGuid();
+            var run = new Clip(0, 4, 1, new Scene { AutoZoom = false }) { Group = id };
+            var fast = new Clip(1, 7, 2, new Scene { AutoZoom = false }) { Group = Guid.NewGuid() };
+            d.Clips = [run]; d.Split(2); d.CompleteEdit();
+            d.Clips.Add(Project.Gap(.5)); d.Clips.Add(fast);
+            var lens = NewDirectZoom(d, d.Clips[0], .7, 1.5)!;
+            lens.Scene.Zoom = 1.7; lens.Scene.FocusX = .66;
+            var blocker = new EffectSpan { Kind = EffectKind.Motion, Group = fast.Group, Start = 5, End = 5.4 };
+            d.Effects = [lens, blocker];
+            var takes = ZoomTake.Index(d);
+            var drag = new ZoomPlacement(d, takes, 0, lens, 1);
+            var overCut = drag.Move(1.35 - drag.Start, 2.1, .01)!.Value;
+            Check(overCut.Effect.Start == 1.35 && Math.Abs(overCut.Effect.End - 2.85) < .000001 &&
+                overCut.Effect.Group == id && !overCut.Shortened, "moving a visible zoom across a cut");
+            Check(drag.Move(4, 4.2, .04) == null && drag.Move(6, 6.6, .04) == null && d.Effects[0] == lens,
+                "gap and existing zoom must be protected");
+            var retimed = drag.Move(4.7 - drag.Start, 5.2, .01)!.Value;
+            Check(Math.Abs(retimed.Effect.Start - 1.4) < .000001 && Math.Abs(retimed.Effect.End - 4.4) < .000001 &&
+                retimed.Effect.Group == fast.Group && retimed.Effect.Id == lens.Id && retimed.Effect.Scene.FocusX == .66 &&
+                Math.Abs(retimed.End - retimed.Begin - 1.5) < .000001, "retimed take changed duration or focus");
+            var shortRoom = drag.Move(6.7 - drag.Start, 7.1, 0)!.Value;
+            Check(shortRoom.Shortened && Math.Abs(shortRoom.Effect.Start - blocker.End) < .000001 &&
+                shortRoom.Effect.End == fast.End, "short room without overwriting neighbors");
+            d.Effects[0] = overCut.Effect;
+            Refresh(1); SetTime(2.1);
+            SelectZoomAt(overCut.Effect, 1, 2.1); UpdateLayout();
+            var bars = laneLayouts.SelectMany(row => row.Bars).Where(bar => bar.Pill.Tag is Target item && item.Id == lens.Id).ToArray();
+            Check(bars.Length == 1 && Math.Abs(bars[0].End - bars[0].Begin - 1.5) < .000001 &&
+                zoomReadout?.Text == ZoomReading(overCut.Effect, d.Clips[1]), "green bar fragmented at cut");
+            Check(FlushSave(true) && Project.Open(d.ProjectFile).Effects.Single(e => e.Id == lens.Id).Group == id,
+                "moved zoom failed to reopen");
+            ResizeDirectZoom(overCut.Effect, takes[1].Clip, 1);
+            Check(Math.Abs(overCut.Effect.End - overCut.Effect.Start - 1) < .000001 &&
+                Math.Abs(seek.Value - 2.1) < .000001, "resize inside second half of joined take");
+            Undo();
+            Check(d.Effects.Count == 2 && Math.Abs(d.Effects[0].End - 2.85) < .000001 &&
+                d.Effects[1].End == blocker.End, "undo resize without changing neighbor");
             d.Effects.Clear();
             var first = new Clip(0, d.Duration * .5, 1, new Scene());
             var second = new Clip(d.Duration * .5, d.Duration, .75, new Scene()) { Group = Guid.NewGuid() };

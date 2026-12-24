@@ -106,6 +106,10 @@ New takes and imported DogSC projects default to **Screen placement → Smooth f
 
 **Quick adjustments** offers 1.25×, 1.5×, 2× and 3× zoom, with durations of 1, 2.5 or 5 seconds. When a nearby cut or zoom limits the duration, the panel shows the available time. You can drag the ends of the zoom to fine-tune it. When you return to the overview, drag the picture during the zoom to reframe it again.
 
+Drag the middle of a wheel-created zoom across a cut. It stays in one piece across consecutive cuts of the same recording at the same speed. Moving it to another clip keeps its duration in output seconds where possible. A shorter space trims the zoom. Dropping on a gap or another zoom leaves it in place. Alt-click the zoom to cut it separately.
+
+To isolate the first frame of a recording, press Home, Right, then `S`. Use End, Left, then `S` for the last frame. Frame steps account for clip speed.
+
 Switch between **Frames** for thumbnails with a compact waveform and **Waveform** for a larger view. Right-click the switch and select **Include audio lanes in primary waveform** to see voiceovers and effects alongside each clip’s audio. FoxRec enlarges quiet waveforms for visibility without changing playback or export levels.
 
 - Search for **Camera sync lane** or **Microphone sync lane** with `Ctrl+P` on a clip with the corresponding independent track. Double-click to add a point. Drag horizontally to set time and vertically to set offset. Up and Down adjust by 5 ms, or 50 ms while holding Shift. Positive offsets advance the track. Enter previews the adjustment and returns to the point.

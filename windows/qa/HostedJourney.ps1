@@ -294,6 +294,8 @@ try {
         $null = Wait-For 'undo direct zoom' { @((Read-Project).Effects | Where-Object DirectZoom).Count -eq 0 }
         Press-Control $editor 'inspector.back'
         Write-Host "PASS direct canvas wheel at 1 second, pointer focus, one clip, no split, saved zoom and undo with $inputMode"
+        $origin = Surface 'timeline.clip.0'
+        Write-Host "Initial fit, left $($origin.Left) width $($origin.Width)"
         foreach ($magnet in $false,$true) {
             if ($magnet) { Press-Control $editor 'timeline.snap' }
             $clip = Surface 'timeline.clip.0'
@@ -350,6 +352,8 @@ try {
         }
         Write-Host "PASS plain trim by $dx px changed only the source end, stable pixels and undo"
         $clip = Surface 'timeline.clip.0'
+        Write-Host "After undo trim, left $($clip.Left) width $($clip.Width)"
+        if ([Math]::Abs($clip.Left - $origin.Left) -gt 2) { throw 'Pulling the right edge inward scrolled the timeline' }
         $x = [int]($clip.Left + $clip.Width * .64)
         $null = [AffinityQA]::SideScroll($app.Id,$editorHandle,$x,$y,120)
         $null = Wait-For 'horizontal wheel pan' { (Surface 'timeline.clip.0').Left -lt ($clip.Left - 30) }
@@ -375,11 +379,52 @@ try {
         $null = Wait-For 'undo tail extension' { (Read-Project).Clips.Count -eq 1 -and [Math]::Abs($range.Current.Maximum - $duration) -lt .001 }
         Write-Host 'PASS click in open time, preserve duration, explicit extension and undo'
         Press-Control $editor 'timeline.fit'
-        $null = Wait-For 'back to fit' { [Math]::Abs((Surface 'timeline.clip.0').Left - $clip.Left) -lt 3 }
+        $null = Wait-For 'back to fit' {
+            $fit = Surface 'timeline.clip.0'
+            Write-Host "Fitted clip, left $($fit.Left) width $($fit.Width)"
+            [Math]::Abs($fit.Left - $origin.Left) -lt 3 -and [Math]::Abs($fit.Width - $origin.Width) -lt 3
+        }
         if ((Read-Project).Clips.Count -ne 1 -or [Math]::Abs($range.Current.Maximum - $duration) -gt .001) { throw 'Pan changed duration' }
         Write-Host "PASS pan beyond final clip without changing export duration and fit with $inputMode"
         $range.SetValue(1)
         $null = Wait-For 'playhead restored before split' { [Math]::Abs($range.Current.Value - 1) -lt 0.001 }
+        Press-Control $editor '分割'
+        $null = Wait-For 'make a clean cut for zoom movement' { $seek.Current.ItemStatus -eq '主轨 2 段' }
+        $range.SetValue(1.6)
+        $null = Wait-For 'playhead on second piece' { [Math]::Abs($range.Current.Value - 1.6) -lt .001 }
+        $canvas = Surface 'editor.preview'
+        $x = [int]($canvas.Left + $canvas.Width * .52)
+        $y = [int]($canvas.Top + $canvas.Height * .47)
+        $null = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,0,120,$false)
+        $null = Wait-For 'zoom starts on second piece' {
+            $edits = (Read-Project).Effects
+            $edits.Count -eq 1 -and $edits[0].DirectZoom -and $edits[0].Start -gt 1.1
+        }
+        $lens = (Read-Project).Effects[0]
+        $bar = Surface 'effect.zoom.1'
+        $x = [int]($bar.Left + $bar.Width * .5)
+        $y = [int]($bar.Top + $bar.Height * .5)
+        $dx = [int](($bar.Width / ($lens.End - $lens.Start)) * (.65 - $lens.Start))
+        $null = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$false)
+        $null = Wait-For 'zoom crosses cut and keeps duration' {
+            $p = Read-Project
+            $z = $p.Effects[0]
+            $p.Clips.Count -eq 2 -and $p.Effects.Count -eq 1 -and $z.Id -eq $lens.Id -and
+                [Math]::Abs($z.Start - .65) -lt .05 -and $z.End -gt 1.6 -and
+                [Math]::Abs(($z.End - $z.Start) - ($lens.End - $lens.Start)) -lt .001
+        }
+        $joined = Surface 'effect.zoom.0'
+        if ([Math]::Abs($joined.Width - $bar.Width) -gt 4) { throw 'Zoom handles fragmented at the cut' }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'undo zoom drag' { [Math]::Abs((Read-Project).Effects[0].Start - $lens.Start) -lt .001 }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'undo second zoom' { (Read-Project).Effects.Count -eq 0 }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'undo practice cut' { (Read-Project).Clips.Count -eq 1 }
+        Press-Control $editor 'inspector.back'
+        $range.SetValue(1)
+        $null = Wait-For 'playhead reset after crossing' { [Math]::Abs($range.Current.Value - 1) -lt .001 }
+        Write-Host 'PASS cross-cut zoom drag, one visible bar with unchanged duration and focus, undo without touching video'
         if ($ChartDesktop) {
             $editor.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
             if (!$app.WaitForExit(15000) -or $app.ExitCode) { throw 'Isolated editor failed to close' }
@@ -439,7 +484,7 @@ try {
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
-    $pointer = 'PASS real desktop mouse, wheel zoom without a split, drag to reframe from overview, clip placement with snap off and on, Ctrl stretch, trim, horizontal wheel, middle-button pan and fit, tail extension and undo'
+    $pointer = 'PASS real desktop mouse, wheel zoom without a split, drag to reframe from overview, clip placement with snap off and on, Ctrl stretch, trim, horizontal wheel, middle-button pan and fit, tail extension and undo, cross-cut zoom drag'
     $entry = 'PASS direct settings from the launch bar twice, same window after close'
     $entry, $pointer, $restored, $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
     Write-Host $summary

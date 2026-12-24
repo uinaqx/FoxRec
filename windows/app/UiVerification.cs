@@ -125,6 +125,7 @@ internal sealed partial class Editor
         VerifyDirectZoom(d, output);
         await Ready(true);
         log("PASS direct canvas wheel, pointer focus and visible first frame, one undo per burst, retiming, last frame, hidden lane and independent 3D");
+        log("PASS zoom across cuts as one bar, new source clock and focus, neighboring zoom and blank protection, reopen and undo");
         VerifyFreePlacement(d, output);
         await Ready(true);
         log("PASS free placement, 400 offsets, moving one long clip, linked timing, stable pixel scale, pan past end, gaps, crop, stable playhead, 100000 snap edges, save, undo and redo");

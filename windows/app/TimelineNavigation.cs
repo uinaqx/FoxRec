@@ -113,11 +113,14 @@ internal sealed partial class Editor
     readonly DispatcherTimer edgePan = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     Action? repeatDrag;
     bool allowTail;
-    static double EdgeStep(double x, double width)
+    static double EdgeStep(double x, double width, double start)
     {
         const double edge = 36;
         if (width < edge * 3) return 0;
         double distance = x < edge ? x - edge : x > width - edge ? x - width + edge : 0;
+        // A right-hand trim normally starts inside the scroll zone. Do not
+        // pull the timeline to the right as the user drags the handle left.
+        if (distance > 0 && x <= start || distance < 0 && x >= start) return 0;
         return Math.Clamp(distance * .45, -24, 24);
     }
     void FollowDrag(Action update, bool intoEmptyTime = true)
@@ -231,7 +234,7 @@ internal sealed partial class Editor
         {
             if (timelineDrag == null || Mouse.LeftButton != MouseButtonState.Pressed || !isTimelineDragging ||
                 doc == null || repeatDrag == null) { StopEdgePan(); return; }
-            double step = EdgeStep(Mouse.GetPosition(timelineScroll).X, timelineScroll.ViewportWidth);
+            double step = EdgeStep(Mouse.GetPosition(timelineScroll).X, timelineScroll.ViewportWidth, timelineDrag.StartX);
             if (Math.Abs(step) < .2 || step < 0 && timelineScroll.HorizontalOffset <= 0) return;
             double next = timelineScroll.HorizontalOffset + step;
             if (!allowTail && step > 0) next = Math.Min(next, Math.Max(timelineScroll.HorizontalOffset, TrackWidth() - timelineScroll.ViewportWidth));

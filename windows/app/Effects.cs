@@ -232,8 +232,9 @@ internal sealed partial class Editor
             inspector.Children.Add(addBtn);
             return;
         }
-        var clip = doc.Clips[Index];
-        double begin = doc.Begin(Index) + Math.Max(0, active.Start - clip.Start) / clip.Speed;
+        var take = ZoomTake.At(doc, Index, active);
+        var clip = take.Clip;
+        double begin = take.Output(Math.Max(active.Start, clip.Start));
         double length = Math.Max(0, Math.Min(clip.End, active.End) - Math.Max(clip.Start, active.Start)) / clip.Speed;
         string detail = Text($"开始 {begin:0.##}s · 时长 {length:0.##}s", $"Start {begin:0.##}s · Length {length:0.##}s");
         if (doc.Partner(active) != null)
@@ -439,14 +440,23 @@ internal sealed partial class Editor
             };
 
             var bars = new List<(Border Pill, double Begin, double End)>();
+            var takes = spans.Any(ZoomTake.CanMove) ? ZoomTake.Index(doc) : null;
             double laneTime = 0;
             for (int i = 0; i < doc.Clips.Count; i++)
             {
-                var c = doc.Clips[i]; var begin = laneTime; laneTime += c.Length;
+                var c = doc.Clips[i]; double begin = laneTime; laneTime += c.Length;
                 foreach (var span in grouped[c.Group])
                 {
                     double lo = Math.Max(c.Start, span.Start), hi = Math.Min(c.End, span.End); if (hi <= lo) continue;
                     double start = begin + (lo - c.Start) / c.Speed, end = begin + (hi - c.Start) / c.Speed;
+                    var segment = takes != null && ZoomTake.CanMove(span) && takes[i].Contains(span)
+                        ? takes[i] : new ZoomTake(i, i, c, begin);
+                    if (segment.First != segment.Last)
+                    {
+                        if (i > segment.First && span.Start < c.Start - 1e-8) continue;
+                        start = segment.Output(span.Start);
+                        end = segment.Output(span.End);
+                    }
                     bool isSel = selectedEffect == span.Id;
                     var (fill, border, ink) = TrackColors(kind, span.Scene);
                     var label = new TextBlock
@@ -477,7 +487,7 @@ internal sealed partial class Editor
 
                     double pxLeft = start / duration * trackW;
                     double pxWidth = Math.Max(1, (end - start) / duration * trackW);
-                    var pill = new Border
+                    var pill = new TimelineCard
                     {
                         Height = 26, Width = pxWidth, CornerRadius = new CornerRadius(7.5), Background = fill,
                         BorderBrush = border, BorderThickness = new Thickness(isSel ? 2.0 : 0.9),
@@ -485,7 +495,10 @@ internal sealed partial class Editor
                         Child = inner, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
                     };
                     AutomationProperties.SetName(pill, SpanTitle(span));
-                    if (span.Kind == EffectKind.Motion && isSel && i == Index) directZoomLabel = label;
+                    if (span.Kind == EffectKind.Motion && isSel && segment.First <= Index && Index <= segment.Last)
+                        directZoomLabel = label;
+                    if (ZoomTake.CanMove(span))
+                        AutomationProperties.SetAutomationId(pill, "effect.zoom." + i);
                     pill.ClipToBounds = true;
                     pill.SizeChanged += (_, _) =>
                     {
@@ -499,8 +512,11 @@ internal sealed partial class Editor
                     double dragStartX = 0, origStart = span.Start, origEnd = span.End;
                     bool moved = false, lifted = false;
                     int sourceIndex = i;
-                    var capturedClip = c; var capturedSpan = span;
+                    var capturedClip = segment.Clip; var capturedSpan = span;
                     TimeEdit? timing = null;
+                    ZoomPlacement? movingZoom = null;
+                    ZoomPlacement.Drop? zoomDrop = null;
+                    double headBefore = 0;
 
                     pill.MouseEnter += (_, _) =>
                     {
@@ -543,7 +559,7 @@ internal sealed partial class Editor
                         }
                         if (snapped)
                         {
-                            double outT = begin + (best - capturedClip.Start) / capturedClip.Speed;
+                            double outT = segment.Output(best);
                             snappedOutX = outT / duration * Math.Max(1, TrackWidth());
                         }
                         return best;
@@ -569,6 +585,28 @@ internal sealed partial class Editor
                         }
 
                         double lw = Math.Max(1, TrackWidth());
+                        if (movingZoom != null)
+                        {
+                            var drop = zoomDrop = movingZoom.Move(dx / lw * duration, mouse / lw * duration, MainSnapRadius(lw / duration));
+                            doc.Effects[movingZoom.Slot] = drop?.Effect ?? capturedSpan;
+                            shift.X = ((drop?.Begin ?? start) - start) * lw / duration;
+                            pill.Width = Math.Max(1, ((drop?.End ?? end) - (drop?.Begin ?? start)) * lw / duration);
+                            if (drop?.Guide is double guide) ShowSnapGuide(guide / duration * lw);
+                            else HideSnapGuide();
+                            if (drop is { } position)
+                            {
+                                SetTime(Math.Clamp(mouse / lw * duration, position.Begin, position.End - .000001));
+                                var note = position.Shortened ? Text(" · 已缩短至可用时长", " · Shortened to fit") : "";
+                                ShowDragHud(mouse, 2, $"{Timecode(position.Begin)} – {Timecode(position.End)}" + note);
+                            }
+                            else
+                            {
+                                SetTime(headBefore);
+                                ShowDragHud(mouse, 2, Text("这里是空白或已有运镜，松开保留原位", "No free picture here. Release to keep the original."));
+                            }
+                            RenderScrubPreview();
+                            return;
+                        }
                         double dtSrc = (dx / lw) * duration * capturedClip.Speed;
                         double tolSrc = MainSnapRadius(lw / duration) * capturedClip.Speed;
                         bool snapped = false;
@@ -610,11 +648,11 @@ internal sealed partial class Editor
                         }
 
                         timing?.Set(capturedSpan.Start, capturedSpan.End);
-                        ShowLinkedTiming(timing?.Paired, capturedClip, begin, duration, lw);
+                        ShowLinkedTiming(timing?.Paired, capturedClip, segment.Begin, duration, lw);
                         if (snapped) ShowSnapGuide(snapX); else HideSnapGuide();
 
-                        double nb = begin + (Math.Max(capturedClip.Start, capturedSpan.Start) - capturedClip.Start) / capturedClip.Speed;
-                        double neOut = begin + (Math.Min(capturedClip.End, capturedSpan.End) - capturedClip.Start) / capturedClip.Speed;
+                        double nb = segment.Output(Math.Max(capturedClip.Start, capturedSpan.Start));
+                        double neOut = segment.Output(Math.Min(capturedClip.End, capturedSpan.End));
                         double newLeftPx = nb / duration * lw;
                         double newWidthPx = Math.Max(1, (neOut - nb) / duration * lw);
 
@@ -650,18 +688,28 @@ internal sealed partial class Editor
 
                     pill.MouseLeftButtonDown += (_, e) =>
                     {
-                        if (blade) { e.Handled = true; CutAt(e.GetPosition(lane).X, effect: capturedSpan.Id); return; }
+                        if (blade || Keyboard.Modifiers == ModifierKeys.Alt) { e.Handled = true; CutAt(e.GetPosition(lane).X, effect: capturedSpan.Id); return; }
                         double lx = e.GetPosition(pill).X;
                         double edge = Math.Min(9, pill.ActualWidth * 0.25);
                         dragMode = lx <= edge ? 2 : lx >= pill.ActualWidth - edge ? 3 : 1;
                         dragStartX = e.GetPosition(lane).X; origStart = capturedSpan.Start; origEnd = capturedSpan.End;
                         pxLeft = Canvas.GetLeft(pill);
                         timing = new TimeEdit(doc, capturedClip, capturedSpan);
+                        headBefore = seek.Value;
+                        zoomDrop = null;
+                        movingZoom = null;
+                        if (dragMode == 1 && takes != null && ZoomTake.CanMove(capturedSpan))
+                        {
+                            var move = new ZoomPlacement(doc, takes, sourceIndex, capturedSpan, seek.Value);
+                            if (move.CanMove) movingZoom = move;
+                        }
                         moved = false; lifted = false;
                         PausePlayer();
                         BeginTimelineDrag(pill, () =>
                         {
                             dragMode = 0;
+                            if (movingZoom != null) doc.Effects[movingZoom.Slot] = capturedSpan;
+                            movingZoom = null;
                             timing?.Reset();
                         });
                         e.Handled = true;
@@ -678,7 +726,25 @@ internal sealed partial class Editor
                         Panel.SetZIndex(pill, 0);
                         HideDragHud(); HideSnapGuide();
                         e.Handled = true;
-                        if (moved)
+                        if (moved && movingZoom is { } move)
+                        {
+                            doc.Effects[move.Slot] = capturedSpan;
+                            movingZoom = null;
+                            if (zoomDrop is { } target)
+                            {
+                                selectedClipIndex = doc.Map(seek.Value).Index;
+                                CommitScene(() => doc.Effects[move.Slot] = target.Effect);
+                                SelectZoomAt(target.Effect, Index, seek.Value);
+                                if (target.Shortened)
+                                    ShowToast(Text($"可用时长 {target.End - target.Begin:0.##} 秒 · Ctrl+Z 撤销",
+                                        $"Available time {target.End - target.Begin:0.##} s · Ctrl+Z to undo"));
+                            }
+                            else
+                            {
+                                SetTime(headBefore, true); DrawLanes(); QueueStill(true);
+                            }
+                        }
+                        else if (moved)
                         {
                             double fs = capturedSpan.Start, fe = capturedSpan.End;
                             timing!.Reset();
@@ -694,6 +760,7 @@ internal sealed partial class Editor
                             // Reveal span only if playhead is outside it
                             if (future.HasValue || seek.Value < start || seek.Value >= end)
                                 SetTime(start + Math.Min(0.4, (end - start) * 0.4), false);
+                            if (segment.First != segment.Last) selectedClipIndex = doc.Map(seek.Value).Index;
                             RefreshClipSelectionVisuals();
                             Inspect();
                             DrawLanes();

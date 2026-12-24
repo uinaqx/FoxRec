@@ -48,13 +48,13 @@ with ZipFile("FoxRec-QA.zip", "a") as qa:
                 raise SystemExit(f"Incomplete reports for {path}")
             checks = {"functional-ui-editor": ["PASS recorder gear and menu", "PASS direct canvas wheel",
                                                "PASS free placement", "100000 snap edges", "4096x end", "PASS WPF workflow",
-                                               "PASS first and last single-frame cuts"],
+                                               "PASS first and last single-frame cuts", "PASS zoom across cuts as one bar"],
                       "functional-editing-workflow": ["PASS single-take placement", "linked and detached sound",
                                                       "VFR and fixed-rate video match every PCM sample", "two-frame export"]}
             if model == "base":
                 checks["journey-test"] = ["PASS direct settings", "PASS real desktop mouse", "drag to reframe from overview",
                                           "horizontal wheel", "Ctrl stretch, trim", "snap off and on", "tail extension and undo",
-                                          "reopen and export"]
+                                          "cross-cut zoom drag", "reopen and export"]
             for name, markers in checks.items():
                 text = (path / (name + ".txt")).read_text(encoding="utf-8-sig")
                 for marker in markers:

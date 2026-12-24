@@ -85,6 +85,10 @@ internal sealed partial class Editor : Window
             try
             {
                 await Task.Delay(250, token);
+                // A live trim or zoom drag is only a preview. Never let the
+                // wheel's deferred save serialize a half-finished gesture.
+                while (snapshot == null && doc == project && (timelineDrag != null || pendingUndo != null))
+                    await Task.Delay(60, token);
                 if (token.IsCancellationRequested || doc != project) return;
                 snapshot ??= project.Snapshot();
                 bool journaled = await Task.Run(() =>
