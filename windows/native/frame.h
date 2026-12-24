@@ -20,6 +20,14 @@ inline bool keepCaptureFrame(int fps, int64_t now, int64_t timestamp) noexcept {
     return (fps == 60 || fps == 30) && timestamp > 0 && timestamp <= now && now - timestamp <= 333333;
 }
 
+// Only pay for another full-resolution surface on large, high-rate
+// captures. The extra BGRA texture stays within 36 MiB before row padding.
+inline constexpr bool overlapReadback(int fps, int width, int height) noexcept {
+    const int64_t pixels = int64_t(width) * height;
+    return fps == 60 && width >= 2 && height >= 2 &&
+        pixels >= 2560 * 1440 && pixels <= 4096 * 2304;
+}
+
 // A fixed-rate encoder and the compositor have independent phases. When
 // active motion crosses a sampling boundary, let that presentation arrive
 // before holding the previous image. Don't delay idle sources or add time
@@ -73,7 +81,7 @@ struct ColorBudget {
 struct CaptureTiming {
     StageTiming readback, conversion;
     ColorBudget color;
-    int64_t lastUpdate = -1, lateArrivals = 0, held = 0, longestHold = 0, prefetched = 0;
+    int64_t lastUpdate = -1, lateArrivals = 0, held = 0, longestHold = 0, prefetched = 0, overlapped = 0;
     int64_t missed = 0, currentHold = 0, slowWrites = 0, maxWrite = 0;
     void sampled(bool fresh, bool waited, int64_t at, int64_t gaps) noexcept {
         missed += gaps;

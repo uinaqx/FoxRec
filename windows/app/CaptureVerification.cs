@@ -18,7 +18,7 @@ internal sealed partial class Editor
     sealed class ColorChart : Forms.Form
     {
         int phase;
-        readonly bool fullHd;
+        Drawing.Point pinnedSize;
         [StructLayout(LayoutKind.Sequential)]
         struct MinMaxInfo
         {
@@ -29,18 +29,19 @@ internal sealed partial class Editor
         protected override void WndProc(ref Forms.Message message)
         {
             base.WndProc(ref message);
-            if (!fullHd || message.Msg != 0x24) return; // WM_GETMINMAXINFO, only for this test HWND.
+            if (pinnedSize.IsEmpty || message.Msg != 0x24) return; // WM_GETMINMAXINFO, only for this test HWND.
             var limits = Marshal.PtrToStructure<MinMaxInfo>(message.LParam);
-            limits.MinTrack = limits.MaxTrack = limits.MaxSize = new Drawing.Point(1920, 1080);
+            limits.MinTrack = limits.MaxTrack = limits.MaxSize = pinnedSize;
             Marshal.StructureToPtr(limits, message.LParam, false);
             message.Result = IntPtr.Zero;
         }
-        internal void FitWindow(Desktop.Rect screen)
+        internal void FitWindow(Desktop.Rect screen, int width, int height)
         {
             // Size via the HWND after Show. Form.Size is clamped to the
             // desktop tracking size (1044 x 788 on 1024 x 768 runners).
-            if (!SetWindowPos(Handle, IntPtr.Zero, (screen.L + screen.R - 1920) / 2,
-                (screen.T + screen.B - 1080) / 2, 1920, 1080, 0x14)) throw new InvalidOperationException("Cannot size the HD test window");
+            pinnedSize = new Drawing.Point(width, height);
+            if (!SetWindowPos(Handle, IntPtr.Zero, (screen.L + screen.R - width) / 2,
+                (screen.T + screen.B - height) / 2, width, height, 0x14)) throw new InvalidOperationException("Cannot size the HD test window");
             Refresh();
         }
         internal ColorChart(Desktop.Rect bounds, int width, int height)
@@ -51,7 +52,7 @@ internal sealed partial class Editor
             Location = new Drawing.Point(bounds.L + (bounds.R - bounds.L - width) / 2, bounds.T + (bounds.B - bounds.T - height) / 2);
             // WGC can capture the whole window even on a small hosted desktop.
             // Prevent WinForms from fitting the synthetic HD window to the monitor.
-            fullHd = width == 1920;
+            if (width >= 1920) pinnedSize = new Drawing.Point(width, height);
             ClientSize = new Drawing.Size(width, height);
             DoubleBuffered = true;
             ResizeRedraw = true;
@@ -102,7 +103,7 @@ internal sealed partial class Editor
     {
         if (mode is not ("gdi" or "gdi-hevc" or "gdi-source-60" or "gdi-source-hevc" or "gdi-source-half-60" or
             "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60" or "window-1080-source-60" or
-            "window-1080-source-half-60") || Directory.Exists(output)) return 2;
+            "window-1080-source-half-60" or "window-4k-source-half-60") || Directory.Exists(output)) return 2;
         Directory.CreateDirectory(output);
         void Log(string line) => File.AppendAllText(Path.Combine(output, "test.txt"), line + Environment.NewLine);
         void Require(bool condition, string why) { if (!condition) throw new InvalidOperationException(why); }
@@ -117,21 +118,23 @@ internal sealed partial class Editor
             {
                 bool window = mode.StartsWith("window", StringComparison.Ordinal);
                 bool fullHd = mode.Contains("1080", StringComparison.Ordinal);
+                bool uhd = mode == "window-4k-source-half-60";
                 bool hevc = mode.EndsWith("hevc", StringComparison.Ordinal);
                 bool adaptive = mode.Contains("-source-", StringComparison.Ordinal);
                 bool half = mode.Contains("-half-", StringComparison.Ordinal);
                 int fps = hevc || mode.EndsWith("-60", StringComparison.Ordinal) ? 60 : 30;
-                int width = fullHd ? 1920 : 320, height = fullHd ? 1080 : 180;
+                int width = uhd ? 3840 : fullHd ? 1920 : 320, height = uhd ? 2160 : fullHd ? 1080 : 180;
                 var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && (window ||
                     s.Bounds.R - s.Bounds.L >= width && s.Bounds.B - s.Bounds.T >= height)) ?? throw new InvalidOperationException($"Test requires a {width} × {height} display");
+                var desktopBounds = display.Bounds;
                 view = new ColorChart(display.Bounds, Math.Max(440, width), Math.Max(260, height));
                 view.Show(); view.Refresh();
                 if (!window) await view.VerifyVisible(display.Bounds, Log);
                 else
                 {
-                    if (fullHd) view.FitWindow(display.Bounds);
+                    if (fullHd || uhd) view.FitWindow(display.Bounds, width, height);
                     await Task.Delay(400);
-                    if (fullHd) Require(view.ClientSize == new Drawing.Size(width, height), $"Window size {view.ClientSize}");
+                    if (fullHd || uhd) Require(view.ClientSize == new Drawing.Size(width, height), $"Window size {view.ClientSize}");
                 }
                 var center = view.PointToScreen(new Drawing.Point(view.ClientSize.Width / 2, view.ClientSize.Height / 2));
                 int x = center.X - display.Bounds.L, y = center.Y - display.Bounds.T;
@@ -174,6 +177,15 @@ internal sealed partial class Editor
                 }
                 await Until(() => File.Exists(Path.Combine(output, ".ready")), "waiting for first frame");
                 await Task.Delay(650);
+                if (uhd)
+                {
+                    // Recreate the WGC pool twice. The output dimensions
+                    // and the order of colour changes must not follow it.
+                    view.FitWindow(desktopBounds, 1920, 1080);
+                    await Task.Delay(520);
+                    view.FitWindow(desktopBounds, width, height);
+                    await Task.Delay(520);
+                }
                 Require(bar.Statistics is { Available: true, Frames: > 0, MicSamples: 0, SystemSamples: 0 }, "live frame and disabled audio reporting");
                 Require(bar.Statistics is { SourceUpdates: > 0, Missed: >= 0, Dropped: >= 0 } &&
                     bar.Statistics.IsWgc == !mode.StartsWith("gdi", StringComparison.Ordinal), "live source and sampling counters");

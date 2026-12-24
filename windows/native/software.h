@@ -272,7 +272,9 @@ public:
             throw std::runtime_error("Invalid GPU conversion dimensions");
         const auto area = static_cast<DWORD>(layout.width * layout.height);
         const auto bytes = nv12 ? area * 3 / 2 : area * 4;
-        if (!compact && (software || (nv12 && !original))) {
+        bool paired = !compact && halved && nv12;
+        if (paired) fallback.resize(layout.width * 8);
+        else if (!compact && (software || (nv12 && !original))) {
             fallback.resize(area * 4);
             layout.copy(fallback.data(), pixels, pitch);
             if (software) return true;
@@ -288,7 +290,7 @@ public:
             else for (int row = 0; row < layout.height * 3 / 2; ++row)
                 std::memcpy(dest + size_t(row) * layout.width, pixels + size_t(row) * pitch, layout.width);
         }
-        else if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
+        else if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch, paired ? fallback.data() : nullptr);
         else layout.copy(dest, pixels, pitch);
         bool identical = false;
         if (adaptive && pending) {
@@ -360,7 +362,8 @@ public:
             << ",\"buffersAllocated\":" << buffers.allocated << ",\"buffersReused\":" << buffers.reused
             << ",\"desktopRetries\":" << checks.retries << ",\"desktopChangedOnRetry\":" << checks.changed
             << ",\"desktopSettling\":" << checks.settling << ",\"desktopChangedOnSettle\":" << checks.settledChanges
-            << ",\"prefetched\":" << timing.prefetched << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
+            << ",\"prefetched\":" << timing.prefetched << ",\"overlapped\":" << timing.overlapped
+            << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
             << ",\"mapped\":" << timing.readback.count
             << ",\"gpuConverted\":" << gpuFrames

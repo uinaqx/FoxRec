@@ -196,6 +196,10 @@ def verify(folder, fps, seconds, tools, adaptive=False, editor=False, half=False
               0 <= stats["lateArrivals"] <= stats["updated"] and 0 <= stats["longestHold"] <= stats["held"],
               "incorrect WGC update counters")
     if "mapped" in stats:
+        if "overlapped" in stats:
+            check(0 <= stats["overlapped"] <= stats["prefetched"] <= stats["updated"] + stats["resizes"] + 1,
+                  "unexpected transfer overlap counts")
+            print(f"Transfer overlap {stats['overlapped']} pictures out of {stats['prefetched']} prefetched")
         if "gpuConverted" in stats:
             check(0 <= stats["gpuConverted"] <= stats["updated"], "invalid GPU conversion counter")
         if "gpuTrialMs" in stats:

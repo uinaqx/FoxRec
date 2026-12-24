@@ -114,6 +114,8 @@ internal sealed class RecordingDetails
                     {
                         if (Counter("gpuConverted", out var accelerated) && accelerated <= countMapped)
                             stats.Add((Text("GPU 转换 / 总回读", "GPU converted / total reads"), $"{accelerated} / {countMapped}"));
+                        if (Counter("overlapped", out var pipelined) && pipelined > 0 && Counter("prefetched", out var prepared) && prepared >= pipelined)
+                            stats.Add((Text("交错回读 / 预取", "Overlapped / prefetched"), $"{pipelined} / {prepared}"));
                         if (Number(video, "gpuTrialMs") is > 0 and var gpu && Number(video, "cpuTrialMs") is > 0 and var cpu)
                             stats.Add((Text("录前测速 · GPU / CPU", "Before capture · GPU / CPU"), $"{gpu:0.##} / {cpu:0.##} ms"));
                         if (video.TryGetProperty("gpuFallback", out var fallback) && fallback.ValueKind == JsonValueKind.True)

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include "frame.h"
 #if defined(_M_X64) || defined(__x86_64__)
 #include <emmintrin.h>
 #elif defined(_M_ARM64) && !defined(__clang__)
@@ -94,16 +95,25 @@ inline void chromaPair(int16x4_t cb, int16x4_t cr, uint8_t* target) {
 #endif
 
 // Mapped D3D textures may include row padding. Produce NV12 or I420
-// directly with the same Y samples and 2x2 chroma averaging.
+// directly with the same Y samples and 2x2 chroma averaging. For exact
+// half-size input, the caller provides two rows of reduced BGRA (8*w
+// bytes). Finish their Y and UV planes before touching the next four
+// source rows. This keeps the entire intermediate image out of memory.
 template<bool nv12 = false>
-inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t pitch = 0) noexcept {
-    if (!pitch) pitch = size_t(w) * 4;
+inline void convert(const uint8_t* input, int w, int h, uint8_t* output, size_t pitch = 0, uint8_t* halfRows = nullptr) noexcept {
+    if (!pitch) pitch = size_t(w) * (halfRows ? 8 : 4);
     auto* uv = output + size_t(w) * h;
     auto* u = uv;
     auto* v = u + size_t(w) * h / 4;
     for (int y = 0; y < h; y += 2) {
-        const auto* a = input + size_t(y) * pitch;
+        const auto* a = input + size_t(y) * pitch * (halfRows ? 2 : 1);
         const auto* b = a + pitch;
+        if (halfRows) {
+            FrameLayout::halfRow(halfRows, a, b, w);
+            FrameLayout::halfRow(halfRows + w * 4, b + pitch, b + pitch * 2, w);
+            a = halfRows;
+            b = halfRows + w * 4;
+        }
         auto* dst = output + size_t(y) * w;
         int x = 0;
         auto store = [&](auto cb, auto cr) {

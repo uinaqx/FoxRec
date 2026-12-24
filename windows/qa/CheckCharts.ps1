@@ -1,10 +1,10 @@
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ARCH -eq 'arm64') {
-  & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture window,window-1080-60,window-1080-source-60,window-1080-source-half-60 -Output "$env:RUNNER_TEMP/window-check"
+  & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture window,window-1080-60,window-1080-source-60,window-1080-source-half-60,window-4k-source-half-60 -Output "$env:RUNNER_TEMP/window-check"
   & ./windows/qa/ChartDesktop.cmd
   if ($LASTEXITCODE) { throw "Isolated desktop verification failed ($LASTEXITCODE)" }
 } else {
-  & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,gdi-source-60,gdi-source-hevc,gdi-source-half-60,wgc,window,window-1080-60,window-1080-source-60,window-1080-source-half-60 -Output "$env:RUNNER_TEMP/chart"
+  & "$env:FOXREC_APP/VerifyWindows.ps1" -CaptureOnly -Capture gdi,gdi-hevc,gdi-source-60,gdi-source-hevc,gdi-source-half-60,wgc,window,window-1080-60,window-1080-source-60,window-1080-source-half-60,window-4k-source-half-60 -Output "$env:RUNNER_TEMP/chart"
 }
 
 # Validate the original file, not the downscaled 12 fps sample used in the
@@ -20,8 +20,12 @@ function Test-Recording([string]$source, [bool]$adaptive) {
     if ($LASTEXITCODE) { throw 'Cannot read window recording' }
     $video = $probe.streams[0]
     $factor = if ($source.Contains('-half-')) { 2 } else { 1 }
-    $originalW = if ($desktop) { 320 } else { 1920 }
-    $originalH = if ($desktop) { 180 } else { 1080 }
+    $uhd = $source -eq 'window-4k-source-half-60'
+    $originalW = if ($desktop) { 320 } elseif ($uhd) { 3840 } else { 1920 }
+    $originalH = if ($desktop) { 180 } elseif ($uhd) { 2160 } else { 1080 }
+    if ($uhd -and ($stats.resizes -lt 2 -or $stats.overlapped -lt 0 -or $stats.overlapped -gt $stats.prefetched)) {
+        throw '4K window resize or transfer counters missing'
+    }
     if ($stats.inputWidth -ne $originalW -or $stats.inputHeight -ne $originalH -or
         $video.width * $factor -ne $originalW -or $video.height * $factor -ne $originalH -or
         $stats.outputWidth -ne $video.width -or $stats.outputHeight -ne $video.height) {
@@ -37,7 +41,7 @@ function Test-Recording([string]$source, [bool]$adaptive) {
             throw 'Unexpected timed desktop settings or frame counts'
         }
     } elseif ($stats.source -ne 'wgc' -or $stats.targetFps -ne 60 -or $video.codec_name -ne 'h264') {
-        throw 'Expected a 1920x1080 WGC recording with 60 fps selected'
+        throw 'Expected a WGC recording with 60 fps selected'
     }
     $pts = @($probe.frames | ForEach-Object { [double]$_.best_effort_timestamp_time })
     $maximum = 0.0
@@ -100,6 +104,7 @@ Test-Recording 'gdi-source-60' $true
 Test-Recording 'gdi-source-hevc' $true
 Test-Recording 'gdi-source-half-60' $true
 Test-Recording 'window-1080-source-half-60' $true
+Test-Recording 'window-4k-source-half-60' $true
 
 # Use the extracted recorder and the actual export CLI, not just a copy of
 # the sampler. Only the synthetic chart is visible to this capture helper.

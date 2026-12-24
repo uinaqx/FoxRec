@@ -308,9 +308,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     std::unique_ptr<DesktopCopy> desktop;
     if (compatibility) desktop = std::make_unique<DesktopCopy>();
     FrameLayout layout;
-    com_ptr<ID3D11Texture2D> staging;
+    com_ptr<ID3D11Texture2D> staging, spare;
     std::unique_ptr<gpu420::Converter> compact;
     bool stagedPlanar = false;
+    bool overlapAvailable = true;
     const bool region = t.width > 0 || t.height > 0;
     auto prepare = [&] {
         int sw = region ? selectedW : (size.Width & ~1);
@@ -322,8 +323,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         desc.Width = sw; desc.Height = sh; desc.MipLevels = 1; desc.ArraySize = 1;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
         desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        staging = nullptr;
+        staging = nullptr; spare = nullptr;
         check_hresult(gpu->CreateTexture2D(&desc, nullptr, staging.put()));
+        if (overlapAvailable && !compact && overlapReadback(fps, sw, sh))
+            overlapAvailable = SUCCEEDED(gpu->CreateTexture2D(&desc, nullptr, spare.put()));
         layout.reset(sw, sh, w, h);
     };
     prepare();
@@ -344,7 +347,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         // With a complete early frame and at least 2 ms before the next
         // sample, submit the queued copy before sleeping. A near-deadline
         // Map already flushes the context, so do not pay for a second flush.
-        if (due - beginCopy >= 20000) context->Flush();
+        if (spare || due - beginCopy >= 20000) context->Flush();
         copyCost = clock100() - beginCopy;
         tex = nullptr;
         frame.Close();
@@ -379,6 +382,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             report("GPU colour conversion unavailable. Using CPU conversion.");
         }
     }
+    if (compact) spare = nullptr;
     std::ofstream csv(folder / L"pointer.csv");
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
     // One aggregate per active second. No wall clock, window titles, device
@@ -523,7 +527,46 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             auto beginMap = clock100();
             ID3D11Resource* resource = staging.get();
             if (stagedPlanar) resource = compact->staging.get();
-            auto mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
+            const auto timestamp = stagedTime, transfer = copyCost;
+            const bool overlap = spare && !compact && take.epoch && !early;
+            bool queued = false;
+            auto mapped = context->Map(resource, 0, D3D11_MAP_READ, overlap ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0, &map);
+            if (overlap && mapped == DXGI_ERROR_WAS_STILL_DRAWING) {
+                // Use a pending DMA transfer to acquire the next WGC frame.
+                // Only this thread touches the D3D context. Keep the mapped
+                // texture (now spare) alive until the current image is done.
+                const auto until = beginMap + 150000;
+                while (clock100() < until) {
+                    if (auto frame = nextFrame()) {
+                        auto content = frame.ContentSize();
+                        if (content.Width != size.Width || content.Height != size.Height ||
+                            !keepCaptureFrame(fps, clock100(), frame.SystemRelativeTime().count())) {
+                            // The normal acquisition path handles a resize
+                            // or an old presentation after we finish this one.
+                            early = std::move(frame);
+                        } else {
+                            std::swap(staging, spare);
+                            stage(frame);
+                            queued = true;
+                            ++timing.prefetched;
+                            ++timing.overlapped;
+                        }
+                        break;
+                    }
+                    mapped = context->Map(resource, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+                    if (mapped != DXGI_ERROR_WAS_STILL_DRAWING) break;
+                    wait.untilNext(8000, arrival ? arrival->get() : nullptr);
+                }
+            }
+            if (overlap && FAILED(mapped)) {
+                // Some drivers cannot service a non-blocking read. Retry
+                // the original texture, without advancing its timestamp.
+                if (!queued && mapped != DXGI_ERROR_WAS_STILL_DRAWING) {
+                    overlapAvailable = false;
+                    spare = nullptr;
+                }
+                mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
+            }
             if (FAILED(mapped) && stagedPlanar) {
                 // The private input still contains this presentation. Retry
                 // the very same pixels on the CPU, then stay on that path.
@@ -537,7 +580,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             }
             check_hresult(mapped);
             auto mappedAt = clock100();
-            timing.readback.add(copyCost + mappedAt - beginMap);
+            timing.readback.add(transfer + mappedAt - beginMap - (queued ? copyCost : 0));
             try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData),
                                          stagedPlanar ? compact->stride : map.RowPitch, stagedPlanar); }
             catch (...) { context->Unmap(resource, 0); throw; }
@@ -549,11 +592,11 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
                 // the same NV12 queue, source clock and comparison buffer.
                 compact.reset();
             }
-            staged = false;
+            staged = queued;
             ++delivered;
             fresh = true;
             if (!take.epoch) take.start(mask, clock100());
-            if (movie.followsSource()) sourceTime = stagedTime - take.epoch - pausedTotal100.load();
+            if (movie.followsSource()) sourceTime = timestamp - take.epoch - pausedTotal100.load();
         }
         // Start the clock on the first real frame, never write a black lead-in.
         if (!take.epoch) { Sleep(2); continue; }
@@ -611,7 +654,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         // The free-threaded frame pool, session and device are agile. Transfer
         // the last references together. Neither callback refers to the stack.
         auto finishGraphics = [notification = std::move(notification), handler = std::move(handler),
-            inbox = std::move(inbox), early = std::move(early), staging = std::move(staging),
+            inbox = std::move(inbox), early = std::move(early), staging = std::move(staging), spare = std::move(spare),
             compact = std::move(compact), context = std::move(context), gpu = std::move(gpu),
             device = std::move(device), session = std::move(session), pool = std::move(pool),
             item = std::move(item)]() mutable {
@@ -619,7 +662,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             handler.revoke();
             if (inbox) inbox->stop();
             closeCaptureObject(early);
-            staging = nullptr;
+            staging = nullptr; spare = nullptr;
             compact.reset();
             if (context) { context->ClearState(); context->Flush(); }
             closeCaptureObject(session);
