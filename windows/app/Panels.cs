@@ -320,7 +320,16 @@ internal sealed partial class Editor
                     s.MotionMode, v =>
                     {
                         if (v == "screen3D" || ActiveEffect != null)
-                            EditMotion(ms => { ms.MotionMode = v; if (v == "screen3D" && Math.Abs(ms.Tilt) < 0.1 && Math.Abs(ms.TiltY) < 0.1) ms.Tilt = 10; });
+                            EditMotion(ms =>
+                            {
+                                ms.MotionMode = v; ms.MovesCard = v == "screen3D";
+                                if (ms.MovesCard && Math.Abs(ms.Tilt) < 0.1 && Math.Abs(ms.TiltY) < 0.1) ms.Tilt = 10;
+                                if (!ms.MovesCard)
+                                {
+                                    ms.Tilt = ms.TiltY = ms.Roll = 0; ms.DynamicTilt = false;
+                                    ms.Zoom = Math.Max(1, ms.Zoom);
+                                }
+                            });
                         else
                             Edit(() => s.MotionMode = v);
                     }, insideTile: true)
@@ -370,12 +379,32 @@ internal sealed partial class Editor
             {
                 inspector.Children.Add(DS.Section(Text("空间姿态", "3D attitude"), [
                     DS.TiltPad(s.Tilt, s.TiltY, (tx, ty) => EditMotion(ms => { ms.Tilt = tx; ms.TiltY = ty; }, rebuild: false), (tx, ty) => LiveMotion(ms => { ms.Tilt = tx; ms.TiltY = ty; })),
-                    DS.BarSlider(Text("目标大小", "Scale"), s.Zoom, 1, 4, .05, v => v.ToString("0.##") + "×", v => EditMotion(ms => ms.Zoom = v, rebuild: false), onPreview: v => LiveMotion(ms => ms.Zoom = v)),
+                    DS.BarSlider(Text("目标大小", "Scale"), s.Zoom, s.MovesCard ? .2 : 1, 4, .05, v => v.ToString("0.##") + "×", v => EditMotion(ms => ms.Zoom = v, rebuild: false), onPreview: v => LiveMotion(ms => ms.Zoom = v)),
                     DS.ToggleRow(Text("跟随光标", "Follow cursor"), s.FollowCursor, v => EditMotion(ms => { ms.FollowCursor = v; ms.AutoZoom = false; if (v && ms.Zoom <= 1) ms.Zoom = 1.4; })),
                     DS.ToggleRow(Text("聚焦虚化", "Focus blur"), s.FocusBlur, v => EditMotion(ms => ms.FocusBlur = v)),
                     DS.BarSlider(Text("聚焦范围", "Focus radius"), s.FocusRadius, .03, .7, .01, v => $"{v:P0}", v => EditMotion(ms => ms.FocusRadius = v), onPreview: v => LiveMotion(ms => ms.FocusRadius = v)),
                     DS.BarSlider(Text("虚化强度", "Blur strength"), s.FocusStrength, .05, 1, .01, v => $"{v:P0}", v => EditMotion(ms => ms.FocusStrength = v), onPreview: v => LiveMotion(ms => ms.FocusStrength = v))
                 ]));
+                if (s.MovesCard)
+                {
+                    inspector.Children.Add(DS.Section(Text("画面位置与透视", "Position & perspective"), [
+                        DS.ZoomFocusMap(still.Source, s.FocusX, s.FocusY,
+                            (fx, fy) => EditMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.FollowCursor = false; }), out inspectorPreview,
+                            (fx, fy) => LiveMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.FollowCursor = false; })),
+                        DS.BarSlider(Text("平面旋转", "Roll"), s.Roll, -180, 180, 1, v => $"{v:0}°",
+                            v => EditMotion(ms => ms.Roll = v, false), onPreview: v => LiveMotion(ms => ms.Roll = v)),
+                        DS.BarSlider(Text("透视", "Perspective"), s.Perspective, 0, 2, .01, v => $"{v:0.00}",
+                            v => EditMotion(ms => ms.Perspective = v, false), onPreview: v => LiveMotion(ms => ms.Perspective = v)),
+                        DS.ToggleRow(Text("跟随光标动态倾斜", "Dynamic cursor tilt"), s.DynamicTilt && s.FollowCursor,
+                            v => EditMotion(ms => { ms.DynamicTilt = v; if (v) ms.FollowCursor = true; })),
+                        DS.BarSlider(Text("进入", "Enter"), s.EnterDuration, 0, 5, .05, v => $"{v:0.##} s",
+                            v => EditMotion(ms => ms.EnterDuration = v, false), onPreview: v => LiveMotion(ms => ms.EnterDuration = v)),
+                        DS.BarSlider(Text("返回", "Return"), s.ExitDuration, 0, 5, .05, v => $"{v:0.##} s",
+                            v => EditMotion(ms => ms.ExitDuration = v, false), onPreview: v => LiveMotion(ms => ms.ExitDuration = v))
+                    ]));
+                }
+                else inspector.Children.Add(DS.PillButton(Text("转换为独立 3D 运镜", "Convert to independent 3D motion"),
+                    () => EditMotion(ms => ms.MovesCard = true), "cube", id: "motion.independent"));
             }
         }
         else if (tabKey == "光标")

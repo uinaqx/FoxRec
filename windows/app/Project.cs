@@ -50,6 +50,17 @@ public sealed record Scene
     public string MotionMode { get; set; } = "zoom";
     public double Tilt { get; set; }
     public double TiltY { get; set; }
+    // Pre-0.5 edits used one lens for zoom and tilt. Preserve those edits
+    // until a user creates an independent screen motion or opts into it.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool MovesCard { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Roll { get; set; }
+    public double Perspective { get; set; } = .65;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DynamicTilt { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScreenPose? FrozenScreen { get; set; }
     public bool PushIn { get; set; }
     public double FocusRadius { get; set; } = .2;
     public double FocusStrength { get; set; } = .5;

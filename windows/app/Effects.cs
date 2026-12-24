@@ -19,9 +19,12 @@ public sealed record EffectSpan
     public double Start { get; set; }
     public double End { get; set; }
     public Scene Scene { get; set; } = new();
+    internal bool IsScreenMotion => Kind == EffectKind.Motion && Scene.MotionMode == "screen3D" && Scene.MovesCard;
     public Scene Apply(Scene basis)
     {
         var s = Scene;
+        // Screen-card transforms live outside the independent zoom lens.
+        if (IsScreenMotion) return basis;
         return Kind switch
         {
             EffectKind.Canvas => basis with { Grade = s.Grade, ScreenHidden = s.ScreenHidden, Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop,
@@ -116,7 +119,8 @@ internal sealed partial class Editor
 
     static Scene ClearBaseMotion(Scene s) => s with
     {
-        Zoom = 1, Tilt = 0, TiltY = 0, MotionMode = "zoom", FocusBlur = false, FollowCursor = false, PushIn = false
+        Zoom = 1, Tilt = 0, TiltY = 0, Roll = 0, MovesCard = false, DynamicTilt = false,
+        MotionMode = "zoom", FocusBlur = false, FollowCursor = false, PushIn = false
     };
 
     EffectSpan EnsureMotionEffectForEdit()
@@ -150,9 +154,12 @@ internal sealed partial class Editor
     static void InitMotion(Scene scene, bool threeD)
     {
         scene.AutoZoom = false;
+        scene.MovesCard = threeD;
         scene.MotionMode = threeD ? "screen3D" : "zoom";
-        if (scene.Zoom < 1.05) scene.Zoom = threeD ? 1.12 : 1.4;
-        if (!threeD) { scene.Tilt = 0; scene.TiltY = 0; }
+        var defaults = SettingsStore.Creation;
+        if (scene.Zoom < 1.05) scene.Zoom = threeD ? 1.12 : Math.Clamp(defaults.Zoom, 1, 6);
+        if (!threeD) { scene.Tilt = 0; scene.TiltY = 0; scene.Roll = 0; scene.DynamicTilt = false; }
+        else if (defaults.Screen is { } remembered) remembered.Apply(scene);
         else if (Math.Abs(scene.Tilt) + Math.Abs(scene.TiltY) < .1) { scene.Tilt = 6; scene.TiltY = -8; }
     }
 

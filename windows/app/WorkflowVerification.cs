@@ -187,6 +187,8 @@ internal static partial class Verification
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             VerifyFrameCache(p);
             Pass("54 cached versus direct pixel renders, title, shadow, bezel, wallpaper reload, color and animation");
+            VerifyScreenMotion(p);
+            Pass("independent zoom and 3D, projection, parallax, transitions, indexed hit tests and freeze");
             Pass(CheckVersions(p, folder));
             string video = Path.Combine(folder, "素材 test.mp4");
             Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
@@ -448,6 +450,9 @@ internal static partial class Verification
                   "textColor":"#FFCC11","font":"mono","fontFamily":"Consolas","bold":true,"entrance":"rise"},
                 "cameraMotionClips":[{"timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
                   "target":{"layout":{"kind":"fullscreen"},"size":0.7,"position":{"x":0.3,"y":0.4},"opacity":0.8}}],
+                "screenMotionClips":[{"timing":{"startTime":0.1,"duration":0.35,"leadInDuration":0.1,"returnDuration":0.05},
+                  "target":{"position":{"x":0.65,"y":0.32},"scale":0.8,"rotationX":-14,"rotationY":8,"rotationZ":7.5,"perspective":1.2},
+                  "origin":"automatic","dynamicTilt":true}],
                 "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进","easing":"自定义曲线",
                   "customCurve":{"x1":0.1,"x2":0.4,"y1":0.6,"y2":0.7}}]}}
                 """;
@@ -455,6 +460,9 @@ internal static partial class Verification
             File.WriteAllText(manifestPath, manifest);
             var converted = DogPackage.Import(manifestPath, Path.Combine(folder, "converted"), ct);
             var importedExport = new VideoOutput(1440, 30, true, 2);
+            Check(converted.Effects.Single(e => e.IsScreenMotion).Scene is
+                { Zoom: .8, TiltY: -14, Tilt: 8, Roll: 7.5, Perspective: 1.2, DynamicTilt: true, FollowCursor: true },
+                "DogSC screen motion state");
             Check(converted.VideoExport == importedExport && converted.Snapshot().VideoExport == importedExport &&
                 Project.Open(converted.ProjectFile).VideoExport == importedExport, "DogSC export settings did not round-trip");
             Check(converted.Clips.Count == 2 && Math.Abs(converted.Length - .9) < 1e-6 &&

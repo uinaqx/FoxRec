@@ -26,7 +26,9 @@ internal sealed partial class SettingsWindow
             SettingsStore.SaveWorkspace(null, null, null, null);
             resetWorkspace?.Invoke();
         }, "refresh", id: "settings.workspace.reset");
-        page.Children.Add(DS.Section(Text("编辑窗口布局", "Workspace"), [reset]));
+        var clearStyle = DS.PillButton(Text("重置贴图、叠加视频和运镜的创建偏好", "Reset new sticker, video and motion styles"),
+            () => SettingsStore.Creation = new(), "refresh", id: "settings.creation.reset");
+        page.Children.Add(DS.Section(Text("编辑偏好", "Editing preferences"), [reset, clearStyle]));
         var defaults = SettingsStore.DefaultVideo;
         void Save(VideoOutput choice) { SettingsStore.DefaultVideo = choice; Render(); }
         var sound = DS.PillButton(Text("试听提示音", "Preview completion sound"), SettingsStore.PlayCompletionSound,

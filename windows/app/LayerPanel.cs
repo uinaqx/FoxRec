@@ -43,6 +43,7 @@ internal sealed partial class Editor
             BehindCamera = asset?.CameraSlot?.AboveGraphics == true,
             Animated = kind == "title", Text = kind == "title" ? Text("双击编辑文字", "Double-click to edit") : ""
         };
+        SettingsStore.Creation.Apply(item);
         ClearSecondarySelection(); selectedLayer = item.Id;
         Change(() =>
         {

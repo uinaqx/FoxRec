@@ -553,8 +553,10 @@ internal static class DogPackage
                             Scene = c.Scene with
                             {
                                 MotionMode = tilt ? "screen3D" : "zoom", Tilt = target.Num("rotationY"), TiltY = target.Num("rotationX"),
+                                MovesCard = tilt, Roll = target.Num("rotationZ"), Perspective = target.Num("perspective", .65),
+                                DynamicTilt = tilt && motion.Flag("dynamicTilt"),
                                 Zoom = target.Num("scale", 1.4), FocusX = focus.Num("x", .5), FocusY = focus.Num("y", .5),
-                                ZoomEasing = Easing(motion.Str("easing"), c.Scene.ZoomEasing ?? new ZoomCurve(), motion.Get("customCurve")),
+                                ZoomEasing = Easing((tilt ? timing : motion).Str("easing"), c.Scene.ZoomEasing ?? new ZoomCurve(), (tilt ? timing : motion).Get("customCurve")),
                                 AutoZoom = false, FollowCursor = motion.Str("origin") == "automatic", ClickFocus = motion.Str("origin") == "automatic",
                                 EnterDuration = tilt ? timing.Num("leadInDuration", .7) : motion.Num("enterDuration", .7),
                                 ExitDuration = exit, PushIn = motion.Str("paceMode") == "缓缓推进"

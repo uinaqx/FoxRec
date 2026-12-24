@@ -146,6 +146,7 @@ internal sealed partial class Editor
                     var asset = batch.ImportAsset(file);
                     var item = new Layer { AssetId = asset.Id, Kind = "image", Start = at, End = end,
                         X = .5, Y = .5, Size = .44, Shape = "original", Radius = 0 };
+                    SettingsStore.Creation.Apply(item);
                     copy.Layers.Add(item);
                     copy.Validate();
                     return item;

@@ -418,12 +418,18 @@ internal sealed partial class Composer : IDisposable
                 canvas.Save();
                 if (s.CameraMirror) { canvas.Translate(2 * box.MidX, 0); canvas.Scale(-1, 1); }
             }
-            if (s.FocusBlur)
+            var spatialGroup = Group(clip.Group);
+            int spatialIndex = spatialGroup?.ActiveSpatial(source) ?? -1;
+            var blurScene = spatialIndex >= 0 && spatialGroup!.Spatial[spatialIndex].Scene.FocusBlur
+                ? spatialGroup.Spatial[spatialIndex].Scene : s;
+            if (blurScene.FocusBlur)
             {
-                float sigma = Math.Max(1, unit * .01f * (float)Math.Clamp(s.FocusStrength, .05, 1));
+                float sigma = Math.Max(1, unit * .01f * (float)Math.Clamp(blurScene.FocusStrength, .05, 1));
                 using var blur = SKImageFilter.CreateBlur(sigma, sigma);
                 paint.ImageFilter = blur; canvas.DrawBitmap(screen, src, box, paint); paint.ImageFilter = null;
-                canvas.Save(); using var focus = new SKPath(); focus.AddCircle(p.Visible && (s.AutoZoom || s.FollowCursor) ? px : box.MidX, p.Visible && (s.AutoZoom || s.FollowCursor) ? py : box.MidY, unit * (float)Math.Clamp(s.FocusRadius, .03, .7));
+                bool trackFocus = p.Visible && (blurScene.AutoZoom || blurScene.FollowCursor);
+                canvas.Save(); using var focus = new SKPath(); focus.AddCircle(trackFocus ? px : box.MidX,
+                    trackFocus ? py : box.MidY, unit * (float)Math.Clamp(blurScene.FocusRadius, .03, .7));
                 canvas.ClipPath(focus, SKClipOperation.Intersect, true);
                 canvas.DrawBitmap(screen, src, box, paint); canvas.Restore();
             }

@@ -219,7 +219,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                             Group = c.Group, Kind = EffectKind.Motion, Start = c.Start + (from - offset) * c.Speed,
                             End = c.Start + (to - offset) * c.Speed,
                             Scene = c.Scene with { Zoom = op.Amount, FocusX = op.X, FocusY = op.Y, AutoZoom = false, FollowCursor = false,
-                                MotionMode = op.Kind == "3d" ? "screen3D" : "zoom", PushIn = op.Kind == "3d",
+                                MotionMode = op.Kind == "3d" ? "screen3D" : "zoom", MovesCard = op.Kind == "3d", PushIn = op.Kind == "3d",
                                 Tilt = op.Kind == "3d" ? 5 : 0, TiltY = op.Kind == "3d" ? -7 : 0 }
                         });
                     }

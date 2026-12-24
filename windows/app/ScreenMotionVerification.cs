@@ -1,0 +1,68 @@
+using System;
+using System.Linq;
+using SkiaSharp;
+
+namespace DogSC;
+
+internal static partial class Verification
+{
+    static void VerifyScreenMotion(Project original)
+    {
+        var frame = SKRect.Create(100, 100, 400, 200);
+        var spin = ScreenPose.Target(new Scene { Zoom = .5, Roll = 90 }, .5, .5);
+        var point = spin.Project(frame, 600, 400, 0).MapPoint(400, 200);
+        Check(Math.Abs(point.X - 300) < .01 && Math.Abs(point.Y - 250) < .01, "screen Z rotation around card centre");
+        var edge = ScreenPose.Target(new Scene { Zoom = .5 }, 1, 0).Project(frame, 600, 400, 4);
+        point = edge.MapPoint(500, 100);
+        Check(Math.Abs(point.X - 599) < .01 && Math.Abs(point.Y - 1) < .01, "scaled card lost edge border");
+        var follow = ScreenPose.Target(new Scene { FollowCursor = true, DynamicTilt = true }, 0, 1);
+        Check(follow is { Pitch: 6, Yaw: 8 }, "cursor parallax");
+        foreach (int pitch in new[] { -89, 0, 89 })
+            foreach (int yaw in new[] { -89, 0, 89 })
+            {
+                var projection = ScreenPose.Target(new() { TiltY = pitch, Tilt = yaw, Roll = 36,
+                    Perspective = 2, Zoom = 3.5 }, .5, .5).Project(frame, 600, 400, 0);
+                foreach (var corner in new[] { (100, 100), (100, 300), (500, 100), (500, 300) })
+                {
+                    var mapped = projection.MapPoint(corner.Item1, corner.Item2);
+                    Check(float.IsFinite(mapped.X) && float.IsFinite(mapped.Y), "non-finite projection");
+                }
+            }
+        var project = original.Snapshot();
+        var clip = project.Clips.Single();
+        clip.Scene.Cursor = "Hidden";
+        var zoom = new EffectSpan { Kind = EffectKind.Motion, Group = clip.Group, Start = .5, End = 2.5,
+            Scene = new Scene { AutoZoom = false, Zoom = 2, EnterDuration = 0, ExitDuration = 0 } };
+        var card = new EffectSpan { Kind = EffectKind.Motion, Group = clip.Group, Start = .5, End = 2.5,
+            Scene = new Scene { MovesCard = true, MotionMode = "screen3D", Zoom = .7, Tilt = 13, TiltY = -17,
+                Roll = 5, Perspective = 1.1, EnterDuration = .4, ExitDuration = .4, AutoZoom = false,
+                ZoomEasing = new() { Preset = "linear" } } };
+        project.Effects = [zoom, card];
+        using var renderer = new Composer(project);
+        var spatial = renderer.ScreenAt(clip, 1, clip.Scene);
+        Check(spatial is { Roll: 5, Scale: .7 } && Math.Abs(renderer.InspectCamera(1).Span - .5) < .0001,
+            "3D replaced the active zoom");
+        Check(Math.Abs(renderer.ScreenAt(clip, .7, clip.Scene).Scale - .85) < .0001 &&
+            Math.Abs(renderer.ScreenAt(clip, 2.3, clip.Scene).Scale - .85) < .0001, "independent 3D easing");
+        using var source = new SKBitmap(256, 144);
+        using var first = new SKBitmap(640, 360);
+        using var second = new SKBitmap(640, 360);
+        source.Erase(SKColors.Lime);
+        renderer.Draw(first, source, null, clip, 1, 0);
+        var matrix = renderer.ScreenMatrix(1, 640, 360);
+        var center = matrix.MapPoint(.5f, .5f);
+        Check(first.GetPixel((int)center.X, (int)center.Y).Green > 240, "composited screen and hit map disagree");
+        project.Effects = [card, zoom, .. Enumerable.Range(0, 24).Select(i => new EffectSpan
+            { Start = 10 + i, End = 10.5 + i, Kind = EffectKind.Motion })];
+        using (var indexed = new Composer(project))
+        {
+            indexed.Draw(second, source, null, clip, 1, 0);
+            Check(first.GetPixelSpan().SequenceEqual(second.GetPixelSpan()), "indexed 3D and zoom depend on insertion order");
+        }
+        int frozen = project.Freeze(1, .6);
+        Check(project.Clips[frozen].Scene.FrozenScreen == spatial, "frozen card lost its projected pose");
+        using var final = new Composer(project);
+        final.Draw(second, source, null, project.Clips[frozen], 0, frozen);
+        Check(first.GetPixelSpan().SequenceEqual(second.GetPixelSpan()), "freeze changed the projected screen pixels");
+    }
+}

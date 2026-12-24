@@ -816,6 +816,7 @@ internal sealed partial class Editor : Window
         if (doc == null || Index < 0 || operation != null) return;
         PausePlayer();
         stillTask?.Cancel();
+        if (pendingUndo == null) pendingStyle = CreationStyle();
         pendingUndo ??= JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
         edit();
         long now = Environment.TickCount64;
@@ -830,6 +831,8 @@ internal sealed partial class Editor : Window
         try
         {
             PausePlayer();
+            var style = pendingUndo == null ? CreationStyle() : pendingStyle;
+            pendingStyle = default;
             var before = pendingUndo ?? JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson);
             pendingUndo = null;
             edit();
@@ -841,6 +844,7 @@ internal sealed partial class Editor : Window
             }
             bool doRebuild = rebuildInspector || createdEffectInGesture;
             createdEffectInGesture = false;
+            FinishStyle(style);
             ScheduleSave();
             undo.Push(before); redo.Clear();
             UpdateChromeState(rebuildHud: false);

@@ -55,6 +55,12 @@ internal sealed partial class Composer
             projection = SKMatrix.Concat(SKMatrix.CreateTranslation(w / 2, h / 2),
                 SKMatrix.Concat(matrix, SKMatrix.CreateTranslation(-w / 2, -h / 2)));
         }
+        var card = ScreenAt(clip, source, s);
+        if (card != ScreenPose.Rest)
+        {
+            var transform = card.Project(frameBox, w, h, (float)(s.BorderWidth * opening.Scale * unit / 600d));
+            projection = SKMatrix.Concat(projection, transform);
+        }
         return new(crop, mockup, window, frameScale, titleBarH, frameBox, box, radius, projection);
     }
 

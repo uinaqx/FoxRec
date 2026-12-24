@@ -33,31 +33,37 @@ internal sealed partial class Composer
         readonly (EffectSpan Span, int Order)[] sorted;
         readonly double[] maxEnd;
         internal readonly EffectSpan[] Motion;
+        internal readonly EffectSpan[] Spatial;
         internal RenderGroup(IEnumerable<EffectSpan> group)
         {
-            sorted = group.Select((span, order) => (Span: span, Order: order)).OrderBy(t => t.Span.Start).ToArray();
+            var all = group.Select((span, order) => (Span: span, Order: order)).OrderBy(t => t.Span.Start).ToArray();
+            sorted = all.Where(t => !t.Span.IsScreenMotion).ToArray();
+            Spatial = all.Select(t => t.Span).Where(e => e.IsScreenMotion && e.End > e.Start).ToArray();
+            spatialEnd = EndTimes(Spatial);
             maxEnd = EndTimes(sorted.Select(t => t.Span));
             Motion = sorted.Select(t => t.Span).Where(e => e.Kind == EffectKind.Motion && e.End > e.Start + .01).ToArray();
             motionEnd = EndTimes(Motion);
         }
-        readonly double[] motionEnd;
+        readonly double[] motionEnd, spatialEnd;
         static double[] EndTimes(IEnumerable<EffectSpan> items)
         {
             double end = double.NegativeInfinity;
             return items.Select(e => end = Math.Max(end, e.End)).ToArray();
         }
 
-        internal int ActiveMotion(double source)
+        internal int ActiveMotion(double source) => Active(Motion, motionEnd, source);
+        internal int ActiveSpatial(double source) => Active(Spatial, spatialEnd, source);
+        static int Active(EffectSpan[] spans, double[] ends, double source)
         {
-            int left = 0, right = Motion.Length;
+            int left = 0, right = spans.Length;
             while (left < right)
             {
                 int mid = left + (right - left) / 2;
-                if (Motion[mid].Start <= source) left = mid + 1;
+                if (spans[mid].Start <= source) left = mid + 1;
                 else right = mid;
             }
-            for (int i = left - 1; i >= 0 && motionEnd[i] > source; --i)
-                if (source < Motion[i].End) return i;
+            for (int i = left - 1; i >= 0 && ends[i] > source; --i)
+                if (source < spans[i].End) return i;
             return -1;
         }
 

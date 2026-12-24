@@ -273,8 +273,10 @@ public sealed partial class Project
         var s = SceneAt(c, t);
         using var composer = new Composer(this);
         var pose = composer.InspectCamera(Begin(i) + (t - c.Start) / c.Speed);
+        var card = composer.ScreenAt(c, t, s);
         var still = s with
         {
+            FrozenScreen = card == ScreenPose.Rest ? null : card,
             Zoom = 1 / pose.Span, Crop = 0, Tilt = pose.Tilt, TiltY = pose.TiltY,
             FocusX = pose.Left + pose.Span / 2, FocusY = pose.Top + pose.Span / 2,
             FollowCursor = false, AutoZoom = false, PushIn = false, Intro = false, CameraIntro = false,

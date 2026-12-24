@@ -146,6 +146,24 @@ internal sealed partial class Editor
             ReleaseCheck.Latest("[]", "x64") == null && ReleaseCheck.Page(new Version(0,4,0)) ==
                 "https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0", "stable release filtering");
         var settings = new SettingsWindow(this, () => { }, () => { });
+        var imageStyle = new Layer { Kind = "image", Start = 1, End = 2, Animated = true, Entrance = "slideRight",
+            EnterDuration = .75, BackdropBlur = 30, X = .3, Y = .7, Size = .5, Rotation = 45 };
+        var originalStyle = new StyleEdit(imageStyle.Id, StickerDefaults.From(imageStyle));
+        imageStyle.Size = .15; imageStyle.X = .42; imageStyle.Rotation = 0;
+        var unaltered = originalStyle.Apply(new(imageStyle.Id, StickerDefaults.From(imageStyle)), new());
+        Assert(unaltered == new CreationDefaults(), "moving an old sticker replaced creation defaults");
+        imageStyle.Exit = "fade"; imageStyle.EnterDuration = 3.5; imageStyle.HidesCamera = true;
+        var remembered = originalStyle.Apply(new(imageStyle.Id, StickerDefaults.From(imageStyle)), new());
+        var created = new Layer { Kind = "image", X = .1, Start = .6, End = 1.2 };
+        remembered.Apply(created);
+        Assert(created is { X: .1, Start: .6, End: 1.2, Rotation: 0, EnterDuration: 2, Entrance: "slideRight",
+            Exit: "fade", BackdropBlur: 30, HidesCamera: true } && created.Id != imageStyle.Id, "sticker style scope");
+        var targetMotion = new Scene();
+        MotionDefaults.From(new Scene { TiltY = 25, Roll = -40, Perspective = 1.2, ExitDuration = 17, Zoom = 2.5,
+            Padding = .31, Background = "#224455" }).Apply(targetMotion);
+        Assert(targetMotion is { TiltY: 25, Roll: -40, Perspective: 1.2, ExitDuration: 5, Zoom: 2.5, Padding: .07,
+            Background: "#173657" }, "screen motion creation style leaked framing");
+        log("PASS remembered creation styles exclude time, placement, content and unrelated edits");
         settings.Show();
         foreach (var (tab, control) in new[] {
             ("general", "settings.section.general"), ("editor", "settings.workspace.reset"), ("recording", "60 FPS"),
@@ -606,6 +624,10 @@ internal sealed partial class Editor
         AddEffect(EffectKind.Motion, atOutputTime: Math.Min(d.Length - .4, d.Begin(1) + .1), threeD: true);
         Assert(ActiveEffect?.Scene.MotionMode == "screen3D" && Index == 1 && ActiveEffect.Scene.Tilt == authoredTilt &&
             Math.Abs(ActiveEffect.Scene.Tilt) + Math.Abs(ActiveEffect.Scene.TiltY) > 1, "3D effect must keep the original angle");
+        Assert(ActiveEffect!.IsScreenMotion, "new 3D motion not independent from zoom");
+        SetTime((seek.Value + d.Length) / 2, true);
+        QueueStill(true); await Ready();
+        inspectorScroll.ScrollToBottom(); UpdateLayout(); Capture("motion-3d");
         var rows = effectLanes.Children.OfType<Canvas>().Select(AutomationProperties.GetAutomationId).ToArray();
         Assert(rows.Contains("effect.track.screen3D") && rows.Contains("effect.track.Motion"), "separate 3D and zoom");
         hiddenRows.Add("screen3D"); DrawLanes();
