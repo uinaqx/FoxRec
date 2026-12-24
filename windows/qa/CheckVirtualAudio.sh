@@ -50,6 +50,9 @@ run_capture() {
     local exe="$PWD/audio-bin/FoxRec.Capture.exe"
     local failed=0
     local -a video_options=()
+    if [[ ${FOXREC_QA_DESKTOP_TIMING:-} == 1 ]]; then
+        video_options+=(--desktop-timing)
+    fi
     if [[ ${FOXREC_QA_60:-} == 1 ]]; then
         video_options+=(--fps60)
     fi

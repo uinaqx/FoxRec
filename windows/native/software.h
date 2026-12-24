@@ -22,7 +22,9 @@ class SoftwareEncoder {
         long long pts{};
     };
     long long submitted{}, overwritten{};
-    int width, height;
+    int width, height, rate;
+    bool timed;
+    long long endpoint = 0;
     std::mutex mutex;
     std::condition_variable ready;
     std::deque<PendingFrame> frames;
@@ -40,23 +42,39 @@ class SoftwareEncoder {
             { std::lock_guard lock(mutex); primed = true; }
             ready.notify_all();
             std::vector<BYTE> yuv(size_t(width) * height * 3 / 2);
+            long long previous = -1;
+            auto emit = [&](long long first, long long end) {
+                raw_stream::Buffer packet;
+                if (timed) {
+                    // GDI has no presentation timestamp. Its input PTS is a
+                    // sampled 30/60 Hz tick. Encode the actual span between
+                    // two surviving samples, including any overwritten slots.
+                    auto index = [this](long long pts) { return (pts * rate + 5000000) / 10000000; };
+                    auto start = index(first), stop = index(end);
+                    if (start >= stop || stop > INT_MAX) throw std::runtime_error("Invalid timed screen sample");
+                    packet = raw_stream::timedFrame(static_cast<int>(start), static_cast<int>(stop - start), rate, yuv.size());
+                } else packet = raw_stream::frame(first, yuv.size());
+                send(packet.data(), packet.size());
+                send(yuv.data(), yuv.size());
+                ++submitted;
+            };
             for (;;) {
                 PendingFrame next;
                 {
                     std::unique_lock lock(mutex);
                     ready.wait(lock, [&] { return closing || !frames.empty(); });
-                    if (frames.empty()) return;
+                    if (frames.empty()) break;
                     next = std::move(frames.front()); frames.pop_front();
                 }
+                if (timed && previous >= 0) emit(previous, next.pts);
                 planar::convert(next.surface ? next.surface.get() : next.bytes.data(), width, height, yuv.data());
                 next.surface.reset();
-                auto packet = raw_stream::frame(next.pts, yuv.size());
-                send(packet.data(), packet.size());
-                send(yuv.data(), yuv.size());
-                ++submitted;
+                previous = next.pts;
+                if (!timed) emit(previous, 0);
                 std::lock_guard lock(mutex);
                 spare = std::move(next.bytes);
             }
+            if (timed && previous >= 0 && endpoint > previous) emit(previous, endpoint);
         } catch (...) {
             std::lock_guard lock(mutex);
             failure = std::current_exception();
@@ -110,15 +128,28 @@ class SoftwareEncoder {
             throw std::runtime_error("Could not encode the recording. See encoder.log.");
     }
 public:
-    SoftwareEncoder(int w, int h, int fps, bool hevc) : width(w), height(h) {
+    SoftwareEncoder(int w, int h, int fps, bool hevc, bool variable = false)
+        : width(w), height(h), rate(fps), timed(variable) {
         auto app = executable();
-        auto stream = raw_stream::header(w, h, fps);
+        auto stream = raw_stream::header(w, h, fps, timed);
         auto target = fs::absolute(folder / L"screen.mp4");
         std::wstring command = L"\"" + app.wstring() + L"\" -nostdin -hide_banner -loglevel error -n "
-            L"-probesize 32 -f matroska -i pipe:0 -an -vf fps=fps=" + std::to_wstring(fps) +
-            L":start_time=0:round=near:eof_action=pass -fps_mode:v passthrough -pix_fmt yuv420p "
+            L"-probesize 32 -f matroska -i pipe:0 -an ";
+        if (timed) {
+            // A sparse desktop must still start a recoverable fragment
+            // each second. A keyframe count alone would take up to 12 s.
+            command += L"-enc_time_base:v 1:" + std::to_wstring(rate) +
+                L" -video_track_timescale 60000 -force_key_frames \"expr:gte(t,n_forced*1)\" ";
+        } else command += L"-vf fps=fps=" + std::to_wstring(rate) + L":start_time=0:round=near:eof_action=pass ";
+        command += L"-fps_mode:v passthrough -pix_fmt yuv420p "
             L"-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -c:v ";
-        command += hevc ? L"libx265 -tag:v hvc1 -x265-params log-level=error:pools=none:frame-threads=2 " : L"libx264 ";
+        if (hevc) {
+            command += L"libx265 -tag:v hvc1 -x265-params log-level=error:pools=none:frame-threads=2";
+            // In an open GOP a forced intra picture can be a non-random
+            // access picture. That would delay the next moof on a still.
+            if (timed) command += L":open-gop=0:min-keyint=1 -forced-idr 1";
+            command += L" ";
+        } else command += L"libx264 ";
         command += L"-preset ultrafast -tune zerolatency -g " + std::to_wstring(fps) +
             L" -bf 0 -b:v " + std::to_wstring(videoBitrate(w, h, fps, hevc, compactWindow)) +
             L" -movflags +frag_keyframe+empty_moov+default_base_moof \"" + target.wstring() + L"\"";
@@ -175,7 +206,7 @@ public:
         ready.notify_one();
     }
     long long dropped() const noexcept { return overwritten; } // capture thread only
-    long long close() { finish(true); return submitted; }
+    long long close(long long end) { endpoint = end; finish(true); return submitted; }
     ~SoftwareEncoder() { finish(false); }
 };
 
@@ -191,6 +222,8 @@ class ScreenOutput {
     bool nv12 = false;
     bool adaptive = false;
     com_ptr<IMFMediaBuffer> pending;
+    std::shared_ptr<BYTE> lastDesktop;
+    size_t desktopBytes{};
     SourceClock sourceClock;
     long long same = 0, gpuFrames = 0;
 
@@ -224,7 +257,9 @@ public:
                 report("Windows video encoder unavailable. Recording with software encoding.");
             }
         }
-        software = std::make_unique<SoftwareEncoder>(w, h, fps, useHevc);
+        adaptive = compatibility && followSource;
+        desktopBytes = size_t(w) * h * 4;
+        software = std::make_unique<SoftwareEncoder>(w, h, fps, useHevc, adaptive);
     }
 
     bool acceptsNV12() const noexcept { return nv12; }
@@ -266,7 +301,19 @@ public:
         return true;
     }
     void write(std::shared_ptr<BYTE> surface, long long pts, long long duration, bool changed = true, long long source = -1) {
-        if (software) { software->write(fallback.data(), fallback.size(), pts, std::move(surface)); return; }
+        if (software) {
+            if (adaptive) {
+                if (!surface) throw std::runtime_error("Missing desktop image");
+                bool different = !lastDesktop || std::memcmp(surface.get(), lastDesktop.get(), desktopBytes) != 0;
+                if (!different) ++same;
+                if (!sourceClock.advance(different, pts, duration, pts)) return;
+                // Retain the *last queued* DIB, never a second independent
+                // copy. acquire() cannot recycle it until both owners release.
+                lastDesktop = surface;
+            }
+            software->write(fallback.data(), fallback.size(), pts, std::move(surface));
+            return;
+        }
         const auto previous = sourceClock.last;
         if (adaptive) {
             if (!sourceClock.advance(changed, pts, duration, source)) return;
@@ -283,7 +330,7 @@ public:
     bool followsSource() const noexcept { return adaptive; }
     long long identical() const noexcept { return same; }
     long long checkpoints() const noexcept { return sourceClock.checkpoints; }
-    long long accepted(long long sampled) const noexcept { return adaptive ? sourceClock.admitted : sampled - dropped(); }
+    long long accepted(long long sampled) const noexcept { return (adaptive ? sourceClock.admitted : sampled) - dropped(); }
     long long dropped() const noexcept { return software ? software->dropped() : 0; }
     void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded,
                const desktop_sample::Statistics& checks, const CaptureTiming& timing = {}, const CaptureResources& load = {}) {
@@ -292,7 +339,8 @@ public:
             pending = nullptr;
         }
         if (movie) movie->close(samples > 0);
-        auto submitted = software && samples ? software->close() : accepted(samples);
+        auto submitted = software && samples ? software->close(ticks) : accepted(samples);
+        if (software && samples && submitted != accepted(samples)) throw std::runtime_error("Unaccounted screen samples");
         if (samples) std::ofstream(folder / L"capture-stats.json")
             << "{\"source\":\"" << (desktop ? "gdi" : "wgc")
             << "\",\"writer\":\"" << (software ? "ffmpeg" : "media-foundation")
@@ -300,7 +348,7 @@ public:
             << "\",\"timing\":\"" << (adaptive ? "source" : "fixed")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
             << ",\"identical\":" << same << ",\"checkpoints\":" << sourceClock.checkpoints
-            << ",\"adjustedTimes\":" << sourceClock.adjusted << ",\"omitted\":" << (adaptive ? samples - submitted : 0)
+            << ",\"adjustedTimes\":" << sourceClock.adjusted << ",\"omitted\":" << (adaptive ? samples - sourceClock.admitted : 0)
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
             << ",\"superseded\":" << superseded
             << ",\"buffersAllocated\":" << buffers.allocated << ",\"buffersReused\":" << buffers.reused

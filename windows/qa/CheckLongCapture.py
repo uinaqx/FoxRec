@@ -4,13 +4,72 @@ import argparse
 import csv
 from fractions import Fraction
 import json
+import mmap
 from pathlib import Path
+import struct
 import subprocess
 
 
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def check_desktop_fragments(movie, stats):
+    """Read the actual fMP4 sample durations, including the very last hold.
+
+    Older ffprobe builds infer packet duration from the nominal codec rate.
+    A sparse 200 ms sample can consequently be reported as 16.7 ms.
+    This only checks FoxRec's own single-track test output, not arbitrary MP4.
+    """
+    timescale = 60000
+    step = timescale // stats["targetFps"]
+    end = count = fragments = 0
+    with Path(movie).open("rb") as src, mmap.mmap(src.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        def u32(where):
+            return struct.unpack_from(">I", data, where)[0]
+
+        def u64(where):
+            return struct.unpack_from(">Q", data, where)[0]
+
+        def boxes(first, stop):
+            while first < stop:
+                size, name = struct.unpack_from(">I4s", data, first)
+                head = 8
+                if size == 1:
+                    size, head = u64(first + 8), 16
+                check(head <= size <= stop - first, "incomplete movie box")
+                yield name, first + head, first + size
+                first += size
+
+        for name, start, stop in boxes(0, len(data)):
+            if name != b"moof":
+                continue
+            fragments += 1
+            start_time = end
+            tracks = [(a, b) for k, a, b in boxes(start, stop) if k == b"traf"]
+            check(len(tracks) == 1, "unexpected recording track count")
+            fields = {k: (a, b) for k, a, b in boxes(*tracks[0])}
+            head, stamp, run = (fields[key][0] for key in (b"tfhd", b"tfdt", b"trun"))
+            check((u64(stamp + 4) if data[stamp] else u32(stamp + 4)) == end, "gap between MP4 fragments")
+            flags = u32(head)
+            field = head + 8 + (8 if flags & 1 else 0) + (4 if flags & 2 else 0)
+            default = u32(field) if flags & 8 else 0
+            flags, samples = u32(run), u32(run + 4)
+            check(0 < samples <= 128 and not flags & 0x800, "unexpected sample group or reordering")
+            pos = run + 8 + (4 if flags & 1 else 0) + (4 if flags & 4 else 0)
+            stride = sum(4 for mask in (0x100, 0x200, 0x400) if flags & mask)
+            check(pos + samples * stride == fields[b"trun"][1], "invalid desktop sample layout")
+            for _ in range(samples):
+                duration = u32(pos) if flags & 0x100 else default
+                check(0 < duration < timescale // 2 and duration % step == 0, "invalid desktop sample length")
+                end += duration
+                pos += stride
+                count += 1
+            check(end - start_time < 1.5 * timescale, "desktop recovery fragment exceeded 1.5 s")
+    check(count == stats["submitted"] and end == (stats["samples"] + stats["missed"]) * step,
+          "wrong desktop sample count or incomplete final hold")
+    print(f"PASS {fragments} desktop fragments, {count} sample durations, exact endpoint {end}/{timescale} s")
 
 
 def check_trace(folder, stats):
@@ -68,8 +127,13 @@ def check_presentations(stats, times, pts, count, duration):
 
 def check_source_clock(stats, times, pts, count, duration, rapid):
     rate = stats["targetFps"]
-    check(stats["writer"] == "media-foundation" and stats["timing"] == "source" and
-          stats["pixelFormat"] == "nv12", "unexpected source timing path")
+    desktop = stats["source"] == "gdi"
+    check(stats["timing"] == "source" and (stats["writer"], stats["pixelFormat"]) ==
+          (("ffmpeg", "i420") if desktop else ("media-foundation", "nv12")), "unexpected source timing path")
+    if desktop:
+        check(all(abs(t * rate - round(t * rate)) < .0001 for t in pts), "misplaced desktop sample")
+        check(stats["updated"] == stats["samples"] and stats["identical"] > 0,
+              "desktop comparison did not see repeated frames")
     check(count == len(pts) == stats["submitted"] == stats["updated"] - stats["identical"] + stats["checkpoints"],
           "source pictures lost or duplicated by the encoder")
     check(count + stats["omitted"] == stats["samples"] == len(times) and
@@ -113,7 +177,7 @@ def check_chart_grid(pixels, count, rate=30):
     check(not split and not invalid, "mixed or unexpected colors in the presented chart")
 
 
-def verify(folder, seconds, tools=None, rapid=False, rate=30):
+def verify(folder, seconds, tools=None, rapid=False, rate=30, desktop_timing=False):
     probe = str(tools / "ffprobe.exe") if tools else "ffprobe"
     decode = str(tools / "ffmpeg.exe") if tools else "ffmpeg"
     movie = str(folder / "screen.mp4")
@@ -142,9 +206,13 @@ def verify(folder, seconds, tools=None, rapid=False, rate=30):
           (640, 360, rate, "h264"),
           f"expected 640x360 H.264 at target {rate}, got {stream['width']}x{stream['height']} "
           f"{stream['codec_name']} at target {stats['targetFps']}")
-    adaptive = rate == 60 and stats["source"] == "wgc"
+    if desktop_timing:
+        check(stats["source"] == "gdi", "expected GDI timing")
+        check_desktop_fragments(movie, stats)
+    adaptive = desktop_timing or rate == 60 and stats["source"] == "wgc"
+    check(stats["timing"] == ("source" if adaptive else "fixed"), "incorrect timing option")
     # Use the actual timestamps even when Media Foundation fills gaps.
-    variable = stats.get("writer") == "media-foundation"
+    variable = desktop_timing or stats.get("writer") == "media-foundation"
     if variable:
         pts_output = subprocess.check_output([
             probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
@@ -155,7 +223,7 @@ def verify(folder, seconds, tools=None, rapid=False, rate=30):
         check(pts and gaps and min(gaps) > 0 and max(gaps) < .5, "non-monotonic or stalled video")
         if not adaptive:
             check(abs(float(Fraction(stream["avg_frame_rate"])) - rate) < .3, "unexpected average frame rate")
-        print(f"Media Foundation max presentation gap {max(gaps):.4f} s")
+        print(f"{stats['writer']} max presentation gap {max(gaps):.4f} s")
     else:
         check(stream["avg_frame_rate"] == f"{rate}/1", "software encoder rate")
     duration = float(stream["duration"])
@@ -214,5 +282,10 @@ if __name__ == "__main__":
     parser.add_argument("--tools", type=Path, help="Windows directory containing ffmpeg.exe and ffprobe.exe")
     parser.add_argument("--rapid", action="store_true", help="check the hosted eight-changes-per-second fixture")
     parser.add_argument("--fps60", action="store_true", help="expect 60 Hz, with source-timed WGC")
+    parser.add_argument("--desktop-timing", action="store_true", help="require merged GDI samples with explicit durations")
+    parser.add_argument("--fragments-only", action="store_true", help="check the short GDI H.264 or HEVC recording")
     options = parser.parse_args()
-    verify(options.folder, options.seconds, options.tools, options.rapid, 60 if options.fps60 else 30)
+    if options.fragments_only:
+        check_desktop_fragments(options.folder / "screen.mp4", json.loads((options.folder / "capture-stats.json").read_text()))
+    else:
+        verify(options.folder, options.seconds, options.tools, options.rapid, 60 if options.fps60 else 30, options.desktop_timing)

@@ -79,13 +79,14 @@ internal sealed class RecordingDetails
                 Counter("writerDropped", out long lost) && Counter("samples", out long samples) &&
                 samples - lost - omitted == submitted)
             {
-                stats.Add((Text("画面时序", "Frame timing"), adaptive
-                    ? Text("跟随源画面 · VFR", "Source timing · VFR") : Text("固定采样", "Fixed sampling")));
+                stats.Add((Text("画面时序", "Frame timing"), !adaptive ? Text("固定采样", "Fixed sampling")
+                    : backend == "GDI" ? Text("合并静止帧 · VFR", "Merged desktop samples · VFR")
+                    : Text("跟随源画面 · VFR", "Source timing · VFR")));
                 if (adaptive && Counter("checkpoints", out long checkpoints))
                 {
                     stats.Add((Text("省去重复帧 / 恢复帧", "Omitted / recovery frames"), $"{omitted} / {checkpoints}"));
                     if (Counter("updated", out long updates) && Counter("identical", out long identical) &&
-                        updates >= identical && updates - identical + checkpoints == submitted)
+                        updates >= identical && updates - identical + checkpoints == submitted + lost)
                     {
                         long pictures = updates - identical;
                         stats.Add((Text("内容帧 / 每秒变化", "Content frames / changes per second"),

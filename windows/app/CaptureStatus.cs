@@ -26,7 +26,7 @@ internal sealed class CaptureStatus : IDisposable
     internal int SourceUpdates => Math.Max(0, view.ReadInt32(36));
     internal int Missed => Math.Max(0, view.ReadInt32(40));
     internal int Dropped => Math.Max(0, view.ReadInt32(44));
-    internal bool FollowsSource => IsWgc && view.ReadInt32(60) == 1;
+    internal bool FollowsSource => view.ReadInt32(60) == 1;
     internal int Accepted => view.ReadInt32(32) != 0 ? Math.Max(0, view.ReadInt32(56)) : Frames;
     int prevFrames, prevUpdates, prevMissed, prevDropped, prevAccepted;
     double previous;

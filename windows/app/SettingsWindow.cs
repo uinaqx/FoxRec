@@ -398,8 +398,8 @@ internal sealed partial class SettingsWindow : Window
                 DS.Segmented([(true, Text("跟随源画面", "Source timing"), (string?)null), (false, Text("固定采样", "Fixed sampling"), (string?)null)],
                     SettingsStore.SourceTiming, v => { SettingsStore.SourceTiming = v; Render(); }, insideTile: true),
                 DS.InfoNote("info", SettingsStore.SourceTiming
-                    ? Text("标准录屏使用源画面的时间戳，合并相同画面。静止时保留少量恢复帧。光标独立采样，导出帧率可另选。仅摄像头、兼容模式和旧编码器保持原有时序。",
-                        "Uses source timestamps and combines identical pictures. Idle frames are kept for recovery. The pointer and export use separate clocks. Camera-only, compatibility and older encoders keep their own timing.")
+                    ? Text("标准录屏按源时间戳、兼容模式按桌面采样时间合并相同画面。静止时保留少量恢复帧。光标独立采样，导出帧率可另选。仅摄像头和旧系统编码器保持原有时序。",
+                        "Merges identical pictures using source timestamps or desktop sample times in compatibility mode. Keeps recovery frames and tracks the pointer separately. Camera-only and legacy system encoders retain their timing.")
                     : Text("按所选帧率采样。画面未更新时沿用上一帧，方便使用只接受固定采样的工作流。",
                         "Samples at the selected rate and reuses the previous picture when there is no update."))
             ]));

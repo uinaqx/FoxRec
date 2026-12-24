@@ -203,11 +203,16 @@ internal sealed class RecorderIsland : Window
             });
             fpsSeg.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(fpsSeg);
-            if (mode != "camera" && (mode is "window" or "mirror" || !SettingsStore.CompatibilityCapture))
+            if (mode != "camera")
             {
-                var cadence = DS.ToggleRow(Text("跟随源画面", "Source timing"), SettingsStore.SourceTiming, v => SettingsStore.SourceTiming = v);
+                bool desktop = mode is not ("window" or "mirror") && SettingsStore.CompatibilityCapture;
+                var cadence = DS.ToggleRow(desktop ? Text("合并静止帧", "Merge still frames") : Text("跟随源画面", "Source timing"),
+                    SettingsStore.SourceTiming, v => SettingsStore.SourceTiming = v);
                 cadence.Margin = new Thickness(6, 0, 6, 6);
-                cadence.ToolTip = Text("合并相同帧，按源画面时刻保存。导出时再选择固定帧率。",
+                cadence.ToolTip = desktop
+                    ? Text("按桌面采样时刻合并相同画面。静止时保留少量恢复帧。",
+                        "Merges identical desktop samples and keeps occasional recovery frames.")
+                    : Text("合并相同帧，按源画面时刻保存。导出时再选择固定帧率。",
                     "Combines identical frames and uses source timing. Choose a fixed rate at export.");
                 panel.Children.Add(cadence);
             }

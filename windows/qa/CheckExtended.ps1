@@ -14,6 +14,7 @@ $dir = "$env:RUNNER_TEMP/soak"
 $app = "$env:CAPTURE_BIN/FoxRec.Capture.exe"
 $seconds = if ($Rapid) { 180 } elseif ($WithEncoder) { 600 } else { 3600 }
 $options = @()
+if ($Mode -eq 'gdi' -and $env:FOXREC_QA_DESKTOP_TIMING -eq '1') { $options += '--desktop-timing' }
 if ($SourceTiming) {
     $env:FOXREC_QA_60 = '1'
     $options += '--fps60'

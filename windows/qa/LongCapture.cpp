@@ -107,6 +107,7 @@ int wmain(int argc, wchar_t** argv) {
         GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) != 0;
     if (rapid) colorPeriod = scale / 8;
     const bool highRate = enabled(L"FOXREC_QA_60");
+    const bool timed = wgc ? highRate : enabled(L"FOXREC_QA_DESKTOP_TIMING");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
@@ -146,7 +147,7 @@ int wmain(int argc, wchar_t** argv) {
             std::to_wstring(reinterpret_cast<uintptr_t>(display)) + L" " + std::to_wstring(x) + L" " +
             std::to_wstring(y) + L" 640 360 " + (highRate ? L"60 " : L"30 ") +
             (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId()) +
-            L" \"\" \"\" \"\" h264 0 \"\" " + statusName + (wgc && highRate ? L" 720 source" : L"");
+            L" \"\" \"\" \"\" h264 0 \"\" " + statusName + (timed ? L" 720 source" : L"");
         STARTUPINFOW start{sizeof(start)};
         if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                 nullptr, app.parent_path().c_str(), &start, &process)) throw std::runtime_error("Could not launch recorder");
@@ -204,7 +205,7 @@ int wmain(int argc, wchar_t** argv) {
                 // progress marker every 125 ms. Deliberately leave it untouched
                 // for two seconds twice a minute to exercise recovery samples.
                 // Neither a 5 s color edge nor a pause can land in this span.
-                bool still = highRate && wgc && !rapid && frame % 240 >= 16 && frame % 240 < 32;
+                bool still = timed && !rapid && frame % 240 >= 16 && frame % 240 < 32;
                 if (!still) draw(window, elapsed, false);
                 if (frame % 480 == 0) std::cout << elapsed / scale << " s / " << seconds << " s" << std::endl;
                 if (frame % 80 == 0 || elapsed >= seconds * scale)
@@ -233,6 +234,8 @@ int wmain(int argc, wchar_t** argv) {
         if (m[8] != (wgc ? 1 : 2) || m[9] <= 0 || m[9] > m[1] || m[10] < 0 ||
             m[11] < 0 || m[12] < 0 || m[12] > 1000 || m[13] < 0)
             throw std::runtime_error("Bad live frame cadence or resource counters");
+        if (m[15] != (timed ? 1 : 0) || m[14] <= 0 || m[14] > m[1])
+            throw std::runtime_error("Unexpected live timing mode or sample count");
         std::cout << "Source updates " << m[9] << ", missed " << m[10] << ", queue drops " << m[11]
             << ", recorder CPU " << m[12] * .1 << "%, working set " << m[13] << " MiB\n";
         std::cout << "Live frames " << m[1] << ", disk reports " << m[7] <<

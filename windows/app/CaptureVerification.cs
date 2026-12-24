@@ -100,7 +100,7 @@ internal sealed partial class Editor
     // complete test region. No microphone, loopback or camera is requested.
     internal static int VerifyCapture(Application app, string mode, string output)
     {
-        if (mode is not ("gdi" or "gdi-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60" or "window-1080-source-60") || Directory.Exists(output)) return 2;
+        if (mode is not ("gdi" or "gdi-hevc" or "gdi-source-60" or "gdi-source-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60" or "window-1080-source-60") || Directory.Exists(output)) return 2;
         Directory.CreateDirectory(output);
         void Log(string line) => File.AppendAllText(Path.Combine(output, "test.txt"), line + Environment.NewLine);
         void Require(bool condition, string why) { if (!condition) throw new InvalidOperationException(why); }
@@ -116,7 +116,7 @@ internal sealed partial class Editor
                 bool window = mode.StartsWith("window", StringComparison.Ordinal);
                 bool fullHd = mode.Contains("1080", StringComparison.Ordinal);
                 bool hevc = mode.EndsWith("hevc", StringComparison.Ordinal);
-                bool adaptive = mode == "window-1080-source-60";
+                bool adaptive = mode.Contains("-source-", StringComparison.Ordinal);
                 int fps = hevc || mode.EndsWith("-60", StringComparison.Ordinal) ? 60 : 30;
                 int width = fullHd ? 1920 : 320, height = fullHd ? 1080 : 180;
                 var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && (window ||

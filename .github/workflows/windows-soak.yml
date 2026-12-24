@@ -3,7 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       source_timing:
-        description: Record at 60 FPS (source timing on WGC, fixed sampling on GDI and virtual audio)
+        description: Record at 60 FPS (uses source timing on WGC)
+        type: boolean
+        required: false
+        default: false
+      desktop_timing:
+        description: Test merged desktop samples with GDI or virtual audio, at the selected 30 or 60 FPS
         type: boolean
         required: false
         default: false
@@ -35,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.recovery_only && '["wgc"]' || (inputs.rapid_changes && !inputs.source_timing) && '["gdi"]' || '["wgc","gdi"]') }}
+        mode: ${{ fromJSON(inputs.recovery_only && '["wgc"]' || (inputs.desktop_timing || (inputs.rapid_changes && !inputs.source_timing)) && '["gdi"]' || '["wgc","gdi"]') }}
         arch: [x64, arm64]
         include:
           - arch: x64
@@ -92,6 +97,7 @@ jobs:
           ENCODING_LOAD: ${{ inputs.encoding_load }}
           RAPID_CHANGES: ${{ inputs.rapid_changes }}
           SOURCE_TIMING: ${{ inputs.source_timing }}
+          FOXREC_QA_DESKTOP_TIMING: ${{ inputs.desktop_timing && '1' || '0' }}
         run: |
           ./windows/qa/CheckExtended.ps1 -Mode '${{ matrix.mode }}' -WithEncoder:($env:ENCODING_LOAD -eq 'true') -Rapid:($env:RAPID_CHANGES -eq 'true') -SourceTiming:($env:SOURCE_TIMING -eq 'true')
       - name: Verify window closure and capture-process interruption
@@ -150,6 +156,7 @@ jobs:
     needs: audio-build
     env:
       FOXREC_QA_60: ${{ inputs.source_timing && '1' || '0' }}
+      FOXREC_QA_DESKTOP_TIMING: ${{ inputs.desktop_timing && '1' || '0' }}
     name: ${{ inputs.rapid_changes && 'Rapid changes' || '60 minute' }} x64 Windows binary with synthetic microphone and loopback in Wine
     runs-on: ubuntu-24.04
     timeout-minutes: 85
