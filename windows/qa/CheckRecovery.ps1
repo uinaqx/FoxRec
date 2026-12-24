@@ -8,23 +8,28 @@ $Output = [IO.Path]::GetFullPath($Output)
 if (Test-Path -LiteralPath $Output) { throw 'Use a new output directory' }
 $null = New-Item -ItemType Directory -Path $Output
 $summary = Join-Path $Output 'results.txt'
+$signalHost = (Get-Command pwsh.exe).Source
 
 for ($attempt = 1; $attempt -le $Repetitions; $attempt++) {
     foreach ($kind in 'closed','interrupted') {
         $name = if ($Repetitions -gt 1) { "$kind-$attempt" } else { $kind }
         $folder = Join-Path $Output $name
         $null = New-Item -ItemType Directory -Path $folder
-        $fixture = Start-Process pwsh.exe -WindowStyle Hidden -PassThru -ArgumentList @(
+        $startup = [Diagnostics.Stopwatch]::StartNew()
+        $fixture = Start-Process $signalHost -NoNewWindow -PassThru -ArgumentList @(
             '-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-Sta','-File',
             ('"{0}"' -f "$PSScriptRoot\SignalWindow.ps1"),'-Folder',('"{0}"' -f $folder),'-Seconds',50,'-ConfirmClosure'
         ) -RedirectStandardError "$folder\signal-error.log" -RedirectStandardOutput "$folder\signal.log"
         $capture = $null
         $stopwatch = $null
         try {
-            for ($i = 0; $i -lt 120 -and !(Test-Path "$folder\handle") -and !$fixture.HasExited; $i++) {
+            # Cold-starting this separate PowerShell/WPF process is not
+            # part of recorder startup or the measured 10 second exit.
+            while ($startup.Elapsed.TotalSeconds -lt 30 -and !(Test-Path "$folder\handle") -and !$fixture.HasExited) {
                 Start-Sleep -Milliseconds 100
             }
             if ($fixture.HasExited -or !(Test-Path "$folder\handle")) { throw 'The test window did not open.' }
+            "$name target ready in $($startup.ElapsedMilliseconds) ms"
             $hwnd = [long](Get-Content -Raw "$folder\handle")
             if (!$hwnd) { throw 'Invalid test window.' }
             $capture = Start-Process $Recorder -WindowStyle Hidden -PassThru -ArgumentList @(
@@ -36,6 +41,7 @@ for ($attempt = 1; $attempt -le $Repetitions; $attempt++) {
             if (!(Test-Path "$folder\.ready")) { throw 'No captured frames' }
             Start-Sleep -Seconds 9
             if ($fixture.HasExited -or $capture.HasExited) { throw 'Fixture or capture exited before the test event' }
+            $requested = [Diagnostics.Stopwatch]::GetTimestamp()
             $stopwatch = [Diagnostics.Stopwatch]::StartNew()
             if ($kind -eq 'closed') {
                 [IO.File]::WriteAllText("$folder\end-signal",'')
@@ -48,6 +54,9 @@ for ($attempt = 1; $attempt -le $Repetitions; $attempt++) {
                 if (!$fixture.WaitForExit(4000) -or $fixture.ExitCode -ne 0 -or !(Test-Path "$folder\window-closed")) {
                     throw 'No successful window closure acknowledgement'
                 }
+                $closed = [long](Get-Content -Raw "$folder\window-closed")
+                $closedMs = [math]::Round(1000.0 * ($closed - $requested) / [Diagnostics.Stopwatch]::Frequency, 2)
+                "$name window acknowledged in $closedMs ms"
                 if ($capture.ExitCode -ne 0 -or !(Test-Path "$folder\capture-stats.json")) {
                     throw "Recording was not finalized on close (exit $($capture.ExitCode))"
                 }
@@ -62,7 +71,7 @@ for ($attempt = 1; $attempt -le $Repetitions; $attempt++) {
             "$name $probe seconds decodable, exit after $elapsed ms" | Tee-Object -FilePath $summary -Append
         } catch {
             "$name failure after $($stopwatch.ElapsedMilliseconds) ms. Window exited=$($fixture.HasExited), confirmed=$(Test-Path "$folder\window-closed"), capture exited=$($capture.HasExited)"
-            foreach ($file in 'capture-stats.json','pointer.csv','screen.mp4','signal-error.log','capture.log') {
+            foreach ($file in 'capture-stats.json','pointer.csv','screen.mp4','signal.log','signal-error.log','capture.log') {
                 $path = Join-Path $folder $file
                 if (Test-Path -LiteralPath $path) {
                     "$file $((Get-Item -LiteralPath $path).Length) bytes"
