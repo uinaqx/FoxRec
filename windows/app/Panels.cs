@@ -276,7 +276,22 @@ internal sealed partial class Editor
             bool is3D = s.MotionMode == "screen3D";
             if (!is3D)
             {
-                if (ActiveEffect != null)
+                bool video = ActiveEffect?.IsVideoZoom == true;
+                if (ActiveEffect != null && (video || doc.Layers.Any(l => l.Kind == "video")))
+                    inspector.Children.Add(DS.Section(Text("缩放对象", "Zoom target"), [
+                        DS.Segmented([(false, Text("主画面", "Screen"), (string?)"display"),
+                            (true, Text("叠加视频", "Overlay video"), "film")], video, overlay =>
+                        {
+                            if (video == overlay) return;
+                            hiddenRows.Remove(overlay ? "videoZoom" : "Motion"); RememberTracks(); Gutter();
+                            EditMotion(ms =>
+                            {
+                                ms.ZoomOverlay = overlay;
+                                if (overlay) ms.AutoZoom = ms.FollowCursor = ms.ClickFocus = false;
+                            });
+                        }, true)
+                    ]));
+                if (ActiveEffect != null && !video)
                 {
                     var followSeg = DS.Segmented(
                         [(true, Text("跟随光标", "Follow cursor"), (string?)null), (false, Text("手动定位", "Manual focus"), (string?)null)],
@@ -284,7 +299,7 @@ internal sealed partial class Editor
                     followSeg.Margin = new Thickness(0, 0, 0, 10);
                     inspector.Children.Add(followSeg);
                 }
-                else
+                else if (ActiveEffect == null)
                 {
                     string modeKey = s.FollowCursor ? "follow" : (s.AutoZoom ? "auto" : "manual");
                     var followSeg = DS.Segmented(
@@ -305,9 +320,17 @@ internal sealed partial class Editor
                 if (ActiveEffect != null && s.FollowCursor)
                     inspector.Children.Add(DS.ToggleRow(Text("稳定点击区域", "Steady click area"), s.ClickFocus,
                         value => EditMotion(ms => ms.ClickFocus = value)));
-                inspector.Children.Add(DS.ZoomFocusMap(still.Source, s.FocusX, s.FocusY,
-                    (fx, fy) => EditMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.AutoZoom = false; ms.FollowCursor = false; if (ms.Zoom < 1.05) ms.Zoom = 1.4; }), out inspectorPreview,
-                    (fx, fy) => LiveMotion(ms => { ms.FocusX = fx; ms.FocusY = fy; ms.AutoZoom = false; ms.FollowCursor = false; if (ms.Zoom < 1.05) ms.Zoom = 1.4; })));
+                void FocusAt(Scene ms, double fx, double fy)
+                {
+                    ms.FocusX = fx; ms.FocusY = fy; ms.AutoZoom = false; ms.FollowCursor = false;
+                    if (ms.Zoom < 1.05) ms.Zoom = 1.4;
+                }
+                var map = DS.ZoomFocusMap(video ? null : still.Source, s.FocusX, s.FocusY,
+                    (fx, fy) => EditMotion(ms => FocusAt(ms, fx, fy)), out var focusImage,
+                    (fx, fy) => LiveMotion(ms => FocusAt(ms, fx, fy)));
+                if (video) FocusVideo(ActiveEffect!, focusImage);
+                else inspectorPreview = focusImage;
+                inspector.Children.Add(map);
 
                 if (s.FollowCursor)
                     inspector.Children.Add(DS.InfoNote("cursorMotion", Text("缩放镜头平滑跟踪录制鼠标 · 拖动焦点可切换为手动定位", "Zoom smoothly follows recorded cursor · drag focus to lock manually")));
@@ -323,7 +346,7 @@ internal sealed partial class Editor
                         if (v == "screen3D" || ActiveEffect != null)
                             EditMotion(ms =>
                             {
-                                ms.MotionMode = v; ms.MovesCard = v == "screen3D";
+                                ms.MotionMode = v; ms.MovesCard = v == "screen3D"; ms.ZoomOverlay = false;
                                 if (ms.MovesCard && Math.Abs(ms.Tilt) < 0.1 && Math.Abs(ms.TiltY) < 0.1) ms.Tilt = 10;
                                 if (!ms.MovesCard)
                                 {

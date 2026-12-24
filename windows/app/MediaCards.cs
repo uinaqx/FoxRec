@@ -59,7 +59,7 @@ internal sealed partial class Editor
         if (frame != null) DisplayPreview(holder, ToPreviewImage(frame));
     }
 
-    async Task<BitmapSource?> DecodeMediaPicture(string path, ProjectAsset a, CancellationToken ct)
+    async Task<BitmapSource?> DecodeMediaPicture(string path, ProjectAsset a, CancellationToken ct, double? at = null)
     {
         await thumbnailSlots.WaitAsync(ct);
         try
@@ -82,7 +82,7 @@ internal sealed partial class Editor
                 double scale = Math.Min(width / (double)Math.Max(1, a.Width), height / (double)Math.Max(1, a.Height));
                 width = Math.Max(2, (int)(scale * a.Width) / 2 * 2);
                 height = Math.Max(2, (int)(scale * a.Height) / 2 * 2);
-                using var preview = new Decoder(path, Math.Min(.8, a.Duration * .3), width, height, 15, ct, alpha: a.Kind == "html", single: true);
+                using var preview = new Decoder(path, at ?? Math.Min(.8, a.Duration * .3), width, height, 15, ct, alpha: a.Kind == "html", single: true);
                 preview.Next();
                 return ToPreviewImage(preview.Frame);
             }, ct);

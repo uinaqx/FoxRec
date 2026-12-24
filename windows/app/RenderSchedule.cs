@@ -34,17 +34,20 @@ internal sealed partial class Composer
         readonly double[] maxEnd;
         internal readonly EffectSpan[] Motion;
         internal readonly EffectSpan[] Spatial;
+        internal readonly EffectSpan[] VideoZoom;
         internal RenderGroup(IEnumerable<EffectSpan> group)
         {
             var all = group.Select((span, order) => (Span: span, Order: order)).OrderBy(t => t.Span.Start).ToArray();
-            sorted = all.Where(t => !t.Span.IsScreenMotion).ToArray();
+            sorted = all.Where(t => !t.Span.IsIndependentMotion).ToArray();
+            VideoZoom = all.Select(t => t.Span).Where(e => e.IsVideoZoom && e.End > e.Start).ToArray();
+            videoEnd = EndTimes(VideoZoom);
             Spatial = all.Select(t => t.Span).Where(e => e.IsScreenMotion && e.End > e.Start).ToArray();
             spatialEnd = EndTimes(Spatial);
             maxEnd = EndTimes(sorted.Select(t => t.Span));
             Motion = sorted.Select(t => t.Span).Where(e => e.Kind == EffectKind.Motion && e.End > e.Start + .01).ToArray();
             motionEnd = EndTimes(Motion);
         }
-        readonly double[] motionEnd, spatialEnd;
+        readonly double[] motionEnd, spatialEnd, videoEnd;
         static double[] EndTimes(IEnumerable<EffectSpan> items)
         {
             double end = double.NegativeInfinity;
@@ -53,6 +56,7 @@ internal sealed partial class Composer
 
         internal int ActiveMotion(double source) => Active(Motion, motionEnd, source);
         internal int ActiveSpatial(double source) => Active(Spatial, spatialEnd, source);
+        internal int ActiveVideoZoom(double source) => Active(VideoZoom, videoEnd, source);
         static int Active(EffectSpan[] spans, double[] ends, double source)
         {
             int left = 0, right = spans.Length;

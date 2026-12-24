@@ -543,8 +543,26 @@ internal sealed partial class Editor
         Assert(ActiveLayer is { Kind: "video" } take && d.LayerFile(take) == d.Media, "linked recording layer");
         Assert(Media.TryFastStill(d, seek.Value, SettingsStore.PreviewHeight) != null, "overlay cache failed");
         Capture("recording-overlay");
+        double overlayAt = seek.Value;
+        var beforeZoom = LayerRect(ActiveLayer!);
+        int effectsBefore = d.Effects.Count;
+        Click("video.zoom");
+        Assert(ActiveEffect is { IsVideoZoom: true, Scene.FollowCursor: false } &&
+            effectLanes.Children.OfType<Canvas>().Any(row => AutomationProperties.GetAutomationId(row) == "effect.track.videoZoom"),
+            "overlay zoom lane and manual focus");
+        SetTime(overlayAt + .93, true); QueueStill(true); await Ready();
+        Assert(LayerRect(d.Layers.Single()).Width > beforeZoom.Width * 1.4, "overlay zoom handle did not follow card");
+        inspectorScroll.ScrollToTop(); UpdateLayout(); Capture("video-zoom");
+        Click(Text("主画面", "Screen"));
+        Assert(ActiveEffect is { IsVideoZoom: false }, "switch zoom to recording");
+        Click(Text("叠加视频", "Overlay video"));
+        Assert(ActiveEffect is { IsVideoZoom: true }, "switch zoom to overlay");
+        Undo(); Undo(); Undo();
+        Assert(d.Effects.Count == effectsBefore && d.Layers.Count == 1, "zoom undo removed the video");
+        log("PASS independent overlay video zoom, live handles, manual focus, target switching and undo");
         Undo();
         Assert(d.Assets.Count == previousAssets && d.Layers.Count == 0, "undo recording layer");
+        Click("inspector.back");
         log("PASS recording card, progress, linked overlay, preview cache and undo");
         var initialScene = d.Clips[0].Scene with { };
         Click("hud.crop");

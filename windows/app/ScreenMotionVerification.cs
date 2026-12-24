@@ -113,5 +113,22 @@ internal static partial class Verification
         p.Unlink(camera);
         Check(p.Partner(camera) == null && card.LayoutLink == null && p.Effects.Count(e => e.LayoutLink != null) == 2,
             "unlink modified the other pair");
+        var source = new ProjectAsset(Guid.NewGuid(), "Overlay", "screen.mp4", "video", 4, 1920, 1080, false) { RecordingId = Guid.Empty };
+        p.Assets.Add(source);
+        var lower = new Layer { Kind = "video", Start = .1, End = 3, AssetId = source.Id, X = .25, Y = .5, Size = .3, Shape = "original" };
+        var active = lower with { Id = Guid.NewGuid(), Start = .2, End = 2.8, X = .6, Size = .25 };
+        p.Layers.AddRange([lower, active]);
+        p.Effects.Add(new() { Group = clip.Group, Kind = EffectKind.Motion, Start = .5, End = 2.5,
+            Scene = new() { ZoomOverlay = true, Zoom = 2, FocusX = .5, FocusY = .5,
+                EnterDuration = .5, ExitDuration = .5, ZoomEasing = new() { Preset = "linear" } } });
+        using var overlays = new Composer(p);
+        foreach (var (t, size) in new[] { (.25, .25), (.75, .375), (1.0, .5), (1.9, .5), (2.25, .375), (2.6, .25) })
+            Check(Math.Abs(overlays.VideoBounds(active, t, 1280, 720).Width - 1280 * size) < .01 &&
+                Math.Abs(overlays.VideoBounds(lower, t, 1280, 720).Width - 384) < .01 &&
+                Math.Abs(before.InspectCamera(t).Span - overlays.InspectCamera(t).Span) < .0001,
+                "top video zoom interfered with the screen or lower video");
+        active.Opacity = 0;
+        Check(p.FrontVideo(1.3) == lower && Math.Abs(overlays.VideoBounds(lower, 1.3, 1280, 720).Width - 768) < .01,
+            "hidden video took the overlay zoom");
     }
 }

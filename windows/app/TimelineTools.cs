@@ -73,8 +73,9 @@ internal sealed partial class Editor
             {
                 foreach (bool spatial in new[] { false, true })
                     Option(spatial ? "screen3D" : kind.ToString(), spatial ? Text("3D 运镜", "Screen 3D") : Text("缩放", "Zoom"),
-                        d.Effects.Count(e => e.Kind == kind && (e.Scene.MotionMode == "screen3D") == spatial) +
+                        d.Effects.Count(e => e.Kind == kind && !e.IsVideoZoom && (e.Scene.MotionMode == "screen3D") == spatial) +
                         d.Clips.Count(c => HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == spatial));
+                Option("videoZoom", Text("叠加视频缩放", "Overlay zoom"), d.Effects.Count(e => e.IsVideoZoom));
             }
             else Option(kind.ToString(), TrackName(kind), d.Effects.Count(e => e.Kind == kind));
         body.Children.Add(DS.InfoNote("info", Text("隐藏轨道只影响时间线显示，预览和导出仍会包含该轨。", "Hidden rows still appear in preview and export.")));

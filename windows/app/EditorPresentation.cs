@@ -132,7 +132,7 @@ internal sealed partial class Editor
         timelineZoom = view != null && double.IsFinite(view.Zoom) ? Math.Clamp(view.Zoom, 1, MaxZoom) : 1;
         hiddenRows.Clear(); foldedTracks.Clear();
         foreach (string key in view?.Hidden ?? [])
-            if (key is "captions" or "masks" or "audio" or "overlays" or "screen3D" or "Motion" or "Camera" or "Pointer" or "Canvas")
+            if (key is "captions" or "masks" or "audio" or "overlays" or "screen3D" or "videoZoom" or "Motion" or "Camera" or "Pointer" or "Canvas")
                 hiddenRows.Add(key);
         foreach (string key in view?.Folded ?? [])
             if (key is "overlays" or "masks") foldedTracks.Add(key);

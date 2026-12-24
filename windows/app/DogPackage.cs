@@ -545,16 +545,19 @@ internal static class DogPackage
         {
             bool tilt = key == "screenMotionClips";
             double Start(JsonElement item) => tilt ? Range(item).A : item.Num("startTime");
-            var ordered = timeline.Items(key).OrderBy(Start).ToArray();
+            bool Video(JsonElement item) => !tilt && item.Str("target") == "overlayVideo";
+            var ordered = timeline.Items(key).OrderBy(Video).ThenBy(Start).ToArray();
             for (int index = 0; index < ordered.Length; index++)
             {
                 var motion = ordered[index];
+                bool video = Video(motion);
                 var timing = motion.Get("timing");
                 var (start, end) = tilt ? Range(motion) : (motion.Num("startTime"), motion.Num("endTime"));
                 if (end <= start) continue;
                 double exit = Math.Clamp(tilt ? timing.Num("returnDuration") : motion.Num("exitDuration"), 0, 5);
-                double next = index + 1 < ordered.Length ? Start(ordered[index + 1]) : length;
-                bool joined = index + 1 < ordered.Length && Math.Abs(next - end) <= 1d / 120;
+                bool nextOnTrack = index + 1 < ordered.Length && Video(ordered[index + 1]) == video;
+                double next = nextOnTrack ? Start(ordered[index + 1]) : length;
+                bool joined = nextOnTrack && Math.Abs(next - end) <= 1d / 120;
                 if (joined) exit = 0;
                 double until = joined || tilt && exit < .0001 ? next : Math.Min(next, end + exit);
                 if (!joined && exit > 0) exit = Math.Max(0, until - end);
@@ -577,7 +580,8 @@ internal static class DogPackage
                                 DynamicTilt = tilt && motion.Flag("dynamicTilt"),
                                 Zoom = target.Num("scale", 1.4), FocusX = focus.Num("x", .5), FocusY = focus.Num("y", .5),
                                 ZoomEasing = Easing((tilt ? timing : motion).Str("easing"), c.Scene.ZoomEasing ?? new ZoomCurve(), (tilt ? timing : motion).Get("customCurve")),
-                                AutoZoom = false, FollowCursor = motion.Str("origin") == "automatic", ClickFocus = motion.Str("origin") == "automatic",
+                                ZoomOverlay = video, AutoZoom = false, FollowCursor = !video && motion.Str("origin") == "automatic",
+                                ClickFocus = !video && motion.Str("origin") == "automatic",
                                 EnterDuration = tilt ? timing.Num("leadInDuration", .7) : motion.Num("enterDuration", .7),
                                 ExitDuration = exit, PushIn = motion.Str("paceMode") == "缓缓推进"
                             }

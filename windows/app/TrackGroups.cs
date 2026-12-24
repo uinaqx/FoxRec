@@ -137,14 +137,14 @@ internal sealed partial class Editor
         }, retime: false);
     }
 
-    void ClearTrack(EffectKind kind, bool spatial)
+    void ClearTrack(EffectKind kind, bool spatial, bool video = false)
     {
         if (doc is not { } d) return;
         Change(() =>
         {
-            d.Effects.RemoveAll(e => e.Kind == kind && (kind != EffectKind.Motion ||
+            d.Effects.RemoveAll(e => e.Kind == kind && e.IsVideoZoom == video && (kind != EffectKind.Motion ||
                 (e.Scene.MotionMode == "screen3D") == spatial));
-            if (kind == EffectKind.Motion)
+            if (kind == EffectKind.Motion && !video)
                 for (int i = 0; i < d.Clips.Count; ++i)
                 {
                     var clip = d.Clips[i];

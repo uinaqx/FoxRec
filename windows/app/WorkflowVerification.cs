@@ -457,7 +457,8 @@ internal static partial class Verification
                   "target":{"position":{"x":0.65,"y":0.32},"scale":0.8,"rotationX":-14,"rotationY":8,"rotationZ":7.5,"perspective":1.2},
                   "origin":"automatic","dynamicTilt":true}],
                 "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进","easing":"自定义曲线",
-                  "customCurve":{"x1":0.1,"x2":0.4,"y1":0.6,"y2":0.7}}]}}
+                  "customCurve":{"x1":0.1,"x2":0.4,"y1":0.6,"y2":0.7}},
+                  {"startTime":0.12,"endTime":0.48,"scale":2,"origin":"automatic","target":"overlayVideo","focus":{"x":0.4,"y":0.35}}]}}
                 """;
             var manifestPath = Path.Combine(dog.FullName, "project.json");
             File.WriteAllText(manifestPath, manifest);
@@ -468,6 +469,9 @@ internal static partial class Verification
                 "DogSC screen motion state");
             Check(converted.Partner(converted.Effects.Single(e => e.IsScreenMotion))?.Kind == EffectKind.Camera,
                 "DogSC linked layout did not survive import");
+            Check(converted.Effects.Single(e => e.IsVideoZoom).Scene is { Zoom: 2, FollowCursor: false, FocusY: .35 } &&
+                converted.Effects[0].End > .44 && converted.SceneAt(converted.Clips[0], .15).Zoom == 1.6,
+                "DogSC independent overlay zoom changed the screen track");
             Check(converted.VideoExport == importedExport && converted.Snapshot().VideoExport == importedExport &&
                 Project.Open(converted.ProjectFile).VideoExport == importedExport, "DogSC export settings did not round-trip");
             Check(converted.Clips.Count == 2 && Math.Abs(converted.Length - .9) < 1e-6 &&

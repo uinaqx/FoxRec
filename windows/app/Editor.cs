@@ -298,7 +298,7 @@ internal sealed partial class Editor : Window
     }
     internal void NotifyError(string message) => ShowToast(message);
     void SetTime(double t, bool select = false) { syncing = true; seek.Value = Math.Clamp(t, 0, seek.Maximum); syncing = false; if (select) SelectAt(t); Clock(); }
-    void Clock() { time.Text = Timecode(seek.Value); PositionHead(); }
+    void Clock() { time.Text = Timecode(seek.Value); PositionHead(); if (!playing) updateOverlayFocus?.Invoke(); }
 
     void SelectAt(double t)
     {

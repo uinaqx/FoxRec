@@ -646,13 +646,19 @@ internal static class DS
         {
             double w = overlay.ActualWidth, h = overlay.ActualHeight;
             if (w <= 16 || h <= 16) return new Rect(6, 6, Math.Max(1, w - 12), Math.Max(1, h - 12));
-            return new Rect(8, 8, w - 16, h - 16);
+            if (img.Source is { Width: > 0, Height: > 0 } image)
+            {
+                double scale = Math.Min((w - 12) / image.Width, (h - 12) / image.Height);
+                double mw = scale * image.Width, mh = scale * image.Height;
+                return new Rect((w - mw) / 2, (h - mh) / 2, mw, mh);
+            }
+            return new Rect(6, 6, w - 12, h - 12);
         }
         void UpdateVisual(bool active)
         {
             var r = MapRect();
             double px = r.X + fx * r.Width, py = r.Y + fy * r.Height;
-            double gi = 0.10;
+            double gi = 0.12;
             Canvas.SetLeft(guide, r.X + r.Width * gi); Canvas.SetTop(guide, r.Y + r.Height * gi);
             guide.Width = Math.Max(1, r.Width * (1 - gi * 2)); guide.Height = Math.Max(1, r.Height * (1 - gi * 2));
             Canvas.SetLeft(puck, px - 11); Canvas.SetTop(puck, py - 11);
@@ -663,6 +669,7 @@ internal static class DS
             yVal.Text = $"{Math.Round(fy * 100):0}%";
         }
         overlay.SizeChanged += (_, _) => UpdateVisual(false);
+        img.SizeChanged += (_, _) => UpdateVisual(false);
 
         bool dragging = false; long lastPreviewMs = 0;
         void Pick(Point pt)

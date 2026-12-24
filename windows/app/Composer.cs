@@ -490,7 +490,7 @@ internal sealed partial class Composer : IDisposable
             if (screenTreatment != null) canvas.Restore();
         }
         else Backdrop(canvas, s, output.Width, output.Height, scaledBg, movie != null, sample, null);
-        DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct);
+        DrawLayers(canvas, output, timeline, true, renderFps, fastQuality, ct, clip, source);
         if (camera != null && s.CameraSize > 0 && treatment.HideCamera < 1 &&
             CameraLayout.At(project, clip, source, w, h, camera.Width / (double)camera.Height) is { Opacity: > 0 } pose)
         {
@@ -540,7 +540,7 @@ internal sealed partial class Composer : IDisposable
                 Color = SKColors.White.WithAlpha((byte)(255 * sticker.Opacity)) };
             canvas.DrawBitmap(stickerImg, sticker.Move(rect, w, h), stickerPaint);
         }
-        DrawLayers(canvas, output, timeline, false, renderFps, fastQuality, ct);
+        DrawLayers(canvas, output, timeline, false, renderFps, fastQuality, ct, clip, source);
         DrawCaptions(canvas, output.Width, output.Height, timeline);
         canvas.Flush();
     }

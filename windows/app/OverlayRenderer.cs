@@ -220,7 +220,8 @@ internal sealed partial class Composer
         ? Entrance("stickers", time) : null;
 
     readonly Dictionary<Guid, CameraRetouch> overlayRetouch = new();
-    void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct)
+    void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct,
+        Clip clip, double source)
     {
         if (project.Layers.Count == 0) return;
         float w = output.Width, h = output.Height;
@@ -234,12 +235,15 @@ internal sealed partial class Composer
             }
             var asset = project.AssetById(layer.AssetId);
             var measured = MeasureLayer(layer, asset, time, w, h, StickerOpening(layer, time));
+            float originalWidth = measured.Box.Width;
+            if (layer.Kind == "video") measured = ZoomVideo(measured, layer, asset, clip, source, time, w, h);
             float alpha = (float)(measured.Opacity * measured.Reveal);
             var rect = measured.Box;
             float width = rect.Width, height = rect.Height;
             float radius = Math.Min(width, height) * .5f * (layer.Shape == "circle" ? 1 : (float)Math.Clamp(layer.Radius, 0, 1));
             float unit = Math.Min(w, h) / 1080;
-            if (layer.CornerPixels is double px && layer.Shape != "circle") radius = (float)Math.Clamp(px * unit, 0, Math.Min(width, height) * .5);
+            if (layer.CornerPixels is double px && layer.Shape != "circle")
+                radius = (float)Math.Clamp(px * unit * (originalWidth > 0 ? width / originalWidth : 1), 0, Math.Min(width, height) * .5);
             using var path = new SKPath(); path.AddRoundRect(rect, radius, radius);
             if (layer.Kind is "spotlight" or "blur" or "pixelate") { Mask(canvas, output, rect, path, layer, alpha); continue; }
             using var restore = new SKAutoCanvasRestore(canvas);
@@ -275,7 +279,8 @@ internal sealed partial class Composer
                 continue;
             }
             if (asset == null) continue;
-            SKBitmap? image = layer.Kind is "video" or "html" ? VideoLayer(layer, asset, time, (int)Math.Min(w, width * 1.5), fps, fast, ct)
+            int demand = layer.Kind == "video" && Group(clip.Group)?.VideoZoom.Length > 0 ? output.Width : (int)Math.Min(w, width * 1.5);
+            SKBitmap? image = layer.Kind is "video" or "html" ? VideoLayer(layer, asset, time, demand, fps, fast, ct)
                 : CachedRawImage(project.Asset(asset.File));
             if (image == null) continue;
             if (layer.ShadowOpacity > 0 && alpha > 0)

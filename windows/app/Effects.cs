@@ -36,11 +36,13 @@ public sealed record EffectSpan
     public double End { get; set; }
     public Scene Scene { get; set; } = new();
     internal bool IsScreenMotion => Kind == EffectKind.Motion && Scene.MotionMode == "screen3D" && Scene.MovesCard;
+    internal bool IsVideoZoom => Kind == EffectKind.Motion && Scene.MotionMode == "zoom" && Scene.ZoomOverlay;
+    internal bool IsIndependentMotion => IsScreenMotion || IsVideoZoom;
     public Scene Apply(Scene basis)
     {
         var s = Scene;
         // Screen-card transforms live outside the independent zoom lens.
-        if (IsScreenMotion) return basis;
+        if (IsIndependentMotion) return basis;
         return Kind switch
         {
             EffectKind.Canvas => basis with { Grade = s.Grade, ScreenHidden = s.ScreenHidden, Background = s.Background, BackgroundImage = s.BackgroundImage, Material = s.Material, MaterialScale = s.MaterialScale, MaterialOpacity = s.MaterialOpacity, Padding = s.Padding, Radius = s.Radius, Crop = s.Crop,
@@ -94,6 +96,7 @@ internal sealed partial class Editor
         {
             if (s.MotionMode == "screen3D") return Text($"屏幕 3D · {s.Tilt:0}°", $"3D · {s.Tilt:0}°");
             double z = s.Zoom > 1.01 ? s.Zoom : 1.4;
+            if (span.IsVideoZoom) return Text($"视频缩放 {z:0.##}×", $"Overlay zoom {z:0.##}×");
             if (s.PushIn) return Text($"缓缓推进 {z:0.##}×", $"Slow push {z:0.##}×");
             if (s.FollowCursor && s.ClickFocus) return Text($"自动缩放 {z:0.##}×", $"Auto zoom {z:0.##}×");
             if (s.FollowCursor) return Text($"聚焦跟随 {z:0.##}×", $"Follow {z:0.##}×");
@@ -109,7 +112,7 @@ internal sealed partial class Editor
     internal static (double Start, double End) ComputeMotionSpanRange(Project doc, Clip clip, double sourceTime, double defaultLen = 2.5)
     {
         var overlapping = doc.Effects
-            .Where(e => e.Group == clip.Group && e.Kind == EffectKind.Motion && !e.IsScreenMotion && e.End > clip.Start + 0.01 && e.Start < clip.End - 0.01)
+            .Where(e => e.Group == clip.Group && e.Kind == EffectKind.Motion && !e.IsIndependentMotion && e.End > clip.Start + 0.01 && e.Start < clip.End - 0.01)
             .OrderBy(e => e.Start)
             .ToList();
         if (overlapping.Count == 0 && clip.End - clip.Start <= 6.0)
@@ -167,9 +170,11 @@ internal sealed partial class Editor
         return span;
     }
 
-    static void InitMotion(Scene scene, bool threeD)
+    static void InitMotion(Scene scene, bool threeD, bool videoZoom = false)
     {
         scene.AutoZoom = false;
+        scene.ZoomOverlay = videoZoom && !threeD;
+        if (scene.ZoomOverlay) { scene.FollowCursor = scene.ClickFocus = false; scene.FocusX = scene.FocusY = .5; }
         scene.MovesCard = threeD;
         scene.MotionMode = threeD ? "screen3D" : "zoom";
         var defaults = SettingsStore.Creation;
@@ -185,7 +190,7 @@ internal sealed partial class Editor
         else if (Math.Abs(scene.Tilt) + Math.Abs(scene.TiltY) < .1) { scene.Tilt = 6; scene.TiltY = -8; }
     }
 
-    void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null, bool threeD = false)
+    void AddEffect(EffectKind kind, EffectSpan? copy = null, double? atOutputTime = null, bool threeD = false, bool videoZoom = false)
     {
         if (doc == null || Index < 0) return;
         double outT = atOutputTime ?? seek.Value;
@@ -196,7 +201,7 @@ internal sealed partial class Editor
         var baseScene = (copy?.Scene ?? doc.SceneAt(c, t)) with { };
         if (kind == EffectKind.Motion && copy == null)
         {
-            InitMotion(baseScene, threeD);
+            InitMotion(baseScene, threeD, videoZoom);
         }
         if (kind == EffectKind.Camera && copy == null)
         {
@@ -259,7 +264,7 @@ internal sealed partial class Editor
         if (active.Kind == EffectKind.Motion)
         {
             var addMore = DS.PillButton(Text("添加新运镜片段", "Add another motion clip"),
-                () => AddEffect(EffectKind.Motion, threeD: active.Scene.MotionMode == "screen3D"), icon: "plus");
+                () => AddEffect(EffectKind.Motion, threeD: active.Scene.MotionMode == "screen3D", videoZoom: active.IsVideoZoom), icon: "plus");
             addMore.Margin = new Thickness(0, 0, 0, 10);
             inspector.Children.Add(addMore);
         }
@@ -297,28 +302,30 @@ internal sealed partial class Editor
         double duration = Math.Max(0.001, doc.Length);
         double trackW = TrackWidth();
 
-        var kindsToShow = new List<(EffectKind Kind, bool ThreeD)>();
+        var kindsToShow = new List<(EffectKind Kind, bool ThreeD, bool Video)>();
         foreach (var type in Enum.GetValues<EffectKind>())
         {
             if (type == EffectKind.Motion)
             {
                 bool Has(bool spatial) =>
-                    doc.Effects.Any(e => e.Kind == type && (e.Scene.MotionMode == "screen3D") == spatial) ||
+                    doc.Effects.Any(e => e.Kind == type && !e.IsVideoZoom && (e.Scene.MotionMode == "screen3D") == spatial) ||
                     doc.Clips.Any(c => HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == spatial);
-                if (Has(false) || tabKey == "运镜" || doc.Effects.Count == 0) kindsToShow.Add((type, false));
-                if (Has(true)) kindsToShow.Add((type, true));
+                if (Has(false) || tabKey == "运镜" || doc.Effects.Count == 0) kindsToShow.Add((type, false, false));
+                if (doc.Effects.Any(e => e.IsVideoZoom)) kindsToShow.Add((type, false, true));
+                if (Has(true)) kindsToShow.Add((type, true, false));
             }
-            else if (doc.Effects.Any(e => e.Kind == type)) kindsToShow.Add((type, false));
+            else if (doc.Effects.Any(e => e.Kind == type)) kindsToShow.Add((type, false, false));
         }
-        foreach (var (kind, threeD) in kindsToShow)
+        foreach (var (kind, threeD, videoZoom) in kindsToShow)
         {
-            if (hiddenRows.Contains(threeD ? "screen3D" : kind.ToString())) continue;
-            var spans = doc.Effects.Where(e => e.Kind == kind &&
+            string rowName = videoZoom ? "videoZoom" : threeD ? "screen3D" : kind.ToString();
+            if (hiddenRows.Contains(rowName)) continue;
+            var spans = doc.Effects.Where(e => e.Kind == kind && e.IsVideoZoom == videoZoom &&
                 (kind != EffectKind.Motion || (e.Scene.MotionMode == "screen3D") == threeD)).ToArray();
             var grouped = spans.ToLookup(e => e.Group);
-            var laneName = threeD ? Text("3D 运镜", "3D") : kind == EffectKind.Motion ? Text("缩放", "Zoom") : TrackName(kind);
-            var trackName = LaneLabel(threeD ? "cube" : TrackIcon(kind), laneName, 32);
-            trackName.ContextMenu = LaneMenu(threeD ? "screen3D" : kind.ToString(), laneName, () => ClearTrack(kind, threeD));
+            var laneName = videoZoom ? Text("视频缩放", "Overlay") : threeD ? Text("3D 运镜", "3D") : kind == EffectKind.Motion ? Text("缩放", "Zoom") : TrackName(kind);
+            var trackName = LaneLabel(videoZoom ? "film" : threeD ? "cube" : TrackIcon(kind), laneName, 32);
+            trackName.ContextMenu = LaneMenu(rowName, laneName, () => ClearTrack(kind, threeD, videoZoom));
             effectGutter.Children.Add(trackName);
 
             var lane = new Canvas { Height = 32, Width = trackW, ClipToBounds = false, Background = SwiftViews.ColorBrush("#05000000") };
@@ -326,7 +333,7 @@ internal sealed partial class Editor
             double createStartX = 0;
             Border? createPreview = null;
             TextBlock? createLabel = null;
-            AutomationProperties.SetAutomationId(lane, "effect.track." + (threeD ? "screen3D" : kind.ToString()));
+            AutomationProperties.SetAutomationId(lane, "effect.track." + rowName);
             var (laneFill, laneBorder, laneInk) = TrackColors(kind, threeD ? new Scene { MotionMode = "screen3D" } : null);
 
             lane.MouseLeftButtonDown += (_, e) =>
@@ -336,7 +343,7 @@ internal sealed partial class Editor
                 double t = Math.Clamp(clickX / lw, 0, 1) * duration;
                 if (e.ClickCount >= 2)
                 {
-                    AddEffect(kind, atOutputTime: t, threeD: threeD);
+                    AddEffect(kind, atOutputTime: t, threeD: threeD, videoZoom: videoZoom);
                     e.Handled = true;
                     return;
                 }
@@ -403,7 +410,7 @@ internal sealed partial class Editor
                     if (s1 - s0 >= 0.12)
                     {
                         var baseScene = doc.SceneAt(clip, s0) with { };
-                        if (kind == EffectKind.Motion) InitMotion(baseScene, threeD);
+                        if (kind == EffectKind.Motion) InitMotion(baseScene, threeD, videoZoom);
                         var span = new EffectSpan { Group = clip.Group, Kind = kind, Start = s0, End = s1, Scene = baseScene };
                         CommitScene(() => { doc.Effects.Add(span); ClearSecondarySelection(); selectedEffect = span.Id; overview = false; tabKey = TabFor(kind); }, rebuildInspector: true);
                         SetTime(t0 + Math.Min(0.25, (t1 - t0) * 0.25), false);
@@ -691,7 +698,7 @@ internal sealed partial class Editor
                 }
 
                 // Promote/display legacy clip-level motion on the Motion track when no Motion EffectSpan overlaps that clip
-                if (kind == EffectKind.Motion && HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == threeD &&
+                if (kind == EffectKind.Motion && !videoZoom && HasClipMotion(c.Scene) && (c.Scene.MotionMode == "screen3D") == threeD &&
                     !grouped[c.Group].Any(sp => sp.End > c.Start + 0.01 && sp.Start < c.End - 0.01))
                 {
                     int capturedIdx = i;
@@ -767,7 +774,8 @@ internal sealed partial class Editor
         if (doc == null || Index < 0 || copied == null) return;
         if (copiedEffect != null && !propertiesOnly) { AddEffect(copiedEffect.Kind, copiedEffect); return; }
         if (ActiveEffect is { } destination && copiedEffect != null &&
-            (destination.Kind != copiedEffect.Kind || destination.IsScreenMotion != copiedEffect.IsScreenMotion))
+            (destination.Kind != copiedEffect.Kind || destination.IsScreenMotion != copiedEffect.IsScreenMotion ||
+                destination.IsVideoZoom != copiedEffect.IsVideoZoom))
         {
             ShowToast(Text("请选中同类效果片段。", "Select the same effect type.")); return;
         }
@@ -775,7 +783,7 @@ internal sealed partial class Editor
         {
             if (ActiveEffect is { } e)
             {
-                if (e.IsScreenMotion && copied.MovesCard) e.Scene = copied with { };
+                if (e.IsScreenMotion && copied.MovesCard || e.IsVideoZoom && copied.ZoomOverlay) e.Scene = copied with { };
                 else e.Scene = new EffectSpan { Kind = e.Kind, Scene = copied }.Apply(e.Scene);
             }
             else

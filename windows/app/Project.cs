@@ -48,6 +48,8 @@ public sealed record Scene
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ZoomCurve? ZoomEasing { get; set; }
     public string MotionMode { get; set; } = "zoom";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ZoomOverlay { get; set; }
     public double Tilt { get; set; }
     public double TiltY { get; set; }
     // Pre-0.5 edits used one lens for zoom and tilt. Preserve those edits
@@ -165,7 +167,7 @@ public sealed partial class Project
         for (int i = Effects.Count - 1; i >= 0; --i)
         {
             var e = Effects[i];
-            if (e.Group == group && e.Kind == kind && !e.IsScreenMotion && t >= e.Start && t < e.End) return e;
+            if (e.Group == group && e.Kind == kind && !e.IsIndependentMotion && t >= e.Start && t < e.End) return e;
         }
         return null;
     }

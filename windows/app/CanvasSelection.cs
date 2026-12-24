@@ -53,6 +53,11 @@ internal sealed partial class Editor
             bounds.Intersect(SkiaSharp.SKRect.Create(source.PixelWidth, source.PixelHeight));
             if (bounds.IsEmpty) return Rect.Empty;
         }
+        else if (item.Kind == "video" && doc.Effects.Any(e => e.IsVideoZoom))
+        {
+            using var layout = new Composer(doc);
+            bounds = layout.VideoBounds(item, seek.Value, source.PixelWidth, source.PixelHeight);
+        }
         else
         {
             OpeningPose? opening = null;

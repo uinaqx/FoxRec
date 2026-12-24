@@ -51,6 +51,8 @@ internal sealed partial class Editor
             Add("loop", "循环播放选区或片段", "Loop range or clip", "Ctrl+L", ToggleLoop, "repeat");
             Add("split", "在播放头处分割", "Split at playhead", "S", SplitSelection, "切割 cut");
             Add("zoom", "添加缩放运镜", "Add zoom motion", "", () => AddEffect(EffectKind.Motion));
+            if (p.FrontVideo(seek.Value) != null)
+                Add("videozoom", "放大叠加视频", "Zoom overlay video", "", () => AddEffect(EffectKind.Motion, videoZoom: true));
             Add("3d", "添加 3D 运镜", "Add 3D screen motion", "", () => AddEffect(EffectKind.Motion, threeD: true), "透视 perspective tilt");
             Add("marker", "添加标记", "Add marker", "M", AddMarker, "chapter 章节");
             Add("freeze", "定格画面", "Freeze frame", "F", FreezeSelection);
