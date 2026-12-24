@@ -78,6 +78,8 @@ internal class App : Application
         if (args.Length == 3 && args[0] is "--verify-ui" or "--verify-motion-ui") return Editor.VerifyUi(app, Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), args[0] == "--verify-motion-ui");
         var main = new Editor(args.FirstOrDefault(), interactive: true); app.MainWindow = main;
         main.AttachTray();
+        app.Startup += (_, _) => _ = ReleaseNotice.OnStartup();
+        app.Exit += (_, _) => ReleaseNotice.Cancel();
         if (args.Length == 0) { main.Record(); return app.Run(); }
         return app.Run(main);
     }

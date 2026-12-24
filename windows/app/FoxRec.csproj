@@ -28,5 +28,6 @@
     <EmbeddedResource Include="MotionRuntime.js" LogicalName="FoxRec.MotionRuntime.js" />
     <Resource Include="MotionPreview/*.png"/>
     <Resource Include="FoxRec.png" Link="Icon.png"/>
+    <EmbeddedResource Include="../../Resources/Support/AppreciationCode.jpg" LogicalName="DogSC.Support.jpg"/>
   </ItemGroup>
 </Project>

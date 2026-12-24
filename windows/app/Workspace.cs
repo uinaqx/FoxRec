@@ -860,6 +860,15 @@ internal sealed partial class Editor
             Top = work.Y + (work.Height - Height) / 2;
         });
         sw.ShowDialog();
+        if (sw.ReplayGuide)
+        {
+            if (island == null && doc != null) GuideEditor();
+            else
+            {
+                if (island == null) Record();
+                island?.StartGuide();
+            }
+        }
         if (previousProvider != SettingsStore.AssistantProvider) provider = SettingsStore.AssistantProvider;
         if (doc != null) RenderSidePanel();
     }

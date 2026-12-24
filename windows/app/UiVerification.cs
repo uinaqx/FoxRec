@@ -201,10 +201,46 @@ internal sealed partial class Editor
         log("PASS settings navigation, edit defaults, camera and microphone privacy, assistant configuration, shortcut filter");
         ClickUi(settings, "settings.section.about");
         if (SurfaceMotion.Enabled) await Task.Delay(220);
-        Assert(RecorderIsland.FindButton(settings, "updates.check") != null && RecorderIsland.FindButton(settings, "updates.open") != null, "update controls");
+        foreach (var id in new[] { "updates.check", "updates.open", "about.source", "about.issues", "about.tour", "about.support" })
+            Assert(RecorderIsland.FindButton(settings, id) != null, "missing about action " + id);
         CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "windows-about.png"));
-        settings.Close();
+        var day = new DateTimeOffset(2026, 12, 24, 9, 30, 0, TimeSpan.Zero);
+        Assert(!new AppSettingsData().DailyUpdateCheck && !ReleaseCheck.Due(false, null, day) &&
+            ReleaseCheck.Due(true, null, day) && ReleaseCheck.Due(true, day.AddDays(-1), day) &&
+            !ReleaseCheck.Due(true, day.AddHours(-23.99), day) && ReleaseCheck.Due(true, day.AddDays(1), day),
+            "opt-in daily update interval");
+        var feed = """
+            [{"tag_name":"windows-1.2.3","draft":false,"prerelease":false,"assets":[{"name":"FoxRec-Windows-ARCH-compact-Setup.exe",
+            "size":6,"state":"uploaded","browser_download_url":"https://example.invalid/not-the-installer",
+            "digest":"sha256:314da7e0931ebdfd502266f84ceba69413092ca7f6084c0152ddbd3b27a3f9de"}],
+            "body":"[**FoxRec**](https://example.invalid) · 60 FPS\n\n录制、剪辑、导出\n\nRecording, editing and export"}]
+            """.Replace("ARCH", ReleaseCheck.ArchitectureName);
+        var updateInfo = ReleaseCheck.Read(feed, ReleaseCheck.ArchitectureName)!;
+        Assert(updateInfo is { Notes: "FoxRec · 60 FPS\n\n录制、剪辑、导出\n\nRecording, editing and export" } &&
+            updateInfo.Download == $"https://github.com/uinaqx/FoxRec/releases/download/windows-1.2.3/FoxRec-Windows-{ReleaseCheck.ArchitectureName}-compact-Setup.exe" &&
+            ReleaseCheck.Read(feed, "wrong") == null && ReleaseCheck.Read(feed.Replace("sha256:", "sha512:"), ReleaseCheck.ArchitectureName)?.Digest == null,
+            "fixed update URL, plain notes or digest filtering");
+        string installerTest = Path.Combine(output, "digest-fixture.bin");
+        File.WriteAllText(installerTest, "foxrec");
+        Assert(await updateInfo.Matches(installerTest, CancellationToken.None), "matching local download");
+        File.WriteAllText(installerTest, "FoxRec");
+        Assert(!await updateInfo.Matches(installerTest, CancellationToken.None), "different download with same size");
+        File.Delete(installerTest);
+        var sheet = SettingsWindow.ReleaseSheet(settings, updateInfo);
+        sheet.Show(); sheet.UpdateLayout();
+        Assert(RecorderIsland.FindButton(sheet, "updates.verify")?.IsEnabled == true && RecorderIsland.FindButton(sheet, "updates.download") != null,
+            "installer review actions");
+        CaptureUi((FrameworkElement)sheet.Content, Path.Combine(output, "windows-update.png"));
+        ClickUi(sheet, "updates.later");
+        var support = SettingsWindow.SupportSheet(settings);
+        support.Show(); support.UpdateLayout();
+        Assert(support.Content is ScrollViewer { Content: StackPanel supportBody } &&
+            supportBody.Children.OfType<Image>().Single().Source is BitmapFrame { PixelWidth: > 100 }, "support resource");
+        ClickUi(support, "support.close");
+        ClickUi(settings, "about.tour");
+        Assert(settings.ReplayGuide && !support.IsVisible && !sheet.IsVisible && !settings.IsVisible, "about dialog lifetime");
         log("PASS manual release controls and architecture, draft, preview and malformed tag filtering offline");
+        log("PASS daily opt-in, release preview, canonical browser target, local digest mismatch and dismissing about dialogs");
         var tutorial = new RecorderIsland((_, _, _, _) => false, _ => false, () => { }, () => { });
         tutorial.Show();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

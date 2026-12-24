@@ -123,6 +123,12 @@ internal sealed partial class Editor
             {
                 if (!recording && operation == null && VisibleDialog == null) OpenSettings();
             }, ready);
+            if (ReleaseNotice.Available is { } update)
+                yield return new("update", Text($"发现新版 FoxRec {update.Version}…", $"FoxRec {update.Version} is available…"), () =>
+                {
+                    if (recording || operation != null || VisibleDialog != null) return;
+                    SettingsWindow.ReleaseSheet((Window?)island ?? this, update).ShowDialog();
+                }, ready);
         }
         yield return new("projects", Text("打开录制目录", "Open recordings folder"),
             () => FileLocations.OpenFolder(SettingsStore.ProjectsFolder));
