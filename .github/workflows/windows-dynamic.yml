@@ -78,6 +78,9 @@ jobs:
           }
           "REFERENCE_BIN=$reference" | Out-File $env:GITHUB_ENV -Append
           "CAPTURE_BIN=$bin" | Out-File $env:GITHUB_ENV -Append
+      - name: Check Direct3D colour conversion against every CPU byte
+        shell: pwsh
+        run: ./Gpu420Tests.exe
       - name: Measure the prior recorder on the same desktop
         shell: pwsh
         run: |

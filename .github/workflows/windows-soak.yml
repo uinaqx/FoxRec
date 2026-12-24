@@ -71,7 +71,9 @@ jobs:
           ./AudioClockTests.exe
           if ($LASTEXITCODE) { throw 'Clock check failed' }
           ./FrameLayoutTests.exe
-          if ($LASTEXITCODE) { throw 'Geometry check failed' }
+          if ($LASTEXITCODE) { throw 'Frame layout tests failed' }
+          ./Gpu420Tests.exe
+          if ($LASTEXITCODE) { throw 'GPU pixel tests failed' }
           ./RawStreamTests.exe "$env:RUNNER_TEMP/frames.mkv"
           if ($LASTEXITCODE) { throw 'Color check failed' }
       - name: Verify recorded frame IDs across four missing scheduler ticks
