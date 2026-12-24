@@ -108,5 +108,23 @@ def verify(folder, fps, seconds, tools):
     print("PASS 1920x1080 WGC window, complete decode, frame IDs, pointer and video time")
 
 
+def observe(folder, fps, seconds):
+    with (folder / "presented.csv").open(newline="") as stream:
+        presented = {int(r["id"]) for r in csv.DictReader(stream)} | {0}
+    with (folder / "observed.csv").open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    ids = [int(row["id"]) for row in rows]
+    delta = sorted((int(row["arrival"]) - int(row["time"])) / 10000 for row in rows)
+    check(len(ids) > fps * seconds / 2 and set(ids) <= presented, "missing or invented frame identifiers")
+    check(all(a <= b for a, b in zip(ids, ids[1:])), "out-of-order presentation")
+    unique = len(set(ids))
+    print(f"Observer {folder.name}: {len(presented)} presented IDs, {len(rows)} WGC frames, "
+          f"{unique} distinct IDs ({unique/seconds:.2f}/s), {len(presented)-unique} absent, "
+          f"compositor-to-read p95 {delta[int(.95*len(delta))]:.3f} ms")
+
+
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]))
+    if sys.argv[4] == "--observe":
+        observe(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))
+    else:
+        verify(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]))
