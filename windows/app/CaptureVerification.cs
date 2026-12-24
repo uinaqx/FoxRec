@@ -19,6 +19,7 @@ internal sealed partial class Editor
     {
         int phase;
         Drawing.Point pinnedSize;
+        readonly bool fullSurface;
         [StructLayout(LayoutKind.Sequential)]
         struct MinMaxInfo
         {
@@ -26,6 +27,42 @@ internal sealed partial class Editor
         }
         [DllImport("user32")]
         static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("user32", SetLastError = true)]
+        static extern bool UpdateLayeredWindow(IntPtr window, IntPtr target, ref Drawing.Point origin, ref Drawing.Size size,
+            IntPtr source, ref Drawing.Point at, uint key, IntPtr blend, uint flags);
+        [DllImport("gdi32")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32")] static extern IntPtr SelectObject(IntPtr dc, IntPtr bitmap);
+        [DllImport("gdi32")] static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32")] static extern bool DeleteObject(IntPtr obj);
+        protected override Forms.CreateParams CreateParams
+        {
+            get
+            {
+                var args = base.CreateParams;
+                if (fullSurface) args.ExStyle |= 0x80000; // WS_EX_LAYERED
+                return args;
+            }
+        }
+        // Ordinary GDI painting is clipped to the physical desktop. On a
+        // 1024x768 runner both 4K probes are outside that rectangle. Present
+        // an entire opaque bitmap, including off-screen corners, atomically.
+        void Present(Drawing.Point origin)
+        {
+            var size = new Drawing.Size(pinnedSize.X, pinnedSize.Y);
+            using var pixels = new Drawing.Bitmap(size.Width, size.Height, Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Drawing.Graphics.FromImage(pixels)) PaintChart(g, size);
+            var bitmap = pixels.GetHbitmap();
+            var dc = CreateCompatibleDC(IntPtr.Zero);
+            var before = SelectObject(dc, bitmap);
+            try
+            {
+                var zero = new Drawing.Point();
+                if (dc == IntPtr.Zero || before == IntPtr.Zero || !UpdateLayeredWindow(Handle, IntPtr.Zero, ref origin,
+                    ref size, dc, ref zero, 0, IntPtr.Zero, 4 /* ULW_OPAQUE */))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Could not present complete chart");
+            }
+            finally { SelectObject(dc, before); DeleteDC(dc); DeleteObject(bitmap); }
+        }
         protected override void WndProc(ref Forms.Message message)
         {
             base.WndProc(ref message);
@@ -40,12 +77,18 @@ internal sealed partial class Editor
             // Size via the HWND after Show. Form.Size is clamped to the
             // desktop tracking size (1044 x 788 on 1024 x 768 runners).
             pinnedSize = new Drawing.Point(width, height);
+            if (fullSurface)
+            {
+                Present(new Drawing.Point((screen.L + screen.R - width) / 2, (screen.T + screen.B - height) / 2));
+                return;
+            }
             if (!SetWindowPos(Handle, IntPtr.Zero, (screen.L + screen.R - width) / 2,
                 (screen.T + screen.B - height) / 2, width, height, 0x14)) throw new InvalidOperationException("Cannot size the HD test window");
             Refresh();
         }
         internal ColorChart(Desktop.Rect bounds, int width, int height)
         {
+            fullSurface = width >= 3840;
             AutoScaleMode = Forms.AutoScaleMode.None;
             FormBorderStyle = Forms.FormBorderStyle.None;
             StartPosition = Forms.FormStartPosition.Manual;
@@ -85,15 +128,23 @@ internal sealed partial class Editor
             }
             throw new InvalidOperationException("The desktop is covered or unavailable. The synthetic chart must be visible before starting a display capture.");
         }
-        internal void SetPhase(int state) { phase = state; Refresh(); }
+        internal void SetPhase(int state)
+        {
+            phase = state;
+            if (fullSurface) Present(Location); else Refresh();
+        }
         protected override void OnPaintBackground(Forms.PaintEventArgs e) { }
         protected override void OnPaint(Forms.PaintEventArgs e)
         {
+            if (!fullSurface) PaintChart(e.Graphics, ClientSize);
+        }
+        void PaintChart(Drawing.Graphics graphics, Drawing.Size size)
+        {
             var a = phase == 1 ? Drawing.Brushes.Red : phase == 0 ? Drawing.Brushes.RoyalBlue : Drawing.Brushes.LimeGreen;
             var b = phase == 1 ? Drawing.Brushes.Red : phase == 0 ? Drawing.Brushes.LimeGreen : Drawing.Brushes.RoyalBlue;
-            int middle = ClientSize.Height / 2;
-            e.Graphics.FillRectangle(a, 0, 0, ClientSize.Width, middle);
-            e.Graphics.FillRectangle(b, 0, middle, ClientSize.Width, ClientSize.Height - middle);
+            int middle = size.Height / 2;
+            graphics.FillRectangle(a, 0, 0, size.Width, middle);
+            graphics.FillRectangle(b, 0, middle, size.Width, size.Height - middle);
         }
     }
 
@@ -258,6 +309,17 @@ internal sealed partial class Editor
                 {
                     var a = capture.Frame.GetPixel(80, 26);
                     var b = capture.Frame.GetPixel(80, 64);
+                    if (uhd)
+                    {
+                        foreach (int column in new[] { 8, 80, 152 })
+                        {
+                            var top = capture.Frame.GetPixel(column, 8);
+                            var bottom = capture.Frame.GetPixel(column, 82);
+                            Require(Math.Abs(top.Blue - a.Blue) < 30 && Math.Abs(top.Green - a.Green) < 30 &&
+                                Math.Abs(bottom.Blue - b.Blue) < 30 && Math.Abs(bottom.Green - b.Green) < 30,
+                                $"4K chart lost its outer region near column {column} at frame {normal + reversed + invalid}");
+                        }
+                    }
                     if ((normal + reversed + invalid) % 6 == 0) Log($"Chart RGB {a.Red},{a.Green},{a.Blue} / {b.Red},{b.Green},{b.Blue}");
                     if (a.Blue > a.Green + 45 && b.Green > b.Blue + 45) normal++;
                     else if (b.Blue > b.Green + 45 && a.Green > a.Blue + 45) reversed++;
