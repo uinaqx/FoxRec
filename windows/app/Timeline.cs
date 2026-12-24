@@ -107,7 +107,7 @@ public sealed partial class Project
     public bool DuckMusic { get; set; }
     public bool NormalizeVoice { get; set; }
     public VoiceProcessing? Voice { get; set; }
-    internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", CameraProfile.Filename, "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json", "mic-stats.json", "system-stats.json"];
+    internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", CameraProfile.Filename, "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json", "capture-cadence.csv", "mic-stats.json", "system-stats.json"];
 
     public string SourceFolder(Guid id) => id == Guid.Empty ? Folder : Path.Combine(Folder, "Sources", id.ToString("N"));
     public string Track(Clip clip, string file) => Path.Combine(SourceFolder(clip.SourceId), file);

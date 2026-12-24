@@ -330,7 +330,21 @@ internal sealed partial class Editor
         Assert(health.Current is { Recent: 2 }, "high ratio at lower frame rate");
         File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
             """{"source":"wgc","writer":"media-foundation","pixelFormat":"nv12","targetFps":60,"seconds":10,"samples":598,"submitted":598,"updated":526,"held":72,"lateArrivals":25,"missed":2,"writerDropped":0,"slowWrites":1,"maxWriteMs":26,"cpuPeak":22,"systemCpuPeak":59,"peakMiB":251,"resourceSamples":9}""");
+        string trace = Path.Combine(counterRoot, "capture-cadence.csv");
+        File.WriteAllLines(trace, [CadenceSpan.Header, "60,60,59,60,0,0,0,0", "60,60,58,60,0,0,0,0"]);
+        Assert(CadenceSpan.Load(counterRoot, 60, 60, 60, 0).Length == 0, "accepted time reversal");
+        File.WriteAllLines(trace, [CadenceSpan.Header, "60,60,59,60,0,0,0,0", "120,118,113,118,0,0,2,0",
+            "180,178,146,178,0,0,2,0", "240,238,190,238,0,0,2,0", "300,298,244,298,0,0,2,0",
+            "360,358,304,358,0,0,2,0", "420,418,358,418,0,0,2,0", "480,478,416,478,0,0,2,0",
+            "540,538,469,538,0,0,2,0", "600,598,526,598,0,0,2,0"]);
         var cadence = new RecordingDetails(counterRoot, ProjectRecordings(d).First());
+        Assert(cadence.Cadence.Length == 10 && cadence.Cadence[1].Missed == 2 &&
+            cadence.Cadence.Sum(s => s.Updates) == 526, "capture cadence counters");
+        var checkTime = d.Snapshot();
+        checkTime.Clips = [new(1, 3, 2, new()), new(5, 6, 1, new())];
+        Assert(cadence.Cadence[0].EditTime(checkTime, Guid.Empty, 60) == null &&
+            cadence.Cadence[2].EditTime(checkTime, Guid.Empty, 60) == .5 &&
+            cadence.Cadence[5].EditTime(checkTime, Guid.Empty, 60) == 1, "diagnostic seek after trim and speed change");
         Assert(cadence.Summary.Contains("NV12") && cadence.Summary.Contains("2 / 0") &&
             cadence.Summary.Contains("25 / 72") && cadence.Summary.Contains("22% / 59%") &&
             cadence.Summary.Contains("251 MiB"), "capture quality details");
@@ -342,6 +356,7 @@ internal sealed partial class Editor
             try
             {
                 Assert(dialog != null && RecorderIsland.FindButton(dialog, "details.copy") != null, "details dialog");
+                Assert(RecorderIsland.FindButton(dialog!, "details.worst") != null, "cadence chart and seek");
                 CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "recording-details.png"));
                 ClickUi(dialog, "details.close");
             }
@@ -350,7 +365,7 @@ internal sealed partial class Editor
         var counters = new List<string>();
         try
         {
-            foreach (string file in Directory.EnumerateFiles(counterRoot, "*-stats.json"))
+            foreach (string file in Directory.EnumerateFiles(counterRoot, "*-stats.json").Append(trace))
             {
                 string dest = Path.Combine(d.Folder, Path.GetFileName(file));
                 if (File.Exists(dest)) continue;

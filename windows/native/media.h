@@ -64,9 +64,6 @@ struct Movie {
         check_hresult(attr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4));
         attr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,TRUE);
         attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING,TRUE);
-#ifdef FOXREC_TEST_LOW_LATENCY
-        if (bt709 && fps == 60) attr->SetUINT32(MF_LOW_LATENCY, TRUE);
-#endif
         check_hresult(MFCreateSinkWriterFromURL(path.c_str(),nullptr,attr.get(),sink.put()));
         com_ptr<IMFMediaType> type;
         check_hresult(MFCreateMediaType(type.put()));

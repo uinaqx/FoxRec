@@ -247,6 +247,8 @@ internal sealed partial class Editor
                     Require(report.Sections.Count >= 2 && !report.Summary.Contains("private-qa-window") &&
                         (report.Summary.Contains("GDI") || report.Summary.Contains("WGC")), "recording summary");
                     Require(!adaptive || report.Summary.Contains("VFR"), "VFR summary");
+                    Require(report.Fps == fps && report.Cadence.Length > 0 && report.Cadence[^1].End > 0, "capture cadence trace");
+                    Log($"Capture trace: {report.Cadence.Length} intervals, {report.Cadence[^1].End} ticks");
                 }
                 Log($"Video {project.Width}x{project.Height} {project.Duration:F3}s, normal {normal}, reversed {reversed}, other {invalid}");
                 Log($"Markers {project.Markers[0]:F3}s and {project.Markers[1]:F3}s, pause {ClockState()[0] / 1e7:F3}s, pointer samples {times.Length}");

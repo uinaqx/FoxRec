@@ -15,6 +15,8 @@ internal sealed class RecordingDetails
 {
     internal sealed record Section(string Title, List<(string Label, string Value)> Rows);
     internal List<Section> Sections { get; } = [];
+    internal CadenceSpan[] Cadence { get; } = [];
+    internal int Fps { get; }
     internal string Summary => string.Join(Environment.NewLine + Environment.NewLine, Sections.Select(section =>
         section.Title + Environment.NewLine + string.Join(Environment.NewLine, section.Rows.Select(r => r.Label + "  " + r.Value))));
 
@@ -82,6 +84,13 @@ internal sealed class RecordingDetails
                 if (adaptive && Counter("checkpoints", out long checkpoints))
                     stats.Add((Text("省去重复帧 / 恢复帧", "Omitted / recovery frames"), $"{omitted} / {checkpoints}"));
                 stats.Add((Text("漏采 / 写入队列丢弃", "Missed / queue drops"), $"{skipped} / {lost}"));
+                if (Counter("targetFps", out var rate) && rate is 30 or 60 && skipped + lost <= int.MaxValue)
+                {
+                    Fps = (int)rate;
+                    Cadence = CadenceSpan.Load(folder, Fps, (int)samples, (int)submitted, (int)(skipped + lost));
+                }
+                if (Counter("buffersAllocated", out var allocations) && allocations > 0 && Counter("buffersReused", out var reused))
+                    stats.Add((Text("缓冲区分配 / 复用", "Buffers allocated / reused"), $"{allocations} / {reused}"));
                 if (backend == "WGC" && Counter("held", out var held) && held <= samples && Counter("lateArrivals", out var waited))
                 {
                     stats.Add((Text("画面更新率", "Source updates"), $"{Number(video, "updated") / duration:0.00} / s"));
@@ -158,6 +167,17 @@ internal sealed partial class Editor
         var scroll = new ScrollViewer { Content = rows, MaxHeight = Math.Clamp(SystemParameters.WorkArea.Height - 220, 180, 550),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         root.Children.Add(scroll);
+        var dialog = Dialog(this, Text("录制详情", "Recording details"), root, Math.Min(486, SystemParameters.WorkArea.Width - 24));
+        if (report.Cadence.Length > 0)
+        {
+            var chart = new CadenceChart(report.Cadence, report.Fps, span =>
+            {
+                if (span.EditTime(doc, id, report.Fps) is { } time) { dialog.Close(); JumpTo(time); }
+                else MessageBox.Show(dialog, Text("该时段已被裁掉，或只在叠加轨中使用。",
+                    "This section is trimmed out or used only in an overlay."), "FoxRec", MessageBoxButton.OK, MessageBoxImage.Information);
+            });
+            rows.Children.Add(chart.Panel());
+        }
         foreach (var section in report.Sections)
         {
             var values = new List<UIElement>();
@@ -177,7 +197,6 @@ internal sealed partial class Editor
             ? Text("此素材没有录制统计。导入的视频和旧版录制可能仅有媒体信息。", "No capture counters. Imports and older recordings may only have media information.")
             : Text("静止时会沿用上一帧，更新率不等于写入帧率。漏采指错过的采样时点，写入队列丢弃指编码跟不上时被替换的帧。设备静音也会产生零值。",
                 "Static content can reuse an image. Missed counts sampling deadlines. Queue drops count images replaced before encoding. Silent devices can send zeroes.")));
-        var dialog = Dialog(this, Text("录制详情", "Recording details"), root, Math.Min(486, SystemParameters.WorkArea.Width - 24));
         var footer = new DockPanel { Margin = new Thickness(0,12,0,0) };
         var close = DS.PillButton(Text("关闭", "Close"), dialog.Close, variant: "primary", id: "details.close");
         close.Width = 88; DockPanel.SetDock(close, Dock.Right); footer.Children.Add(close);

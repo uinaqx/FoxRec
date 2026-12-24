@@ -263,6 +263,8 @@ public:
         }
     }
     bool followsSource() const noexcept { return adaptive; }
+    long long identical() const noexcept { return same; }
+    long long checkpoints() const noexcept { return sourceClock.checkpoints; }
     long long accepted(long long sampled) const noexcept { return adaptive ? sourceClock.admitted : sampled - dropped(); }
     long long dropped() const noexcept { return software ? software->dropped() : 0; }
     void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded,

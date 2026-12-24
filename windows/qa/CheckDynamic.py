@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from CheckLongCapture import check_trace
 
 
 def check(value, message):
@@ -65,6 +66,8 @@ def verify(folder, fps, seconds, tools, adaptive=False):
     path = folder / "screen.mp4"
     stats = json.loads((folder / "capture-stats.json").read_text())
     print(stats)
+    if "buffersAllocated" in stats:
+        check_trace(folder, stats)
     check(stats["source"] == "wgc" and stats["targetFps"] == fps, "wrong capture settings")
     check(not list(folder.glob("*.wav")) and not list(folder.glob("camera*")), "unexpected input track")
     with (folder / "presented.csv").open(newline="") as stream:
@@ -152,6 +155,25 @@ def verify(folder, fps, seconds, tools, adaptive=False):
         check(len(ids) == stats["submitted"] == stats["updated"] - stats["identical"] + stats["checkpoints"],
               "new or missing source-timed frames after encoding")
         check(repeated <= stats["checkpoints"], "unexpected duplicate scene IDs in source-timed capture")
+        # Follow the same output sampler as the editor. A clean VFR file can
+        # still lose unique frames when timestamps straddle a CFR boundary.
+        def sample(label, filters):
+            raw = subprocess.check_output([
+                tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-i", path, "-an",
+                "-vf", "crop=1920:60:0:510,scale=16:2:flags=neighbor,format=gray," + filters,
+                "-frames:v", str(round(span * fps)), "-fps_mode", "passthrough", "-f", "rawvideo", "-"
+            ])
+            result = [decode_id(raw[i:i+16]) for i in range(0, len(raw), 32)]
+            check(result and set(result) <= set(ids) and all(x <= y for x, y in zip(result, result[1:])),
+                  "editor sampler reordered or invented content")
+            print(f"Review {label}: {len(result)} frames, {len(set(result))} distinct, "
+                  f"{unique-len(set(result))} additional losses, {len(result)-len(set(result))} holds")
+            return result
+
+        regular = f"tpad=stop_mode=clone:stop=1,fps={fps}:start_time=0:round=up:eof_action=pass"
+        sample("standard", regular)
+        stabilized = f"settb=1/{fps},setpts='if(isnan(PREV_OUTPTS),PTS,max(PREV_OUTPTS+1,PTS))',"
+        sample("aligned", stabilized + regular)
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")
     if stats.get("pixelFormat") == "nv12":
         check_chart_detail(tools, path, fps, ids)

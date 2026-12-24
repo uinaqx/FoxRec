@@ -13,6 +13,31 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def check_trace(folder, stats):
+    fields = ("ticks", "samples", "updated", "submitted", "identical", "checkpoints", "missed", "writerDropped")
+    before = dict.fromkeys(fields, 0)
+    rows = 0
+    with (folder / "capture-cadence.csv").open(newline="") as f:
+        data = csv.DictReader(f)
+        check(tuple(data.fieldnames or ()) == fields, "unexpected diagnostic column")
+        for entry in data:
+            check(len(entry) == len(fields) and all(v.isnumeric() for v in entry.values()), "invalid trace row")
+            row = {k: int(v) for k, v in entry.items()}
+            delta = {k: row[k] - before[k] for k in fields}
+            check(min(delta.values()) >= 0 and delta["samples"] > 0, "decreasing or empty cadence interval")
+            check(delta["ticks"] == delta["samples"] + delta["missed"], "trace clock drift")
+            check(delta["identical"] <= delta["updated"] <= delta["samples"], "trace update count")
+            if stats["timing"] == "source":
+                check(delta["updated"] - delta["identical"] + delta["checkpoints"] == delta["submitted"],
+                      "trace omitted or repeated an input")
+            else:
+                check(delta["submitted"] + delta["writerDropped"] == delta["samples"], "trace fixed sample count")
+            before = row
+            rows += 1
+    check(rows and all(before[key] == stats[key] for key in fields[1:]), "trace and final counters disagree")
+    print(f"Capture trace: {rows} active intervals, {before['ticks']} ticks, all counters reconciled")
+
+
 def check_presentations(stats, times, pts, count, duration):
     """Account for both VFR delivery and Media Foundation's CFR gap filling."""
     rate, submitted = stats["targetFps"], stats["submitted"]
@@ -93,6 +118,8 @@ def verify(folder, seconds, tools=None, rapid=False, rate=30):
     decode = str(tools / "ffmpeg.exe") if tools else "ffmpeg"
     movie = str(folder / "screen.mp4")
     stats = json.loads((folder / "capture-stats.json").read_text())
+    if "buffersAllocated" in stats:
+        check_trace(folder, stats)
     with (folder / "soak.csv").open(newline="") as f:
         clock = list(csv.DictReader(f))[-1]
     elapsed, paused = map(float, (clock["activeSeconds"], clock["pausedSeconds"]))

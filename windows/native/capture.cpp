@@ -295,6 +295,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     ScreenOutput movie(w, h, fps, compatibility, followSource);
     std::ofstream csv(folder / L"pointer.csv");
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
+    // One aggregate per active second. No wall clock, window titles, device
+    // information or input coordinates. Diagnostics must never stop a take.
+    std::ofstream cadence(folder / L"capture-cadence.csv");
+    cadence << "ticks,samples,updated,submitted,identical,checkpoints,missed,writerDropped\n";
     FrameWait wait;
     Take take;
     CaptureTiming timing;
@@ -307,11 +311,19 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         DwmFlush();
     }
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
+    long long reported = 0;
     if (session) startGraphics();
     CaptureScheduling schedule;
     auto deadline = clock100() + 80000000;
     bool resumeCapture = false;
     long long delivered = 0, resized = 0, superseded = 0;
+    auto trace = [&] {
+        if (!cadence || frames <= reported) return;
+        cadence << frames << ',' << samples << ',' << (compatibility ? samples : delivered) << ','
+                << movie.accepted(samples) << ',' << movie.identical() << ',' << movie.checkpoints() << ','
+                << timing.missed << ',' << movie.dropped() << '\n';
+        reported = frames;
+    };
     while (!closed->load() && !shouldStop(parent)) {
         DWORD pid = 0;
         if (t.window && (!IsWindow(t.window) || !GetWindowThreadProcessId(t.window, &pid) || pid != originalPID)) {
@@ -446,6 +458,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         liveStatus.frame();
         if (!frames) { signalReady(take.epoch, w, h); resources.sample(); }
         frames = frame + 1;
+        if (frames / fps > reported / fps) trace();
 
         CURSORINFO ci{sizeof(ci)};
         bool visible = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING);
@@ -474,6 +487,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     // its index before asking the graphics service to tear down the session.
     // A delayed service reply must not hold the last video fragment open.
     take.stop();
+    trace();
+    cadence.close();
     csv.close();
     movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks, timing, resources);
     handler.revoke();
