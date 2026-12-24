@@ -10,6 +10,26 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class AffinityQA {
+    delegate bool WindowCallback(IntPtr hwnd, IntPtr arg);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback visitor, IntPtr arg);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder label, int length);
+    // A full UIA desktop tree walk can hang on an unrelated provider while
+    // the recorder bar is being replaced. Query only this process's HWNDs.
+    public static System.Collections.Generic.Dictionary<IntPtr,string> Titles(uint app) {
+        var windows = new System.Collections.Generic.Dictionary<IntPtr,string>();
+        EnumWindows(delegate(IntPtr hwnd, IntPtr unused) {
+            uint owner;
+            GetWindowThreadProcessId(hwnd, out owner);
+            if (owner == app && IsWindowVisible(hwnd)) {
+                var title = new System.Text.StringBuilder(512);
+                if (GetWindowText(hwnd, title, title.Capacity) > 0) windows[hwnd] = title.ToString();
+            }
+            return true;
+        }, IntPtr.Zero);
+        return windows;
+    }
     public static void HoldRead(string path) {
         var reader = System.IO.File.OpenRead(path);
         System.Threading.ThreadPool.QueueUserWorkItem(delegate(object unused) {
@@ -31,21 +51,30 @@ foreach ($file in 'settings.json','language','recorder.mode','recent.json') {
 }
 function Wait-For([string]$Label, [scriptblock]$Find) {
     $problem = ''
-    for ($try = 0; $try -lt 180; $try++) {
-        try { $found = & $Find; if ($null -ne $found -and $found -ne $false) { return $found } }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt 27) {
+        if ($app -and $app.HasExited) { throw "Application exited ($($app.ExitCode)) waiting for $Label" }
+        try {
+            $found = & $Find
+            if ($null -ne $found -and $found -ne $false -and $watch.Elapsed.TotalSeconds -lt 27) { return $found }
+        }
         catch [System.Windows.Automation.ElementNotAvailableException] { $problem = $_.Exception.Message }
+        catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause.HResult -ne 0x80131505) { throw }
+            $problem = $cause.Message
+            Write-Host "UIA provider timeout reading $Label at $($watch.ElapsedMilliseconds) ms"
+        }
         Start-Sleep -Milliseconds 150
     }
-    throw "Timeout waiting for $Label $problem"
+    throw "Timeout after $($watch.ElapsedMilliseconds) ms waiting for $Label $problem"
 }
 function Find-Window([string]$Title) {
-    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,$app.Id)
     Wait-For $Title {
-        foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$condition)) {
-            if ($w.Current.Name -like $Title) { return $w }
-            $named = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$Title)
-            $owned = $w.FindFirst([Windows.Automation.TreeScope]::Descendants,$named)
-            if ($owned -and $owned.Current.ControlType -eq [Windows.Automation.ControlType]::Window) { return $owned }
+        foreach ($item in [AffinityQA]::Titles($app.Id).GetEnumerator()) {
+            if ($item.Value -notlike $Title) { continue }
+            $w = [Windows.Automation.AutomationElement]::FromHandle($item.Key)
+            if ($w -and $w.Current.ProcessId -eq $app.Id -and $w.Current.Name -like $Title) { return $w }
         }
     }
 }
@@ -108,9 +137,11 @@ try {
     Start-Sleep -Milliseconds 1000
     Press-Control $bar 'recorder.recording.pause-resume'
     Start-Sleep -Seconds 4
+    $endTake = [Diagnostics.Stopwatch]::StartNew()
     Press-Control $bar 'recorder.stop'
     $completion = Find-Window '录制完成'
     $null = Find-Control $completion 'recording.completion.save'
+    Write-Host "Stop to usable completion card $($endTake.ElapsedMilliseconds) ms"
     Press-Control $completion 'recording.completion.edit'
     $editor = Find-Window '* · FoxRec'
     $doc = (Wait-For 'new project' { Get-ChildItem -Path "$projects/*/project.foxrec" -File }).FullName
@@ -179,6 +210,10 @@ try {
 } catch {
     $failure = $_
     try {
+        if ($app -and !$app.HasExited) {
+            $app.Refresh()
+            Write-Host "FoxRec responsive $($app.Responding), visible titles $([AffinityQA]::Titles($app.Id).Values -join ' | ')"
+        }
         if ($editor) {
             $saveButton = $editor.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'editor.save'))
             if ($saveButton) { Write-Host "Save state $($saveButton.Current.ItemStatus)" }
