@@ -219,7 +219,7 @@ struct PresentationInbox {
     }
 };
 
-void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource, unsigned presentation, bool gpuColor) {
+void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource, unsigned presentation, bool gpuColor, bool halfSize) {
     DWORD originalPID = 0;
     if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
     GraphicsCaptureItem item{nullptr};
@@ -296,10 +296,13 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         configureSession(session);
         handler = item.Closed(winrt::auto_revoke, [closed](auto&&, auto&&) { *closed = true; });
     }
-    int w = (t.width > 0 ? t.width : size.Width) & ~1;
-    int h = (t.height > 0 ? t.height : size.Height) & ~1;
-    if (w < 2 || h < 2 || w > 16384 || h > 16384 || t.x < 0 || t.y < 0 || t.x > size.Width - w || t.y > size.Height - h)
+    const int selectedW = (t.width > 0 ? t.width : size.Width) & ~1;
+    const int selectedH = (t.height > 0 ? t.height : size.Height) & ~1;
+    if (selectedW < 2 || selectedH < 2 || selectedW > 16384 || selectedH > 16384 ||
+        t.x < 0 || t.y < 0 || t.x > size.Width - selectedW || t.y > size.Height - selectedH)
         throw std::runtime_error("Invalid source rectangle");
+    const int w = halfSize ? FrameLayout::reducedDimension(selectedW) : selectedW;
+    const int h = halfSize ? FrameLayout::reducedDimension(selectedH) : selectedH;
 
     desktop_sample::Statistics checks;
     std::unique_ptr<DesktopCopy> desktop;
@@ -310,8 +313,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     bool stagedPlanar = false;
     const bool region = t.width > 0 || t.height > 0;
     auto prepare = [&] {
-        int sw = region ? w : (size.Width & ~1);
-        int sh = region ? h : (size.Height & ~1);
+        int sw = region ? selectedW : (size.Width & ~1);
+        int sh = region ? selectedH : (size.Height & ~1);
         if (sw < 2 || sh < 2 || t.x > size.Width - sw || t.y > size.Height - sh)
             throw std::runtime_error("Region no longer fits this display");
         if (compatibility) { layout.reset(sw, sh, w, h); return; }
@@ -358,8 +361,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         closeCaptureObject(pool);
     };
     CaptureTiming timing;
-    ScreenOutput movie(w, h, fps, compatibility, followSource);
-    if (gpuColor && movie.acceptsNV12() && gpu420::hardware(gpu.get()) &&
+    ScreenOutput movie(w, h, fps, compatibility, followSource, selectedW, selectedH);
+    if (gpuColor && !halfSize && movie.acceptsNV12() && gpu420::hardware(gpu.get()) &&
         int64_t(w) * h >= 1280 * 720 && int64_t(w) * h <= 4096 * 2304) {
         try {
             compact = gpu420::Converter::create(gpu.get(), context.get(), w, h);
@@ -486,7 +489,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
             if (!EqualRect(&originalBounds, &bounds)) {
                 report("Monitor layout changed. Recording stopped and saved."); break;
             }
-            surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, w, h, checks);
+            surface = desktop->capture(bounds.left + t.x, bounds.top + t.y, layout, checks);
             fresh = true;
             if (!take.epoch) take.start(mask, clock100());
         } else if (!staged) {
@@ -702,11 +705,13 @@ int wmain(int argc, wchar_t** argv) {
             audioApplication = observed;
         }
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
-        const auto mode = argc >= 20 ? std::wstring_view(argv[19]) : std::wstring_view{};
+        auto mode = argc >= 20 ? std::wstring_view(argv[19]) : std::wstring_view{};
+        const bool halfSize = mode.ends_with(L"-half");
+        if (halfSize) mode.remove_suffix(5);
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
         else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop",
                     mode == L"source" || mode == L"source-cpu", argc >= 21 ? _wtoi(argv[20]) : 0,
-                    mode != L"fixed-cpu" && mode != L"source-cpu");
+                    mode != L"fixed-cpu" && mode != L"source-cpu", halfSize);
         SetThreadExecutionState(ES_CONTINUOUS);
         MFShutdown();
         return 0;

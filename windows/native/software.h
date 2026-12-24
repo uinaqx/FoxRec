@@ -224,6 +224,7 @@ class ScreenOutput {
     com_ptr<IMFMediaBuffer> pending;
     std::shared_ptr<BYTE> lastDesktop;
     size_t desktopBytes{};
+    int selectedWidth, selectedHeight, encodedWidth, encodedHeight;
     SourceClock sourceClock;
     long long same = 0, gpuFrames = 0;
 
@@ -236,7 +237,8 @@ class ScreenOutput {
         movie->write(sample.get(), start, end - start);
     }
 public:
-    ScreenOutput(int w, int h, int fps, bool compatibility, bool followSource = false) {
+    ScreenOutput(int w, int h, int fps, bool compatibility, bool followSource = false, int inputW = 0, int inputH = 0)
+        : selectedWidth(inputW ? inputW : w), selectedHeight(inputH ? inputH : h), encodedWidth(w), encodedHeight(h) {
         if (!compatibility) {
             try {
                 movie = openMovie(folder / L"screen.mp4", w, h, fps, MFVideoFormat_NV12, true, true);
@@ -347,6 +349,8 @@ public:
             << "\",\"pixelFormat\":\"" << (software ? "i420" : nv12 ? "nv12" : "rgb32")
             << "\",\"timing\":\"" << (adaptive ? "source" : "fixed")
             << "\",\"targetFps\":" << fps << ",\"samples\":" << samples
+            << ",\"inputWidth\":" << selectedWidth << ",\"inputHeight\":" << selectedHeight
+            << ",\"outputWidth\":" << encodedWidth << ",\"outputHeight\":" << encodedHeight
             << ",\"identical\":" << same << ",\"checkpoints\":" << sourceClock.checkpoints
             << ",\"adjustedTimes\":" << sourceClock.adjusted << ",\"omitted\":" << (adaptive ? samples - sourceClock.admitted : 0)
             << ",\"updated\":" << (desktop ? samples : delivered) << ",\"resizes\":" << resized
@@ -379,6 +383,7 @@ class DesktopCopy {
         std::shared_ptr<BYTE> pixels;
     };
     std::vector<Surface> buffers;
+    std::vector<std::shared_ptr<BYTE>> reduced;
     Surface& acquire(int w, int h) {
         // The encoder can own one active frame and two queued frames. Retain
         // ownership of each DIB until the last pipe write completes.
@@ -404,7 +409,8 @@ public:
             throw std::runtime_error("Cannot initialize Windows desktop capture.");
         }
     }
-    std::shared_ptr<BYTE> capture(int x, int y, int w, int h, desktop_sample::Statistics& checks) {
+    std::shared_ptr<BYTE> capture(int x, int y, const FrameLayout& layout, desktop_sample::Statistics& checks) {
+        const int w = layout.srcW, h = layout.srcH;
         auto& surface = acquire(w, h);
         auto old = SelectObject(memory, surface.bitmap);
         if (!old || old == HGDI_ERROR) throw std::runtime_error("Cannot select capture surface.");
@@ -413,6 +419,19 @@ public:
         });
         SelectObject(memory, old);
         if (!ok) throw std::runtime_error("Desktop copy failed. Check the selected monitor.");
+        if (layout.width != w || layout.height != h) {
+            // The monitor dimensions stay fixed until this DesktopCopy is
+            // released. Keep only one full DIB, and lend reduced pictures
+            // to the encoder with the same lifetime rules as full captures.
+            size_t i = 0;
+            while (i < reduced.size() && reduced[i].use_count() != 1) ++i;
+            if (i == reduced.size()) {
+                if (i >= 4) throw std::runtime_error("No free reduced capture surface.");
+                reduced.emplace_back(new BYTE[size_t(layout.width) * layout.height * 4], std::default_delete<BYTE[]>());
+            }
+            layout.copy(reduced[i].get(), surface.pixels.get(), size_t(w) * 4);
+            return reduced[i];
+        }
         return surface.pixels;
     }
     ~DesktopCopy() { DeleteDC(memory); ReleaseDC(nullptr, screen); }

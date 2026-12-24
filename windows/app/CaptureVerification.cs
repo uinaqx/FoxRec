@@ -100,7 +100,9 @@ internal sealed partial class Editor
     // complete test region. No microphone, loopback or camera is requested.
     internal static int VerifyCapture(Application app, string mode, string output)
     {
-        if (mode is not ("gdi" or "gdi-hevc" or "gdi-source-60" or "gdi-source-hevc" or "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60" or "window-1080-source-60") || Directory.Exists(output)) return 2;
+        if (mode is not ("gdi" or "gdi-hevc" or "gdi-source-60" or "gdi-source-hevc" or "gdi-source-half-60" or
+            "gdi-1080" or "gdi-1080-hevc" or "wgc" or "window" or "window-1080-60" or "window-1080-source-60" or
+            "window-1080-source-half-60") || Directory.Exists(output)) return 2;
         Directory.CreateDirectory(output);
         void Log(string line) => File.AppendAllText(Path.Combine(output, "test.txt"), line + Environment.NewLine);
         void Require(bool condition, string why) { if (!condition) throw new InvalidOperationException(why); }
@@ -117,6 +119,7 @@ internal sealed partial class Editor
                 bool fullHd = mode.Contains("1080", StringComparison.Ordinal);
                 bool hevc = mode.EndsWith("hevc", StringComparison.Ordinal);
                 bool adaptive = mode.Contains("-source-", StringComparison.Ordinal);
+                bool half = mode.Contains("-half-", StringComparison.Ordinal);
                 int fps = hevc || mode.EndsWith("-60", StringComparison.Ordinal) ? 60 : 30;
                 int width = fullHd ? 1920 : 320, height = fullHd ? 1080 : 180;
                 var display = Desktop.Sources().FirstOrDefault(s => s.Kind == "monitor" && (window ||
@@ -142,7 +145,7 @@ internal sealed partial class Editor
                 }
                 Log($"Starting {mode} {display.Name} ({x},{y})");
                 bar = new RecordingBar(output, display, crop, fps, 0,
-                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: hevc, manual: true, sourceTiming: adaptive);
+                    compatibility: mode.StartsWith("gdi", StringComparison.Ordinal), hevc: hevc, manual: true, sourceTiming: adaptive, halfSize: half);
                 bar.Completed += _ => completed.TrySetResult();
                 bar.Show();
                 async Task Until(Func<bool> condition, string what)
@@ -219,7 +222,8 @@ internal sealed partial class Editor
                 }
 
                 var project = Project.Create(output);
-                Require(mode == "window" || project.Width == width && project.Height == height, "physical region size");
+                var size = CaptureDevices.ScreenSize(width, height, half);
+                Require(mode == "window" || project.Width == size.W && project.Height == size.H, "physical region size");
                 Require(project.Markers.Count == 2 && project.Effects.Count == 1 && project.Effects[0].Scene.FollowCursor, "manual focus and markers");
                 double interval = project.Markers[1] - project.Markers[0];
                 Require(interval is > .7 and < 1.95 && ClockState()[0] > 9_000_000, "paused time included");
@@ -247,6 +251,11 @@ internal sealed partial class Editor
                     Require(report.Sections.Count >= 2 && !report.Summary.Contains("private-qa-window") &&
                         (report.Summary.Contains("GDI") || report.Summary.Contains("WGC")), "recording summary");
                     Require(!adaptive || report.Summary.Contains("VFR"), "VFR summary");
+                    if (half)
+                    {
+                        Require(report.Summary.Contains($"{width} × {height} → {size.W} × {size.H}"), "half-size source details");
+                        Log($"PASS full selection {width}x{height} recorded as {size.W}x{size.H}");
+                    }
                     Require(report.Fps == fps && report.Cadence.Length > 0 && report.Cadence[^1].End > 0, "capture cadence trace");
                     Log($"Capture trace: {report.Cadence.Length} intervals, {report.Cadence[^1].End} ticks");
                 }

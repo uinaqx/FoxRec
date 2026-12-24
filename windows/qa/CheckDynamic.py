@@ -111,13 +111,16 @@ def export_review(folder, tools, fps, aligned):
     (folder / "delivery.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
 
 
-def verify(folder, fps, seconds, tools, adaptive=False, editor=False):
+def verify(folder, fps, seconds, tools, adaptive=False, editor=False, half=False):
     path = folder / "screen.mp4"
     stats = json.loads((folder / "capture-stats.json").read_text())
     print(stats)
     if "buffersAllocated" in stats:
         check_trace(folder, stats)
     check(stats["source"] == "wgc" and stats["targetFps"] == fps, "wrong capture settings")
+    if half:
+        check((stats["inputWidth"], stats["inputHeight"], stats["outputWidth"], stats["outputHeight"]) ==
+              (3840, 2160, 1920, 1080), "did not downsample the full 4K capture area")
     check(not list(folder.glob("*.wav")) and not list(folder.glob("camera*")), "unexpected input track")
     with (folder / "presented.csv").open(newline="") as stream:
         presented = {int(r["id"]) for r in csv.DictReader(stream)} | {0}
@@ -249,7 +252,7 @@ def verify(folder, fps, seconds, tools, adaptive=False, editor=False):
     check(max(gaps) < .5 and lag[-1] < .5, "frozen chart or excessive lag")
     if stats.get("pixelFormat") == "nv12":
         check_chart_detail(tools, path, fps, ids)
-    print("PASS 1920x1080 WGC window, complete decode, frame IDs, pointer and video time")
+    print("PASS", "3840x2160 to 1920x1080" if half else "1920x1080", "WGC window, complete decode, frame IDs, pointer and video time")
 
 
 def observe(folder, fps, seconds):
@@ -272,4 +275,4 @@ if __name__ == "__main__":
         observe(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))
     else:
         verify(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]),
-               "--source" in sys.argv[5:], "--editor" in sys.argv[5:])
+               "--source" in sys.argv[5:], "--editor" in sys.argv[5:], "--4k-half" in sys.argv[5:])

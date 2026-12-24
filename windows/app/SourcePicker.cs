@@ -159,7 +159,7 @@ internal sealed partial class Editor
             long rate = CaptureDevices.BytesPerMinute(b.R - b.L, b.B - b.T, fps, windows, mask);
             estimate.Foreground = free < rate + 64L * 1024 * 1024 ? DS.DestructiveInk : DS.SecondaryText;
             estimate.Text = (!windows && SettingsStore.CompatibilityCapture ? Text("兼容模式 · ", "Compatibility · ") : "") +
-                $"{b.R - b.L} × {b.B - b.T}   ·   {fps} FPS   ·   {codec}\n" + CaptureDevices.Capacity(rate, free);
+                $"{CaptureDevices.ScreenLabel(b.R - b.L, b.B - b.T)}   ·   {fps} FPS   ·   {codec}\n" + CaptureDevices.Capacity(rate, free);
             if (windows)
             {
                 if (screens.Count != 0 && !Desktop.FullyOnScreen(b, screens))

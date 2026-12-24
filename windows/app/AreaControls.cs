@@ -130,7 +130,7 @@ internal sealed partial class AreaSelection
     }
     void Estimate(int w, int h)
     {
-        label.Text = $"{w} × {h} px   ·   {fps} FPS   ·   ≈ {CaptureDevices.Estimate(w, h, fps, false, inputs)}";
+        label.Text = $"{CaptureDevices.ScreenLabel(w, h)} px   ·   {fps} FPS   ·   ≈ {CaptureDevices.Estimate(w, h, fps, false, inputs)}";
         label.Foreground = SwiftViews.ColorBrush("#FFD8D8DB");
     }
     void ShowDimensions()

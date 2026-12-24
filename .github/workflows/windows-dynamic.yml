@@ -106,3 +106,10 @@ jobs:
             python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 20 --observe
             if ($LASTEXITCODE) { throw "Observer check failed at $ms ms" }
           }
+      - name: Record the entire 4K test window at half size and read every chart identifier
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP/motion-4k"
+          ./DynamicCapture.exe "$env:CAPTURE_BIN/FoxRec.Capture.exe" $dir ${{ matrix.fps }} 30 --4k-half
+          if ($LASTEXITCODE) { throw 'Half-size recording failed' }
+          python windows/qa/CheckDynamic.py $dir ${{ matrix.fps }} 30 "$env:CAPTURE_BIN/tools" --source --4k-half

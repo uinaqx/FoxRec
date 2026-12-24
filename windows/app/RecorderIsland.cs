@@ -215,6 +215,12 @@ internal sealed class RecorderIsland : Window
                     : Text("合并相同帧，按源画面时刻保存。导出时再选择固定帧率。",
                     "Combines identical frames and uses source timing. Choose a fixed rate at export.");
                 panel.Children.Add(cadence);
+                var half = DS.ToggleRow(Text("录屏宽高减半", "Half-size recording"), SettingsStore.HalfCapture,
+                    v => SettingsStore.HalfCapture = v);
+                half.ToolTip = Text("保留完整选区，将 3840 × 2160 录为 1920 × 1080。录制后无法还原原始清晰度。",
+                    "Keeps the entire area. Records 3840 × 2160 as 1920 × 1080. Original detail cannot be restored later.");
+                half.Margin = new Thickness(6, 0, 6, 6);
+                panel.Children.Add(half);
             }
             var countdown = DS.ToggleRow(Text("3 秒倒计时", "3-second countdown"), SettingsStore.Countdown, enabled => SettingsStore.Countdown = enabled);
             countdown.Margin = new Thickness(6, 0, 6, 8);

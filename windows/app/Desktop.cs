@@ -206,7 +206,7 @@ internal sealed class RecordingBar : Window
     public Action? RestartRequested;
 
     public RecordingBar(string dir, Desktop.Source source, Desktop.Rect? crop, int fps, int mask,
-        bool? compatibility = null, bool? hevc = null, bool? manual = null, bool? sourceTiming = null)
+        bool? compatibility = null, bool? hevc = null, bool? manual = null, bool? sourceTiming = null, bool? halfSize = null)
     {
         target = source;
         folder = dir; Directory.CreateDirectory(dir);
@@ -324,7 +324,9 @@ internal sealed class RecordingBar : Window
         psi.ArgumentList.Add(stats?.Name ?? "");
         psi.ArgumentList.Add((mask & 4) != 0 ? SettingsStore.Studio.Height.ToString() : "0");
         string timing = backend is "monitor" or "window" or "desktop" && (sourceTiming ?? SettingsStore.SourceTiming) ? "source" : "fixed";
-        psi.ArgumentList.Add(SettingsStore.GpuCaptureColor ? timing : timing + "-cpu");
+        if (!SettingsStore.GpuCaptureColor) timing += "-cpu";
+        if (backend != "camera" && (halfSize ?? SettingsStore.HalfCapture)) timing += "-half";
+        psi.ArgumentList.Add(timing);
         presentation = source.Kind == "monitor"
             ? (SettingsStore.HideDesktopIcons ? 1 : 0) | (SettingsStore.HideTaskbar ? 2 : 0) : 0;
         psi.ArgumentList.Add(presentation.ToString());

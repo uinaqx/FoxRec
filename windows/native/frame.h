@@ -4,6 +4,13 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <emmintrin.h>
+#elif defined(_M_ARM64) && !defined(__clang__)
+#include <arm64_neon.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 // Both timestamps use the compositor's QPC time base (100 ns ticks).
 // Two surfaces can arrive in one output interval and none in the next.
@@ -116,9 +123,62 @@ struct FrameLayout {
     double x(double px) const { return (left + px * drawW / srcW) / width; }
     double y(double py) const { return (top + py * drawH / srcH) / height; }
 
+    // Preserve the whole selection. Round half-resolution output to
+    // even dimensions for 4:2:0, without narrowing the source crop.
+    static constexpr int reducedDimension(int n) noexcept { return std::max(2, n / 4 * 2); }
+
+    // At an exact 2:1 ratio each bilinear tap sits between four source
+    // texels. Average their sum once (no nested rounding). Read just the
+    // selected row, including when it is unaligned or has GPU padding.
+    static void halfRow(uint8_t* out, const uint8_t* topRow, const uint8_t* bottomRow, int count) noexcept {
+        int x = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+        const auto zero = _mm_setzero_si128(), bias = _mm_set1_epi16(2);
+        const auto opaque = _mm_set1_epi32(-16777216);
+        auto two = [&](int at) {
+            auto a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(topRow + at * 8));
+            auto b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(bottomRow + at * 8));
+            auto lo = _mm_add_epi16(_mm_unpacklo_epi8(a, zero), _mm_unpacklo_epi8(b, zero));
+            auto hi = _mm_add_epi16(_mm_unpackhi_epi8(a, zero), _mm_unpackhi_epi8(b, zero));
+            auto sum = _mm_add_epi16(_mm_unpacklo_epi64(lo, hi), _mm_unpackhi_epi64(lo, hi));
+            return _mm_srli_epi16(_mm_add_epi16(sum, bias), 2);
+        };
+        for (; x + 4 <= count; x += 4) {
+            auto pixels = _mm_packus_epi16(two(x), two(x + 2));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + x * 4), _mm_or_si128(pixels, opaque));
+        }
+#elif defined(_M_ARM64) || defined(__aarch64__)
+        for (; x + 8 <= count; x += 8) {
+            auto a = vld4q_u8(topRow + x * 8);
+            auto b = vld4q_u8(bottomRow + x * 8);
+            uint8x8x4_t pixels;
+            for (int c = 0; c < 3; ++c) {
+                auto sum = vaddq_u16(vpaddlq_u8(a.val[c]), vpaddlq_u8(b.val[c]));
+                pixels.val[c] = vrshrn_n_u16(sum, 2);
+            }
+            pixels.val[3] = vdup_n_u8(255);
+            vst4_u8(out + x * 4, pixels);
+        }
+#endif
+        for (; x < count; ++x) {
+            for (int c = 0; c < 3; ++c) {
+                int k = x * 8 + c;
+                out[x * 4 + c] = uint8_t((topRow[k] + topRow[k + 4] + bottomRow[k] + bottomRow[k + 4] + 2) >> 2);
+            }
+            out[x * 4 + 3] = 255;
+        }
+    }
+
     void copy(uint8_t* dst, const uint8_t* src, size_t pitch) const noexcept {
         if (srcW == width && srcH == height && pitch == size_t(width) * 4) {
             std::memcpy(dst, src, pitch * height);
+            return;
+        }
+        if (srcW == 2 * width && srcH == 2 * height) {
+            for (int row = 0; row < height; ++row) {
+                const auto* a = src + 2 * row * pitch;
+                halfRow(dst + size_t(row) * width * 4, a, a + pitch, width);
+            }
             return;
         }
         if (drawW != width || drawH != height)

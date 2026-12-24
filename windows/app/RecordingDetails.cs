@@ -71,6 +71,10 @@ internal sealed class RecordingDetails
                 return video.TryGetProperty(key, out var n) && n.ValueKind == JsonValueKind.Number &&
                     n.TryGetInt64(out count) && count is >= 0 and <= int.MaxValue;
             }
+            if (Counter("inputWidth", out var iw) && Counter("inputHeight", out var ih) &&
+                Counter("outputWidth", out var ow) && Counter("outputHeight", out var oh) &&
+                (iw != ow || ih != oh) && ow == source.Width && oh == source.Height)
+                stats.Add((Text("录制区域 → 写入尺寸", "Capture area → saved size"), $"{iw} × {ih} → {ow} × {oh}"));
             if (Label(video, "pixelFormat") is "nv12" or "rgb32" or "i420")
                 stats.Add((Text("编码器输入", "Encoder input"), Label(video, "pixelFormat").ToUpperInvariant()));
             bool adaptive = Label(video, "timing") == "source";

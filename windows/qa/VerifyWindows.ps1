@@ -3,7 +3,7 @@ param(
     [string] $AppFolder = $PSScriptRoot,
     [string] $Output,
     [string] $CameraReference,
-    [ValidateSet('wgc','window','window-1080-60','window-1080-source-60','gdi','gdi-hevc','gdi-source-60','gdi-source-hevc','gdi-1080','gdi-1080-hevc')]
+    [ValidateSet('wgc','window','window-1080-60','window-1080-source-60','window-1080-source-half-60','gdi','gdi-hevc','gdi-source-60','gdi-source-hevc','gdi-source-half-60','gdi-1080','gdi-1080-hevc')]
     [string[]] $Capture = @(),
     [switch] $CaptureOnly,
     [switch] $IntegrityOnly

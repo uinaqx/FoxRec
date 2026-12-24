@@ -6,6 +6,29 @@
 #include <iostream>
 
 int main() {
+    static_assert(FrameLayout::reducedDimension(3840) == 1920 && FrameLayout::reducedDimension(2160) == 1080);
+    static_assert(FrameLayout::reducedDimension(1366) == 682 && FrameLayout::reducedDimension(2) == 2);
+    for (int width : {2, 3, 4, 6, 8, 10, 12, 14, 17, 31, 34, 680, 960, 1920, 1921}) {
+        constexpr int height = 8;
+        FrameLayout layout;
+        layout.reset(width * 2, height * 2, width, height);
+        const int pitch = width * 8 + 13;
+        std::vector<uint8_t> src(3 + 2 * height * pitch);
+        std::vector<uint8_t> dst(2 + height * width * 4, 165);
+        for (size_t i = 0; i < src.size(); ++i) src[i] = uint8_t((i * 17) ^ (i >> 6) ^ (i >> 3));
+        layout.copy(dst.data() + 1, src.data() + 3, pitch);
+        for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+            const auto* a = src.data() + 3 + 2 * y * pitch + 8 * x;
+            const auto* b = a + pitch;
+            const auto* out = dst.data() + 1 + (y * width + x) * 4;
+            for (int c = 0; c < 3; ++c)
+                assert(out[c] == (a[c] + a[c + 4] + b[c] + b[c + 4] + 2) / 4);
+            assert(out[3] == 255);
+        }
+        assert(dst.front() == 165 && dst.back() == 165);
+        assert(layout.x(width) == .5 && layout.y(height) == .5);
+    }
+    std::cout << "PASS half-size 2x2 average, odd SIMD tails, unaligned strides, guards and cursor mapping\n";
     SourceClock cadence;
     assert(cadence.advance(true, 0, 166666, -300000) && cadence.last == 0);
     assert(!cadence.advance(false, 166666, 166667, -1));

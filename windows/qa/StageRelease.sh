@@ -40,8 +40,8 @@ with ZipFile("FoxRec-QA.zip", "a") as qa:
             files = sorted(path.glob("*.txt"))
             expected = {"commit", "functional-media-verification", "functional-ui-editor",
                         "functional-editing-workflow", "motion-motion", "motion-ui-editor", "studio-check-studio"}
-            expected.update(f"chart-{mode}-test" for mode in ("gdi", "gdi-hevc", "gdi-source-60", "gdi-source-hevc",
-                                                            "wgc", "window", "window-1080-60", "window-1080-source-60"))
+            expected.update(f"chart-{mode}-test" for mode in ("gdi", "gdi-hevc", "gdi-source-60", "gdi-source-hevc", "gdi-source-half-60",
+                                                            "wgc", "window", "window-1080-60", "window-1080-source-60", "window-1080-source-half-60"))
             if model == "base":
                 expected.add("journey-test")
             if {file.stem for file in files} != expected:

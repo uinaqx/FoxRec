@@ -145,8 +145,19 @@ internal static class CaptureDevices
     static long AudioBytes(int inputs) =>
         ((inputs & 1) + ((inputs >> 1) & 1)) * 48000L * 4 * 60;
 
+    internal static (int W, int H) ScreenSize(int w, int h, bool half)
+    {
+        static int Even(int pixels, bool reduced) => Math.Max(2, pixels / (reduced ? 4 : 2) * 2);
+        return (Even(w, half), Even(h, half));
+    }
+    internal static string ScreenLabel(int w, int h)
+    {
+        var size = ScreenSize(w, h, SettingsStore.HalfCapture);
+        return SettingsStore.HalfCapture ? $"{w}×{h} → {size.W}×{size.H}" : $"{w} × {h}";
+    }
     internal static long BytesPerMinute(int w, int h, int fps, bool window, int inputs)
     {
+        (w, h) = ScreenSize(w, h, SettingsStore.HalfCapture);
         long bytes = VideoBytes(w, h, fps, SettingsStore.CaptureHevc, window && SettingsStore.CompactWindow) + AudioBytes(inputs);
         if ((inputs & 4) != 0) bytes += CameraBytes(SettingsStore.Studio.Height, 30, false);
         return bytes;

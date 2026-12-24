@@ -1379,6 +1379,9 @@ internal sealed partial class Editor
         Click("editor.save");
         log("PASS export panel, compact workspace and save button");
         long cost = CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 0);
+        Assert(CaptureDevices.ScreenSize(3840, 2160, true) == (1920, 1080) && CaptureDevices.ScreenSize(1366, 768, true) == (682, 384) &&
+            CaptureDevices.ScreenSize(2160, 3840, true) == (1080, 1920) && CaptureDevices.ScreenSize(1367, 769, false) == (1366, 768),
+            "capture dimensions or orientation");
         Assert(CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 3) - cost == 23040000 &&
             CaptureDevices.BytesPerMinute(1920, 1080, 30, false, 7) - cost == 23040000 +
                 CaptureDevices.CameraBytes(SettingsStore.Studio.Height, 30, false) &&
