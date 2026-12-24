@@ -62,10 +62,12 @@ internal sealed class Decoder : IDisposable
     readonly Process process;
     readonly Task<string> errors;
     readonly CancellationTokenRegistration reg;
-    readonly SKPixmap pixels;
+    SKPixmap pixels;
     readonly Timer timeout;
     volatile bool timedOut;
-    public SKBitmap Frame { get; }
+    public SKBitmap Frame { get; private set; }
+    ReadAhead? nextPicture;
+    bool disposed;
     bool seen, ended, prefetched;
     readonly CancellationToken token;
 
@@ -126,33 +128,110 @@ internal sealed class Decoder : IDisposable
         return prefetched = true;
     }
 
-    public bool Next()
+    // Overlap a full pipe read with drawing the current screen. A reader
+    // gets exactly one request at a time, only within a known frame range.
+    // It never runs through a cut or reads while playback is suspended.
+    sealed class ReadAhead : IDisposable
+    {
+        readonly Decoder owner;
+        readonly AutoResetEvent request = new(false), ready = new(false);
+        readonly Thread reader;
+        volatile bool closing;
+        SKBitmap spare;
+        SKPixmap view;
+        Exception? error;
+        bool success;
+        internal bool Pending { get; private set; }
+
+        internal ReadAhead(Decoder owner)
+        {
+            this.owner = owner;
+            spare = new(owner.Frame.Info);
+            view = spare.PeekPixels() ?? throw new OutOfMemoryException();
+            reader = new Thread(Run) { Name = "FoxRec video input", IsBackground = true };
+            reader.Start();
+        }
+        void Run()
+        {
+            while (true)
+            {
+                request.WaitOne();
+                if (closing) return;
+                try { success = owner.Read(spare, view); }
+                catch (Exception e) { error = e; }
+                ready.Set();
+                if (error != null || !success) return;
+            }
+        }
+        internal void Start()
+        {
+            Pending = true;
+            request.Set();
+        }
+        internal bool Take()
+        {
+            ready.WaitOne();
+            Pending = false;
+            if (error != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+            if (!success) return false;
+            // Never expose partially filled pixels. The previous surface
+            // is available only once the consumer asks for its successor.
+            (owner.Frame, spare) = (spare, owner.Frame);
+            (owner.pixels, view) = (view, owner.pixels);
+            return true;
+        }
+        public void Dispose()
+        {
+            closing = true;
+            request.Set();
+            reader.Join();
+            ready.Dispose(); request.Dispose();
+            view.Dispose(); spare.Dispose();
+        }
+    }
+
+    public bool Next(bool readAhead = false)
     {
         token.ThrowIfCancellationRequested();
-        if (prefetched) { prefetched = false; return true; }
         if (ended) return false;
+        if (prefetched) prefetched = false;
+        else
+        {
+            bool ok = nextPicture is { Pending: true } pending ? pending.Take() : Read(Frame, pixels);
+            if (!ok) { ended = true; return false; }
+            seen = true;
+        }
+        if (readAhead)
+        {
+            nextPicture ??= new ReadAhead(this);
+            nextPicture.Start();
+        }
+        return true;
+    }
+
+    bool Read(SKBitmap surface, SKPixmap writable)
+    {
         // The decoder owns both the bitmap and its writable view until Dispose.
         // Read directly into it. An incomplete frame must never reach the renderer.
-        var bytes = pixels.GetPixelSpan<byte>();
+        var bytes = writable.GetPixelSpan<byte>();
+        int size = surface.ByteCount;
         int used;
         // Only time a pending frame read. The UI can pause indefinitely
         // between requests without the guard firing on an idle decoder.
         timeout.Change(30000, Timeout.Infinite);
         try
         {
-            used = process.StandardOutput.BaseStream.ReadAtLeast(bytes, Frame.ByteCount, throwOnEndOfStream: false);
-            if (used != Frame.ByteCount) process.WaitForExit();
+            used = process.StandardOutput.BaseStream.ReadAtLeast(bytes, size, throwOnEndOfStream: false);
+            if (used != size) process.WaitForExit();
         }
         finally { timeout.Change(Timeout.Infinite, Timeout.Infinite); }
         token.ThrowIfCancellationRequested();
         if (timedOut) throw new TimeoutException(L.Text("视频解码超时，请检查源文件。", "Video decoding timed out. Check the source file."));
-        if (used == Frame.ByteCount)
+        if (used == size)
         {
-            Frame.NotifyPixelsChanged();
-            seen = true;
+            surface.NotifyPixelsChanged();
             return true;
         }
-        ended = true;
         if (process.ExitCode != 0) throw new IOException(errors.GetAwaiter().GetResult());
         if (used != 0) throw new InvalidDataException(L.Text("视频帧不完整。", "Incomplete video frame."));
         if (!seen) throw new IOException(L.Text("无法读取视频帧。", "No decodable video frame."));
@@ -160,9 +239,12 @@ internal sealed class Decoder : IDisposable
     }
     public void Dispose()
     {
-        timeout.Dispose();
+        if (disposed) return;
+        disposed = true;
         try { reg.Dispose(); } catch { }
         Tools.Kill(process);
+        nextPicture?.Dispose();
+        timeout.Dispose();
         try { process.WaitForExit(1500); } catch { }
         try { process.Dispose(); } catch { }
         pixels.Dispose();
@@ -529,12 +611,14 @@ internal static partial class Media
         using var owned = acquire == null ? new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque) : null;
         bool hold = owned != null && clip.Frozen && CanHold(p, clip,
             composer.ClipStart(clipIndex < 0 ? p.Clips.IndexOf(clip) : clipIndex) + (start - clip.Start) / clip.Speed);
+        bool overlap = !clip.Frozen && screen != null && count >= 6 && Environment.ProcessorCount > 2 &&
+            screen.Frame.ByteCount is >= 512 * 1024 and <= 36 * 1024 * 1024;
         for (int i = 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
             if (i > 0 && hold) { visit(owned!, i); continue; }
             var source = Math.Min(clip.End - .0000001, start + i * clip.Speed / fps);
-            if (i == 0 || !clip.Frozen) screen?.Next();
+            if (i == 0 || !clip.Frozen) screen?.Next(overlap && i + 1 < count);
             if (cameraInfo.Seconds <= 0)
             {
                 if (skipRender?.Invoke(i) == true) continue;

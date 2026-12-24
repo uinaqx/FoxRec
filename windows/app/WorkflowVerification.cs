@@ -10,6 +10,37 @@ namespace DogSC;
 
 internal static partial class Verification
 {
+    static void VerifyReadAhead(string screen, CancellationToken ct)
+    {
+        // Use two independent pipes. Keep both buffers in rotation through
+        // long runs, short exact cuts, switching back to synchronous reads,
+        // a deliberately short tail and an in-flight cancellation.
+        using var serial = new Decoder(screen, .05, 768, 432, 60, ct, limit: 90);
+        using var parallel = new Decoder(screen, .05, 768, 432, 60, ct, limit: 90);
+        var surfaces = new HashSet<IntPtr>();
+        for (int i = 0; i < 90; ++i)
+        {
+            if (i is 26 or 58)
+            {
+                Check(parallel.CrossGap(4d / 60, 60), "read-ahead cut");
+                for (int n = 0; n < 4; ++n) Check(serial.Next(), "reference gap");
+                i += 4;
+            }
+            Check(serial.Next() && parallel.Next(i is < 40 or >= 46), "unexpected decode end");
+            surfaces.Add(parallel.Frame.GetPixels());
+            Check(serial.Frame.GetPixelSpan().SequenceEqual(parallel.Frame.GetPixelSpan()), $"read-ahead pixels {i}");
+        }
+        Check(surfaces.Count == 2 && !parallel.Next(true) && !parallel.Next() && !serial.Next() &&
+            serial.Frame.GetPixelSpan().SequenceEqual(parallel.Frame.GetPixelSpan()), "invalid read-ahead tail or allocation");
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var stopped = new Decoder(screen, 0, 1280, 720, 60, cancel.Token);
+        Check(stopped.Next(true), "could not start cancellable decoder");
+        cancel.Cancel();
+        try { stopped.Next(); throw new InvalidOperationException("read-ahead ignored cancellation"); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        stopped.Dispose();
+    }
+
     static void VerifyPrimaryCamera(string folder, CancellationToken ct)
     {
         using (var source = new SKBitmap(8, 8))
@@ -124,6 +155,8 @@ internal static partial class Verification
             VerifyPixelPipe();
             Pass("native I420 and NV12 planes, BT.709 range, SIMD tail, checked stride and capacity");
             Pass(VerifyContinuousCorners());
+            VerifyReadAhead(Path.Combine(example, "screen.mp4"), ct);
+            Pass("two alternating read-ahead buffers, 82 exact frames, two 4-frame cuts, mode changes, EOF and cancellation");
             VerifyJitteredRecording(folder, ct);
             Pass("overlay catch-up retained all 60 requested frames through 120 skipped ticks in one decoder, plus reverse and fractional seeks");
             Pass("40 warm frame steps match cold decodes byte for byte, including backward, off-grid, keyframe and end of track, with a separate 2x cut check");
