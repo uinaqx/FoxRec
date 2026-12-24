@@ -230,8 +230,12 @@ internal sealed partial class Editor
             }
             var queue = Channel.CreateUnbounded<PreviewFrame>(new() { SingleReader = true, SingleWriter = true });
             using var clock = new PreviewTiming(ct);
-            var producer = Task.Run(() => ProducePreview(snap, start, width, height, fps, count, repeat, retain,
-                queue.Writer, available, clock, ct));
+            // The producer spends most of its time reading a pipe or waiting
+            // for a recycled slot. Keep worker threads available to WPF and
+            // short audio preparation jobs on low-core-count computers.
+            var producer = Task.Factory.StartNew(() => ProducePreview(snap, start, width, height, fps, count, repeat, retain,
+                queue.Writer, available, clock, ct), CancellationToken.None,
+                TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
             try
             {
                 int current = snap.Map(start).Index;
@@ -261,6 +265,7 @@ internal sealed partial class Editor
                     try
                     {
                         double t = frame.Number / (double)fps;
+                        bool starting = first;
                         if (frame.Number == 0)
                         {
                             if (!first)
@@ -271,7 +276,7 @@ internal sealed partial class Editor
                             }
                             first = false;
                             if (ReferenceEquals(playback, src)) reviewPasses++;
-                            clock.Align(0);
+                            if (!starting) clock.Align(0);
                         }
                         await clock.Until(t);
                         ct.ThrowIfCancellationRequested();
@@ -305,6 +310,16 @@ internal sealed partial class Editor
                         if (!ReferenceEquals(still.Source, display)) still.Source = display;
                         if (showPreviewStats) SubmitPreview(frame.Number);
                         if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
+                        if (starting)
+                        {
+                            // Let WPF lay out and submit the first surface
+                            // before starting either clock. The bounded
+                            // producer can fill its other slots meanwhile.
+                            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
+                            ct.ThrowIfCancellationRequested();
+                            if (!ReferenceEquals(doc, p) || !ReferenceEquals(playback, src) || !playing) return;
+                            clock.Align(0);
+                        }
                         double lead = snap.Source(clip)?.AudioLead ?? snap.AudioLead;
                         if (windows != null) windows.Sync(start + t, frame.Number == 0 || resync);
                         else SyncAudio(!mixed ? frame.Source + lead : cycle == null ? start + t : t, frame.Number == 0 || resync);

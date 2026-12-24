@@ -83,6 +83,26 @@ internal static partial class Verification
             }
             Check(sequence.Get(input, 74.5 / 60d, 128, 72, 60, 1, ct) != first, "fractional jump retained wrong phase");
         }
+        var inset = p.Snapshot();
+        var id = Guid.NewGuid();
+        inset.Assets = [new(id, "motion", "screen.mp4", "video", 3, 128, 72, false) { RecordingId = Guid.Empty }];
+        inset.Clips[0].Scene.ScreenHidden = true;
+        inset.Layers = [new() { Kind = "video", AssetId = id, Size = 1, X = .5, Y = .5,
+            Start = 0, End = 3, Animated = false, Muted = true }];
+        using (var skipped = new Composer(inset))
+        {
+            int seen = 0;
+            Media.Frames(inset, inset.Clips[0], 0, 180, 128, 72, 60, skipped, ct,
+                (bitmap, n) => { ++seen; Expect(n, bitmap.GetPixel(64, 36).Red); }, 0, skipRender: n => n % 3 != 0);
+            Check(seen == 60 && skipped.LayerDecoderStarts == 1, "overlay restarted on missed preview ticks");
+            using var surface = new SKBitmap(128, 72, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            using var blank = new SKBitmap(2, 2);
+            skipped.Draw(surface, blank, null, inset.Clips[0], 12 / 60d, 0, renderFps: 60, ct: ct);
+            Expect(12, surface.GetPixel(64, 36).Red);
+            skipped.Draw(surface, blank, null, inset.Clips[0], 15.5 / 60d, 0, renderFps: 60, ct: ct);
+            Expect(15, surface.GetPixel(64, 36).Red);
+            Check(skipped.LayerDecoderStarts == 3, "reverse or fractional overlay used stale pixels");
+        }
         string original = Path.Combine(folder, "original.mp4");
         Media.SaveOriginal(p, Guid.Empty, original, false, false, ct, _ => { });
         Check(CopySignature(input, ct) == CopySignature(original, ct), "VFR MP4 packet or timing changed");

@@ -80,6 +80,19 @@ internal static partial class Verification
             }
             Media.ClearCache();
             using var source = Media.RenderStillBitmap(p, 1, 1080, ct);
+            // Keep only one in three requested frames while a transparent
+            // animation is playing. This is the delayed-preview recovery path.
+            if (sample.Layers.FirstOrDefault(l => l.Kind == "html" && l.Start == 0 && l.End >= 1) is { } motion)
+            {
+                var test = sample.Snapshot();
+                test.Clips = [new(0, 2, 1, new Scene { ScreenHidden = true, Intro = false })];
+                test.Layers = [motion]; test.Captions.Clear(); test.Effects.Clear();
+                using var output = new SKBitmap(640, 360, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                using var overlay = new Composer(test);
+                var watch = Stopwatch.StartNew();
+                for (int i = 0; i < 20; ++i) overlay.Draw(output, source, null, test.Clips[0], 3 * i / 60d, 0, renderFps: 60);
+                Log($"Overlay recovery {watch.Elapsed.TotalMilliseconds:F1} ms 20 pictures");
+            }
             using var canvas = new SKBitmap(1920, 1080, SKColorType.Bgra8888, SKAlphaType.Opaque);
             using var renderer = new Composer(p);
             Measure("Composite 1080p", 60, i => renderer.Draw(canvas, source, null, clip, i / 30d, 0, renderFps: 30));

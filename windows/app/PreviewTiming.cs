@@ -27,13 +27,22 @@ internal sealed class PreviewTiming : IDisposable
 
     readonly TimerHandle timer = new();
     readonly CancellationToken token;
-    readonly WaitHandle[] waits;
+    readonly RegisteredWaitHandle? armed;
+    readonly CancellationTokenRegistration cancellation;
+    TaskCompletionSource? pending;
     long origin;
     internal PreviewTiming(CancellationToken ct)
     {
         token = ct;
-        waits = [timer, ct.WaitHandle];
+        if (timer.SafeWaitHandle.IsInvalid) return;
+        // Register once per playback. A blocking Task.Run per picture takes
+        // a worker away from the video decoder and audio mix at every tick.
+        armed = ThreadPool.UnsafeRegisterWaitForSingleObject(timer,
+            static (state, _) => ((PreviewTiming)state!).Signal(), this, Timeout.Infinite, false);
+        cancellation = ct.UnsafeRegister(static state => ((PreviewTiming)state!).Cancel(), this);
     }
+    void Signal() => Interlocked.Exchange(ref pending, null)?.TrySetResult();
+    void Cancel() => Interlocked.Exchange(ref pending, null)?.TrySetCanceled(token);
 
     internal void Align(double seconds) =>
         Interlocked.Exchange(ref origin, Stopwatch.GetTimestamp() - (long)(seconds * Stopwatch.Frequency));
@@ -52,20 +61,22 @@ internal sealed class PreviewTiming : IDisposable
     // every third frame even when heavily loaded so the UI can re-sync.
     internal bool Skip(int frame, int fps) => frame % 3 != 0 && frame + 2 < Elapsed * fps;
 
-    internal async Task Until(double seconds)
+    internal Task Until(double seconds)
     {
         token.ThrowIfCancellationRequested();
         var remaining = seconds - Elapsed;
-        if (remaining < .0005) return;
-        long due = -(long)(remaining * TimeSpan.TicksPerSecond);
-        if (!timer.SafeWaitHandle.IsInvalid &&
-            SetWaitableTimer(timer.SafeWaitHandle, ref due, 0, IntPtr.Zero, IntPtr.Zero, false))
+        if (remaining < .0005) return Task.CompletedTask;
+        if (armed != null)
         {
-            // WPF must remain responsive to a pause or seek during this wait.
-            await Task.Run(() => WaitHandle.WaitAny(waits, TimeSpan.FromSeconds(remaining + .1)), token).ConfigureAwait(false);
+            var pulse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (Interlocked.CompareExchange(ref pending, pulse, null) != null)
+                throw new InvalidOperationException("Only one playback deadline may be active");
+            long due = -(long)(remaining * TimeSpan.TicksPerSecond);
+            if (token.IsCancellationRequested) { Cancel(); return pulse.Task; }
+            if (SetWaitableTimer(timer.SafeWaitHandle, ref due, 0, IntPtr.Zero, IntPtr.Zero, false)) return pulse.Task;
+            Interlocked.CompareExchange(ref pending, null, pulse);
         }
-        else await Task.Delay(TimeSpan.FromSeconds(remaining), token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
+        return Task.Delay(TimeSpan.FromSeconds(remaining), token);
     }
 
     // A source-timed recording may average 5 pictures/s across long static
@@ -114,5 +125,11 @@ internal sealed class PreviewTiming : IDisposable
     internal static int Rate(int choice, double nominal) =>
         choice is 30 or 60 ? choice : nominal >= 40 && Environment.ProcessorCount >= 4 ? 60 : 30;
 
-    public void Dispose() => timer.Dispose();
+    public void Dispose()
+    {
+        cancellation.Dispose();
+        armed?.Unregister(null);
+        Cancel();
+        timer.Dispose();
+    }
 }

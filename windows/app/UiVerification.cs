@@ -389,6 +389,12 @@ internal sealed partial class Editor
         {
             clock.Align(1);
             Assert(clock.Skip(50, 60) && !clock.Skip(51, 60) && !clock.Skip(120, 60), "preview catch-up");
+            for (int i = 0; i < 40; ++i)
+            {
+                double deadline = clock.Elapsed + .003;
+                await clock.Until(deadline).WaitAsync(TimeSpan.FromSeconds(2));
+                Assert(clock.Elapsed >= deadline - .001, "timer fired before the active deadline");
+            }
             var waiting = clock.Until(10);
             stop.Cancel();
             try { await waiting; throw new Exception("timer ignored cancellation"); } catch (OperationCanceledException) { }
@@ -1180,15 +1186,26 @@ internal sealed partial class Editor
         Assert((checkFrames.Submitted, checkFrames.Observed, checkFrames.Unconfirmed, checkFrames.Skipped, checkFrames.Held)
             == (5, 2, 3, 2, 10), "preview coalescing, static holds, skips or replay counted incorrectly");
         TogglePreviewStats();
-        SetTime(.4); PlayAt(60);
-        for (int i = 0; i < 160 && playing && seek.Value < .75; ++i) await Task.Delay(50);
-        Assert(seek.Value >= .75, "playhead failed to advance"); PausePlayer();
+        SetTime(.4);
+        long requestedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        PlayAt(60);
+        for (int i = 0; i < 300 && playing && seek.Value < 2.1; ++i) await Task.Delay(25);
+        Assert(seek.Value >= 2.1, "playhead failed to advance");
+        double launchMs = System.Diagnostics.Stopwatch.GetElapsedTime(requestedAt, previewBegan).TotalMilliseconds;
+        double runningMs = System.Diagnostics.Stopwatch.GetElapsedTime(previewBegan).TotalMilliseconds;
+        var measured = previewBitmap!;
+        PausePlayer();
         await Ready();
         Assert(!observingPreview && previewCounts is { Submitted: > 0 } && previewCounts.Observed <= previewCounts.Submitted &&
             previewReport.Text.Contains("WPF") && previewReport.IsVisible, "preview report or cancellation");
         Capture("preview-stats");
         log($"PASS WPF 60 target: {previewCounts!.Submitted} submitted, {previewCounts.Observed} callbacks, " +
             $"{previewCounts.Unconfirmed} unconfirmed, {previewCounts.Skipped} skipped, {previewCounts.Held} held");
+        Assert(previewCounts.Submitted + previewCounts.Held + previewCounts.Skipped >= 103 &&
+            previewCounts.Observed + previewCounts.Unconfirmed == previewCounts.Submitted &&
+            launchMs >= 0 && runningMs > 0, "preview accounting");
+        log($"PASS WPF {measured.PixelWidth}x{measured.PixelHeight}, from Play to first frame {launchMs:F1} ms, " +
+            $"{runningMs:F1} ms active, {1000 * previewCounts.Submitted / runningMs:F2} updates/s");
         TogglePreviewStats();
         Assert(!observingPreview && previewCounts == null && !previewReport.IsVisible, "preview stats did not turn off");
         log("PASS playback advanced to " + Timecode(seek.Value) + " at a 60 FPS target");

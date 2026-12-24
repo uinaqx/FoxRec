@@ -39,7 +39,7 @@ if ($stepHashes.Count -ne 6 -or ($stepHashes | Sort-Object -Unique | Measure-Obj
     throw 'Frame stepping returned different pixels'
 }
 Write-Host "PASS 24 directional 720p steps match across all six runs $($stepHashes[0])"
-$summary = foreach ($metric in @('Cached 720p','Scrub 720p','Step 24','Composite 1080p','Aurora 1080p','Dense 3000 cuts','screen','hold','example','camera-cuts','jump-cuts')) {
+$summary = foreach ($metric in @('Cached 720p','Scrub 720p','Step 24','Overlay recovery','Composite 1080p','Aurora 1080p','Dense 3000 cuts','screen','hold','example','camera-cuts','jump-cuts')) {
     if ($measurements.old[$metric].Count -ne 3 -or $measurements.new[$metric].Count -ne 3) { throw "Missing result for $metric" }
     $old = ($measurements.old[$metric] | Sort-Object)[1]
     $new = ($measurements.new[$metric] | Sort-Object)[1]

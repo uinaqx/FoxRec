@@ -15,6 +15,7 @@ internal sealed partial class Composer
         internal double Time;
     }
     readonly Dictionary<Guid, StreamState> streams = [];
+    internal int LayerDecoderStarts { get; private set; }
     void DisposeLayers()
     {
         ClearCaptionBoxes();
@@ -120,7 +121,13 @@ internal sealed partial class Composer
         if (streams.TryGetValue(item.Id, out var previous))
         {
             if (Math.Abs(source - previous.Time) < .00001) return previous.Decoder.Frame;
-            if (Math.Abs(source - previous.Time - step) < .00002 && Math.Abs(previous.Step - step) < .00002)
+            // Preview can intentionally omit a late composite. The overlay's
+            // own pipe has not advanced during that time. Consume a bounded,
+            // frame-aligned gap instead of starting FFmpeg again on every
+            // recovery tick. Keep exact seeking for a rate or phase change.
+            double gap = source - previous.Time - step;
+            if (step > 0 && Math.Abs(previous.Step - step) < .0000001 &&
+                (Math.Abs(gap) < .000001 || previous.Decoder.CrossGap(gap, 1 / step)))
             {
                 previous.Decoder.Next(); previous.Time = source;
                 return previous.Decoder.Frame;
@@ -138,6 +145,7 @@ internal sealed partial class Composer
             if (CachedLayersOnly || fast) { LayersReady = false; return null; }
         }
         var decoder = new Decoder(path, source, sw, sh, step > 0 ? 1 / step : 30, ct, alpha: item.Kind == "html", single: step == 0);
+        ++LayerDecoderStarts;
         streams.Add(item.Id, new(decoder, step) { Time = source });
         if (!decoder.Next()) throw new IOException(L.Text($"无法解码 {asset.Name}", $"Cannot decode {asset.Name}"));
         if (fps == 0) RememberLayerFrame(key, decoder.Frame);
