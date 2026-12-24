@@ -18,6 +18,7 @@ internal sealed partial class Editor
     void ConnectCanvas()
     {
         ConnectLayerOutline();
+        ConnectDirectZoom();
         stageHost.Children.Add(canvasGuides);
         Point? anchor = null;
         string? mode = null;
@@ -56,6 +57,53 @@ internal sealed partial class Editor
             return closest;
         }
 
+        bool CameraHit(Clip clip, double t, Scene camera, Point position, out double cameraX, out double cameraY, out Layer? slotLayer)
+        {
+            cameraX = cameraY = .5;
+            slotLayer = null;
+            if (doc == null) return false;
+            double inset = (clip.PrimaryCamera || camera.CameraFullscreen) ? new VideoInsetTrack(doc).At(seek.Value) : -1;
+            bool primaryAsCamera = VideoInsetTrack.UsePrimary(doc, clip, t, seek.Value, inset);
+            if (!camera.CameraHidden && (primaryAsCamera || File.Exists(doc.Track(clip, "camera.mp4"))))
+            {
+                var meta = Tools.Probe(doc.Track(clip, primaryAsCamera ? "screen.mp4" : "camera.mp4"));
+                double zoom = 1;
+                var screen = doc.SceneAt(clip, t);
+                if (!primaryAsCamera && !screen.ScreenHidden && (camera.CameraScaleDuringZoom != 1 || clip.Scene.CameraScaleDuringZoom != 1))
+                {
+                    using var view = new Composer(doc);
+                    zoom = (1 - Math.Clamp(screen.Crop, 0, .4) * 2) / view.InspectCamera(seek.Value).Span;
+                }
+                var pose = CameraLayout.Display(doc, clip, t, camera, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H, inset, zoom);
+                cameraWidth = pose.Box.Width; cameraHeight = pose.Box.Height;
+                if (Composer.SlotAt(doc, seek.Value) is { } slot && pose.Opacity > .001)
+                {
+                    var frame = Composer.CameraFrame(doc, seek.Value, (float)still.ActualWidth, (float)still.ActualHeight, pose, camera);
+                    using var aperture = ContinuousCorners.Create(frame.Box, frame.Radius, frame.Decoration < .99999f);
+                    if (frame.Angle != 0)
+                        aperture.Transform(SkiaSharp.SKMatrix.CreateRotationDegrees(frame.Angle, frame.Box.MidX, frame.Box.MidY));
+                    if (aperture.Contains((float)position.X, (float)position.Y))
+                    {
+                        slotLayer = slot.Layer;
+                        return true;
+                    }
+                    pose = pose with { Opacity = 0 };
+                }
+                if (doc.Opening is { Enabled: true } opening && seek.Value < opening.Duration)
+                {
+                    var entry = opening.At(primaryAsCamera ? "screen" : "camera", opening.Participants(doc), seek.Value);
+                    pose = pose with { Box = entry.Move(pose.Box, (float)still.ActualWidth, (float)still.ActualHeight),
+                        Radius = pose.Radius * (float)entry.Scale,
+                        Opacity = pose.Opacity * (float)entry.Opacity };
+                }
+                cameraX = pose.Box.MidX / Math.Max(1, still.ActualWidth);
+                cameraY = pose.Box.MidY / Math.Max(1, still.ActualHeight);
+                using var cameraPath = ContinuousCorners.Create(pose.Box, pose.Radius);
+                return pose.Opacity > .001 && cameraPath.Contains((float)position.X, (float)position.Y);
+            }
+            return false;
+        }
+
         still.MouseLeftButtonDown += (_, e) =>
         {
             if (doc == null || operation != null || Index < 0) return;
@@ -83,47 +131,12 @@ internal sealed partial class Editor
                 anchor = pt; still.CaptureMouse(); e.Handled = true; return;
             }
             var camera = doc.EffectAt(EffectKind.Camera, t, clip.Group)?.Scene ?? clip.Scene;
-            bool hitCamera = false;
-            double cameraX = .5, cameraY = .5;
-            double inset = (clip.PrimaryCamera || camera.CameraFullscreen) ? new VideoInsetTrack(doc).At(seek.Value) : -1;
-            bool primaryAsCamera = VideoInsetTrack.UsePrimary(doc, clip, t, seek.Value, inset);
-            if (!camera.CameraHidden && (primaryAsCamera || File.Exists(doc.Track(clip, "camera.mp4"))))
+            bool hitCamera = CameraHit(clip, t, camera, position, out double cameraX, out double cameraY, out Layer? slotLayer);
+            if (slotLayer != null)
             {
-                var meta = Tools.Probe(doc.Track(clip, primaryAsCamera ? "screen.mp4" : "camera.mp4"));
-                double zoom = 1;
-                var screen = doc.SceneAt(clip, t);
-                if (!primaryAsCamera && !screen.ScreenHidden && (camera.CameraScaleDuringZoom != 1 || clip.Scene.CameraScaleDuringZoom != 1))
-                {
-                    using var view = new Composer(doc);
-                    zoom = (1 - Math.Clamp(screen.Crop, 0, .4) * 2) / view.InspectCamera(seek.Value).Span;
-                }
-                var pose = CameraLayout.Display(doc, clip, t, camera, (float)still.ActualWidth, (float)still.ActualHeight, meta.W / (double)meta.H, inset, zoom);
-                cameraWidth = pose.Box.Width; cameraHeight = pose.Box.Height;
-                if (Composer.SlotAt(doc, seek.Value) is { } slot && pose.Opacity > .001)
-                {
-                    var frame = Composer.CameraFrame(doc, seek.Value, (float)still.ActualWidth, (float)still.ActualHeight, pose, camera);
-                    using var aperture = ContinuousCorners.Create(frame.Box, frame.Radius, frame.Decoration < .99999f);
-                    if (frame.Angle != 0)
-                        aperture.Transform(SkiaSharp.SKMatrix.CreateRotationDegrees(frame.Angle, frame.Box.MidX, frame.Box.MidY));
-                    if (aperture.Contains((float)position.X, (float)position.Y))
-                    {
-                        SelectLayer(slot.Layer);
-                        e.Handled = true;
-                        return;
-                    }
-                    pose = pose with { Opacity = 0 };
-                }
-                if (doc.Opening is { Enabled: true } opening && seek.Value < opening.Duration)
-                {
-                    var entry = opening.At(primaryAsCamera ? "screen" : "camera", opening.Participants(doc), seek.Value);
-                    pose = pose with { Box = entry.Move(pose.Box, (float)still.ActualWidth, (float)still.ActualHeight),
-                        Radius = pose.Radius * (float)entry.Scale,
-                        Opacity = pose.Opacity * (float)entry.Opacity };
-                }
-                cameraX = pose.Box.MidX / Math.Max(1, still.ActualWidth);
-                cameraY = pose.Box.MidY / Math.Max(1, still.ActualHeight);
-                using var cameraPath = ContinuousCorners.Create(pose.Box, pose.Radius);
-                hitCamera = pose.Opacity > .001 && cameraPath.Contains((float)position.X, (float)position.Y);
+                SelectLayer(slotLayer);
+                e.Handled = true;
+                return;
             }
             foreach (var item in doc.Layers.AsEnumerable().Reverse())
             {
@@ -173,8 +186,25 @@ internal sealed partial class Editor
             else framing = false;
             if (mode == null && tabKey == "运镜" && !overview)
             {
-                mode = "motion";
-                baseX = pt.X; baseY = pt.Y;
+                var activeZoom = doc.EffectAt(EffectKind.Motion, t, clip.Group);
+                if (activeZoom is { DirectZoom: true } && activeZoom.Id == selectedEffect)
+                {
+                    // Treat the enlarged scene like a photograph. Drag the pixels
+                    // under the hand, leaving the focus in cropped source units.
+                    using var view = new Composer(doc);
+                    var projection = view.ScreenMatrix(seek.Value, (float)still.ActualWidth, (float)still.ActualHeight);
+                    if (!projection.TryInvert(out var inverse)) return;
+                    var crop = Composer.SourceCrop(doc.SceneAt(clip, t));
+                    toSource = SkiaSharp.SKMatrix.Concat(SkiaSharp.SKMatrix.CreateScale(-1 / crop.Width, -1 / crop.Height), inverse);
+                    var current = view.InspectCamera(seek.Value);
+                    baseX = current.Left + current.Span / 2; baseY = current.Top + current.Span / 2;
+                    target = activeZoom.Scene; mode = "lens";
+                }
+                else
+                {
+                    mode = "motion";
+                    baseX = pt.X; baseY = pt.Y;
+                }
             }
             if (mode == null)
             {
@@ -231,6 +261,11 @@ internal sealed partial class Editor
                     target.CameraPanX = Math.Clamp(baseX - dx * 3, 0, 1);
                     target.CameraPanY = Math.Clamp(baseY - dy * 3, 0, 1);
                 }
+                if (mode == "lens" && target != null)
+                {
+                    target.FollowCursor = target.AutoZoom = target.ClickFocus = false;
+                    target.FocusX = x; target.FocusY = y;
+                }
                 if (mode == "motion")
                 {
                     var s = EnsureMotionEffectForEdit().Scene;
@@ -261,34 +296,44 @@ internal sealed partial class Editor
             moved = false; mode = null;
         };
         still.MouseLeftButtonUp += (_, _) => { if (still.IsMouseCaptured) still.ReleaseMouseCapture(); };
-        still.MouseWheel += (_, e) =>
+        still.PreviewMouseWheel += (sender, e) =>
         {
-            if (doc == null || Index < 0 || operation != null) return;
-            double factor = e.Delta > 0 ? 1.06 : 1 / 1.06;
+            if (doc == null || Index < 0 || operation != null || anchor != null || e.Delta == 0 ||
+                sourcePreview != null || cropSurface != null || pendingUndo != null || isTimelineDragging) return;
+            double factor = Math.Pow(1.06, Math.Clamp(e.Delta / 120d, -10, 10));
+            var pointer = e.GetPosition(still);
+            var (index, source) = doc.Map(seek.Value);
+            var clip = doc.Clips[index];
+            var camera = doc.EffectAt(EffectKind.Camera, source, clip.Group)?.Scene ?? clip.Scene;
             if (selectedCue != null && CaptionRect(e.GetPosition(still), selectedCue) != null)
             {
                 CommitScene(() => doc.CaptionStyle.Scale = Math.Clamp(doc.CaptionStyle.Scale * factor, .3, 2.5), true);
                 if (sideMode == "captions" && captionStyleOpen) RenderSidePanel();
             }
-            else if (ActiveLayer is { } current && current.Kind != "audio")
+            else if (ActiveLayer is { } current && current.Kind != "audio" && current.Start <= seek.Value &&
+                current.End > seek.Value && LayerRect(current).Contains(pointer) &&
+                (current.Kind != "video" || VideoTarget(current) is not { } shape || shape.FillContains(pointer)))
             {
                 var pose = current.Pose(seek.Value);
                 CommitScene(() => ScaleLayer(current, pose.Size, pose.Height, factor, seek.Value), true);
                 if (current.Keys != null) DrawLanes();
             }
-            else if (tabKey == "摄像头" && !overview)
+            else if (tabKey == "摄像头" && !overview && (framing ||
+                CameraHit(clip, source, camera, pointer, out _, out _, out _)))
             {
-                var s = ActiveEffect?.Scene ?? doc.Clips[Index].Scene;
+                var s = camera;
                 CommitScene(() =>
                 {
                     if (framing) s.CameraZoom = Math.Clamp(s.CameraZoom * factor, 1, 4);
                     else s.CameraSize = Math.Clamp(s.CameraSize * factor, .05, .8);
                 }, true);
             }
-            else if (tabKey == "运镜" && !overview)
-                CommitScene(() => { var s = EnsureMotionEffectForEdit().Scene;
+            else if (tabKey == "运镜" && !overview && ActiveEffect is { } chosen &&
+                (chosen.IsIndependentMotion || chosen.Scene.MotionMode == "screen3D") &&
+                chosen.Group == clip.Group && source >= chosen.Start && source < chosen.End)
+                CommitScene(() => { var s = chosen.Scene;
                     s.Zoom = s.MovesCard ? Math.Clamp(s.Zoom * factor, .2, 4) : Math.Clamp(s.Zoom * factor, 1, 6); }, true);
-            else return;
+            else if (!ZoomScreen(pointer, e.Delta)) return;
             e.Handled = true;
         };
     }

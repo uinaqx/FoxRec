@@ -242,7 +242,7 @@ internal sealed partial class Composer : IDisposable
 
             double rel = (source - cur.Origin) / clip.Speed;
             double dur = Math.Max(.05, (cur.Finish - cur.Origin) / clip.Speed);
-            double reqEnter = cur.Scene.EnterDuration > .01 ? cur.Scene.EnterDuration : (prevSpan != null ? .7 : 0);
+            double reqEnter = cur.Scene.EnterDuration > .01 || cur.DirectZoom ? cur.Scene.EnterDuration : (prevSpan != null ? .7 : 0);
             double rawEnter = Math.Clamp(reqEnter, 0, 3);
             double rawExit = touchesNext ? 0 : Math.Clamp(cur.Scene.ExitDuration, 0, 3);
             double scale = rawEnter + rawExit > dur && rawEnter + rawExit > 0.001 ? dur / (rawEnter + rawExit) : 1.0;

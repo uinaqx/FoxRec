@@ -122,6 +122,9 @@ internal sealed partial class Editor
         VerifyAreaPicker(output);
         log("PASS physical pixel entry, scaled display coordinates, linked width and height, edge resizing, presets, Space and Escape");
         VerifyPresentation(d);
+        VerifyDirectZoom(d, output);
+        await Ready(true);
+        log("PASS direct canvas wheel, pointer focus and visible first frame, one undo per burst, retiming, last frame, hidden lane and independent 3D");
         Assert(PreviewTiming.Fit((3840, 2160), 1080, 600, 60) == (1152, 648) &&
             PreviewTiming.Fit((3840, 2160), 3840, 2160, 60) == (1600, 900) &&
             PreviewTiming.Fit((2160, 3840), 2160, 3840, 30) == (1080, 1920) &&

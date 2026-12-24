@@ -68,12 +68,13 @@ internal sealed partial class Editor : Window
         RefreshLayerOutline();
     }
 
-    void ScheduleSave()
+    void ScheduleSave(bool deferSnapshot = false)
     {
         if (doc == null) return;
         revision = Guid.NewGuid().ToString("N");
         ReviewRevisionChanged();
-        var snapshot = doc.Snapshot();
+        var project = doc;
+        var snapshot = deferSnapshot ? null : project.Snapshot();
         saveCts?.Cancel();
         dirty = true; saveError = null; SaveStatus();
         var cts = saveCts = new CancellationTokenSource();
@@ -84,6 +85,8 @@ internal sealed partial class Editor : Window
             try
             {
                 await Task.Delay(250, token);
+                if (token.IsCancellationRequested || doc != project) return;
+                snapshot ??= project.Snapshot();
                 bool journaled = await Task.Run(() =>
                 {
                     lock (saveGate) return snapshot.SaveDocument(token, true);
@@ -984,6 +987,8 @@ internal sealed partial class Editor : Window
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.K && ActiveLayer is { } current) ToggleKey(current);
         else if (ctrl && e.Key == Key.I) PickAssets();
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null) MarkRange(e.Key == Key.I);
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Z && doc != null)
+            ZoomScreen(new Point(still.ActualWidth / 2, still.ActualHeight / 2), 120);
         else if (!ctrl && e.Key == Key.M) AddMarker();
         else if (!ctrl && e.Key is Key.OemOpenBrackets or Key.OemCloseBrackets) MoveToMarker(e.Key == Key.OemOpenBrackets ? -1 : 1);
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.A or Key.B or Key.V) ChooseTimelineTool(e.Key == Key.B ? "cut" : "select");

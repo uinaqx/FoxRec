@@ -24,6 +24,8 @@ public sealed record EffectSpan
     public Guid? LayoutLink { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public MotionSlice? Timing { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DirectZoom { get; init; }
     internal double Origin => Start - Math.Max(0, Timing?.Before ?? 0);
     internal double Finish => End + Math.Max(0, Timing?.After ?? 0);
     internal double Phase(double fraction, bool leave = false)
@@ -295,6 +297,7 @@ internal sealed partial class Editor
 
     void DrawLanes()
     {
+        directZoomLabel = null;
         effectLanes.Children.Clear();
         effectGutter.Children.Clear();
         laneLayouts.Clear();
@@ -478,6 +481,7 @@ internal sealed partial class Editor
                         Child = inner, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
                     };
                     AutomationProperties.SetName(pill, SpanTitle(span));
+                    if (span.Kind == EffectKind.Motion && isSel && i == Index) directZoomLabel = label;
                     pill.ClipToBounds = true;
                     pill.SizeChanged += (_, _) =>
                     {

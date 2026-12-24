@@ -423,6 +423,7 @@ internal sealed partial class Editor
         Row("F11  ·  Esc", "进入、退出全屏预览", "Full-screen preview, exit");
         Row("Ctrl + L", "循环播放选区或当前片段", "Loop range or current clip");
         Row(Text("Ctrl + 滚轮或双指捏合", "Ctrl + wheel or pinch"), "缩放时间线并保持指针位置", "Zoom at the pointer");
+        Row(Text("画面上滚轮 · Z", "Canvas wheel · Z"), "直接添加缩放，拖动画面调整焦点，滚回原大移除本段", "Zoom at the pointer or center. Drag to reframe. Scroll back to 1× to remove.");
         Row("M  ·  [ / ]", "添加、跳转标记", "Add or navigate markers");
         Row("Ctrl + ＋ / − / 0", "时间线缩放、适应", "Timeline zoom and fit");
         Group(Text("项目与导出", "Projects and export"));
