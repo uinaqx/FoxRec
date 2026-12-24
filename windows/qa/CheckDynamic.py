@@ -93,7 +93,8 @@ def verify(folder, fps, seconds, tools):
               "incorrect WGC update counters")
     if "writerDropped" in stats:
         check(stats["writerDropped"] == stats["samples"] - stats["submitted"] and
-              stats["missed"] + stats["samples"] == round(span * fps), "inconsistent delivery counters")
+              stats["missed"] + stats["samples"] == round(stats["seconds"] * fps), "inconsistent delivery counters")
+        check(abs(stats["seconds"] - span) < .035, "video duration disagrees with the sampling clock")
         check(stats["resourceSamples"] > 0 and 0 <= stats["cpuPeak"] <= 100 and
               0 <= stats["systemCpuPeak"] <= 100 and stats["peakMiB"] > 0, "bad load statistics")
     fresh = [0.0] + [t for i, t in enumerate(times) if i > 0 and ids[i] > ids[i - 1]] + [span]

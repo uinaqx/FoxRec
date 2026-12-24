@@ -16,7 +16,11 @@ static int observe(fs::path output, HWND window, DWORD producer, int interval) {
     DWORD owner{};
     if (!GetWindowThreadProcessId(window, &owner) || owner != producer ||
         !GetClassNameW(window, cls, 64) || wcscmp(cls, L"FoxRecDynamicChart") ||
-        !fs::is_directory(output) || !fs::is_empty(output)) return 2;
+        !fs::is_directory(output)) return 2;
+    // The chart creates presented.csv immediately after CreateProcess.
+    // Its presence is independent of the observer's initialization order.
+    for (const auto& entry : fs::directory_iterator(output))
+        if (entry.path().filename() != L"presented.csv" || !entry.is_regular_file()) return 2;
     winrt::handle parent(OpenProcess(SYNCHRONIZE, FALSE, producer));
     if (!parent) return 2;
     auto api = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();

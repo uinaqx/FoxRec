@@ -168,7 +168,12 @@ int wmain(int argc, wchar_t** argv) {
         while (true) {
             MSG m{};
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
-            if (!IsWindowVisible(window) || IsIconic(window) || WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT)
+            if (WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT) {
+                DWORD status = 1;
+                GetExitCodeProcess(pi.hProcess, &status);
+                throw std::runtime_error("Capture process exited before stop with code " + std::to_string(status));
+            }
+            if (!IsWindowVisible(window) || IsIconic(window))
                 throw std::runtime_error("Interrupted moving chart");
             if (!epoch) {
                 if (now() - started > 25 * ticks) throw std::runtime_error("Startup timeout");
