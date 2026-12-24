@@ -22,6 +22,10 @@ def verify(folder, tools, adaptive=False):
     report = json.loads((folder / "capture-stats.json").read_text())
     check(report["writer"] == "media-foundation", "expected native Media Foundation writer")
     if adaptive:
+        if folder.name == "gpu":
+            check(report["gpuConverted"] == 300 and report["pixelFormat"] == "nv12",
+                  "not all 300 Direct3D frames reached the native sink")
+            print("Checking alternating D3D11 and CPU pictures with two padding bytes per row")
         check(report["timing"] == "source" and report["samples"] == 600 and report["targetFps"] == 60,
               "expected original timestamps")
     else:
@@ -88,5 +92,6 @@ if __name__ == "__main__":
     if len(sys.argv) == 3:
         verify(Path(sys.argv[1]), Path(sys.argv[2]))
         verify(Path(sys.argv[1]) / "source", Path(sys.argv[2]), adaptive=True)
+        verify(Path(sys.argv[1]) / "gpu", Path(sys.argv[2]), adaptive=True)
     else:
         unittest.main()

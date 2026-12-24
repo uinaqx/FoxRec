@@ -191,7 +191,7 @@ class ScreenOutput {
     bool adaptive = false;
     com_ptr<IMFMediaBuffer> pending;
     SourceClock sourceClock;
-    long long same = 0;
+    long long same = 0, gpuFrames = 0;
 
     void submit(IMFMediaBuffer* buffer, long long pts, long long duration) {
         com_ptr<IMFSample> sample;
@@ -224,7 +224,10 @@ public:
         software = std::make_unique<SoftwareEncoder>(w, h, fps, useHevc);
     }
 
-    bool update(const FrameLayout& layout, const BYTE* pixels, size_t pitch) {
+    bool acceptsNV12() const noexcept { return nv12; }
+    bool update(const FrameLayout& layout, const BYTE* pixels, size_t pitch, bool compact = false) {
+        if (compact && (!nv12 || layout.srcW != layout.width || layout.srcH != layout.height || pitch < size_t(layout.width)))
+            throw std::runtime_error("Invalid GPU conversion dimensions");
         const auto area = static_cast<DWORD>(layout.width * layout.height);
         const auto bytes = nv12 ? area * 3 / 2 : area * 4;
         if (software || (nv12 && (layout.width != layout.srcW || layout.height != layout.srcH))) {
@@ -237,7 +240,13 @@ public:
         auto buffer = buffers.acquire(bytes);
         BYTE* dest = nullptr;
         check_hresult(buffer->Lock(&dest, nullptr, nullptr));
-        if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
+        if (compact) {
+            ++gpuFrames;
+            if (pitch == size_t(layout.width)) std::memcpy(dest, pixels, bytes);
+            else for (int row = 0; row < layout.height * 3 / 2; ++row)
+                std::memcpy(dest + size_t(row) * layout.width, pixels + size_t(row) * pitch, layout.width);
+        }
+        else if (nv12) planar::convert<true>(pixels, layout.width, layout.height, dest, pitch);
         else layout.copy(dest, pixels, pitch);
         bool identical = false;
         if (adaptive && pending) {
@@ -290,6 +299,7 @@ public:
             << ",\"prefetched\":" << timing.prefetched << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
             << ",\"mapped\":" << timing.readback.count
+            << ",\"gpuConverted\":" << gpuFrames
             << ",\"readbackMs\":" << timing.readback.meanMs() << ",\"readbackP95Ms\":" << timing.readback.p95Ms()
             << ",\"convertMs\":" << timing.conversion.meanMs() << ",\"convertP95Ms\":" << timing.conversion.p95Ms()
             << ",\"slowWrites\":" << timing.slowWrites << ",\"maxWriteMs\":" << timing.maxWrite / 1e4

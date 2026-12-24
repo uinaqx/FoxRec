@@ -97,10 +97,12 @@ internal sealed class RecordingDetails
                     stats.Add((Text("等待到新画面 / 无更新", "Late updates / no updates"), $"{waited} / {held}"));
                     if (Counter("mapped", out var countMapped) && countMapped > 0 && countMapped == Number(video, "updated"))
                     {
+                        if (Counter("gpuConverted", out var accelerated) && accelerated <= countMapped)
+                            stats.Add((Text("GPU 转换 / 总回读", "GPU converted / total reads"), $"{accelerated} / {countMapped}"));
                         string Cost(string key) => $"{Number(video, key + "Ms"):0.##} / " +
                             (Number(video, key + "P95Ms") >= 50 ? "≥50" : $"{Number(video, key + "P95Ms"):0.##}") + " ms";
                         stats.Add((Text("画面回读 · 均值 / P95", "Readback · mean / P95"), Cost("readback")));
-                        stats.Add((Text("像素转换 · 均值 / P95", "Conversion · mean / P95"), Cost("convert")));
+                        stats.Add((Text("像素处理 · 均值 / P95", "Pixel processing · mean / P95"), Cost("convert")));
                     }
                 }
                 if (Counter("slowWrites", out var slow))

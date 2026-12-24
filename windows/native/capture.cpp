@@ -4,6 +4,7 @@
 #include "software.h"
 #include "resume.h"
 #include "presentation.h"
+#include "planar_gpu.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
@@ -170,7 +171,7 @@ struct CaptureScheduling {
     ~CaptureScheduling() { if (handle) AvRevertMmThreadCharacteristics(handle); }
 };
 
-void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource, unsigned presentation) {
+void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool followSource, unsigned presentation, bool gpuColor) {
     DWORD originalPID = 0;
     if (t.window) GetWindowThreadProcessId(t.window, &originalPID);
     GraphicsCaptureItem item{nullptr};
@@ -246,6 +247,8 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     if (compatibility) desktop = std::make_unique<DesktopCopy>();
     FrameLayout layout;
     com_ptr<ID3D11Texture2D> staging;
+    std::unique_ptr<gpu420::Converter> compact;
+    bool stagedPlanar = false;
     const bool region = t.width > 0 || t.height > 0;
     auto prepare = [&] {
         int sw = region ? w : (size.Width & ~1);
@@ -264,7 +267,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
     prepare();
     // Issue the readback immediately after an early presentation, returning
     // the WGC buffer to Windows while the transfer overlaps the timer wait.
-    // Keep exactly one staging texture, owned by this thread.
+    // The CPU staging texture also handles in-flight resize and GPU fallback.
     auto stage = [&](const Direct3D11CaptureFrame& frame, long long due = 0) {
         com_ptr<ID3D11Texture2D> tex;
         check_hresult(frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()
@@ -272,7 +275,10 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         D3D11_BOX box{UINT(t.x), UINT(t.y), 0, UINT(t.x + layout.srcW), UINT(t.y + layout.srcH), 1};
         stagedTime = frame.SystemRelativeTime().count();
         auto beginCopy = clock100();
-        context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, tex.get(), 0, &box);
+        stagedPlanar = compact && layout.srcW == w && layout.srcH == h;
+        ID3D11Texture2D* input = stagedPlanar ? compact->image.get() : staging.get();
+        context->CopySubresourceRegion(input, 0, 0, 0, 0, tex.get(), 0, &box);
+        if (stagedPlanar) compact->convert(context.get());
         // With a complete early frame and at least 2 ms before the next
         // sample, submit the queued copy before sleeping. A near-deadline
         // Map already flushes the context, so do not pay for a second flush.
@@ -302,6 +308,17 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         close(pool);
     };
     ScreenOutput movie(w, h, fps, compatibility, followSource);
+    if (gpuColor && movie.acceptsNV12() && gpu420::hardware(gpu.get()) &&
+        int64_t(w) * h >= 1280 * 720 && int64_t(w) * h <= 4096 * 2304) {
+        try {
+            compact = gpu420::Converter::create(gpu.get(), context.get(), w, h);
+            if (!compact) report("GPU colour self-test did not match. Using CPU conversion.");
+        } catch (const winrt::hresult_error&) {
+            report("GPU colour conversion unavailable. Using CPU conversion.");
+        } catch (const std::bad_alloc&) {
+            report("GPU colour conversion unavailable. Using CPU conversion.");
+        }
+    }
     std::ofstream csv(folder / L"pointer.csv");
     csv << "time,x,y,buttons,visible,shape\n" << std::fixed << std::setprecision(6);
     // One aggregate per active second. No wall clock, window titles, device
@@ -443,12 +460,26 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility, bool
         if (staged) {
             D3D11_MAPPED_SUBRESOURCE map{};
             auto beginMap = clock100();
-            check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
+            ID3D11Resource* resource = staging.get();
+            if (stagedPlanar) resource = compact->staging.get();
+            auto mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
+            if (FAILED(mapped) && stagedPlanar) {
+                // The private input still contains this presentation. Retry
+                // the very same pixels on the CPU, then stay on that path.
+                context->CopyResource(staging.get(), compact->image.get());
+                compact.reset();
+                stagedPlanar = false;
+                report("GPU colour readback failed. Using CPU conversion.");
+                resource = staging.get();
+                mapped = context->Map(resource, 0, D3D11_MAP_READ, 0, &map);
+            }
+            check_hresult(mapped);
             auto mappedAt = clock100();
             timing.readback.add(copyCost + mappedAt - beginMap);
-            try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData), map.RowPitch); }
-            catch (...) { context->Unmap(staging.get(), 0); throw; }
-            context->Unmap(staging.get(), 0);
+            try { changed = movie.update(layout, static_cast<const BYTE*>(map.pData),
+                                         stagedPlanar ? compact->stride : map.RowPitch, stagedPlanar); }
+            catch (...) { context->Unmap(resource, 0); throw; }
+            context->Unmap(resource, 0);
             timing.conversion.add(clock100() - mappedAt);
             staged = false;
             ++delivered;
@@ -587,9 +618,11 @@ int wmain(int argc, wchar_t** argv) {
             audioApplication = observed;
         }
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+        const auto mode = argc >= 20 ? std::wstring_view(argv[19]) : std::wstring_view{};
         if (cameraOnly) recordCamera(_wtoi(argv[9]), parent.get());
         else record(t, rate, _wtoi(argv[9]), parent.get(), kind == L"desktop",
-                    argc >= 20 && std::wstring_view(argv[19]) == L"source", argc >= 21 ? _wtoi(argv[20]) : 0);
+                    mode == L"source" || mode == L"source-cpu", argc >= 21 ? _wtoi(argv[20]) : 0,
+                    mode != L"fixed-cpu" && mode != L"source-cpu");
         SetThreadExecutionState(ES_CONTINUOUS);
         MFShutdown();
         return 0;

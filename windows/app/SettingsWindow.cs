@@ -42,6 +42,7 @@ internal sealed partial class AppSettingsData
     public bool CompactWindow { get; set; }
     public bool CompatibilityCapture { get; set; }
     public bool SourceTiming { get; set; } = true;
+    public bool GpuCaptureColor { get; set; } = true;
     public string RenderDevice { get; set; } = "";
     public string MicDevice { get; set; } = "";
     public string CameraDevice { get; set; } = "";
@@ -176,6 +177,7 @@ internal static partial class SettingsStore
     public static bool CaptureHevc { get => data.CaptureHevc; set { data.CaptureHevc = value; Save(); } }
     public static bool CompatibilityCapture { get => data.CompatibilityCapture; set { data.CompatibilityCapture = value; Save(); } }
     public static bool SourceTiming { get => data.SourceTiming; set { data.SourceTiming = value; Save(); } }
+    public static bool GpuCaptureColor { get => data.GpuCaptureColor; set { data.GpuCaptureColor = value; Save(); } }
     public static bool CompactWindow { get => data.CompactWindow; set { data.CompactWindow = value; Save(); } }
     internal static string? RecordingPreset { get => data.RecordingPreset; set { data.RecordingPreset = value; Save(); } }
     public static bool HardwareExport { get => data.HardwareExport; set { data.HardwareExport = value; Save(); } }
@@ -379,6 +381,10 @@ internal sealed partial class SettingsWindow : Window
                         "Samples at the selected rate and reuses the previous picture when there is no update."))
             ]));
             page.Children.Add(DS.Section(Text("录制选项", "Recording options"), [
+                DS.ToggleRow(Text("使用 GPU 转换录制画面颜色", "GPU color conversion for capture"), SettingsStore.GpuCaptureColor,
+                    v => SettingsStore.GpuCaptureColor = v),
+                DS.InfoNote("info", Text("标准录屏自动检测 Direct3D 11 显卡。校验不通过时改用 CPU。可在录制详情查看实际使用情况。",
+                    "Checks the hardware Direct3D 11 adapter before screen capture. Falls back to CPU. See recording details for usage.")),
                 DS.ToggleRow(Text("悬浮摄像头预览", "Floating camera preview"), SettingsStore.ShowCameraPreview, v => SettingsStore.ShowCameraPreview = v),
                 DS.Segmented(CameraMonitor.Shapes(), SettingsStore.CameraShape, v =>
                 { SettingsStore.CameraShape = v; Render(); }, insideTile: true),

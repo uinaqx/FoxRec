@@ -316,7 +316,8 @@ internal sealed class RecordingBar : Window
         psi.ArgumentList.Add(preview?.Name ?? "");
         psi.ArgumentList.Add(stats?.Name ?? "");
         psi.ArgumentList.Add((mask & 4) != 0 ? SettingsStore.Studio.Height.ToString() : "0");
-        psi.ArgumentList.Add(backend is "monitor" or "window" && (sourceTiming ?? SettingsStore.SourceTiming) ? "source" : "fixed");
+        string timing = backend is "monitor" or "window" && (sourceTiming ?? SettingsStore.SourceTiming) ? "source" : "fixed";
+        psi.ArgumentList.Add(SettingsStore.GpuCaptureColor ? timing : timing + "-cpu");
         presentation = source.Kind == "monitor"
             ? (SettingsStore.HideDesktopIcons ? 1 : 0) | (SettingsStore.HideTaskbar ? 2 : 0) : 0;
         psi.ArgumentList.Add(presentation.ToString());

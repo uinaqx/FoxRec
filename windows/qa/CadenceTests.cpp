@@ -1,5 +1,6 @@
 #include "../native/software.h"
 #include "../native/presentation.h"
+#include "../native/planar_gpu.h"
 
 static void testBufferReuse() {
     com_ptr<IMFMediaBuffer> retained;
@@ -78,14 +79,24 @@ static void testPresentation() {
 
 // Exercise the production MF sink without touching the desktop. Four absent
 // ticks make CFR filling reproducible even when the runner is otherwise idle.
-static void writeChart(bool source) {
-    constexpr int width = 640, height = 360, ticks = 600;
+static void writeChart(bool source, bool mixed = false) {
+    const int width = mixed ? 642 : 640;
+    constexpr int height = 360, ticks = 600;
     const int fps = source ? 60 : 30;
     ScreenOutput movie(width, height, fps, false, source);
     if (source && !movie.followsSource()) throw std::runtime_error("No NV12 source timing");
     FrameLayout layout;
     layout.reset(width, height, width, height);
     std::vector<BYTE> bgra(width * height * 4, 255);
+    com_ptr<ID3D11Device> device;
+    com_ptr<ID3D11DeviceContext> context;
+    std::unique_ptr<gpu420::Converter> gpu;
+    if (mixed) {
+        check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            nullptr, 0, D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
+        gpu = gpu420::Converter::create(device.get(), context.get(), width, height);
+        if (!gpu) throw std::runtime_error("GPU self-check failed");
+    }
     int sent = 0;
     for (int tick = 0; tick < ticks; ++tick) {
         if (!source && (tick == 72 || tick == 183 || tick == 184 || tick == 509)) continue;
@@ -101,7 +112,17 @@ static void writeChart(bool source) {
         for (int y = 1; y < height; ++y)
             std::memcpy(bgra.data() + y * width * 4, bgra.data(), width * 4);
         const auto pts = tick * 10000000LL / fps;
-        bool changed = movie.update(layout, bgra.data(), width * 4);
+        bool changed;
+        // Alternate between GPU and CPU versions of identical pictures.
+        // A conversion or row-padding discrepancy would defeat deduplication.
+        if (gpu && !(tick & 1)) {
+            context->UpdateSubresource(gpu->image.get(), 0, nullptr, bgra.data(), width * 4, 0);
+            gpu->convert(context.get());
+            D3D11_MAPPED_SUBRESOURCE map{};
+            check_hresult(context->Map(gpu->staging.get(), 0, D3D11_MAP_READ, 0, &map));
+            changed = movie.update(layout, static_cast<const BYTE*>(map.pData), gpu->stride, true);
+            context->Unmap(gpu->staging.get(), 0);
+        } else changed = movie.update(layout, bgra.data(), width * 4);
         movie.write({}, pts, (tick + 1) * 10000000LL / fps - pts, changed, pts - (tick % 7) * 1000);
         ++sent;
     }
@@ -122,6 +143,9 @@ int wmain(int argc, wchar_t** argv) {
         folder /= L"source";
         fs::create_directory(folder);
         writeChart(true);
+        folder = folder.parent_path() / L"gpu";
+        fs::create_directory(folder);
+        writeChart(true, true);
         check_hresult(MFShutdown());
         winrt::uninit_apartment();
         return 0;

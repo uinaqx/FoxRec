@@ -135,6 +135,8 @@ def verify(folder, fps, seconds, tools, adaptive=False):
               0 <= stats["lateArrivals"] <= stats["updated"] and 0 <= stats["longestHold"] <= stats["held"],
               "incorrect WGC update counters")
     if "mapped" in stats:
+        if "gpuConverted" in stats:
+            check(0 <= stats["gpuConverted"] <= stats["updated"], "invalid GPU conversion counter")
         check(stats["mapped"] == stats["updated"] and stats["readbackMs"] >= 0 and stats["convertMs"] >= 0 and
               0 <= stats["readbackP95Ms"] <= 50.1 and 0 <= stats["convertP95Ms"] <= 50.1,
               "invalid GPU readback or colour conversion counters")
