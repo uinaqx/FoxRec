@@ -127,8 +127,8 @@ internal sealed partial class Editor
         ApplyTrackPresentation(restored.Tracks![0]);
         Assert(timelineZoom == 18.125 && showAllLayers && compactLabels && hiddenRows.SetEquals(active.Hidden) &&
             foldedTracks.SetEquals(active.Folded), "restore project visibility");
-        ApplyTrackPresentation(new(key, 90, ["Motion", "garbage"], ["audio", "masks"], false, false));
-        Assert(timelineZoom == 64 && hiddenRows.SetEquals(["Motion"]) && foldedTracks.SetEquals(["masks"]), "bad layout fields");
+        ApplyTrackPresentation(new(key, 9000, ["Motion", "garbage"], ["audio", "masks"], false, false));
+        Assert(timelineZoom == 4096 && hiddenRows.SetEquals(["Motion"]) && foldedTracks.SetEquals(["masks"]), "bad layout fields");
         ApplyTrackPresentation(null);
         var minimal = TrackPresentation.Update(restored.Tracks, TrackState(key));
         Assert(timelineZoom == 1 && !compactLabels && !showAllLayers && minimal.Count == 127 &&

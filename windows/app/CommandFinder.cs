@@ -70,6 +70,7 @@ internal sealed partial class Editor
             Add("marker", "添加标记", "Add marker", "M", AddMarker, "chapter 章节");
             Add("freeze", "定格画面", "Freeze frame", "F", FreezeSelection);
             Add("fit", "时间线缩放至全片", "Fit timeline", "Ctrl+0", () => ZoomAt(1));
+            Add("timeline.frames", "逐帧刻度与全片视图", "Toggle frame view", "Shift+Z", FrameView, "precision zoom timeline");
             Add("restore", "恢复默认工作区", "Reset workspace layout", "", ResetPanes, "轨道 track");
             Add("full", "全屏预览", "Full-screen preview", "F11", FullScreenReview);
             Add("in", "设置入点", "Set in point", "I", () => MarkRange(true));

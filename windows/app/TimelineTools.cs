@@ -149,10 +149,39 @@ internal sealed partial class Editor
         SetTime(t, true); SplitSelection(); QueueStill(true);
     }
 
-    const double MaxZoom = 64;
+    // Match DogSC EditorTimelineZoomPolicy. Filmstrip rasters and ticks
+    // are always restricted to a small window around the visible interval.
+    const double MaxZoom = 4096;
+    readonly DispatcherTimer scaleTimer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
+    double? targetZoom, targetPivot;
+    void RequestZoom(double value, double? pivot = null, bool relative = false)
+    {
+        if (doc == null || timelineDrag != null || !double.IsFinite(value)) return;
+        targetZoom = Math.Clamp(relative ? (targetZoom ?? timelineZoom) * value : value, 1, MaxZoom);
+        targetPivot = pivot;
+        if (!scaleTimer.IsEnabled) scaleTimer.Start();
+    }
+    void FlushZoom()
+    {
+        scaleTimer.Stop();
+        double? scale = targetZoom;
+        targetZoom = null;
+        if (scale.HasValue && timelineDrag == null && doc != null) ZoomAt(scale.Value, targetPivot);
+    }
+    void FrameView()
+    {
+        if (doc == null) return;
+        double viewport = Math.Max(160, timelineScroll.ViewportWidth - 4);
+        double value = Math.Clamp(14 * sourceFps * doc.Length / viewport, 1, MaxZoom);
+        if (timelineZoom >= value - .001 && timelineZoom > 1) { ZoomAt(1); return; }
+        ZoomAt(value);
+        PanTimeline(CursorTime * TrackWidth() / doc.Length - viewport * .45);
+    }
     double RulerPosition(MouseEventArgs e) => Math.Clamp(e.GetPosition(timelineScroll).X, 0, timelineScroll.ViewportWidth);
     void ZoomAt(double scale, double? pivot = null)
     {
+        scaleTimer.Stop(); targetZoom = null;
+        if (!double.IsFinite(scale)) return;
         scale = Math.Clamp(scale, 1, MaxZoom);
         bool fit = scale == 1 && pivot == null;
         if (fit) { ClearFuture(); extraPixels = 0; }
@@ -161,6 +190,7 @@ internal sealed partial class Editor
         double head = doc != null ? CursorTime * TrackWidth() / doc.Length - left : 0;
         double anchor = pivot ?? (head >= 0 && head <= viewport ? head : viewport / 2);
         double ratio = (left + anchor) / TrackWidth();
+        shortEditScale = 1;
         timelineZoom = scale;
         UpdateZoomButtons();
         RememberTracks();
@@ -185,6 +215,31 @@ internal sealed partial class Editor
         // frame-level detail should not allocate thousands of WPF controls.
         double left = Math.Max(0, rulerOrigin - visible * .55);
         double right = Math.Min(TimelineWidth(), rulerOrigin + visible * 1.55);
+        double pixelsPerFrame = width / Math.Max(1, sourceFps * length);
+        if (pixelsPerFrame >= 7)
+        {
+            // Use the original rational rate for tick positions. At 59.94
+            // fps, rounding the time step to 1/60 would drift on long takes.
+            int stepFrames = (int)Math.Ceiling(96 / pixelsPerFrame);
+            int major = stepFrames <= 1 ? 1 : stepFrames <= 2 ? 2 : stepFrames <= 5 ? 5 : stepFrames <= 10 ? 10 : 15;
+            for (long frame = (long)Math.Floor(left / pixelsPerFrame); frame * pixelsPerFrame <= right + 1e-6; frame++)
+            {
+                double x = frame * pixelsPerFrame;
+                bool key = frame % major == 0;
+                if (key)
+                {
+                    string label = Subtitles.Timestamp(frame / sourceFps).Replace(',', '.');
+                    if (label.StartsWith("00:", StringComparison.Ordinal)) label = label[3..];
+                    var text = DS.Text(label, 10, DS.TertiaryText);
+                    text.IsHitTestVisible = false;
+                    Canvas.SetLeft(text, x + 3); Canvas.SetTop(text, 3); ruler.Children.Add(text);
+                }
+                var bar = new Border { Width = 1, Height = key ? 7 : 4, Background = key ? DS.SecondaryText : Appearance.Thumb, IsHitTestVisible = false };
+                Canvas.SetLeft(bar, x); Canvas.SetTop(bar, key ? 16 : 19); ruler.Children.Add(bar);
+            }
+            DrawMarkers(width, length, left, right);
+            return;
+        }
         double raw = length * 78 / width;
         double mag = Math.Pow(10, Math.Floor(Math.Log10(Math.Max(raw, .01))));
         double norm = raw / mag;

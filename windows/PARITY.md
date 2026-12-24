@@ -39,6 +39,8 @@
 | 粘贴截图 | Ctrl+V 从 Windows 剪贴板粘贴图片或复制内部片段。可在「+」菜单中指定粘贴图片。 | 模拟剪贴板 PNG，核对半透明像素、选区、素材复用与重做。 |
 | 画布快捷条 | 选中遮罩调节强度、复制或换类型。贴图可以选择入场、隐藏录屏、恢复原画面。屏幕 3D 片段有四种倾斜预设。 | 对照[原版悬浮条](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCApp/Editor/Canvas/EditorCanvasOverlayQuickControls.swift)，检查位置、遮罩切换和撤销。 |
 | 多段主轨 | 插入、合轨、拖动、修剪、分割、波纹删除、变速、定格、缩略图、波形、吸附和标记。 | 对照变速和定格前后的源时间。检验 100 个不足一帧的切点与原连续画面。 |
+| 长工程精剪 | `Shift+Z` 切逐帧视图，`Ctrl` 拖片尾变速，名称栏悬停隐藏轨道。 | 对照 [时间线输入](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCApp/Editor/Timeline/EditorTimelineInteraction.swift)，验证连续滚动的定位点、一小时测试时间线与 4096 倍下的片尾。 |
+| 主轨分离音频 | 从右键菜单或「声音」分离系统声和麦克风，在原视频或声音上重新关联。 | 对照 [声音关联](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/RecorderCore/VideoAudioAttachment.swift)。检查分离前后混音、切口两侧不同倍速、淡入淡出、移动和重新关联。 |
 | 声音轮廓 | 缩略图下沿和展开波形共用峰值索引。默认包含片段关联音轨。右键可加入独立音轨，按成片时间对齐。 | 校验短脉冲、静音、淡入淡出、滚动接缝和迟到的异步结果。切换显示时保留原有片段控件。 |
 | 主轨与叠加轨互移 | 选中图片、视频或动效后用右键菜单或上下拖动。录屏移出主轨保留分轨声音，素材卡另外支持无声画中画。 | 保存重开、跨项目合并、复制粘贴和连续撤销。核对关键帧、蒙版、分离声音和经校准的混音。 |
 | 黑场 | 在播放头插入两秒黑场，也可选色和自定义时长。后续音频、字幕、贴图和标记随主轨后移。 | 对照[原版插入逻辑](https://github.com/laogou717/dogsc/blob/532241918aa390b93f94ccc7608ec8f4ce234999/Sources/DogSCApp/Editor/Inspector/EditorPostProductionInspectors.swift)，检查同步删剪与插入、导出颜色、素材重开、选色和撤销。 |

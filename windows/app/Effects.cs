@@ -329,7 +329,7 @@ internal sealed partial class Editor
                 (kind != EffectKind.Motion || (e.Scene.MotionMode == "screen3D") == threeD)).ToArray();
             var grouped = spans.ToLookup(e => e.Group);
             var laneName = videoZoom ? Text("视频缩放", "Overlay") : threeD ? Text("3D 运镜", "3D") : kind == EffectKind.Motion ? Text("缩放", "Zoom") : TrackName(kind);
-            var trackName = LaneLabel(videoZoom ? "film" : threeD ? "cube" : TrackIcon(kind), laneName, 32);
+            var trackName = LaneLabel(videoZoom ? "film" : threeD ? "cube" : TrackIcon(kind), laneName, 32, rowName, spans.Length);
             trackName.ContextMenu = LaneMenu(rowName, laneName, () => ClearTrack(kind, threeD, videoZoom));
             effectGutter.Children.Add(trackName);
 

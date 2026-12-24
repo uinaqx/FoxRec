@@ -24,7 +24,7 @@ internal sealed partial class Editor
         double viewport = Math.Max(160, timelineScroll.ViewportWidth);
         double width = TrackWidth();
         double head = future.HasValue && seek.Maximum > .000001 ? (future.Value / seek.Maximum - 1) * width : 0;
-        return width + Math.Max(Math.Ceiling(viewport * .58), Math.Max(extraPixels, head + 24));
+        return Math.Max(viewport, width + Math.Max(Math.Ceiling(viewport * .58), Math.Max(extraPixels, head + 24)));
     }
     void SetTimelineWidth()
     {
@@ -76,8 +76,9 @@ internal sealed partial class Editor
     {
         if (doc == null || oldLength <= .000001 || Math.Abs(doc.Length - oldLength) < .000001) return;
         double offset = timelineScroll.HorizontalOffset;
-        double units = Math.Max(1, timelineZoom) / oldLength;
+        double units = Math.Max(1, timelineZoom) * shortEditScale / oldLength;
         extraPixels = 0;
+        shortEditScale = Math.Clamp(units * doc.Length, .000001, 1);
         timelineZoom = Math.Clamp(units * doc.Length, 1, MaxZoom);
         if (timelineZoomSlider != null) timelineZoomSlider.Value = Math.Log2(timelineZoom);
         UpdateZoomButtons(); RememberTracks();
@@ -89,13 +90,23 @@ internal sealed partial class Editor
         if (doc == null || !double.IsFinite(offset)) return;
         double viewport = Math.Max(160, timelineScroll.ViewportWidth);
         double width = TrackWidth();
-        offset = Math.Clamp(offset, 0, Math.Max(0, Math.Min(8000000, 1e7 / Math.Max(.001, seek.Maximum) * width) - viewport));
+        offset = Math.Clamp(offset, 0, Math.Max(0, Math.Min(Math.Max(8000000, width + viewport * 8),
+            1e7 / Math.Max(.001, seek.Maximum) * width) - viewport));
         if (offset + viewport > TimelineWidth() - 8)
         {
             extraPixels = Math.Ceiling(offset + viewport * 1.55 - width);
             SetTimelineWidth(); RebuildRuler();
         }
         timelineScroll.ScrollToHorizontalOffset(offset);
+    }
+
+    void RevealTimelinePosition(double time)
+    {
+        if (seek.Maximum <= 0 || timelineScroll.ViewportWidth <= 0) return;
+        double x = time / seek.Maximum * TrackWidth();
+        double offset = timelineScroll.HorizontalOffset, width = timelineScroll.ViewportWidth;
+        if (x < offset + 5) PanTimeline(x - width * .15);
+        else if (x > offset + width - 5) PanTimeline(x - width * .85);
     }
 
     readonly DispatcherTimer edgePan = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };

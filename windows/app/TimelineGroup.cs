@@ -111,6 +111,15 @@ internal sealed partial class Editor
             }
             if (clicked is Target part && ctrl)
             {
+                if (part.Track == Part.Clip && Keyboard.Modifiers == ModifierKeys.Control)
+                {
+                    int i = doc.Clips.FindIndex(c => c.Lineage == part.Id);
+                    if (i >= 0 && i < clipViews.Count && !doc.Clips[i].Frozen)
+                    {
+                        var body = clipViews[i].Card;
+                        if (e.GetPosition(body).X >= body.ActualWidth - Math.Min(9, body.ActualWidth * .25)) return;
+                    }
+                }
                 e.Handled = true; PausePlayer();
                 if (group.Count == 0)
                 {

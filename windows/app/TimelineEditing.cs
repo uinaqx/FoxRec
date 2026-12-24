@@ -250,7 +250,7 @@ internal sealed partial class Editor
             bool captions = key == "captions";
             var lane = new BufferedLane(entries, duration, fill, captions ? selectedCue : selectedLayer);
             bool above = key is "overlays" or "captions";
-            var titleCell = LaneLabel(icon, name, 33);
+            var titleCell = LaneLabel(icon, name, 33, key, entries.Count);
             titleCell.ContextMenu = LaneMenu(key, name, () => ClearItems(entries.Select(e => e.Cue?.Id ?? e.Item!.Id), captions));
             titleCell.ToolTip = $"{name} · {entries.Count}  " + Text("右键管理", "Right-click for options");
             (above ? attachedLabels : lowerLabels).Children.Add(titleCell);
@@ -420,7 +420,11 @@ internal sealed partial class Editor
                     if (item?.Kind == "title") Add(Text("编辑文字", "Edit text"), () => EditLayerText(item));
                     if (item is { Kind: "video", Frozen: false }) Add(Text("定格帧", "Freeze frame"), FreezeSelection);
                     if (item is { Kind: "video" or "audio" or "html", Frozen: false })
-                        foreach (var speed in new[] { .5, 1, 1.5, 2 }) Add($"{speed:0.##}×", () => LayerSpeed(item, speed));
+                    {
+                        var speed = new MenuItem { Header = Text("播放速度", "Playback speed") };
+                        SpeedItems(speed, item.Speed, rate => LayerSpeed(item, rate), false);
+                        menu.Items.Add(speed);
+                    }
                     Add(Text("分割", "Split"), SplitSelection);
                     Add(Text("复制", "Copy"), CopySelection);
                     Add(Text("删除", "Delete"), Delete);

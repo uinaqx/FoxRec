@@ -90,6 +90,12 @@ New takes and imported DogSC projects default to **Screen placement → Smooth f
 
 ### Fine control
 
+**Frame detail.** `Shift+Z` switches between frame ticks and fit. Zoom up to 4096×. Scroll over the timeline to zoom at the pointer. When there are more tracks than fit vertically, scroll to browse the tracks and hold Ctrl to zoom. Point at a track name to hide the row. Use the eye above the track names to bring it back.
+
+**Speed.** Hold Ctrl before dragging a main clip's right edge to change its duration without trimming the source. The speed menu offers 0.25–100× and applies to the selected video or audio clip.
+
+**Separate recorded sound.** Right-click a main clip and choose **Detach audio** to edit the system and microphone tracks separately. Moving the picture leaves the detached tracks in place. **Reattach to video** restores the original sync while keeping trims, volume and fades. Edits follow any cuts and speed changes to the source.
+
 **Move a clip.** Drag the middle of a clip to position it, even on a single-take timeline. Shift-click to select adjacent clips and move them together. When clips collide, later material moves right into available space. Right-click **Move to time** to type seconds or a timecode. `Alt+Left/Right` nudges by a frame. Snapping on the main track reaches up to four display units or 80 ms, whichever is smaller. Hold Ctrl after starting a drag to bypass it.
 
 **Move along the timeline.** Middle-drag or Shift-scroll to pan past the last frame. Holding a clip near an edge scrolls automatically. `Ctrl+0` fits the full edit. Browsing beyond the end leaves export duration unchanged. Drop footage or choose **Extend to playhead** to add time. Empty time is black and silent until you place media on it. Double-click a gap to close it. Closing a gap also removes the corresponding interval on other tracks. `Ctrl+Z` restores it.

@@ -128,6 +128,9 @@ internal sealed partial class Editor
         VerifyFreePlacement(d, output);
         await Ready(true);
         log("PASS free placement, 400 offsets, moving one long clip, linked timing, stable pixel scale, pan past end, gaps, save, undo and redo");
+        await VerifyLongTimeline(d, output);
+        await Ready(true);
+        log("PASS one-hour 60 FPS timeline, coalesced wheel, 4096x end, visible ticks, bounded filmstrip, control stretch and fit");
         Assert(PreviewTiming.Fit((3840, 2160), 1080, 600, 60) == (1152, 648) &&
             PreviewTiming.Fit((3840, 2160), 3840, 2160, 60) == (1600, 900) &&
             PreviewTiming.Fit((2160, 3840), 2160, 3840, 30) == (1080, 1920) &&
@@ -899,10 +902,10 @@ internal sealed partial class Editor
         inspectorScroll.ScrollToBottom(); UpdateLayout(); Capture("motion-3d");
         var rows = effectLanes.Children.OfType<Canvas>().Select(AutomationProperties.GetAutomationId).ToArray();
         Assert(rows.Contains("effect.track.screen3D") && rows.Contains("effect.track.Motion"), "separate 3D and zoom");
-        hiddenRows.Add("screen3D"); DrawLanes();
+        Click("timeline.hide.screen3D");
         Assert(effectLanes.Children.OfType<Canvas>().Count() == rows.Length - 1 && d.Effects.Count == count + 2,
             "hidden 3D lane changed project");
-        hiddenRows.Clear();
+        hiddenRows.Clear(); Gutter();
         Undo(); Undo(); GoBack();
         log("PASS separate zoom and 3D lanes, hide and undo");
         SetTime(.35, true);

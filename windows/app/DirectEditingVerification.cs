@@ -1,15 +1,89 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace DogSC;
 
 internal sealed partial class Editor
 {
+    async Task VerifyLongTimeline(Project d, string output)
+    {
+        static void Check(bool ok, string label)
+        {
+            if (!ok) throw new Exception("Timeline navigation " + label);
+        }
+        var saved = d.Snapshot();
+        var view = TrackState("test");
+        double time = seek.Value, rate = sourceFps;
+        try
+        {
+            var material = new Clip(1, 13, 1.5, new Scene());
+            Check(StretchedRate(material, -4) == 3 && StretchedRate(material, 4) == 1 &&
+                StretchedRate(material, -10) == 100 && StretchedRate(material, 100) == .25, "stretch rate bounds");
+            Check(new[] { .8, 12, 20, 50, 100 }.All(CommonRates.Contains), "additional playback rate choices");
+            d.Clips = [new Clip(0, 3600, 1, new Scene { AutoZoom = false }) { FreezeFrame = .43 }];
+            d.Effects.Clear(); d.Layers.Clear(); d.Captions.Clear(); d.Markers.Clear();
+            sourceFps = 60;
+            Refresh(0); ZoomAt(1); UpdateLayout();
+            double pivot = timelineScroll.ViewportWidth * .32;
+            double old = OutputAt(pivot);
+            RequestZoom(1.24, pivot, true);
+            RequestZoom(1.24, pivot, true);
+            RequestZoom(1.24, pivot, true);
+            Check(timelineZoom == 1 && targetZoom.HasValue, "wheel updates published before the frame");
+            FlushZoom(); UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(timelineZoom - Math.Pow(1.24, 3)) < .00001 &&
+                Math.Abs(OutputAt(pivot + timelineScroll.HorizontalOffset) - old) < d.Length / TrackWidth() * 1.1,
+                "coalesced wheel pivot drift");
+            SetTime(1800);
+            FrameView(); UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(TrackWidth() / (d.Length * sourceFps) - 14) < .1 &&
+                Math.Abs(playheadShift.X + 5 - timelineScroll.HorizontalOffset - timelineScroll.ViewportWidth * .45) < 5,
+                "frame detail and centering");
+            ZoomAt(4096); UpdateLayout();
+            JumpTo(3599.95);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            UpdateLayout(); RefreshVisibleStrips();
+            double x = TrackWidth() * seek.Value / d.Length;
+            Check(timelineZoom == 4096 && TrackWidth() > 4_000_000 && timelineScroll.HorizontalOffset > 4_000_000 &&
+                x >= timelineScroll.HorizontalOffset && x <= timelineScroll.HorizontalOffset + timelineScroll.ViewportWidth,
+                $"one-hour filmstrip end at {x}, {timelineScroll.HorizontalOffset} of {TrackWidth()}");
+            Check(ruler.Children.Count < 650 && ruler.Children.OfType<TextBlock>().Any(t => t.Text.StartsWith("00:59:", StringComparison.Ordinal) ||
+                t.Text.StartsWith("59:", StringComparison.Ordinal)) &&
+                clipViews[0].Thumb.Tag is StripPart { Full: > 4000000, Width: < 2400 } &&
+                clipViews[0].Thumb.Source is System.Windows.Media.Imaging.BitmapSource { PixelWidth: < 2500 },
+                $"bounded visible tiles and ticks at 4096x ({ruler.Children.Count}, {clipViews[0].Thumb.Tag})");
+            CaptureUi((FrameworkElement)Content, Path.Combine(output, "hour-end.png"));
+            ZoomAt(1); UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(timelineScroll.HorizontalOffset < .51 && timelineZoom == 1 && d.Length == 3600, "back to fit");
+            d.Clips = [new Clip(0, d.Duration, 1, new Scene())];
+            Refresh(0); UpdateLayout();
+            double previousWidth = TrackWidth();
+            ApplyRate(0, 2);
+            UpdateLayout();
+            Check(Math.Abs(TrackWidth() - previousWidth / 2) <= 1 && timelineFit?.IsEnabled == true &&
+                d.Clips[0].End == d.Duration && d.Length == d.Duration / 2, "stretch follows pointer below fit");
+            Undo(); UpdateLayout();
+            Check(Math.Abs(TrackWidth() - previousWidth) <= 1 && d.Clips[0].Speed == 1, "stretch undo");
+        }
+        finally
+        {
+            sourceFps = rate; d.Restore(saved);
+            undo.Clear(); redo.Clear();
+            ApplyTrackPresentation(view);
+            ClearSecondarySelection(); overview = true; Refresh(0); SetTime(time, true); FlushSave(true);
+        }
+    }
+
     void VerifyFreePlacement(Project d, string output)
     {
         static void Check(bool ok, string label)

@@ -201,14 +201,40 @@ internal sealed partial class Editor
         trackRow.Height = new GridLength(Math.Clamp(timelineHeight ?? preferred, 150, trackRow.MaxHeight));
     }
 
-    FrameworkElement LaneLabel(string icon, string label, double height)
+    FrameworkElement LaneLabel(string icon, string label, double height, string? key = null, int count = 0)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(views.Icon(icon, 12, DS.SecondaryText));
-        var name = DS.Text(label, 11, DS.SecondaryText, FontWeights.Medium);
-        name.TextTrimming = TextTrimming.CharacterEllipsis; name.MaxWidth = 56; name.Margin = new Thickness(6, 0, 0, 0);
-        if (!compactLabels) row.Children.Add(name);
-        return new Border { Height = height, Margin = new Thickness(4, 0, 0, 0), Child = row, ToolTip = label };
+        var row = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var glyph = views.Icon(icon, 12, DS.SecondaryText);
+        DockPanel.SetDock(glyph, Dock.Left); row.Children.Add(glyph);
+        var cell = new Border { Height = height, Margin = new Thickness(4, 0, 0, 0), Child = row, Background = Brushes.Transparent,
+            ToolTip = count > 0 ? $"{label} · {count}" : label, ClipToBounds = true };
+        if (compactLabels) { row.LastChildFill = false; return cell; }
+        var name = DS.Text(label, 12, DS.SecondaryText, key == null ? FontWeights.Medium : FontWeights.Normal);
+        name.VerticalAlignment = VerticalAlignment.Center;
+        name.TextTrimming = TextTrimming.CharacterEllipsis; name.Margin = new Thickness(5, 0, 0, 0);
+        if (key != null)
+        {
+            var tail = new Grid { Width = 21, Height = 22 };
+            var number = DS.Text(count > 99 ? "99+" : count > 0 ? count.ToString() : "", 10, DS.TertiaryText);
+            number.HorizontalAlignment = HorizontalAlignment.Center; number.VerticalAlignment = VerticalAlignment.Center;
+            var hide = SwiftViews.Hit(Text($"隐藏「{label}」轨道", $"Hide {label} track"), "timeline.hide." + key,
+                views.Icon("eyeOff", 13, DS.SecondaryText), _ => HideTrack(key));
+            hide.ToolTip = Text("只隐藏轨道，预览和导出仍然生效", "Hide the row only. Preview and export are unchanged.");
+            tail.Children.Add(number); tail.Children.Add(hide);
+            DockPanel.SetDock(tail, Dock.Right); row.Children.Add(tail);
+            void Reveal()
+            {
+                bool over = cell.IsMouseOver || hide.IsKeyboardFocusWithin;
+                hide.Opacity = over ? 1 : 0;
+                number.Opacity = over ? 0 : 1;
+                name.Foreground = over ? DS.PrimaryText : DS.SecondaryText;
+            }
+            cell.MouseEnter += (_, _) => Reveal(); cell.MouseLeave += (_, _) => Reveal();
+            hide.IsKeyboardFocusWithinChanged += (_, _) => Reveal();
+            Reveal();
+        }
+        row.Children.Add(name);
+        return cell;
     }
 
     void ShowInspector(string tab, string? sub = null)
@@ -429,9 +455,11 @@ internal sealed partial class Editor
         Row(Text("中键拖动 · Shift + 滚轮", "Middle drag · Shift + wheel"), "横向移动时间线，可越过片尾", "Pan the timeline, including past the end");
         Row(Text("双击空白", "Double-click empty space"), "片尾外延长时间线，片段之间合拢空白", "Extend past the end or close an existing gap");
         Row(Text("拖动主轨 · Alt + ← / →", "Drag clip · Alt + ← / →"), "自由摆放片段或微调一帧，右键可输入时间", "Place a clip or nudge one frame. Right-click to type a time.");
+        Row(Text("Ctrl + 拖主轨右边缘", "Ctrl + drag right edge"), "自由变速，保留原素材范围", "Change speed without trimming the source");
         Row(Text("画面上滚轮 · Z", "Canvas wheel · Z"), "直接添加缩放，拖动画面调整焦点，滚回原大移除本段", "Zoom at the pointer or center. Drag to reframe. Scroll back to 1× to remove.");
         Row("M  ·  [ / ]", "添加、跳转标记", "Add or navigate markers");
         Row("Ctrl + ＋ / − / 0", "时间线缩放、适应", "Timeline zoom and fit");
+        Row("Shift + Z", "切换逐帧刻度与全片视图", "Toggle frame detail and full timeline");
         Group(Text("项目与导出", "Projects and export"));
         Row("Ctrl + O", "打开项目", "Open project");
         Row("Ctrl + S", "保存项目", "Save project");

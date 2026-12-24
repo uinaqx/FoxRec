@@ -103,11 +103,16 @@ internal sealed partial class Editor
         attachedTracks.Children.Add(strip);
     }
 
+    void HideTrack(string key)
+    {
+        hiddenRows.Add(key); RememberTracks(); Gutter(); DrawLanes();
+        ShowToast(Text("轨道已隐藏，点时间线左上角的眼睛可恢复", "Track hidden. Use the eye above the track names to show it again."));
+    }
     ContextMenu LaneMenu(string key, string name, Action clear)
     {
         var menu = new ContextMenu();
         var hide = new MenuItem { Header = Text("隐藏轨道", "Hide track") };
-        hide.Click += (_, _) => { hiddenRows.Add(key); RememberTracks(); Gutter(); DrawLanes(); };
+        hide.Click += (_, _) => HideTrack(key);
         var remove = new MenuItem { Header = Text("清空轨道…", "Clear track…"), Foreground = DS.DestructiveInk };
         remove.Click += (_, _) =>
         {

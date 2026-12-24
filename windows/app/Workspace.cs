@@ -117,6 +117,9 @@ internal sealed partial class Editor
     bool darkStage = SettingsStore.DarkStage;
     bool snapEnabled = SettingsStore.TimelineSnap;
     double timelineZoom = 1.0;
+    // A shorter edit can occupy less than the viewport. Keep the grab point
+    // fixed until the user explicitly fits or zooms the timeline again.
+    double shortEditScale = 1;
     string tabKey = "画面", frameKey = "背景";
     Grid stageHost = null!;
     DockPanel inspectorHost = null!;
@@ -133,7 +136,7 @@ internal sealed partial class Editor
     double TrackWidth()
     {
         double vp = timelineScroll.ViewportWidth > 40 ? timelineScroll.ViewportWidth - 4 : Math.Max(480, ActualWidth - 64);
-        return Math.Round(Math.Max(160, vp) * Math.Clamp(timelineZoom, 1, MaxZoom));
+        return Math.Round(Math.Max(12, Math.Max(160, vp) * Math.Clamp(timelineZoom, 1, MaxZoom) * shortEditScale));
     }
 
     void ShowToast(string message)
@@ -264,6 +267,8 @@ internal sealed partial class Editor
         filmTracks.Children.Add(timelineOverlay);
         timelineScroll.Content = filmTracks;
         ConnectTimelineNavigation();
+        scaleTimer.Tick += (_, _) => FlushZoom();
+        Closed += (_, _) => { scaleTimer.Stop(); targetZoom = null; };
 
         filmTracks.MouseMove += (_, e) =>
         {
@@ -293,21 +298,22 @@ internal sealed partial class Editor
             var scale = e.DeltaManipulation.Scale;
             double change = Math.Sqrt(Math.Abs(scale.X * scale.Y));
             if (double.IsFinite(change) && change > .01 && Math.Abs(change - 1) > .0001)
-                ZoomAt(timelineZoom * change, Math.Clamp(e.ManipulationOrigin.X, 0, timelineScroll.ViewportWidth));
+                RequestZoom(change, Math.Clamp(e.ManipulationOrigin.X, 0, timelineScroll.ViewportWidth), relative: true);
             e.Handled = true;
         };
         timelineScroll.PreviewMouseWheel += (_, e) =>
         {
             if (timelineDrag != null) { e.Handled = true; return; }
-            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
             {
-                double factor = e.Delta > 0 ? 1.25 : 1 / 1.25;
-                ZoomAt(timelineZoom * factor, RulerPosition(e));
+                FlushZoom();
+                PanTimeline(timelineScroll.HorizontalOffset - e.Delta * 0.7);
                 e.Handled = true;
             }
-            else if (timelineScroll.ScrollableHeight < 1 || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+            else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || timelineScroll.ScrollableHeight < 1)
             {
-                PanTimeline(timelineScroll.HorizontalOffset - e.Delta * 0.7);
+                double factor = Math.Pow(1.24, Math.Clamp(e.Delta / 120d, -12, 12));
+                RequestZoom(factor, RulerPosition(e), relative: true);
                 e.Handled = true;
             }
         };
@@ -731,6 +737,7 @@ internal sealed partial class Editor
             t = Math.Clamp(t + direction * step, start, start + clip.Length);
         }
         SetTime(t, select: true);
+        RevealTimelinePosition(t);
         QueueStill(immediate: true, step: count == 1 ? direction : 0);
     }
 
@@ -1040,11 +1047,7 @@ internal sealed partial class Editor
         var marks = Tool("bookmark", Text("录制标记 · M", "Recording markers · M"), MarkerPanel);
         AutomationProperties.SetAutomationId(marks, "timeline.markers");
         timelineLeftTools.Children.Add(marks);
-        timelineLeftTools.Children.Add(Tool("speed", Text("播放速度", "Playback speed"), b =>
-        {
-            if (doc == null || Index < 0) return;
-            Menu(b, new[] { .25, .5, .75, 1, 1.25, 1.5, 2, 3, 4, 8, 16, 32, 64, 100 }.Select(v => (Tools.N(v) + "×", (Action)(() => Change(() => doc.Clips[Index] = doc.Clips[Index] with { Speed = v }, Index)))));
-        }));
+        timelineLeftTools.Children.Add(Tool("speed", Text("播放速度", "Playback speed"), OpenSpeedMenu));
         timelineLeftTools.Children.Add(Tool("sliders", Text("剪辑操作", "Edit actions"), TimelineActions));
         timelineCenterMode.Content = DS.Segmented(
             [(false, Text("画面", "Frames"), "film"), (true, Text("波形", "Waveform"), "waveform")],
@@ -1087,7 +1090,7 @@ internal sealed partial class Editor
         timelineZoomSlider.ValueChanged += (_, _) =>
         {
             var zoom = Math.Pow(2, timelineZoomSlider.Value);
-            if (Math.Abs(zoom - timelineZoom) > .00001) ZoomAt(zoom);
+            if (Math.Abs(zoom - timelineZoom) > .00001 || targetZoom.HasValue) RequestZoom(zoom);
         };
         timelineRightTools.Children.Add(timelineZoomSlider);
 
@@ -1102,10 +1105,11 @@ internal sealed partial class Editor
 
     void UpdateZoomButtons()
     {
-        if (timelineFit != null) timelineFit.IsEnabled = timelineZoom > 1.01 || timelineScroll.HorizontalOffset > .5 || future != null;
+        if (timelineFit != null) timelineFit.IsEnabled = timelineZoom > 1.01 || shortEditScale < .999 || timelineScroll.HorizontalOffset > .5 || future != null;
         if (timelineMinus != null) timelineMinus.IsEnabled = timelineZoom > 1;
         if (timelinePlus != null) timelinePlus.IsEnabled = timelineZoom < MaxZoom;
-        if (timelineZoomSlider != null) timelineZoomSlider.ToolTip = $"{timelineZoom:P0}";
+        if (timelineZoomSlider != null) timelineZoomSlider.ToolTip = Text($"时间线 {timelineZoom:0.##}× · Shift+Z 逐帧",
+            $"Timeline {timelineZoom:0.##}× · Shift+Z for frame view");
     }
 
     void RefreshTabStrip()

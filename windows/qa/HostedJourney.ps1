@@ -46,6 +46,7 @@ public class AffinityQA {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, int data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     static bool Aim(IntPtr window, int x, int y) {
         Point current;
@@ -55,6 +56,12 @@ public class AffinityQA {
             GetAncestor(WindowFromPoint(current), 2) == window;
     }
     public static string Gesture(uint process, IntPtr window, int x, int y, int dx, int wheel, bool middle) {
+        return Drive(process, window, x, y, dx, wheel, middle, false);
+    }
+    public static string Stretch(uint process, IntPtr window, int x, int y, int dx) {
+        return Drive(process, window, x, y, dx, 0, false, true);
+    }
+    static string Drive(uint process, IntPtr window, int x, int y, int dx, int wheel, bool middle, bool control) {
         uint id;
         GetWindowThreadProcessId(window, out id);
         if (id != process || !IsWindowVisible(window)) throw new Exception("Not the chart editor");
@@ -63,14 +70,18 @@ public class AffinityQA {
         if (!Aim(window, x, y)) throw new Exception("Mouse did not reach the synthetic chart editor");
         if (wheel != 0) mouse_event(0x800, 0, 0, wheel, UIntPtr.Zero);
         else {
-            mouse_event(middle ? 32u : 2u, 0, 0, 0, UIntPtr.Zero);
             try {
+                if (control) { keybd_event(0x11, 0x1d, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); }
+                mouse_event(middle ? 32u : 2u, 0, 0, 0, UIntPtr.Zero);
                 for (int i = 1; i <= 6; i++) {
                     System.Threading.Thread.Sleep(60);
                     if (!Aim(window, x + dx * i / 6, y)) throw new Exception("Gesture left the chart editor");
                 }
                 System.Threading.Thread.Sleep(80);
-            } finally { mouse_event(middle ? 64u : 4u, 0, 0, 0, UIntPtr.Zero); }
+            } finally {
+                mouse_event(middle ? 64u : 4u, 0, 0, 0, UIntPtr.Zero);
+                if (control) keybd_event(0x11, 0x1d, 2, UIntPtr.Zero);
+            }
         }
         return "desktop mouse";
     }
@@ -261,6 +272,19 @@ try {
             $p.Clips.Count -eq 1 -and $lens.Count -eq 1 -and $lens[0].Scene.Zoom -gt 1.1 -and
                 !$lens[0].Scene.AutoZoom -and $lens[0].Scene.FocusX -gt .53 -and $lens[0].Scene.FocusX -lt .95
         }
+        $startFocus = @((Read-Project).Effects | Where-Object DirectZoom)[0].Scene.FocusX
+        $dx = [int]([Math]::Min(36, $canvas.Width * .06))
+        $null = [AffinityQA]::Gesture($app.Id,$editorHandle,$x,$y,$dx,0,$false)
+        $null = Wait-For 'wheel zoom reframe by dragging' {
+            $zoom = @((Read-Project).Effects | Where-Object DirectZoom)
+            $zoom.Count -eq 1 -and $zoom[0].Scene.FocusX -lt ($startFocus - .025)
+        }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'undo reframe and keep zoom' {
+            $zoom = @((Read-Project).Effects | Where-Object DirectZoom)
+            $zoom.Count -eq 1 -and [Math]::Abs($zoom[0].Scene.FocusX - $startFocus) -lt .0001
+        }
+        Write-Host 'PASS actual picture drag reframes a wheel zoom and undo restores only its focus'
         Press-Control $editor 'timeline.undo'
         $null = Wait-For 'undo direct zoom' { @((Read-Project).Effects | Where-Object DirectZoom).Count -eq 0 }
         Press-Control $editor 'inspector.back'
@@ -288,6 +312,21 @@ try {
             Write-Host "PASS moving the only clip $dx px, exact source bounds, stable scale, snap $magnet and undo with $inputMode"
         }
         Press-Control $editor 'timeline.snap'
+        $clip = Surface 'timeline.clip.0'
+        $x = [int]($clip.Right - 5)
+        $dx = [int]($clip.Width * -.24)
+        $expectedSpeed = 1 / (1 + $dx / ($clip.Width + 2))
+        $null = [AffinityQA]::Stretch($app.Id,$editorHandle,$x,$y,$dx)
+        $null = Wait-For 'Ctrl-drag kept the source range and adjusted speed' {
+            $c = (Read-Project).Clips
+            $c.Count -eq 1 -and [Math]::Abs($c[0].Speed - $expectedSpeed) -lt .02 -and
+                $c[0].Start -eq 0 -and [Math]::Abs($c[0].End - $duration) -lt .001
+        }
+        $stretched = Surface 'timeline.clip.0'
+        if ([Math]::Abs($stretched.Width - $clip.Width - $dx) -gt 6) { throw 'Retimed clip jumped back to fit' }
+        Press-Control $editor 'timeline.undo'
+        $null = Wait-For 'stretch undo' { [Math]::Abs($range.Current.Maximum - $duration) -lt .001 }
+        Write-Host "PASS Ctrl and right edge drag by $dx px, custom speed and stable scale, source range and undo"
         $clip = Surface 'timeline.clip.0'
         $x = [int]($clip.Left + $clip.Width * .64)
         $dx = [int]($clip.Width * -.21)
@@ -358,7 +397,7 @@ try {
     & "$bin/tools/ffmpeg.exe" -nostdin -v error -xerror -i $dest -map 0:v -f null -
     if ($LASTEXITCODE) { throw 'Decoding the exported movie failed' }
     $summary = 'PASS launch, window picker, chart recording, one marker, excluded controls, pause, completion card, split, save under reader contention, zoom, autosave, playback, close, reopen and export'
-    $pointer = 'PASS real desktop mouse, wheel zoom without a split, clip placement with snap off and on, middle-button pan and fit'
+    $pointer = 'PASS real desktop mouse, wheel zoom without a split, drag to reframe, clip placement with snap off and on, Ctrl stretch, middle-button pan and fit'
     $entry = 'PASS direct settings from the launch bar twice, same window after close'
     $entry, $pointer, $restored, $summary | Set-Content -Encoding UTF8 -LiteralPath "$Output/test.txt"
     Write-Host $summary

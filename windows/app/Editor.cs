@@ -440,7 +440,7 @@ internal sealed partial class Editor : Window
             Canvas.SetTop(card, 3);
 
             NameClip(card, c, clipIdx);
-            int dragMode = 0; // 0 idle, 1 move, 2 trim left, 3 trim right
+            int dragMode = 0; // 0 idle, 1 move, 2 trim left, 3 trim right, 4 stretch
             double startMouseX = 0, origStart = 0, origEnd = 0;
             bool dragged = false, lifted = false;
             PrimaryPlacement? placement = null;
@@ -460,6 +460,21 @@ internal sealed partial class Editor : Window
                 double mouse = Mouse.GetPosition(primaryTrack).X;
                 PreviewPlacement(placement, mouse - startMouseX, pixels, mouse, dropLine, false);
             }
+
+            void StretchCard(double dx)
+            {
+                if (doc == null || dragMode != 4) return;
+                isTimelineDragging = true;
+                hoverGuide.Visibility = Visibility.Collapsed;
+                double rate = StretchedRate(c, dx / pixels);
+                double length = (c.End - c.Start) / rate;
+                card.Width = SegmentWidth(length * pixels);
+                double change = (length - c.Length) * pixels;
+                for (int j = clipIdx + 1; j < clipViews.Count; j++) clipViews[j].Shift.X = change;
+                badge.Text = $"{rate:0.###}×";
+                ShowDragHud(leftX + length * pixels, 2, $"{rate:0.###}×  ·  {Timecode(length)}");
+            }
+            void StretchAtPointer() => StretchCard(Mouse.GetPosition(primaryTrack).X - startMouseX);
 
             card.MouseEnter += (_, _) =>
             {
@@ -495,7 +510,12 @@ internal sealed partial class Editor : Window
                 double w = Math.Max(1, TrackWidth());
                 var curClip = doc.Clips[clipIdx];
 
-                if (dragMode is 2 or 3)
+                if (dragMode == 4)
+                {
+                    StretchCard(dx);
+                    FollowDrag(StretchAtPointer);
+                }
+                else if (dragMode is 2 or 3)
                 {
                     if (!lifted)
                     {
@@ -504,10 +524,10 @@ internal sealed partial class Editor : Window
                         hoverGuide.Visibility = Visibility.Collapsed;
                         card.BorderBrush = DS.Highlight;
                         card.BorderThickness = new Thickness(2.0);
-                        card.Effect = DS.SoftShadow(10, 3, 0.16);
+                        if (card.Width < 4096) card.Effect = DS.SoftShadow(10, 3, 0.16);
                     }
                     double dtSrc = (dx / w) * totalLen * curClip.Speed;
-                    double snapTol = totalLen * 4 / Math.Max(100, w);
+                    double snapTol = MainSnapRadius(w / totalLen);
                     bool snapped = false;
                     double snapPx = 0;
 
@@ -598,6 +618,7 @@ internal sealed partial class Editor : Window
                 double lx = e.GetPosition(card).X;
                 double edge = Math.Min(9, card.ActualWidth * 0.25);
                 dragMode = lx <= edge ? 2 : lx >= card.ActualWidth - edge ? 3 : 1;
+                if (dragMode == 3 && !c.Frozen && Keyboard.Modifiers == ModifierKeys.Control) dragMode = 4;
                 if (c.IsGap && dragMode == 1) dragMode = 3;
                 pixels = Math.Max(1, TrackWidth()) / totalLen;
                 startMouseX = e.GetPosition(primaryTrack).X;
@@ -636,7 +657,12 @@ internal sealed partial class Editor : Window
                 HideDragHud(); HideSnapGuide();
                 e.Handled = true;
 
-                if (dragged && mode is 2 or 3)
+                if (mode == 4 && (dragged || Math.Abs(distance) >= 2.5))
+                {
+                    badge.Text = badgeTxt; ResetPlacement();
+                    ApplyRate(clipIdx, StretchedRate(c, distance / pixels));
+                }
+                else if (dragged && mode is 2 or 3)
                 {
                     card.Effect = null;
                     var trimmed = doc.Clips[clipIdx];
@@ -689,6 +715,12 @@ internal sealed partial class Editor : Window
                 else if (doc.CanDetachSound(clipIdx))
                     AddM(Text("分离音频", "Detach audio"), () => SeparateSound(clipIdx));
                 AddM(Text("在播放头处分割 (S)", "Split at playhead (S)"), SplitSelection);
+                var at = doc.Map(seek.Value);
+                if (at.Index == clipIdx && at.Source - c.Start > .034 && c.End - at.Source > .034)
+                {
+                    AddM(Text("波纹删除播放头之前 (Q)", "Ripple trim before playhead (Q)"), () => Trim(true));
+                    AddM(Text("波纹删除播放头之后 (W)", "Ripple trim after playhead (W)"), () => Trim(false));
+                }
                 AddM(Text("在播放头处定格 (F)", "Freeze at playhead (F)"), FreezeSelection);
                 AddM(Text("在播放头插入黑场", "Insert black at playhead"), () => _ = InsertSolid());
                 AddM(Text("插入色卡…", "Insert colour card…"), SolidDialog);
@@ -704,12 +736,7 @@ internal sealed partial class Editor : Window
                 if (clipIdx > 0) AddM(Text("向左移动", "Move left"), () => Move(-1));
                 if (clipIdx < doc.Clips.Count - 1) AddM(Text("向右移动", "Move right"), () => Move(1));
                 var spd = new MenuItem { Header = Text("播放速度", "Playback speed") };
-                foreach (var v in new[] { .25, .5, .75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 8, 16, 32, 64, 100 })
-                {
-                    var si = new MenuItem { Header = Tools.N(v) + "×" };
-                    si.Click += (_, _) => Change(() => doc.Clips[clipIdx] = doc.Clips[clipIdx] with { Speed = v }, clipIdx);
-                    spd.Items.Add(si);
-                }
+                SpeedItems(spd, c.Speed, rate => ApplyRate(clipIdx, rate), !c.Frozen);
                 menu.Items.Add(spd);
                 AddM(Text("复制效果", "Copy effects"), CopyEffects);
                 if (copied != null) AddM(Text("粘贴效果", "Paste effects"), () => PasteEffects(false));
@@ -865,7 +892,8 @@ internal sealed partial class Editor : Window
         }
         to.Push(JsonSerializer.SerializeToUtf8Bytes(doc, FastUndoJson)); from.Pop();
         double oldLength = doc.Length;
-        bool preserveScale = doc.Clips.Any(c => c.IsGap) || old.Clips.Any(c => c.IsGap);
+        bool preserveScale = doc.Clips.Any(c => c.IsGap) || old.Clips.Any(c => c.IsGap) ||
+            doc.Clips.Count == old.Clips.Count && doc.Clips.Zip(old.Clips).Any(pair => pair.First.Speed != pair.Second.Speed);
         doc.Restore(old); ClearSecondarySelection();
         Title = doc.DisplayTitle + " · FoxRec";
         ScheduleSave(); Refresh(structural: true);
@@ -958,6 +986,8 @@ internal sealed partial class Editor : Window
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.I or Key.O && doc != null) MarkRange(e.Key == Key.I);
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Z && doc != null)
             ZoomScreen(new Point(still.ActualWidth / 2, still.ActualHeight / 2), 120);
+        else if (Keyboard.Modifiers == ModifierKeys.Shift && e.Key == Key.Z && doc != null)
+        { if (!e.IsRepeat) FrameView(); }
         else if (!ctrl && e.Key == Key.M) AddMarker();
         else if (!ctrl && e.Key is Key.OemOpenBrackets or Key.OemCloseBrackets) MoveToMarker(e.Key == Key.OemOpenBrackets ? -1 : 1);
         else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.A or Key.B or Key.V) ChooseTimelineTool(e.Key == Key.B ? "cut" : "select");

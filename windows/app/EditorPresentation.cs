@@ -129,6 +129,8 @@ internal sealed partial class Editor
     }
     void ApplyTrackPresentation(TrackPresentation? view)
     {
+        scaleTimer.Stop(); targetZoom = null;
+        shortEditScale = 1;
         extraPixels = 0;
         ClearFuture();
         timelineZoom = view != null && double.IsFinite(view.Zoom) ? Math.Clamp(view.Zoom, 1, MaxZoom) : 1;

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using static DogSC.L;
 
@@ -11,6 +12,49 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
+    static readonly double[] CommonRates = [.25, .5, .75, .8, 1, 1.25, 1.5, 2, 3, 4, 8, 12, 16, 20, 32, 50, 64, 100];
+    static double StretchedRate(Clip clip, double change)
+    {
+        double source = clip.End - clip.Start;
+        return Math.Clamp(source / Math.Max(source / 100, clip.Length + change), .25, 100);
+    }
+    void ApplyRate(int index, double rate)
+    {
+        if (doc == null || index < 0 || index >= doc.Clips.Count || doc.Clips[index].IsGap) return;
+        rate = Math.Clamp(rate, .25, 100);
+        if (Math.Abs(doc.Clips[index].Speed - rate) < .000001) { LayoutPrimaryTrack(); ResetPlacement(); return; }
+        double oldLength = doc.Length;
+        ClearSecondarySelection();
+        Change(() => doc.Clips[index] = doc.Clips[index] with { Speed = rate }, index);
+        KeepTimeScale(oldLength);
+        RevealTimelinePosition(seek.Value);
+    }
+    static void SpeedItems(ItemsControl menu, double current, Action<double> set, bool primary)
+    {
+        foreach (var v in CommonRates.Append(current).Distinct().Order())
+        {
+            var entry = new MenuItem { Header = Tools.N(v) + "×", IsCheckable = true, IsChecked = Math.Abs(v - current) < 1e-8 };
+            entry.Click += (_, _) => set(v);
+            menu.Items.Add(entry);
+        }
+        if (!primary) return;
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = Text("按住 Ctrl 拖动右边缘自由变速", "Ctrl-drag the right edge for a custom speed"), IsEnabled = false });
+    }
+    void OpenSpeedMenu(Button button)
+    {
+        if (doc == null || Index < 0) return;
+        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        if (ActiveLayer is { Kind: "video" or "audio" or "html", Frozen: false } layer)
+            SpeedItems(menu, layer.Speed, speed => LayerSpeed(layer, speed), false);
+        else if (ActiveLayer == null && ActiveCue == null && !doc.Clips[Index].IsGap)
+        {
+            int index = Index;
+            SpeedItems(menu, doc.Clips[index].Speed, speed => ApplyRate(index, speed), true);
+        }
+        else { ShowToast(Text("请选择主轨视频、叠加视频或音频", "Select a main clip, video overlay or audio clip")); return; }
+        menu.IsOpen = true;
+    }
     sealed class TimelineCard : Border
     {
         protected override AutomationPeer OnCreateAutomationPeer() => new CardPeer(this);
@@ -180,6 +224,8 @@ internal sealed partial class Editor
             card.ToolTip = Text($"空白 {Timecode(c.Length)} · 双击合拢，拖动右边缘调整时长",
                 $"Gap {Timecode(c.Length)} · Double-click to close, drag right edge to resize");
         }
+        else if (!c.Frozen)
+            card.ToolTip += Text("\n拖动中间移动，拖动边缘修剪，Ctrl 拖右边缘变速", "\nDrag to move, drag edges to trim, Ctrl-drag the right edge to change speed");
         AutomationProperties.SetName(card, card.ToolTip.ToString());
     }
 }
