@@ -54,7 +54,8 @@ internal sealed partial class Editor
         }
         foreach (var clip in clipViews) Add(clip.Card);
         foreach (var lane in laneLayouts)
-            foreach (var bar in lane.Bars) Add(bar.Pill);
+            if (lane.Lane is BufferedLane { Buffered: true } buffered) buffered.AddBounds(filmTracks, result);
+            else foreach (var bar in lane.Bars) Add(bar.Pill);
         return result;
     }
 
@@ -101,6 +102,11 @@ internal sealed partial class Editor
             {
                 if (node is Button) return;
                 if (node is FrameworkElement { Tag: Target key }) { clicked = key; break; }
+                if (node is BufferedLane { Buffered: true } track && track.At(e.GetPosition(track)) is { } target)
+                {
+                    clicked = target;
+                    break;
+                }
                 if (node is Canvas { Tag: "marquee" }) background = true;
             }
             if (clicked is Target part && ctrl)

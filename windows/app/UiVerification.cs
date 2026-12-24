@@ -443,6 +443,30 @@ internal sealed partial class Editor
         if (wasList) Click("media.view.list");
         Assert(d.Layers.Count == 0 && d.AssetById(testAsset.Id) == null, "media undo");
         log("PASS grid/list, media insertion, non-destructive bin cleanup, restore and undo");
+        var previousCaptions = d.Captions;
+        try
+        {
+            const int cueCount = 50000;
+            double step = d.Length / cueCount;
+            d.Captions = Enumerable.Range(0, cueCount).Select(i => new Caption(i * step, (i + 1) * step, "cue " + i)).ToList();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DrawLanes(); UpdateLayout(); sw.Stop();
+            var dense = attachedTracks.Children.OfType<BufferedLane>().First();
+            Assert(dense.Buffered && dense.Bars.Count < 4 && dense.Miniatures > 0, "dense caption controls unbounded");
+            Assert(dense.At(new Point(dense.Width * 12345.5 / cueCount, 10)) == new Target(Part.Caption, d.Captions[12345].Id) &&
+                dense.At(new Point(1, 1)) == null, "subpixel cue hit test");
+            Assert(GroupBounds().Count(h => h.Item.Track == Part.Caption) == cueCount, "marquee lost unmounted cues");
+            var oldWidth = dense.Width;
+            dense.Update(cueCount * 20, cueCount * 20 - 800, 800);
+            Assert(dense.Bars.Count is > 30 and < 90 && dense.Bars[^1].Pill.Tag is Target { Track: Part.Caption } last &&
+                last.Id == d.Captions[^1].Id && dense.Bars[0].Begin > d.Length * .99, "viewport at last caption");
+            dense.Update(cueCount * 20, 0, 800);
+            Assert(dense.Bars.Count < 90 && dense.Bars[0].Begin == 0 && dense.Bars[^1].End < .01 * d.Length &&
+                dense.Edges(d.Captions[cueCount / 2].Id).Count() == (cueCount - 1) * 2, "pan and off-screen snapping");
+            dense.Update(oldWidth, 0, oldWidth);
+            log($"PASS buffered 50000 captions in {sw.Elapsed.TotalMilliseconds:F1} ms, hit test, marquee, pan and all snap edges");
+        }
+        finally { d.Captions = previousCaptions; DrawLanes(); }
         SetTime(.65, true);
         Assert(Math.Abs(elapsedBar.Width / positionBar.ActualWidth - seek.Value / d.Length) < .0001, "preview progress");
         Click("media.take." + Guid.Empty.ToString("N"));

@@ -243,11 +243,17 @@ internal sealed partial class Editor
         double duration = Math.Max(0.001, doc.Length);
         foreach (var (lane, bars) in laneLayouts)
         {
+            if (lane is BufferedLane { Buffered: true } buffered)
+            {
+                buffered.Update(lw, timelineScroll.HorizontalOffset, timelineScroll.ViewportWidth);
+                continue;
+            }
             lane.Width = lw;
             foreach (var bar in bars)
             {
                 Canvas.SetLeft(bar.Pill, bar.Begin / duration * lw);
-                bar.Pill.Width = Math.Max(22, (bar.End - bar.Begin) / duration * lw);
+                double pixels = (bar.End - bar.Begin) / duration * lw;
+                bar.Pill.Width = lane is BufferedLane ? Math.Max(12, pixels - 2) : Math.Max(22, pixels);
             }
         }
     }

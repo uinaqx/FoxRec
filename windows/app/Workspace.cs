@@ -282,6 +282,8 @@ internal sealed partial class Editor
                 HoverTimeline(Mouse.GetPosition(filmTracks).X);
             if (doc != null && Math.Abs(timelineScroll.HorizontalOffset - rulerOrigin) > Math.Max(48, timelineScroll.ViewportWidth * .4))
                 RebuildRuler();
+            if (doc != null && (e.HorizontalChange != 0 || e.ViewportWidthChange != 0))
+                RefreshBufferedLanes();
         };
         timelineScroll.ScrollChanged += (_, _) => gutterView.ScrollToVerticalOffset(timelineScroll.VerticalOffset);
         gutterView.PreviewMouseWheel += (_, e) => { timelineScroll.ScrollToVerticalOffset(timelineScroll.VerticalOffset - e.Delta * .55); e.Handled = true; };
