@@ -1,11 +1,15 @@
 using System;
 using System.IO;
 using System.Threading;
+using SkiaSharp;
 
 namespace DogSC;
 
 internal static partial class Verification
 {
+    static partial void SelectStepRenderer(ref Func<Project, double, int, CancellationToken, int, SKBitmap> renderer)
+        => renderer = Media.RenderStepBitmap;
+
     static void VerifyJitteredRecording(string parent, CancellationToken ct)
     {
         string folder = Directory.CreateDirectory(Path.Combine(parent, "presentation-clock")).FullName;
@@ -31,6 +35,42 @@ internal static partial class Verification
             using var shot = Media.RenderStillBitmap(p, i / 60d, 0, ct);
             Expect(i, shot.GetPixel(32, 32).Red);
         }
+        foreach (var (first, step, phase) in new[] { (57, 1, 0d), (64, -1, 0d), (179, -1, 0d), (0, 1, .003), (125, -1, .006) })
+        {
+            byte[][] reference = new byte[8][];
+            Media.ClearCache();
+            for (int i = 0; i < 8; ++i)
+            {
+                using var cold = Media.RenderStillBitmap(p, (first + step * i) / 60d + phase, 0, ct);
+                reference[i] = cold.GetPixelSpan().ToArray();
+            }
+            Media.ClearCache();
+            using var head = Media.RenderStepBitmap(p, first / 60d + phase, 0, ct, step);
+            Check(reference[0].AsSpan().SequenceEqual(head.GetPixelSpan()), "step head pixels");
+            SKBitmap? cached = null;
+            try
+            {
+                for (int i = 0; i < 8; ++i)
+                {
+                    Check(Media.TryRenderFastTo(p, (first + step * i) / 60d + phase, 0, ref cached, false) &&
+                        reference[i].AsSpan().SequenceEqual(cached!.GetPixelSpan()), $"step window {first} {step} {phase} at {i}");
+                }
+            }
+            finally { cached?.Dispose(); }
+        }
+        Media.ClearCache();
+        p.Clips = [new(50 / 60d, 54 / 60d, 2, new() { AutoZoom = false }), new(54 / 60d, 1, 1, new() { AutoZoom = false })];
+        using (var beforeCut = Media.RenderStepBitmap(p, 0, 0, ct, 1))
+        {
+            SKBitmap? test = null;
+            try
+            {
+                Check(Media.TryRenderFastTo(p, 3 / 120d, 0, ref test, false), "step window on double speed clip");
+                Check(!Media.TryRenderFastTo(p, 4 / 120d, 0, ref test, false), "step read past end of clip");
+            }
+            finally { test?.Dispose(); }
+        }
+        p.Clips = [new(0, 3, 1, new() { AutoZoom = false, Padding = 0, Radius = 0, Shadow = false })];
         using (var sequence = new Media.FrameSequence())
         {
             Decoder? first = null;

@@ -124,6 +124,7 @@ internal static partial class Verification
             VerifyPixelPipe();
             Pass("native I420 and NV12 planes, BT.709 range, SIMD tail, checked stride and capacity");
             VerifyJitteredRecording(folder, ct);
+            Pass("40 warm frame steps match cold decodes byte for byte, including backward, off-grid, keyframe and end of track, with a separate 2x cut check");
             Pass("60 FPS jitter, all 180 preview frames, six reverse seeks and all 150 ranged MP4 frames in order");
             Check(new VideoOutput(999, 13, false, 42).Valid() == new VideoOutput(), "invalid export defaults");
             var largeCanvas = new Project { Width = 7680, Height = 4320 };

@@ -9,6 +9,9 @@ namespace DogSC;
 
 internal static partial class Verification
 {
+    // This source is also built with 0.4.0, where arrow keys requested an
+    // ordinary still and the directional renderer did not yet exist.
+    static partial void SelectStepRenderer(ref Func<Project, double, int, CancellationToken, int, SKBitmap> renderer);
     // Use the bundled example on the same machine when comparing two builds.
     // No settings or edits are saved to the supplied project.
     internal static int Benchmark(string project, string destination)
@@ -57,6 +60,25 @@ internal static partial class Verification
                 Measure("Scrub 720p", 60, i => Check(Media.TryRenderScrubTo(p, i / 24d, 720, ref scratch), "scrub miss"));
             }
             finally { scratch?.Dispose(); }
+            Func<Project, double, int, CancellationToken, int, SKBitmap> getFrame =
+                (doc, at, height, token, _) => Media.RenderStillBitmap(doc, at, height, token);
+            SelectStepRenderer(ref getFrame);
+            var walk = p.Snapshot();
+            walk.Clips = [new(0, 3, 1, new Scene { AutoZoom = false, Shadow = false, Cursor = "Hidden", Padding = 0, Radius = 0 })];
+            Media.ClearCache();
+            var steps = Stopwatch.StartNew();
+            using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
+            {
+                foreach (int direction in new[] { 1, -1 })
+                for (int i = 0; i < 12; ++i)
+                {
+                    int n = (direction > 0 ? 18 : 77) + direction * i;
+                    using var still = getFrame(walk, n / 30d, 720, ct, direction);
+                    hash.AppendData(still.GetPixelSpan());
+                }
+                Log($"Step 24 {steps.Elapsed.TotalMilliseconds:F1} ms checksum={Convert.ToHexString(hash.GetHashAndReset())}");
+            }
+            Media.ClearCache();
             using var source = Media.RenderStillBitmap(p, 1, 1080, ct);
             using var canvas = new SKBitmap(1920, 1080, SKColorType.Bgra8888, SKAlphaType.Opaque);
             using var renderer = new Composer(p);

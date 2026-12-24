@@ -612,7 +612,8 @@ internal sealed partial class Editor
         }
         finally { d.Captions = previousCaptions; DrawLanes(); }
         SetTime(.65, true);
-        Assert(Math.Abs(elapsedBar.Width / positionBar.ActualWidth - seek.Value / d.Length) < .0001, "preview progress");
+        Assert(elapsedBar.Clip == elapsedClip && Math.Abs(elapsedClip.Rect.Width / positionBar.ActualWidth - seek.Value / d.Length) < .0001,
+            "preview progress");
         Click("media.take." + Guid.Empty.ToString("N"));
         Assert(seek.Value == 0, "locate recording");
         int previousAssets = d.Assets.Count;

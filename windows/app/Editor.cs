@@ -1044,7 +1044,7 @@ internal sealed partial class Editor : Window
         else QueueStill();
     }
 
-    async void QueueStill(bool immediate = false)
+    async void QueueStill(bool immediate = false, int step = 0)
     {
         stillTask?.Cancel(); if (doc == null || playing || operation != null) return;
         var d = doc; double t = seek.Value; int h = SettingsStore.PreviewHeight;
@@ -1062,7 +1062,7 @@ internal sealed partial class Editor : Window
         try
         {
             if (!immediate) await Task.Delay(35, ct);
-            using var bmp = await Task.Run(() => Media.RenderStillBitmap(snap, t, h, ct), ct);
+            using var bmp = await Task.Run(() => Media.RenderStepBitmap(snap, t, h, ct, step), ct);
             if (!ct.IsCancellationRequested && ReferenceEquals(doc, d) && !playing)
                 PresentBitmap(bmp);
         }

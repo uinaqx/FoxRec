@@ -31,7 +31,15 @@ foreach ($run in 1..3) {
         }
     }
 }
-$summary = foreach ($metric in @('Cached 720p','Scrub 720p','Composite 1080p','Aurora 1080p','Dense 3000 cuts','screen','hold','example','camera-cuts','jump-cuts')) {
+$stepHashes = @(Get-ChildItem -Path "$Output/*/benchmark.txt" | ForEach-Object {
+    if ((Get-Content -Raw $_.FullName) -notmatch 'Step 24 .+checksum=([A-F0-9]{64})') { throw 'Missing step checksum' }
+    $Matches[1]
+})
+if ($stepHashes.Count -ne 6 -or ($stepHashes | Sort-Object -Unique | Measure-Object).Count -ne 1) {
+    throw 'Frame stepping returned different pixels'
+}
+Write-Host "PASS 24 directional 720p steps match across all six runs $($stepHashes[0])"
+$summary = foreach ($metric in @('Cached 720p','Scrub 720p','Step 24','Composite 1080p','Aurora 1080p','Dense 3000 cuts','screen','hold','example','camera-cuts','jump-cuts')) {
     if ($measurements.old[$metric].Count -ne 3 -or $measurements.new[$metric].Count -ne 3) { throw "Missing result for $metric" }
     $old = ($measurements.old[$metric] | Sort-Object)[1]
     $new = ($measurements.new[$metric] | Sort-Object)[1]

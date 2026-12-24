@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -23,7 +24,8 @@ internal sealed partial class Editor
     readonly Grid hudControls = new() { Height = 42 };
     readonly Border hudSurface = new() { Margin = new Thickness(12, 0, 12, 8), Padding = new Thickness(9, 0, 9, 0) };
     readonly Grid positionBar = new() { Background = Brushes.Transparent, Height = 15, Margin = new Thickness(24, 0, 24, 0), Cursor = Cursors.Hand };
-    readonly Border elapsedBar = new() { HorizontalAlignment = HorizontalAlignment.Left, Background = DS.Highlight, Height = 3, CornerRadius = new CornerRadius(2) };
+    readonly Border elapsedBar = new() { Background = DS.Highlight, Height = 3, CornerRadius = new CornerRadius(2) };
+    readonly RectangleGeometry elapsedClip = new(new Rect(0, 0, 0, 3), 1.5, 1.5);
     readonly EditHistory redo = new();
     readonly List<Border> slotHosts = [];
     readonly Grid workspaceRoot = new();
@@ -167,6 +169,7 @@ internal sealed partial class Editor
         var hud = new StackPanel();
         AutomationProperties.SetName(positionBar, Text("预览进度", "Preview position"));
         positionBar.Children.Add(new Border { Height = 3, CornerRadius = new CornerRadius(2), Background = DS.Hairline });
+        elapsedBar.Clip = elapsedClip;
         positionBar.Children.Add(elapsedBar);
         positionBar.SizeChanged += (_, _) => PositionHead();
         still.SizeChanged += (_, _) => positionBar.MaxWidth = Math.Max(160, still.ActualWidth);
@@ -530,7 +533,8 @@ internal sealed partial class Editor
             if (x < left || x > left + timelineScroll.ViewportWidth - 8)
                 timelineScroll.ScrollToHorizontalOffset(Math.Max(0, x - timelineScroll.ViewportWidth * .14));
         }
-        elapsedBar.Width = positionBar.ActualWidth * fraction;
+        // Keep WPF measure and arrange independent of the playback clock.
+        elapsedClip.Rect = new Rect(0, 0, positionBar.ActualWidth * fraction, 3);
     }
 
     string DurationText => Timecode(doc?.Length ?? 0);
@@ -597,6 +601,7 @@ internal sealed partial class Editor
         }
 
         time = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = DS.PrimaryText, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
         var layout = views.Transport[playing ? 1 : 0];
         transport.Content = views.Draw(layout with { Children = layout.Children.Take(3).ToArray() }, new()
         {
@@ -660,7 +665,8 @@ internal sealed partial class Editor
             double step = 1 / Math.Max(1, rate * (clip.Frozen ? 1 : clip.Speed));
             t = Math.Clamp(t + direction * step, start, start + clip.Length);
         }
-        seek.Value = Math.Clamp(t, 0, doc.Length);
+        SetTime(t, select: true);
+        QueueStill(immediate: true, step: count == 1 ? direction : 0);
     }
 
     void RefreshTitleBarWidgets()
