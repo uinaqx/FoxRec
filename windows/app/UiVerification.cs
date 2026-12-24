@@ -316,7 +316,10 @@ internal sealed partial class Editor
         log($"Workspace {ActualWidth:F0}x{ActualHeight:F0}, media sidebar {sidePanel.Visibility}");
         if (sidePanel.Visibility != Visibility.Visible) Click(Text("素材、字幕与 AI", "Media, captions and AI"));
         Assert(sourcePictures.TryGetValue(Guid.Empty, out var cover) && cover.Background is ImageBrush, "recording preview missing");
+        double entryTime = seek.Value;
+        SetTime(.82, true); QueueStill(true); await Ready();
         Capture("overview");
+        SetTime(entryTime, true); QueueStill(true); await Ready();
         string counterRoot = Directory.CreateDirectory(Path.Combine(output, "report-secret-path")).FullName;
         string testScreen = Path.Combine(counterRoot, "screen.mp4");
         File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"), """{"targetFps":60,"timing":"source"}""");
@@ -1036,10 +1039,26 @@ internal sealed partial class Editor
         Undo(); Undo(); GoBack();
         Assert(Math.Abs(d.Captions[0].Start - originalStart) < .00001 && d.Layers.Single().Id == layerId, "group undo");
         log("PASS cross-track marquee bounds, nudge, copy, delete and undo");
+        var checkFrames = new PreviewCounts();
+        checkFrames.Submit(0); checkFrames.Submit(1);
+        checkFrames.Observe(TimeSpan.Zero); checkFrames.Observe(TimeSpan.FromMilliseconds(16));
+        checkFrames.Submit(4); checkFrames.Observe(TimeSpan.FromMilliseconds(16));
+        checkFrames.Hold(14); checkFrames.Submit(15);
+        checkFrames.Observe(TimeSpan.FromMilliseconds(260)); checkFrames.Submit(0);
+        Assert((checkFrames.Submitted, checkFrames.Observed, checkFrames.Unconfirmed, checkFrames.Skipped, checkFrames.Held)
+            == (5, 2, 3, 2, 10), "preview coalescing, static holds, skips or replay counted incorrectly");
+        TogglePreviewStats();
         SetTime(.4); PlayAt(60);
         for (int i = 0; i < 160 && playing && seek.Value < .75; ++i) await Task.Delay(50);
         Assert(seek.Value >= .75, "playhead failed to advance"); PausePlayer();
         await Ready();
+        Assert(!observingPreview && previewCounts is { Submitted: > 0 } && previewCounts.Observed <= previewCounts.Submitted &&
+            previewReport.Text.Contains("WPF") && previewReport.IsVisible, "preview report or cancellation");
+        Capture("preview-stats");
+        log($"PASS WPF 60 target: {previewCounts!.Submitted} submitted, {previewCounts.Observed} callbacks, " +
+            $"{previewCounts.Unconfirmed} unconfirmed, {previewCounts.Skipped} skipped, {previewCounts.Held} held");
+        TogglePreviewStats();
+        Assert(!observingPreview && previewCounts == null && !previewReport.IsVisible, "preview stats did not turn off");
         log("PASS playback advanced to " + Timecode(seek.Value) + " at a 60 FPS target");
         var mixFile = cachedPreviewMix;
         Assert(mixFile != null && File.Exists(mixFile), "missing playback mix");
@@ -1072,6 +1091,11 @@ internal sealed partial class Editor
             await Task.Delay(25);
         }
         Assert(reviewPasses >= 3 && playing && reviewLoop != null, "loop preview did not repeat");
+        TogglePreviewStats();
+        for (int i = 0; i < 120 && !observingPreview; ++i) await Task.Delay(25);
+        Assert(observingPreview, "stats during loop");
+        TogglePreviewStats();
+        Assert(!observingPreview && playing, "statistics toggle paused playback");
         Click("preview.loop");
         Assert(!playing && reviewLoop == null && Range != null, "loop cancellation lost selection");
         ClearRange(); SetTime(.61, true);

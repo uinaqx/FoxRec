@@ -345,6 +345,7 @@ internal sealed partial class Editor
             row.Children.Add(key); row.Children.Add(name); panel.Children.Add(row);
         }
         Row("Ctrl + P", Text("搜索命令、标记和字幕，或跳至时间", "Find commands, markers, captions or jump to time"));
+        Row("Ctrl + Shift + F", Text("显示或隐藏预览统计", "Show or hide preview stats"));
         Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
         Row("Ctrl + Shift + O", Text("搜索最近项目", "Search recent projects"));
         Row("V / B", Text("选择、切割工具", "Select, blade tools"));

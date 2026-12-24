@@ -49,6 +49,7 @@ internal sealed partial class Editor
             Add("frame", "复制当前帧到剪贴板", "Copy frame to clipboard", "Ctrl+Shift+C", CopyCurrentFrame, "截图 screenshot");
             Add("export", "导出视频", "Export video", "Ctrl+E", () => ExportDialog(), "mp4 HEVC H.264 4k");
             Add("loop", "循环播放选区或片段", "Loop range or clip", "Ctrl+L", ToggleLoop, "repeat");
+            Add("stats", "显示或隐藏预览统计", "Show or hide preview stats", "Ctrl+Shift+F", TogglePreviewStats, "跳帧 fps wpf");
             Add("split", "在播放头处分割", "Split at playhead", "S", SplitSelection, "切割 cut");
             Add("zoom", "添加缩放运镜", "Add zoom motion", "", () => AddEffect(EffectKind.Motion));
             if (p.FrontVideo(seek.Value) != null)

@@ -865,6 +865,7 @@ internal sealed partial class Editor
         if (doc != null)
         {
             options.Add((Text("项目历史版本…", "Project versions…"), RestoreVersion));
+            options.Add((Text("预览统计   Ctrl+Shift+F", "Preview stats   Ctrl+Shift+F"), TogglePreviewStats));
             options.Add((Text("编辑器分步引导   F1", "Editor tour   F1"), GuideEditor));
             options.Add((Text("恢复默认工作区", "Reset workspace layout"), ResetPanes));
             options.Add((Text("悬浮备忘录", "Floating memo"), () => FloatingMemo.Open(this, () =>

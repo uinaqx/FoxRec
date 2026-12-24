@@ -22,6 +22,7 @@ internal sealed partial class Editor
         var view = new Image { Stretch = Stretch.Uniform };
         view.SetBinding(Image.SourceProperty, new Binding("Source") { Source = still, Mode = BindingMode.OneWay });
         grid.Children.Add(view);
+        grid.Children.Add(StatisticsPanel(mirror: true));
         var popup = new Window
         {
             Owner = this, ShowInTaskbar = false, Title = Text("全屏预览", "Full-screen preview"),
@@ -89,6 +90,8 @@ internal sealed partial class Editor
         popup.PreviewKeyDown += (_, e) =>
         {
             if (e.Key is Key.Escape or Key.F11) popup.Close();
+            else if (e.Key == Key.F && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            { if (!e.IsRepeat) TogglePreviewStats(); }
             else if (e.Key == Key.C && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
             { if (!e.IsRepeat) CopyCurrentFrame(); }
             else if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.Control) { if (!e.IsRepeat) ToggleLoop(); }

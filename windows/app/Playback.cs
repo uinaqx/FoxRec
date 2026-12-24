@@ -33,9 +33,11 @@ internal sealed partial class Editor
         var work = Directory.CreateTempSubdirectory("FoxRec-audio-");
         try
         {
-            ShowToast(L.Text("正在准备混音…", "Preparing audio mix…"));
+            string preparing = L.Text("正在准备混音…", "Preparing audio mix…");
+            ShowToast(preparing);
             await Task.Run(() => AudioMix.Render(snap, destination, work.FullName, cycle?.Duration ?? snap.Length, ct, cycle?.Start ?? 0), ct);
             ct.ThrowIfCancellationRequested();
+            if (toastText.Text == preparing) { toastTimer.Stop(); toastBorder.Visibility = Visibility.Collapsed; }
             previewMixKey = key;
             return cachedPreviewMix = destination;
         }
@@ -53,6 +55,7 @@ internal sealed partial class Editor
     void PausePlayer(bool refreshUi = true)
     {
         EndSkim();
+        StopPreviewStats();
         bool wasPlaying = playing; playing = false; reviewLoop = null;
         playback?.Cancel(); playback = null; CloseAudio();
         if (wasPlaying && refreshUi)
@@ -182,6 +185,8 @@ internal sealed partial class Editor
         try
         {
             int fps = PreviewTiming.Rate(requestedFps, sourceFps);
+            ResetPreviewStats();
+            previewTarget = fps;
             double start = cycle?.Start ?? (seek.Value >= snap.Length - 1.0 / fps ? 0 : seek.Value);
             double stop = cycle?.End ?? snap.Length;
             int count = Math.Max(1, (int)Math.Ceiling((stop - start) * fps - .0000001));
@@ -294,6 +299,7 @@ internal sealed partial class Editor
                         }
                         display.WritePixels(bounds, frame.Bitmap.GetPixels(), byteCount, frame.Bitmap.RowBytes);
                         if (!ReferenceEquals(still.Source, display)) still.Source = display;
+                        if (showPreviewStats) SubmitPreview(frame.Number);
                         if (inspectorPreview != null && !ReferenceEquals(inspectorPreview.Source, display)) inspectorPreview.Source = display;
                         double lead = snap.Source(clip)?.AudioLead ?? snap.AudioLead;
                         if (windows != null) windows.Sync(start + t, frame.Number == 0 || resync);
@@ -317,6 +323,11 @@ internal sealed partial class Editor
                             else if (mixed) SyncAudio(cycle == null ? start + tick : tick, false);
                             SetTime(start + tick);
                             n = Math.Max(n, Math.Min(frame.Copies - 1, (int)(clock.Elapsed * fps) - frame.Number));
+                            if (observingPreview)
+                            {
+                                previewCounts!.Hold(frame.Number + n);
+                                RefreshPreviewStats(false);
+                            }
                         }
                     }
                     finally { if (!retain) available.Add(frame.Bitmap); }

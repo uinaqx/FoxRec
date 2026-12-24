@@ -145,6 +145,11 @@ internal static partial class Media
                     {
                         args.AddRange(["-threads:v", Math.Clamp(Environment.ProcessorCount, 2, 12).ToString(), "-preset", "veryfast"]);
                         if (profile.Hevc) args.AddRange(["-x265-params", "pools=4:frame-threads=2:log-level=error"]);
+                        // Every picture in this stream is the same. Keep the
+                        // normal transform, CABAC and key-frame interval but
+                        // skip scene detection and temporal lookahead.
+                        else if (staticMovie) args.AddRange(["-x264-params",
+                            "bframes=0:scenecut=0:rc-lookahead=0:mbtree=0:weightp=0"]);
                     }
                     var filters = new List<string>();
                     if (pixels == null) filters.Add("scale=out_color_matrix=bt709");

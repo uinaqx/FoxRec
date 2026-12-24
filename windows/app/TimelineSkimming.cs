@@ -32,6 +32,7 @@ internal sealed partial class Editor
         var surface = new Grid();
         surface.Children.Add(still);
         surface.Children.Add(skimPicture);
+        surface.Children.Add(StatisticsPanel());
         PrepareValuePill(surface);
         skimTimer.Tick += (_, _) => RenderSkim();
         PreviewMouseDown += (_, _) => EndSkim();

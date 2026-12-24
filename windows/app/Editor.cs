@@ -162,6 +162,7 @@ internal sealed partial class Editor : Window
 
     void Empty()
     {
+        ResetPreviewStats();
         inspector.Children.Clear();
         inspector.Children.Add(DS.InspectorHeader(Text("最近项目", "Recent projects"), null));
         var browse = DS.PillButton(Text("浏览与搜索", "Browse and search"), () => BrowseRecent(this), "folder", id: "recent.browse");
@@ -272,6 +273,7 @@ internal sealed partial class Editor : Window
         selectedEffect = null; copied = null; copiedEffect = null; createdEffectInGesture = false;
         FlushTracks();
         doc = p; selectedClipIndex = 0;
+        ResetPreviewStats();
         ReadTrackPresentation(p);
         blade = rangeTool = false; EditTools(); Gutter();
         tabKey = "画面"; frameKey = "背景"; overview = true; ResetSidePanel();
@@ -943,6 +945,8 @@ internal sealed partial class Editor : Window
         { if (!e.IsRepeat) FindCommand(); }
         else if (Keyboard.Modifiers == ModifierKeys.Control && key == Key.L && doc != null)
         { if (!e.IsRepeat) ToggleLoop(); }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.F && doc != null)
+        { if (!e.IsRepeat) TogglePreviewStats(); }
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.X && doc != null)
             ExportDialog(selectedClips: true);
         else if (Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Control) && key == Key.L) ToggleSidebar();
