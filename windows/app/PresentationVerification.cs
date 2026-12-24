@@ -88,4 +88,32 @@ internal sealed partial class Editor
         }
         finally { probe.Close(); }
     }
+
+    static void VerifyHeldPreview(Project project)
+    {
+        var frozen = project.Snapshot();
+        var clip = frozen.Clips[0] with { Start = 0, End = 3600, FreezeFrame = .35,
+            Speed = 1, Scene = new Scene { AutoZoom = false, Cursor = "Hidden" } };
+        frozen.Clips = [clip];
+        frozen.Effects.Clear(); frozen.Layers.Clear(); frozen.Captions.Clear(); frozen.Opening = null;
+        frozen.CaptionStyle.Visible = true;
+        frozen.Captions.Add(new(1200, 1201, "must appear"));
+        if (!Media.HoldRange(frozen, clip, 0, 72000, 60) || Media.HoldRange(frozen, clip, 0, 72001, 60))
+            throw new Exception("hold ignored timed subtitles");
+        frozen.Captions.Clear();
+        frozen.Layers.Add(new Layer { Kind = "blur", Start = 1, End = 1.1 });
+        if (!Media.HoldRange(frozen, clip, 0, 60, 60) || Media.HoldRange(frozen, clip, .5, 60, 60))
+            throw new Exception("hold ignored a timed source mask");
+        frozen.Layers.Clear();
+        using var stop = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var clock = new PreviewTiming(stop.Token);
+        using var pool = new System.Collections.Concurrent.BlockingCollection<SkiaSharp.SKBitmap>();
+        using var frame = new SkiaSharp.SKBitmap(160, 90, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
+        pool.Add(frame);
+        var frames = System.Threading.Channels.Channel.CreateUnbounded<PreviewFrame>();
+        ProducePreview(frozen, 0, 160, 90, 60, 216000, false, false, frames.Writer, pool, clock, stop.Token);
+        if (!frames.Reader.TryRead(out var hold) || hold.Copies != 216000 || hold.Bitmap != frame ||
+            !frames.Reader.Completion.IsCompletedSuccessfully || frames.Reader.TryRead(out _))
+            throw new Exception("frozen preview generated duplicate uploads");
+    }
 }

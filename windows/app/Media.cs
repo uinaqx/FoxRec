@@ -265,6 +265,7 @@ internal static partial class Media
         int width, int height, out SKBitmap? scr, out SKBitmap? cam)
     {
         var (sw, sh) = SourceSize(input, clip, width, height);
+        var demand = File.Exists(edit.Track(clip, "camera.mp4")) ? CameraDemand.For(edit, clip, width, height) : default;
         var key = ((long)Math.Round(sourceTime * 10000), (long)Math.Round(cameraLead * 10000));
         scr = null; cam = null;
         lock (stillCacheGate)
@@ -275,8 +276,7 @@ internal static partial class Media
                 {
                     if (node.Value.FrameKey == key)
                     {
-                        if (node.Value.Camera != null && node.Value.Demand != CameraDemand.For(edit, clip, width, height))
-                            continue;
+                        if (node.Value.Demand != demand) continue;
                         scr = node.Value.Screen.SharePixels(); cam = node.Value.Camera?.SharePixels();
                         return true;
                     }
@@ -408,10 +408,17 @@ internal static partial class Media
     }
     // A freeze locks source time, but timed overlays, captions, intros or
     // effect spans can still change the visible result on the edit clock.
-    static bool CanHold(Project p, Clip clip, double firstTime = 0) => clip.Frozen &&
-        (p.Opening is { } intro ? !intro.Enabled || firstTime >= intro.Duration : !clip.Scene.Intro) &&
-        !p.Effects.Any(e => e.Group == clip.Group) && !p.Layers.Any(l => l.Kind != "audio") &&
-        (!p.CaptionStyle.Visible || p.Captions.Count == 0);
+    internal static bool CanHold(Project p, Clip clip, double firstTime = 0, double lastTime = double.PositiveInfinity)
+    {
+        if (!clip.Frozen || (p.Opening is { } intro ? intro.Enabled && firstTime < intro.Duration : clip.Scene.Intro))
+            return false;
+        return !p.Effects.Any(e => e.Group == clip.Group && e.Start < clip.End && e.End > clip.Start) &&
+            !p.Layers.Any(l => l.Kind != "audio" && l.Start < lastTime && l.End > firstTime) &&
+            (!p.CaptionStyle.Visible || !p.Captions.Any(c => c.Start < lastTime && c.End > firstTime));
+    }
+
+    internal static bool HoldRange(Project p, Clip clip, double start, int count, int fps)
+        => clip.Frozen && count > 1 && CanHold(p, clip, start, start + count / (double)fps);
 
     // A single source-time sampler feeds both interactive playback and encoded output.
     public static void Frames(Project p, Clip clip, double start, int count, int width, int height, int fps,

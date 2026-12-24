@@ -129,7 +129,7 @@ internal static partial class Media
                 var audio = AudioMix.ForVideo(p, work.FullName, duration, ct, interval.Start);
                 var (w, h) = profile.Dimensions(p, height);
                 int bitrate = profile.VideoRate(w, h, fps);
-                bool staticMovie = total > 1 && p.Clips.Count == 1 && CanHold(p, p.Clips[0]);
+                bool staticMovie = p.Clips.Count == 1 && HoldRange(p, p.Clips[0], interval.Start, total, fps);
                 string hardware = profile.Hardware ? HardwareEncoder.Select(profile.Hevc, w, h, fps, ct) : "";
                 void Encode(string device)
                 {

@@ -105,7 +105,7 @@ internal sealed partial class Editor
             catch { }
         }
     }
-    readonly record struct PreviewFrame(int Number, int ClipIndex, double Source, SKBitmap Bitmap);
+    readonly record struct PreviewFrame(int Number, int ClipIndex, double Source, SKBitmap Bitmap, int Copies);
 
     // Render a small, bounded number of frames ahead of the UI. Decoding and
     // starting the next clip never block the WPF dispatcher or its media clock.
@@ -123,12 +123,13 @@ internal sealed partial class Editor
                 {
                     ct.ThrowIfCancellationRequested();
                     var clip = snap.Clips[range.ClipIndex];
-                    Media.Frames(snap, clip, range.Source, range.Count, width, height, fps, composer, ct, (image, n) =>
+                    bool held = !retain && Media.HoldRange(snap, clip, start + range.FrameIndex / (double)fps, range.Count, fps);
+                    Media.Frames(snap, clip, range.Source, held ? 1 : range.Count, width, height, fps, composer, ct, (image, n) =>
                     {
                         if (image.Width != width || image.Height != height || image.ByteCount < bytes)
                             throw new IOException("Unexpected preview frame size");
                         double source = range.Source + n * clip.Speed / fps;
-                        if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, image)))
+                        if (!frames.TryWrite(new(range.FrameIndex + n, range.ClipIndex, source, image, held ? range.Count : 1)))
                             throw new OperationCanceledException(ct);
                     }, range.ClipIndex, sequence, () => available.Take(ct),
                         n => !looping && n > 0 && n < range.Count - 1 && clock.Skip(range.FrameIndex + n, fps));
@@ -298,6 +299,25 @@ internal sealed partial class Editor
                         if (windows != null) windows.Sync(start + t, frame.Number == 0 || resync);
                         else SyncAudio(!mixed ? frame.Source + lead : cycle == null ? start + t : t, frame.Number == 0 || resync);
                         SetTime(start + t, false);
+                        // A held frame stays on screen. Only the transport and
+                        // independent sound tracks advance. Keep one queue slot
+                        // even on hour-long holds, with no duplicate uploads.
+                        for (int n = 1; n < frame.Copies; n++)
+                        {
+                            double tick = (frame.Number + n) / (double)fps;
+                            await clock.Until(tick);
+                            ct.ThrowIfCancellationRequested();
+                            if (!ReferenceEquals(doc, p) || !ReferenceEquals(playback, src) || !playing) return;
+                            if (windows != null)
+                            {
+                                bool boundary = start + tick >= windows.End - .000001;
+                                if (boundary) { await windows.Advance(); ct.ThrowIfCancellationRequested(); clock.Align(tick); }
+                                windows.Sync(start + tick, boundary);
+                            }
+                            else if (mixed) SyncAudio(cycle == null ? start + tick : tick, false);
+                            SetTime(start + tick);
+                            n = Math.Max(n, Math.Min(frame.Copies - 1, (int)(clock.Elapsed * fps) - frame.Number));
+                        }
                     }
                     finally { if (!retain) available.Add(frame.Bitmap); }
                 }

@@ -35,8 +35,7 @@ internal static partial class Media
             foreach (var range in Ranges(project, start, count, fps))
             {
                 var clip = project.Clips[range.ClipIndex];
-                bool held = clip.Frozen && CanHold(project, clip,
-                    composer.ClipStart(range.ClipIndex) + (range.Source - clip.Start) / clip.Speed);
+                bool held = HoldRange(project, clip, start + range.FrameIndex / (double)fps, range.Count, fps);
                 Frames(project, clip, range.Source, held ? 1 : range.Count, width, height,
                     fps, composer, ct, (frame, _) => Write(frame, held ? range.Count : 1, ct), range.ClipIndex, sequence);
             }
@@ -67,8 +66,7 @@ internal static partial class Media
                 foreach (var range in Ranges(project, start, count, fps))
                 {
                     var clip = project.Clips[range.ClipIndex];
-                    bool held = clip.Frozen && CanHold(project, clip,
-                        composer.ClipStart(range.ClipIndex) + (range.Source - clip.Start) / clip.Speed);
+                    bool held = HoldRange(project, clip, start + range.FrameIndex / (double)fps, range.Count, fps);
                     Frames(project, clip, range.Source, held ? 1 : range.Count, width, height, fps, composer, token,
                         (image, _) => ready.Add((image, held ? range.Count : 1), token),
                         range.ClipIndex, sequence, () => spare.Take(token));

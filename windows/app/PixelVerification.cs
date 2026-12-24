@@ -45,7 +45,8 @@ internal static partial class Verification
     static void VerifyFrameCache(Project project)
     {
         var p = project.Snapshot();
-        using var screen = new SKBitmap(160, 90);
+        using var screen = new SKBitmap(160, 90, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using var transparent = new SKBitmap(160, 90);
         using var fast = new SKBitmap(456, 256, SKColorType.Bgra8888, SKAlphaType.Opaque);
         using var direct = new SKBitmap(fast.Info);
         string name = "test-wallpaper.png", path = Path.Combine(project.Folder, name);
@@ -85,9 +86,14 @@ internal static partial class Verification
                 {
                     screen.Erase(n == 1 ? SKColors.Orange : SKColors.Blue);
                     double time = .1 + n * .33;
+                    fast.Erase(SKColors.Green); direct.Erase(SKColors.Red);
                     cached.Draw(fast, screen, null, clip, time, 0, n == 1);
                     reference.Draw(direct, screen, null, clip, time, 0, n == 1);
                     Check(fast.GetPixelSpan().SequenceEqual(direct.GetPixelSpan()), $"stale frame cache: layout {i} at {time}");
+                    transparent.Erase(SKColors.Yellow.WithAlpha(100));
+                    cached.Draw(fast, transparent, null, clip, time, 0, n == 1);
+                    reference.Draw(direct, transparent, null, clip, time, 0, n == 1);
+                    Check(fast.GetPixelSpan().SequenceEqual(direct.GetPixelSpan()), $"incorrect alpha over background {i} at {time}");
                 }
             }
         }

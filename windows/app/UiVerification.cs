@@ -124,6 +124,8 @@ internal sealed partial class Editor
             PreviewTiming.Fit((2160, 3840), 2160, 3840, 30) == (1080, 1920) &&
             PreviewTiming.Fit((440, 240), 0, 0, 60) == (440, 240), "preview pixel budget");
         log("PASS native restore bounds, project-specific zoom, visibility, folding, invalid values and layout reset");
+        await Task.Run(() => VerifyHeldPreview(d));
+        log("PASS viewport and DPI preview budget, one bitmap for one hour of freeze, timed masks and captions invalidate hold");
         VerifyFinder(d, output);
         await Ready();
         log("PASS bilingual commands, keyboard selection, direct and relative jumps, marker and caption lookup");
@@ -688,8 +690,11 @@ internal sealed partial class Editor
         await Ready(true);
         if (needsMock)
         {
-            Media.ClearCache(d.Folder);
             File.Delete(mockCamera);
+            Media.ClearCache(d.Folder);
+            LoadThumbsIfNeeded();
+            QueueStill(true);
+            await Ready(true);
         }
         log("PASS linked layouts, paired trim, drag cancellation, save, unlink, split and undo");
         int before = d.Clips.Count;

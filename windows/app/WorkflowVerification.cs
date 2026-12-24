@@ -186,7 +186,7 @@ internal static partial class Verification
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
             VerifyFrameCache(p);
-            Pass("54 cached versus direct pixel renders, title, shadow, bezel, wallpaper reload, color and animation");
+            Pass("54 cached versus direct pixel renders plus 54 translucent, title, shadow, bezel, wallpaper reload, color and animation");
             VerifyScreenMotion(p);
             Pass("independent zoom and 3D, projection, parallax, transitions, indexed hit tests and freeze");
             VerifyLinkedTiming(p);
