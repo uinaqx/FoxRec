@@ -119,14 +119,14 @@ internal static partial class Media
         var work = Directory.CreateTempSubdirectory("FoxRec-");
         try
         {
-            string audio = audioOnly ? temp : Path.Combine(work.FullName, "mix.m4a");
             int total = Math.Max(1, (int)Math.Round(interval.Duration * fps));
             double duration = audioOnly ? interval.Duration : total / (double)fps;
-            AudioMix.Render(p, audio, work.FullName, duration, ct, interval.Start);
+            if (audioOnly) AudioMix.Render(p, temp, work.FullName, duration, ct, interval.Start);
             ct.ThrowIfCancellationRequested();
             progress(audioOnly ? .95 : .03);
             if (!audioOnly)
             {
+                var audio = AudioMix.ForVideo(p, work.FullName, duration, ct, interval.Start);
                 var (w, h) = profile.Dimensions(p, height);
                 int bitrate = profile.VideoRate(w, h, fps);
                 bool staticMovie = total > 1 && p.Clips.Count == 1 && CanHold(p, p.Clips[0]);
@@ -138,11 +138,12 @@ internal static partial class Media
                     reportEncoder?.Invoke(codec);
                     var pixels = PixelPipe.Create(w, h, accelerated);
                     var args = RawInput(w, h, fps, pixels);
-                    args.AddRange(["-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy", "-c:v", codec]);
+                    args.AddRange(audio);
+                    args.AddRange(["-c:v", codec]);
                     if (accelerated) args.AddRange(HardwareEncoder.Options(device));
                     else
                     {
-                        args.AddRange(["-threads", Math.Clamp(Environment.ProcessorCount, 2, 12).ToString(), "-preset", "veryfast"]);
+                        args.AddRange(["-threads:v", Math.Clamp(Environment.ProcessorCount, 2, 12).ToString(), "-preset", "veryfast"]);
                         if (profile.Hevc) args.AddRange(["-x265-params", "pools=4:frame-threads=2:log-level=error"]);
                     }
                     var filters = new List<string>();
@@ -159,7 +160,7 @@ internal static partial class Media
                 catch (IOException) when (hardware.Length > 0 && !ct.IsCancellationRequested)
                 {
                     // The driver can reject a real stream even after the probe.
-                    // Restart only the temporary video, retaining the same mix.
+                    // Reuse the exact same audio graph or multi-batch mix.
                     progress(.03);
                     Encode("");
                 }

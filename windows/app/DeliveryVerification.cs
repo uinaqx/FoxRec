@@ -27,6 +27,17 @@ internal static partial class Verification
         string? codec = null;
         Media.ExportWithProfile(p, mp4, 360, 30, false, new(false, 1, true), ct, _ => { }, interval, v => codec = v);
         Check(!string.IsNullOrWhiteSpace(codec) && Math.Abs(Tools.Probe(mp4).Seconds - .6) < .06, "ranged MP4");
+        var audioOnly = Path.Combine(dir, "range.m4a");
+        Media.ExportWithProfile(p, audioOnly, 0, 30, true, ExportProfile.Default, ct, _ => { }, interval);
+        byte[] DecodeAudio(string path, string name)
+        {
+            string raw = Path.Combine(dir, name);
+            Tools.Run(["-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-ac", "2", "-ar", "48000", "-f", "s16le", raw], ct);
+            try { return File.ReadAllBytes(raw); } finally { File.Delete(raw); }
+        }
+        var mix = DecodeAudio(audioOnly, "audio-only.raw");
+        Check(mix.Length >= 48000 * 4 * .59 && mix.AsSpan().SequenceEqual(DecodeAudio(mp4, "in-video.raw")),
+            "one-pass stereo mix differs from audio-only output");
         using var video = new Decoder(mp4, 0, 640, 360, 30, ct);
         for (int i = 0; i < 18; ++i)
         {

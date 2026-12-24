@@ -52,6 +52,16 @@ foreach ($label in 'screen', 'hold', 'example', 'camera-cuts') {
     $similarity = [double]::Parse($Matches[1], [cultureinfo]::InvariantCulture)
     if ($similarity -lt .99) { throw "Export fidelity regression on $label ($similarity)" }
     $summary += "Similarity $label frames=$($counts[0]) SSIM=$similarity"
+    $hashes = foreach ($file in $a, $b) {
+        $samples = "$file.pcm"
+        & "$Current/tools/ffmpeg.exe" -v error -nostdin -i $file -map 0:a:0 -ac 2 -ar 48000 -f s16le $samples
+        if ($LASTEXITCODE -or (Get-Item -LiteralPath $samples).Length -lt 48000) { throw "Unreadable audio $label" }
+        $frames = (Get-Item -LiteralPath $samples).Length / 4
+        (Get-FileHash -LiteralPath $samples -Algorithm SHA256).Hash
+        Remove-Item -LiteralPath $samples
+    }
+    if ($hashes[0] -ne $hashes[1]) { throw "Decoded stereo mismatch on $label" }
+    $summary += "Audio $label frames=$frames identical 48 kHz stereo samples"
 }
 $summary | Set-Content "$Output/summary.txt"
 $summary
