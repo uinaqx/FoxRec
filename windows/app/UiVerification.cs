@@ -119,6 +119,10 @@ internal sealed partial class Editor
         var d = doc!;
         await Ready(true);
         VerifyPresentation(d);
+        Assert(PreviewTiming.Fit((3840, 2160), 1080, 600, 60) == (1152, 648) &&
+            PreviewTiming.Fit((3840, 2160), 3840, 2160, 60) == (1600, 900) &&
+            PreviewTiming.Fit((2160, 3840), 2160, 3840, 30) == (1080, 1920) &&
+            PreviewTiming.Fit((440, 240), 0, 0, 60) == (440, 240), "preview pixel budget");
         log("PASS native restore bounds, project-specific zoom, visibility, folding, invalid values and layout reset");
         VerifyFinder(d, output);
         await Ready();
@@ -641,6 +645,53 @@ internal sealed partial class Editor
         hiddenRows.Clear();
         Undo(); Undo(); GoBack();
         log("PASS separate zoom and 3D lanes, hide and undo");
+        SetTime(.35, true);
+        int originalCount = d.Effects.Count;
+        string mockCamera = d.Track(d.Clips[0], "camera.mp4");
+        bool needsMock = !File.Exists(mockCamera);
+        if (needsMock)
+        {
+            File.Copy(d.Media, mockCamera);
+            Media.ClearCache(d.Folder);
+        }
+        InsertLayout(LayoutPreset.Split(false), true);
+        var linked = ActiveEffect ?? throw new Exception("linked camera selection");
+        var partner = d.Partner(linked) ?? throw new Exception("layout missing screen motion");
+        Assert(linked.Kind == EffectKind.Camera && partner.IsScreenMotion && linked.Start == partner.Start &&
+            linked.End == partner.End && linked.Scene.CameraX > .8 && partner.Scene.FocusX == 0, "split layout positions");
+        var timingEdit = new TimeEdit(d, d.Clips[0], linked);
+        double oldStart = linked.Start, oldEnd = linked.End;
+        timingEdit.Set(oldStart + .07, oldEnd + .07);
+        Assert(partner.Start == linked.Start && partner.End == linked.End && Math.Abs(linked.Start - oldStart - .07) < .0001, "paired drag");
+        timingEdit.Reset();
+        Assert(partner.Start == oldStart && partner.End == oldEnd, "paired drag cancel");
+        SetTime(.86, true); QueueStill(true); await Ready();
+        inspectorScroll.ScrollToTop(); UpdateLayout(); Capture("layout-pair");
+        Assert(FlushSave(true) && Project.Open(d.ProjectFile).Effects.Count(e => e.LayoutLink == linked.LayoutLink) == 2,
+            "linked layout after save");
+        Click("layout.unlink");
+        Assert(partner.LayoutLink == null && linked.LayoutLink == null, "unlink");
+        Undo();
+        var restoredCamera = d.Effects.Single(e => e.Id == linked.Id);
+        Assert(d.Partner(restoredCamera) != null, "undo unlink");
+        selectedEffect = restoredCamera.Id; tabKey = "摄像头"; overview = false;
+        SetTime(.6, true);
+        TrimToHead(restoredCamera, true);
+        Assert(Math.Abs(restoredCamera.Start - .6) < .001 && d.Partner(restoredCamera)?.Start == restoredCamera.Start, "paired trim");
+        Undo();
+        selectedEffect = restoredCamera.Id;
+        SplitSelection(.95);
+        Assert(d.Effects.Count == originalCount + 4 && d.Effects.Where(e => e.LayoutLink != null).Select(e => e.LayoutLink)
+            .Distinct().Count() == 2 && d.Partner(ActiveEffect!) != null, "linked split failed");
+        Undo(); Undo(); GoBack();
+        Assert(d.Effects.Count == originalCount && !d.Effects.Any(e => e.LayoutLink != null), "linked undo did not restore effects");
+        await Ready(true);
+        if (needsMock)
+        {
+            Media.ClearCache(d.Folder);
+            File.Delete(mockCamera);
+        }
+        log("PASS linked layouts, paired trim, drag cancellation, save, unlink, split and undo");
         int before = d.Clips.Count;
         int originalMarks = d.Markers.Count;
         SetTime(.743, true); AddMarker();

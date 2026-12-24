@@ -26,7 +26,7 @@ internal sealed partial class AppSettingsData
     public int MediaSize { get; set; } = 108;
     public bool DarkStage { get; set; }
     public bool FloatingTransport { get; set; }
-    public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? 0 : 360;
+    public int PreviewHeight { get; set; } = Environment.ProcessorCount >= 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >= 6L * 1024 * 1024 * 1024 ? -1 : 360;
     public int PreviewFps { get; set; }
     public bool TimelineSnap { get; set; }
     public bool TimelineSkimming { get; set; }
@@ -161,7 +161,7 @@ internal static partial class SettingsStore
     public static int MediaSize { get => Math.Clamp(data.MediaSize, 70, 160); set { if (data.MediaSize != value) { data.MediaSize = Math.Clamp(value, 70, 160); Save(); } } }
     public static bool DarkStage { get => data.DarkStage; set { data.DarkStage = value; Save(); } }
     public static bool FloatingTransport { get => data.FloatingTransport; set { data.FloatingTransport = value; Save(); } }
-    public static int PreviewHeight { get => data.PreviewHeight is 0 or 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
+    public static int PreviewHeight { get => data.PreviewHeight is -1 or 0 or 360 or 720 ? data.PreviewHeight : 360; set { data.PreviewHeight = value; Save(); } }
     public static int PreviewFps { get => data.PreviewFps is 30 or 60 ? data.PreviewFps : 0; set { data.PreviewFps = value; Save(); } }
     public static bool TimelineSnap { get => data.TimelineSnap; set { data.TimelineSnap = value; Save(); } }
     public static bool TimelineSkimming { get => data.TimelineSkimming; set { data.TimelineSkimming = value; Save(); } }
@@ -343,12 +343,12 @@ internal sealed partial class SettingsWindow : Window
                     SettingsStore.FloatingTransport, v => { SettingsStore.FloatingTransport = v; onChanged(); Render(); }, insideTile: true)
             ]));
             page.Children.Add(DS.Section(Text("预览画质", "Preview quality"), [
-                DS.Segmented([(360, Text("流畅 (360p)", "Fast (360p)"), (string?)null), (720, Text("高清 (720p)", "HD (720p)"), null),
-                    (0, Text("原画", "Full resolution"), null)],
+                DS.Segmented([(-1, Text("适屏", "Fit view"), (string?)null), (360, "360p", null), (720, "720p", null),
+                    (0, Text("原画", "Full"), null)],
                     SettingsStore.PreviewHeight, v => { SettingsStore.PreviewHeight = v; onChanged(); Render(); }, insideTile: true),
                 DS.Segmented([(0, Text("自动帧率", "Auto FPS"), (string?)null), (30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
                     SettingsStore.PreviewFps, v => { SettingsStore.PreviewFps = v; onChanged(); Render(); }, insideTile: true),
-                DS.InfoNote("info", Text("自动模式会在四核及以上设备上用 60 FPS 预览高帧率素材。导出设置独立。", "Auto previews high-frame-rate footage at 60 FPS on PCs with four or more logical processors. Export settings are independent."))
+                DS.InfoNote("info", Text("适屏模式按窗口大小和屏幕缩放比例播放，暂停后恢复原画。自动帧率会在四核及以上设备上用 60 FPS 预览高帧率素材。导出设置独立。", "Fit view adapts playback to the window and DPI, returning to full resolution on pause. Auto uses 60 FPS for high-rate media on four or more logical processors. Exports are independent."))
             ]));
             page.Children.Add(DS.Section(Text("时间线", "Timeline"), [
                 DS.ToggleRow(Text("默认开启磁吸对齐", "Enable timeline snapping"), SettingsStore.TimelineSnap, v => { SettingsStore.TimelineSnap = v; onChanged(); })

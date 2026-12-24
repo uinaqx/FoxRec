@@ -72,6 +72,25 @@ internal sealed class PreviewTiming : IDisposable
     // intervals. The nominal editing grid and the capture target stay at 60.
     internal static double EditRate(string path, double measured) => CaptureRate(path) ?? measured;
 
+    // Match the actual monitor pixels occupied by the preview (including DPI).
+    // Never upscale. A predictable pixel budget avoids 4K frame buffers for
+    // a small editor pane and keeps portrait/ultrawide framing unchanged.
+    internal static (int W, int H) Fit((int W, int H) source, double viewportW, double viewportH, int fps)
+    {
+        if (!double.IsFinite(viewportW) || viewportW < 1 || !double.IsFinite(viewportH) || viewportH < 1)
+            (viewportW, viewportH) = (1280, 720);
+        double budget = fps >= 60 ? 1600 * 900 : 1920 * 1080;
+        double scale = Math.Min(1, Math.Sqrt(budget / ((double)source.W * source.H)));
+        double view = Math.Min(viewportW / source.W, viewportH / source.H);
+        // A small overscan gives the monitor enough pixels for text edges and
+        // rounds up to friendly sizes without making small thumbnails unreadable.
+        int longest = Math.Max(source.W, source.H);
+        double desired = Math.Max(640, Math.Ceiling(view * longest * 1.05 / 64) * 64);
+        scale = Math.Min(scale, desired / longest);
+        static int Even(double value) => Math.Max(2, 2 * (int)Math.Round(value / 2));
+        return (Even(source.W * scale), Even(source.H * scale));
+    }
+
     internal static int? CaptureRate(string path)
     {
         if (!string.Equals(Path.GetFileName(path), "screen.mp4", StringComparison.OrdinalIgnoreCase)) return null;

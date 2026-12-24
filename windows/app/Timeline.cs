@@ -312,6 +312,10 @@ public sealed partial class Project
     // gets extended across the other child's source interval.
     internal void CompleteEdit()
     {
+        if (Effects.Any(effect => effect.LayoutLink != null))
+            foreach (var links in Effects.Where(e => e.LayoutLink != null).GroupBy(e => (e.Group, e.LayoutLink)))
+                if (links.Count() != 2 || links.Count(e => e.IsScreenMotion) != 1 || links.Count(e => e.Kind == EffectKind.Camera) != 1)
+                    foreach (var item in links) item.LayoutLink = null;
         var seen = new HashSet<Guid>();
         for (int i = 0; i < Clips.Count; ++i)
         {

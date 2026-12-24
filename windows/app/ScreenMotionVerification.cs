@@ -15,6 +15,16 @@ internal static partial class Verification
         var edge = ScreenPose.Target(new Scene { Zoom = .5 }, 1, 0).Project(frame, 600, 400, 4);
         point = edge.MapPoint(500, 100);
         Check(Math.Abs(point.X - 599) < .01 && Math.Abs(point.Y - 1) < .01, "scaled card lost edge border");
+        var upper = ScreenPose.Target(new() { Zoom = 3, Tilt = 25, TiltY = 12, Roll = -18 }, 1, 0);
+        point = upper.Project(frame, 600, 400, 0, 20).MapPoint(500, 120);
+        Check(Math.Abs(point.X - 414) < .01 && Math.Abs(point.Y - 165.4) < .01,
+            "high zoom projected around the toolbar instead of the content anchor");
+        var near = ScreenPose.Target(new() { Roll = 179 }, .1, .3);
+        var far = ScreenPose.Target(new() { Roll = -179 }, .9, .8);
+        Check(near.To(far, .5).Roll == 180 && ScreenPose.Rest.To(near, .01).X == near.X &&
+            far.To(ScreenPose.Rest, .99).Y == far.Y, "long rotation path or wandering tilt anchor");
+        var scaled = ScreenPose.Target(new() { Zoom = .5 }, .5, .5, .5);
+        Check(scaled.Scale == 1, "screen size compounded with project scale");
         var follow = ScreenPose.Target(new Scene { FollowCursor = true, DynamicTilt = true }, 0, 1);
         Check(follow is { Pitch: 6, Yaw: 8 }, "cursor parallax");
         foreach (int pitch in new[] { -89, 0, 89 })
@@ -64,5 +74,44 @@ internal static partial class Verification
         using var final = new Composer(project);
         final.Draw(second, source, null, project.Clips[frozen], 0, frozen);
         Check(first.GetPixelSpan().SequenceEqual(second.GetPixelSpan()), "freeze changed the projected screen pixels");
+    }
+
+    static void VerifyLinkedTiming(Project original)
+    {
+        var p = original.Snapshot();
+        var clip = p.Clips.Single();
+        p.Effects.Clear();
+        var camera = p.PlaceLayout(clip, .22, LayoutPreset.Split(true), true)!;
+        var card = p.Partner(camera)!;
+        Check(camera.Kind == EffectKind.Camera && card.IsScreenMotion && camera.LayoutLink != null, "missing linked pair");
+        var zoom = new EffectSpan { Group = clip.Group, Start = .22, End = camera.End, Kind = EffectKind.Motion,
+            Scene = clip.Scene with { Zoom = 2.1, AutoZoom = false, EnterDuration = 1, ExitDuration = .5 } };
+        p.Effects.Add(zoom);
+        var reference = p.Snapshot();
+        using var before = new Composer(reference);
+        p.SplitEffect(camera, .39);
+        p.SplitEffect(zoom, .62);
+        p.CompleteEdit();
+        Check(p.Effects.Count == 6 && p.Effects.Count(e => p.Partner(e) != null) == 4, "split link membership");
+        using var after = new Composer(p);
+        for (int i = 0; i < 170; i++)
+        {
+            double t = i / 60d;
+            var c1 = CameraLayout.At(reference, reference.Clips[0], t, 1280, 720, 1.6);
+            var c2 = CameraLayout.At(p, clip, t, 1280, 720, 1.6);
+            var s1 = before.ScreenAt(reference.Clips[0], t, clip.Scene);
+            var s2 = after.ScreenAt(clip, t, clip.Scene);
+            Check(Math.Abs(c1.Box.MidX - c2.Box.MidX) < .001 && Math.Abs(c1.Box.Width - c2.Box.Width) < .001 &&
+                Math.Abs(c1.Opacity - c2.Opacity) < .0001 && Math.Abs(s1.Scale - s2.Scale) < .000001 &&
+                Math.Abs(s1.CanvasX - s2.CanvasX) < .000001 &&
+                Math.Abs(before.InspectCamera(t).Span - after.InspectCamera(t).Span) < .000001,
+                "paired timing restarted at frame " + i);
+        }
+        var custom = LayoutPreset.From(" user ", camera.Scene, card.Scene);
+        Check(custom.Name == "user" && custom.ScreenX == 1 && custom.Scale == .66 && custom.CameraX == .16,
+            "layout did not round-trip");
+        p.Unlink(camera);
+        Check(p.Partner(camera) == null && card.LayoutLink == null && p.Effects.Count(e => e.LayoutLink != null) == 2,
+            "unlink modified the other pair");
     }
 }

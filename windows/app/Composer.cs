@@ -219,30 +219,36 @@ internal sealed partial class Composer : IDisposable
             var curPose = PoseForScene(effectiveScene, autoZoom, autoFx, autoFy, smoothX, smoothY);
             var basePose = PoseForScene(clip.Scene, autoZoom, autoFx, autoFy, smoothX, smoothY);
 
-            EffectSpan? prevSpan = activeIdx > 0 && Math.Abs(motionSpans[activeIdx - 1].End - cur.Start) <= adjTol
-                ? motionSpans[activeIdx - 1] : null;
-            bool touchesNext = activeIdx + 1 < motionSpans.Length && Math.Abs(cur.End - motionSpans[activeIdx + 1].Start) <= adjTol;
+            int before = activeIdx - 1, after = activeIdx + 1;
+            while (before >= 0 && motionSpans[before].Start >= cur.Origin - .00001) before--;
+            while (after < motionSpans.Length && motionSpans[after].Start < cur.Finish - .00001) after++;
+            double tolerance = cur.Timing?.Imported == true ? clip.Speed / 120 : adjTol;
+            EffectSpan? prevSpan = before >= 0 && Math.Abs(motionSpans[before].End - cur.Origin) <= tolerance
+                ? motionSpans[before] : null;
+            bool touchesNext = after < motionSpans.Length && Math.Abs(cur.Finish - motionSpans[after].Start) <= tolerance;
 
-            double rel = (source - cur.Start) / clip.Speed;
-            double dur = Math.Max(.05, (cur.End - cur.Start) / clip.Speed);
+            double rel = (source - cur.Origin) / clip.Speed;
+            double dur = Math.Max(.05, (cur.Finish - cur.Origin) / clip.Speed);
             double reqEnter = cur.Scene.EnterDuration > .01 ? cur.Scene.EnterDuration : (prevSpan != null ? .7 : 0);
             double rawEnter = Math.Clamp(reqEnter, 0, 3);
             double rawExit = touchesNext ? 0 : Math.Clamp(cur.Scene.ExitDuration, 0, 3);
             double scale = rawEnter + rawExit > dur && rawEnter + rawExit > 0.001 ? dur / (rawEnter + rawExit) : 1.0;
             var easing = cur.Scene.ZoomEasing ?? ZoomCurve.Legacy;
-            double enter = cur.Scene.PushIn ? dur : rawEnter * scale;
-            double exit = cur.Scene.PushIn ? 0 : rawExit * scale;
+            bool imported = cur.Timing?.Imported == true;
+            double exit = cur.Scene.PushIn && !imported ? 0 : imported ? Math.Min(rawExit, dur) : rawExit * scale;
+            double enter = cur.Scene.PushIn ? Math.Max(.001, dur - exit) : imported ? Math.Min(rawEnter, dur - exit) : rawEnter * scale;
 
             // Entry transition (from adjacent previous motion span OR previous clip end pose OR base clip)
             if (enter > .001 && rel < enter)
             {
-                double p = cur.Scene.PushIn ? CubicBezierEase(rel / enter, .28, .08, .72, .92) : easing.At(rel / enter);
+                double phase = cur.Phase(rel / enter);
+                double p = cur.Scene.PushIn ? CubicBezierEase(phase, .28, .08, .72, .92) : easing.At(phase);
                 CameraPose fromPose;
                 if (prevSpan != null)
                 {
                     fromPose = PoseForScene(prevSpan.Scene, autoZoom, autoFx, autoFy, smoothX, smoothY);
                 }
-                else if (clipIndex > 0 && Math.Abs(cur.Start - clip.Start) <= adjTol)
+                else if (clipIndex > 0 && Math.Abs(cur.Origin - clip.Start) <= tolerance)
                 {
                     var prevClip = project.Clips[clipIndex - 1];
                     double prevEndSample = Math.Max(prevClip.Start, prevClip.End - 0.005);
@@ -260,7 +266,7 @@ internal sealed partial class Composer : IDisposable
             // Exit transition (only when NOT touching a following motion span)
             if (exit > .001 && rel > dur - exit)
             {
-                double p = 1 - easing.At(1 - (dur - rel) / exit);
+                double p = 1 - easing.At(cur.Phase(1 - (dur - rel) / exit, true));
                 return InterpolatePoses(basePose, curPose, p);
             }
             var held = FramedViewport(curPose);

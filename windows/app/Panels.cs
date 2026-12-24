@@ -472,6 +472,7 @@ internal sealed partial class Editor
         }
         else if (tabKey == "摄像头")
         {
+            inspector.Children.Add(LayoutSection(c));
             inspector.Children.Add(DS.Section(null, [DS.ToggleRow(Text("显示摄像头", "Show camera"), !s.CameraHidden, v => Edit(() => s.CameraHidden = !v))]));
             if (!s.CameraHidden)
             {

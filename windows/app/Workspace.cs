@@ -587,7 +587,7 @@ internal sealed partial class Editor
         total.Margin = new Thickness(2, 0, 8, 0); stageReadout.Children.Add(total);
         if (doc != null)
         {
-            var quality = DS.Segmented([(360, Text("流畅", "Fast"), (string?)null), (720, Text("高清", "HD"), null),
+            var quality = DS.Segmented([(-1, Text("适屏", "Fit"), (string?)null), (360, Text("流畅", "Fast"), null), (720, Text("高清", "HD"), null),
                 (0, Text("原画", "Full"), null)],
                 SettingsStore.PreviewHeight, v =>
                 {
@@ -598,9 +598,9 @@ internal sealed partial class Editor
                     if (resume) Play(); else QueueStill(true);
                 });
             var (w, h) = doc.Size(0);
-            quality.ToolTip = Text($"流畅 360p · 高清 720p · 原画 {w} × {h}。导出分辨率另设。",
-                $"Fast 360p · HD 720p · Full {w} × {h}. Export resolution is independent.");
-            quality.Width = 124; stageReadout.Children.Add(quality);
+            quality.ToolTip = Text($"适屏按窗口播放、暂停恢复原画 · 流畅 360p · 高清 720p · 原画 {w} × {h}。导出分辨率另设。",
+                $"Fit plays at display size and restores full detail on pause · Fast 360p · HD 720p · Full {w} × {h}. Exports are independent.");
+            quality.Width = 156; stageReadout.Children.Add(quality);
         }
         Clock();
     }

@@ -55,7 +55,13 @@ internal sealed partial class Editor
         EndSkim();
         bool wasPlaying = playing; playing = false; reviewLoop = null;
         playback?.Cancel(); playback = null; CloseAudio();
-        if (wasPlaying && refreshUi) { RefreshTransport(); SelectAt(seek.Value); RefreshLayerOutline(); }
+        if (wasPlaying && refreshUi)
+        {
+            RefreshTransport(); SelectAt(seek.Value); RefreshLayerOutline();
+            if (SettingsStore.PreviewHeight == -1 && doc != null && previewBitmap is { } frame &&
+                (frame.PixelWidth, frame.PixelHeight) != doc.Size(0))
+                QueueStill();
+        }
     }
     void OpenAudio(Project project, Clip clip, string? mix)
     {
@@ -179,6 +185,13 @@ internal sealed partial class Editor
             double stop = cycle?.End ?? snap.Length;
             int count = Math.Max(1, (int)Math.Ceiling((stop - start) * fps - .0000001));
             var (width, height) = snap.Size(SettingsStore.PreviewHeight);
+            if (SettingsStore.PreviewHeight == -1)
+            {
+                var monitor = reviewDisplay ?? still;
+                var dpi = VisualTreeHelper.GetDpi(monitor);
+                (width, height) = PreviewTiming.Fit((width, height), monitor.ActualWidth * dpi.DpiScaleX,
+                    monitor.ActualHeight * dpi.DpiScaleY, fps);
+            }
             if (previewBitmap == null || previewBitmap.PixelWidth != width || previewBitmap.PixelHeight != height)
                 previewBitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
             var display = previewBitmap;

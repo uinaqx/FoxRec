@@ -165,7 +165,7 @@ public sealed partial class Project
         for (int i = Effects.Count - 1; i >= 0; --i)
         {
             var e = Effects[i];
-            if (e.Group == group && e.Kind == kind && t >= e.Start && t < e.End) return e;
+            if (e.Group == group && e.Kind == kind && !e.IsScreenMotion && t >= e.Start && t < e.End) return e;
         }
         return null;
     }

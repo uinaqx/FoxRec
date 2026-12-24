@@ -146,8 +146,7 @@ internal sealed partial class Editor
             if (doc.Clips[i].Group != e.Group || at - e.Start < .03 || e.End - at < .03) return;
             Change(() =>
             {
-                var tail = e with { Start = at, Scene = e.Scene with { }, Id = Guid.NewGuid() };
-                e.End = at; doc.Effects.Add(tail); selectedEffect = tail.Id;
+                selectedEffect = doc.SplitEffect(e, at).Id;
             });
         }
         else Change(() => doc.Split(t));

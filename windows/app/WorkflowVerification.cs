@@ -189,6 +189,8 @@ internal static partial class Verification
             Pass("54 cached versus direct pixel renders, title, shadow, bezel, wallpaper reload, color and animation");
             VerifyScreenMotion(p);
             Pass("independent zoom and 3D, projection, parallax, transitions, indexed hit tests and freeze");
+            VerifyLinkedTiming(p);
+            Pass("linked camera and screen layouts, independent split IDs, 170 frames of camera, screen and zoom continuity");
             Pass(CheckVersions(p, folder));
             string video = Path.Combine(folder, "素材 test.mp4");
             Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
@@ -448,9 +450,9 @@ internal static partial class Verification
                 {"sourceStart":0.8,"sourceDuration":0.6,"playbackRate":2}]},"subtitleCues":[{"timing":{"startTime":0.1,"duration":0.4},"text":"演示","secondaryText":"Demo"}],
                 "subtitleStyle":{"fontScale":0.035,"bottomMargin":0.07,"backgroundOpacity":0.9,"showsSecondary":false,
                   "textColor":"#FFCC11","font":"mono","fontFamily":"Consolas","bold":true,"entrance":"rise"},
-                "cameraMotionClips":[{"timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
+                "cameraMotionClips":[{"groupID":"2fb32c23-7ac4-4841-9a7f-eba3a9f8d6d0","timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
                   "target":{"layout":{"kind":"fullscreen"},"size":0.7,"position":{"x":0.3,"y":0.4},"opacity":0.8}}],
-                "screenMotionClips":[{"timing":{"startTime":0.1,"duration":0.35,"leadInDuration":0.1,"returnDuration":0.05},
+                "screenMotionClips":[{"groupID":"2fb32c23-7ac4-4841-9a7f-eba3a9f8d6d0","timing":{"startTime":0.1,"duration":0.35,"leadInDuration":0.1,"returnDuration":0.05},
                   "target":{"position":{"x":0.65,"y":0.32},"scale":0.8,"rotationX":-14,"rotationY":8,"rotationZ":7.5,"perspective":1.2},
                   "origin":"automatic","dynamicTilt":true}],
                 "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进","easing":"自定义曲线",
@@ -463,6 +465,8 @@ internal static partial class Verification
             Check(converted.Effects.Single(e => e.IsScreenMotion).Scene is
                 { Zoom: .8, TiltY: -14, Tilt: 8, Roll: 7.5, Perspective: 1.2, DynamicTilt: true, FollowCursor: true },
                 "DogSC screen motion state");
+            Check(converted.Partner(converted.Effects.Single(e => e.IsScreenMotion))?.Kind == EffectKind.Camera,
+                "DogSC linked layout did not survive import");
             Check(converted.VideoExport == importedExport && converted.Snapshot().VideoExport == importedExport &&
                 Project.Open(converted.ProjectFile).VideoExport == importedExport, "DogSC export settings did not round-trip");
             Check(converted.Clips.Count == 2 && Math.Abs(converted.Length - .9) < 1e-6 &&

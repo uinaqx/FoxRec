@@ -312,6 +312,7 @@ internal sealed partial class Editor
                         ids.TryGetValue(linked, out var partner) ? partner : null };
                 d.Layers.Add(copy); group.Add(new(Part.Layer, copy.Id));
             }
+            var copiedLinks = new Dictionary<Guid, Guid>();
             foreach (var effect in old.Effects.Where(e => selected.Contains(new(Part.Effect, e.Id)) && !copiedTakes.Contains(e.Group)))
             {
                 var span = GroupExtent(old, [new(Part.Effect, effect.Id)]);
@@ -321,6 +322,11 @@ internal sealed partial class Editor
                 var target = d.Clips[index];
                 var copy = effect with { Id = Guid.NewGuid(), Group = target.Group, Start = source,
                     End = Math.Min(target.End, source + span.Duration * target.Speed), Scene = effect.Scene with { } };
+                if (effect.LayoutLink is Guid pair)
+                {
+                    if (!copiedLinks.TryGetValue(pair, out var next)) copiedLinks[pair] = next = Guid.NewGuid();
+                    copy.LayoutLink = next;
+                }
                 d.Effects.Add(copy); group.Add(new(Part.Effect, copy.Id));
             }
         }, retime: false);

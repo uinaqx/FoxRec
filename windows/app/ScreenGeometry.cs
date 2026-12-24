@@ -58,7 +58,7 @@ internal sealed partial class Composer
         var card = ScreenAt(clip, source, s);
         if (card != ScreenPose.Rest)
         {
-            var transform = card.Project(frameBox, w, h, (float)(s.BorderWidth * opening.Scale * unit / 600d));
+            var transform = card.Project(frameBox, w, h, (float)(s.BorderWidth * opening.Scale * unit / 600d), titleBarH);
             projection = SKMatrix.Concat(projection, transform);
         }
         return new(crop, mockup, window, frameScale, titleBarH, frameBox, box, radius, projection);

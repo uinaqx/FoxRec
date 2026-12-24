@@ -11,10 +11,26 @@ namespace DogSC;
 
 public enum EffectKind { Canvas, Motion, Pointer, Camera }
 
+// Wall-clock slices are stored in the source's units so a cut, a retime
+// or an imported take boundary cannot restart an entry or return animation.
+public sealed record MotionSlice(double Before = 0, double After = 0, double EnterProgress = 0,
+    double ReturnProgress = 0, double Hold = 0, bool Imported = false);
+
 public sealed record EffectSpan
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public Guid Group { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? LayoutLink { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MotionSlice? Timing { get; set; }
+    internal double Origin => Start - Math.Max(0, Timing?.Before ?? 0);
+    internal double Finish => End + Math.Max(0, Timing?.After ?? 0);
+    internal double Phase(double fraction, bool leave = false)
+    {
+        double offset = Math.Clamp((leave ? Timing?.ReturnProgress : Timing?.EnterProgress) ?? 0, 0, 1);
+        return offset + (1 - offset) * Math.Clamp(fraction, 0, 1);
+    }
     public EffectKind Kind { get; init; }
     public double Start { get; set; }
     public double End { get; set; }
@@ -93,7 +109,7 @@ internal sealed partial class Editor
     internal static (double Start, double End) ComputeMotionSpanRange(Project doc, Clip clip, double sourceTime, double defaultLen = 2.5)
     {
         var overlapping = doc.Effects
-            .Where(e => e.Group == clip.Group && e.Kind == EffectKind.Motion && e.End > clip.Start + 0.01 && e.Start < clip.End - 0.01)
+            .Where(e => e.Group == clip.Group && e.Kind == EffectKind.Motion && !e.IsScreenMotion && e.End > clip.Start + 0.01 && e.Start < clip.End - 0.01)
             .OrderBy(e => e.Start)
             .ToList();
         if (overlapping.Count == 0 && clip.End - clip.Start <= 6.0)
@@ -157,7 +173,13 @@ internal sealed partial class Editor
         scene.MovesCard = threeD;
         scene.MotionMode = threeD ? "screen3D" : "zoom";
         var defaults = SettingsStore.Creation;
-        if (scene.Zoom < 1.05) scene.Zoom = threeD ? 1.12 : Math.Clamp(defaults.Zoom, 1, 6);
+        if (threeD)
+        {
+            scene.Zoom = 1.2;
+            scene.FollowCursor = scene.ClickFocus = scene.PushIn = false;
+            scene.FocusX = scene.FocusY = .5;
+        }
+        else scene.Zoom = Math.Clamp(defaults.Zoom, 1, 6);
         if (!threeD) { scene.Tilt = 0; scene.TiltY = 0; scene.Roll = 0; scene.DynamicTilt = false; }
         else if (defaults.Screen is { } remembered) remembered.Apply(scene);
         else if (Math.Abs(scene.Tilt) + Math.Abs(scene.TiltY) < .1) { scene.Tilt = 6; scene.TiltY = -8; }
@@ -202,23 +224,22 @@ internal sealed partial class Editor
             return;
         }
         string detail = Text($"开始 {active.Start:0.#}s · 范围 {Math.Max(0, active.End - active.Start):0.#}s", $"Start {active.Start:0.#}s · Span {Math.Max(0, active.End - active.Start):0.#}s");
+        if (doc.Partner(active) != null)
+        {
+            var unlink = DS.PillButton(Text("解除相机与屏幕联动", "Unlink camera and screen"),
+                () => CommitScene(() => doc.Unlink(active), true), "layers", id: "layout.unlink");
+            unlink.Margin = new Thickness(0, 0, 0, 10);
+            inspector.Children.Add(unlink);
+        }
         inspector.Children.Add(DS.Disclosure(Text("片段时间", "Clip timing"), detail, () =>
         {
             var stack = new StackPanel();
-            void TrimEffect(bool start)
-            {
-                var (index, src) = doc.Map(seek.Value);
-                if (doc.Clips[index].Group != active.Group) return;
-                if (start && src < active.End - .05) CommitScene(() => active.Start = src, rebuildInspector: true);
-                if (!start && src > active.Start + .05) CommitScene(() => active.End = src, rebuildInspector: true);
-                DrawLanes();
-            }
             var row = new Grid();
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(8) });
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            var bStart = DS.PillButton(Text("设起点", "Set start"), () => TrimEffect(true));
-            var bEnd = DS.PillButton(Text("设终点", "Set end"), () => TrimEffect(false));
+            var bStart = DS.PillButton(Text("设起点", "Set start"), () => TrimToHead(active, true));
+            var bEnd = DS.PillButton(Text("设终点", "Set end"), () => TrimToHead(active, false));
             Grid.SetColumn(bStart, 0); Grid.SetColumn(bEnd, 2);
             row.Children.Add(bStart); row.Children.Add(bEnd);
             stack.Children.Add(row);
@@ -421,7 +442,16 @@ internal sealed partial class Editor
                     var lg = new Border { Width = 3, Height = 12, CornerRadius = new CornerRadius(1.5), Background = border, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0), IsHitTestVisible = false, Visibility = isSel ? Visibility.Visible : Visibility.Collapsed };
                     var rg = new Border { Width = 3, Height = 12, CornerRadius = new CornerRadius(1.5), Background = border, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0), IsHitTestVisible = false, Visibility = isSel ? Visibility.Visible : Visibility.Collapsed };
                     var inner = new Grid();
-                    inner.Children.Add(label); inner.Children.Add(lg); inner.Children.Add(rg);
+                    if (span.LayoutLink != null && doc.Partner(span) != null)
+                    {
+                        var pair = new DockPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(9, 0, 9, 0), IsHitTestVisible = false };
+                        pair.Children.Add(views.Icon("link", 11, ink));
+                        label.Margin = new Thickness(4, 0, 0, 0);
+                        pair.Children.Add(label);
+                        inner.Children.Add(pair);
+                    }
+                    else inner.Children.Add(label);
+                    inner.Children.Add(lg); inner.Children.Add(rg);
 
                     var shift = new TranslateTransform();
                     var scale = new ScaleTransform(1, 1);
@@ -446,6 +476,7 @@ internal sealed partial class Editor
                     double dragStartX = 0, origStart = span.Start, origEnd = span.End;
                     bool moved = false, lifted = false;
                     var capturedClip = c; var capturedSpan = span;
+                    TimeEdit? timing = null;
 
                     pill.MouseEnter += (_, _) =>
                     {
@@ -563,6 +594,8 @@ internal sealed partial class Editor
                             capturedSpan.End = ne;
                         }
 
+                        timing?.Set(capturedSpan.Start, capturedSpan.End);
+                        ShowLinkedTiming(timing?.Paired, capturedClip, begin, duration, lw);
                         if (snapped) ShowSnapGuide(snapX); else HideSnapGuide();
 
                         double nb = begin + (Math.Max(capturedClip.Start, capturedSpan.Start) - capturedClip.Start) / capturedClip.Speed;
@@ -592,13 +625,13 @@ internal sealed partial class Editor
                         double edge = Math.Min(9, pill.ActualWidth * 0.25);
                         dragMode = lx <= edge ? 2 : lx >= pill.ActualWidth - edge ? 3 : 1;
                         dragStartX = e.GetPosition(lane).X; origStart = capturedSpan.Start; origEnd = capturedSpan.End;
+                        timing = new TimeEdit(doc, capturedClip, capturedSpan);
                         moved = false; lifted = false;
                         PausePlayer();
                         BeginTimelineDrag(pill, () =>
                         {
                             dragMode = 0;
-                            capturedSpan.Start = origStart;
-                            capturedSpan.End = origEnd;
+                            timing?.Reset();
                         });
                         e.Handled = true;
                     };
@@ -615,8 +648,8 @@ internal sealed partial class Editor
                         if (moved)
                         {
                             double fs = capturedSpan.Start, fe = capturedSpan.End;
-                            capturedSpan.Start = origStart; capturedSpan.End = origEnd;
-                            CommitScene(() => { capturedSpan.Start = fs; capturedSpan.End = fe; ClearSecondarySelection(); selectedEffect = capturedSpan.Id; overview = false; tabKey = TabFor(kind); }, rebuildInspector: true);
+                            timing!.Reset();
+                            CommitScene(() => { timing.Set(fs, fe); ClearSecondarySelection(); selectedEffect = capturedSpan.Id; overview = false; tabKey = TabFor(kind); }, rebuildInspector: true);
                             RefreshClipSelectionVisuals(); DrawLanes();
                             QueueStill(immediate: true);
                         }
@@ -639,18 +672,10 @@ internal sealed partial class Editor
                         ClearSecondarySelection(); selectedEffect = capturedSpan.Id; overview = false; tabKey = TabFor(kind); RefreshClipSelectionVisuals(); DrawLanes(); Inspect();
                         var menu = new ContextMenu();
                         void AddM(string txt, Action act) { var mi = new MenuItem { Header = txt }; mi.Click += (_, _) => act(); menu.Items.Add(mi); }
-                        AddM(Text("设起点到播放头", "Set start to playhead"), () =>
-                        {
-                            if (doc == null) return;
-                            var src = doc.Map(seek.Value).Source;
-                            if (src < capturedSpan.End - .05) { CommitScene(() => capturedSpan.Start = src, rebuildInspector: true); DrawLanes(); }
-                        });
-                        AddM(Text("设终点到播放头", "Set end to playhead"), () =>
-                        {
-                            if (doc == null) return;
-                            var src = doc.Map(seek.Value).Source;
-                            if (src > capturedSpan.Start + .05) { CommitScene(() => capturedSpan.End = src, rebuildInspector: true); DrawLanes(); }
-                        });
+                        AddM(Text("设起点到播放头", "Set start to playhead"), () => TrimToHead(capturedSpan, true));
+                        AddM(Text("设终点到播放头", "Set end to playhead"), () => TrimToHead(capturedSpan, false));
+                        if (doc.Partner(capturedSpan) != null)
+                            AddM(Text("解除联动", "Unlink"), () => CommitScene(() => doc.Unlink(capturedSpan), true));
                         AddM(Text("复制效果", "Copy effect"), CopyEffects);
                         AddM(Text("删除效果片段", "Delete effect"), () =>
                         {
@@ -741,13 +766,18 @@ internal sealed partial class Editor
     {
         if (doc == null || Index < 0 || copied == null) return;
         if (copiedEffect != null && !propertiesOnly) { AddEffect(copiedEffect.Kind, copiedEffect); return; }
-        if (ActiveEffect is { } destination && copiedEffect != null && destination.Kind != copiedEffect.Kind)
+        if (ActiveEffect is { } destination && copiedEffect != null &&
+            (destination.Kind != copiedEffect.Kind || destination.IsScreenMotion != copiedEffect.IsScreenMotion))
         {
             ShowToast(Text("请选中同类效果片段。", "Select the same effect type.")); return;
         }
         CommitScene(() =>
         {
-            if (ActiveEffect is { } e) e.Scene = new EffectSpan { Kind = e.Kind, Scene = copied }.Apply(e.Scene);
+            if (ActiveEffect is { } e)
+            {
+                if (e.IsScreenMotion && copied.MovesCard) e.Scene = copied with { };
+                else e.Scene = new EffectSpan { Kind = e.Kind, Scene = copied }.Apply(e.Scene);
+            }
             else
             {
                 var clip = doc.Clips[Index];

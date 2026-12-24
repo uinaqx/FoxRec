@@ -533,23 +533,43 @@ internal static class DogPackage
                 if (asset.Kind == "html") AttachSound(p, layer, item, media, notes);
                 if (item.Flag("ducksUnderSpeech")) p.DuckMusic = true;
             }
+        static Guid? LayoutLink(JsonElement motion) =>
+            Guid.TryParse(motion.Str("groupID"), out var id) && id != Guid.Empty ? id : null;
+        static MotionSlice Slice(JsonElement timing, bool zoom, double from, double to,
+            double cut, Clip clip, double hold = 0) =>
+            new(Math.Max(0, cut - from) * clip.Speed, Math.Max(0, to - (cut + clip.Length)) * clip.Speed,
+                Math.Clamp(timing.Num(zoom ? "enterProgressOffset" : "leadInProgressOffset"), 0, 1),
+                Math.Clamp(timing.Num(zoom ? "exitProgressOffset" : "returnProgressOffset"), 0, 1),
+                Math.Max(0, hold) * clip.Speed, true);
         foreach (var key in new[] { "zoomClips", "screenMotionClips" })
-            foreach (var motion in timeline.Items(key))
+        {
+            bool tilt = key == "screenMotionClips";
+            double Start(JsonElement item) => tilt ? Range(item).A : item.Num("startTime");
+            var ordered = timeline.Items(key).OrderBy(Start).ToArray();
+            for (int index = 0; index < ordered.Length; index++)
             {
-                bool tilt = key == "screenMotionClips";
+                var motion = ordered[index];
                 var timing = motion.Get("timing");
                 var (start, end) = tilt ? Range(motion) : (motion.Num("startTime"), motion.Num("endTime"));
-                double exit = tilt ? timing.Num("returnDuration") : motion.Num("exitDuration");
+                if (end <= start) continue;
+                double exit = Math.Clamp(tilt ? timing.Num("returnDuration") : motion.Num("exitDuration"), 0, 5);
+                double next = index + 1 < ordered.Length ? Start(ordered[index + 1]) : length;
+                bool joined = index + 1 < ordered.Length && Math.Abs(next - end) <= 1d / 120;
+                if (joined) exit = 0;
+                double until = joined || tilt && exit < .0001 ? next : Math.Min(next, end + exit);
+                if (!joined && exit > 0) exit = Math.Max(0, until - end);
                 var target = tilt ? motion.Get("target") : motion;
                 var focus = target.Get(tilt ? "position" : "focus");
                 double head = 0;
                 foreach (var c in p.Clips)
                 {
-                    double a = Math.Max(start, head), b = Math.Min(end + exit, head + c.Length);
+                    double a = Math.Max(start, head), b = Math.Min(until, head + c.Length);
                     if (b - a > .001)
                         p.Effects.Add(new EffectSpan
                         {
                             Kind = EffectKind.Motion, Group = c.Group, Start = c.Start + (a - head) * c.Speed, End = c.Start + (b - head) * c.Speed,
+                            LayoutLink = tilt ? LayoutLink(motion) : null,
+                            Timing = Slice(tilt ? timing : motion, !tilt, start, until, head, c, until - end - exit),
                             Scene = c.Scene with
                             {
                                 MotionMode = tilt ? "screen3D" : "zoom", Tilt = target.Num("rotationY"), TiltY = target.Num("rotationX"),
@@ -565,6 +585,7 @@ internal static class DogPackage
                     head += c.Length;
                 }
             }
+        }
         var cameraMoves = timeline.Items("cameraMotionClips").OrderBy(item => Range(item).A).ToArray();
         for (int i = 0; i < cameraMoves.Length; ++i)
         {
@@ -575,6 +596,8 @@ internal static class DogPackage
             var layout = target.Get("layout");
             double leave = Math.Max(0, timing.Num("returnDuration"));
             double next = i + 1 < cameraMoves.Length ? Range(cameraMoves[i + 1]).A : length;
+            if (i + 1 < cameraMoves.Length && Math.Abs(next - end) <= 1d / 120) leave = 0;
+            leave = Math.Min(leave, Math.Max(0, next - end));
             end = leave > 0 ? Math.Min(next, end + leave) : next;
             double head = 0;
             foreach (var c in p.Clips)
@@ -585,7 +608,10 @@ internal static class DogPackage
                     p.Effects.Add(new EffectSpan
                     {
                         Kind = EffectKind.Camera, Group = c.Group,
-                        Start = c.Start + (start - head) * c.Speed, End = c.Start + (end - head) * c.Speed,
+                        LayoutLink = LayoutLink(move),
+                        Timing = Slice(timing, false, start, end, head, c),
+                        Start = Math.Max(c.Start, c.Start + (start - head) * c.Speed),
+                        End = Math.Min(c.End, c.Start + (end - head) * c.Speed),
                         Scene = c.Scene with
                         {
                             CameraFullscreen = layout.Str("kind") == "fullscreen",

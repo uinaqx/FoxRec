@@ -12,6 +12,7 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
+    FrameworkElement? reviewDisplay;
     // Keep a single video clock, mix, decoder pool and WriteableBitmap.
     // A dedicated window only presents the image on the editor's monitor.
     void FullScreenReview()
@@ -105,11 +106,12 @@ internal sealed partial class Editor
             if (e.ClickCount >= 2) popup.Close(); else Play();
             e.Handled = true;
         };
-        popup.Loaded += (_, _) => { popup.WindowState = WindowState.Maximized; Sync(); timer.Start(); };
+        popup.Loaded += (_, _) => { popup.WindowState = WindowState.Maximized; reviewDisplay = view; Sync(); timer.Start(); };
         try { popup.ShowDialog(); }
         finally
         {
             timer.Stop();
+            reviewDisplay = null;
             BindingOperations.ClearBinding(view, Image.SourceProperty);
             Focus();
         }

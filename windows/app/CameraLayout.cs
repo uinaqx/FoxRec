@@ -54,16 +54,16 @@ internal readonly record struct CameraLayout(SKRect Box, float Radius, float Opa
             return basis with { Box = rect };
         }
         var target = Resolve(span.Scene, width, height, aspect);
-        double elapsed = (source - span.Start) / clip.Speed, duration = (span.End - span.Start) / clip.Speed;
+        double elapsed = (source - span.Origin) / clip.Speed, duration = (span.Finish - span.Origin) / clip.Speed;
         double leave = Math.Clamp(span.Scene.CameraExitDuration, 0, duration);
         double enter = Math.Clamp(span.Scene.CameraEnterDuration, 0, duration - leave);
         if (elapsed < enter && enter > .00001)
         {
             var previous = p.Effects.LastOrDefault(e => e.Kind == EffectKind.Camera && e.Group == clip.Group &&
-                e.Id != span.Id && Math.Abs(e.End - span.Start) < .0001 && e.Scene.CameraExitDuration < .0001);
+                e.Id != span.Id && Math.Abs(e.End - span.Origin) < .0001 && e.Scene.CameraExitDuration < .0001);
             if (previous != null) basis = Resolve(previous.Scene, width, height, aspect);
-            return Mix(basis, target, elapsed / enter);
+            return Mix(basis, target, span.Phase(elapsed / enter));
         }
-        return leave > .00001 && elapsed > duration - leave ? Mix(basis, target, (duration - elapsed) / leave) : target;
+        return leave > .00001 && elapsed > duration - leave ? Mix(basis, target, 1 - span.Phase(1 - (duration - elapsed) / leave, true)) : target;
     }
 }

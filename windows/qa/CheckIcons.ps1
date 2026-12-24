@@ -6,12 +6,22 @@ $slots=@{ Icon=0; InfoNote=0; Tool=0; LaneLabel=0; PreviewHolder=0; AddItem=0; M
 $found=0
 $errors=@()
 function Check-Glyph($expr) {
-    $values=if($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax]){ $expr.WhenTrue; $expr.WhenFalse }else{$expr}
-    foreach($v in $values) {
-        if ($v.Kind().ToString() -ne 'StringLiteralExpression') { continue }
-        $script:found++;$name=$v.Token.ValueText
-        if ($name -cnotin $names) { $script:errors += "$($file.Name) line $($v.GetLocation().GetLineSpan().StartLinePosition.Line+1) $kind $name" }
+    if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax]) {
+        Check-Glyph $expr.WhenTrue
+        Check-Glyph $expr.WhenFalse
+        return
     }
+    if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax]) {
+        foreach ($arm in $expr.Arms) { Check-Glyph $arm.Expression }
+        return
+    }
+    if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax]) {
+        Check-Glyph $expr.Expression
+        return
+    }
+    if ($expr.Kind().ToString() -ne 'StringLiteralExpression') { return }
+    $script:found++;$name=$expr.Token.ValueText
+    if ($name -cnotin $names) { $script:errors += "$($file.Name) line $($expr.GetLocation().GetLineSpan().StartLinePosition.Line+1) $kind $name" }
 }
 foreach($file in Get-ChildItem "$base/app/*.cs"){
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName))
