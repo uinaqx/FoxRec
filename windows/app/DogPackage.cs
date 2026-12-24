@@ -197,6 +197,11 @@ internal static class DogPackage
             }
             ConvertTracks(doc.Get("media"), folder, Guid.Empty);
             var p = Project.Create(folder);
+            if (doc.Get("exportSettings") is { ValueKind: JsonValueKind.Object } output)
+                p.VideoExport = new VideoOutput(
+                    output.Str("resolution") switch { "720p" => 720, "1080p" => 1080, "1440p" => 1440, "4K" => 2160, _ => 0 },
+                    output.Num("frameRate") == 30 ? 30 : 60, output.Str("videoCodec") == "hevc",
+                    output.Str("quality") switch { "compact" => 0, "maximum" => 2, _ => 1 });
             p.CameraContentCrop = CameraBounds(doc, folder);
             p.Title = doc.Str("title", Path.GetFileNameWithoutExtension(root));
             var canvas = doc.Get("canvas");

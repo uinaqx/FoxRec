@@ -295,7 +295,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
     }
 
     internal static EditPlan Ask(string executable, string provider, Project p, string request, double head, CancellationToken ct,
-        AssistantTurn[]? history = null, (double Start, double End)? selection = null)
+        AssistantTurn[]? history = null, (double Start, double End)? selection = null, AssistantOptions? options = null)
     {
         if (!File.Exists(executable) || !executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             throw new FileNotFoundException(L.Text("请选择已安装的命令行程序。", "Choose the installed CLI executable."));
@@ -310,13 +310,7 @@ internal sealed record EditPlan(string Summary, List<Proposal> Operations)
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
-            string[] args = provider switch
-            {
-                "codex" => ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--output-last-message", reply, "-"],
-                "claude" => ["-p", "--output-format", "text", "--tools", ""],
-                "agy" => ["--mode", "plan", "-p", "Read the edit request on stdin. Reply with JSON only."],
-                _ => throw new ArgumentException(nameof(provider))
-            };
+            string[] args = (options ?? new()).Arguments(provider, reply);
             foreach (string arg in args) psi.ArgumentList.Add(arg);
             using var process = Process.Start(psi) ?? throw new IOException("Cannot start assistant");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -14,7 +14,7 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
-    string assistantRequest = "", assistantMessage = "", assistantLanguage = English ? "auto" : "zh", provider = "local";
+    string assistantRequest = "", assistantMessage = "", assistantLanguage = English ? "auto" : "zh", provider = SettingsStore.AssistantProvider;
     byte[]? proposalBase;
     EditPlan? proposal, review;
     readonly HashSet<int> skippedEdits = [];
@@ -62,7 +62,6 @@ internal sealed partial class Editor
         "correct" => Text("校对", "Correct"), "caption" => Text("字幕", "Caption"), _ => LayerTitle(kind)
     };
     string? lastRequest;
-    readonly Dictionary<string, string> cliPaths = new();
     bool translation;
     double gapThreshold = .9;
     void ResetAssistant()
@@ -261,8 +260,7 @@ internal sealed partial class Editor
                 "Local processes running as you can read this project's captions, timing, asset IDs, types and dimensions. Edits, frames, speech, imports and downloads require separate approval.")),
             DS.PillButton(Text("复制 MCP 配置", "Copy MCP config"), () =>
             {
-                System.Windows.Clipboard.SetText(JsonSerializer.Serialize(new { mcpServers = new { foxrec = new
-                    { command = Environment.ProcessPath, args = new[] { "--mcp" } } } }, Project.Json));
+                System.Windows.Clipboard.SetText(AssistantOptions.McpConfig());
                 ShowToast(Text("已复制配置", "Configuration copied"));
             }, "code")
         ]));
@@ -319,22 +317,15 @@ internal sealed partial class Editor
             Child = body, Effect = DS.SoftShadow(10, 3, .08) };
     }
 
-    string? CurrentCli()
-    {
-        if (provider == "local") return null;
-        if (cliPaths.TryGetValue(provider, out var path) && File.Exists(path)) return path;
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-        {
-            if (!Path.IsPathFullyQualified(dir)) continue;
-            string candidate = Path.Combine(dir, provider + ".exe");
-            if (File.Exists(candidate)) return candidate;
-        }
-        return null;
-    }
+    string? CurrentCli() => SettingsStore.Assistant(provider).Find(provider);
     void PickCli()
     {
         var d = new OpenFileDialog { Filter = "Windows executable|*.exe", FileName = provider + ".exe" };
-        if (d.ShowDialog(this) == true) { cliPaths[provider] = d.FileName; RenderSidePanel(); }
+        if (d.ShowDialog(this) == true)
+        {
+            SettingsStore.SetAssistant(provider, SettingsStore.Assistant(provider) with { Executable = d.FileName });
+            RenderSidePanel();
+        }
     }
     async void ApplyProposal()
     {
@@ -402,7 +393,9 @@ internal sealed partial class Editor
         assistantMessage = Text("正在生成剪辑方案…", "Generating a proposal…"); RenderSidePanel();
         try
         {
-            var result = await Task.Run(() => EditPlan.Ask(cli, provider, p, assistantRequest, time, src.Token, context, range), src.Token);
+            string engine = provider, request = assistantRequest;
+            var options = SettingsStore.Assistant(engine);
+            var result = await Task.Run(() => EditPlan.Ask(cli, engine, p, request, time, src.Token, context, range, options), src.Token);
             proposal = result.Operations.Count == 0 ? null : result;
             assistantMessage = result.Summary ?? ""; assistantRequest = "";
             if (proposal == null) RecordTurn();

@@ -122,6 +122,21 @@ internal static partial class Verification
         {
             VerifyPixelPipe();
             Pass("native I420 and NV12 planes, BT.709 range, SIMD tail, checked stride and capacity");
+            Check(new VideoOutput(999, 13, false, 42).Valid() == new VideoOutput(), "invalid export defaults");
+            var largeCanvas = new Project { Width = 7680, Height = 4320 };
+            Check(ExportProfile.Default.Dimensions(largeCanvas, 0) == (4096, 2304) &&
+                new ExportProfile(true, 1).Dimensions(largeCanvas, 0) == (7680, 4320) &&
+                largeCanvas.Size(0) == (7680, 4320), "H.264 output adaptation changed requested size");
+            largeCanvas.Ratio = "9:16"; largeCanvas.Height = 7680;
+            Check(ExportProfile.Default.Dimensions(largeCanvas, 0) == (2304, 4096), "vertical H.264 output adaptation");
+            var options = new AssistantOptions(Model: "user-model.2", Effort: "high");
+            string[] codex = options.Arguments("codex", "plan.txt"), claude = options.Arguments("claude", "plan.txt");
+            Check(codex.Contains("read-only") && codex.Contains("user-model.2") && codex[^1] == "-" &&
+                codex.Contains("model_reasoning_effort=\"high\"") && claude.Contains("--effort") && claude.Contains("high") &&
+                claude.Contains("--tools") && claude.Contains("") &&
+                !(options with { Model = "--alias", Effort = "full" }).Arguments("claude", "").Contains("--model") &&
+                !options.Arguments("agy", "").Contains("--model"), "invalid assistant CLI arguments");
+            Pass("output defaults and landscape/portrait 4096 limit, offline assistant model and effort options");
             VerifyPromptScript();
             Pass("script layout, caret, off-script speech, retakes, duplicate cues, Mandarin and English alignment");
             SKBitmap view;
@@ -408,6 +423,7 @@ internal static partial class Verification
                 """);
             const string manifest = """
                 {"version":28,"title":"DogSC 多段工程","cameraContentCrop":{"x":0,"y":0.1,"width":1,"height":0.8},
+                "exportSettings":{"frameRate":30,"resolution":"1440p","videoCodec":"hevc","quality":"maximum"},
                 "media":{"screen":{"relativePath":"take.mp4"},
                 "camera":{"relativePath":"take.mp4","sourceStartTime":0.1,"startOffset":0.15,
                     "syncAnchors":[{"sourceTime":0.5,"offset":0.05},{"sourceTime":1.2,"offset":0.02}]},
@@ -429,6 +445,9 @@ internal static partial class Verification
             var manifestPath = Path.Combine(dog.FullName, "project.json");
             File.WriteAllText(manifestPath, manifest);
             var converted = DogPackage.Import(manifestPath, Path.Combine(folder, "converted"), ct);
+            var importedExport = new VideoOutput(1440, 30, true, 2);
+            Check(converted.VideoExport == importedExport && converted.Snapshot().VideoExport == importedExport &&
+                Project.Open(converted.ProjectFile).VideoExport == importedExport, "DogSC export settings did not round-trip");
             Check(converted.Clips.Count == 2 && Math.Abs(converted.Length - .9) < 1e-6 &&
                 converted.CameraContentCrop == new CameraCrop(0, .1, 1, .8) &&
                 converted.Captions.Single().Text == "演示\nDemo" && converted.Effects[0].Scene.PushIn &&

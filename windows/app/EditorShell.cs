@@ -327,15 +327,20 @@ internal sealed partial class Editor
         }, retime: false);
         ShowToast(Text($"已将{pane}设置应用到 {doc.Clips.Count} 段，保留独立效果", $"Applied {SwiftViews.Local(pane)} to {doc.Clips.Count} clips. Separate effects kept."));
     }
-    void Shortcuts()
+    internal static StackPanel ShortcutList(string query = "")
     {
-        var panel = new StackPanel { Margin = new Thickness(18) };
+        var panel = new StackPanel();
         void Row(string keys, string label)
         {
-            var row = new DockPanel { Height = 29 };
-            var key = DS.Text(keys, 12, DS.PrimaryText, FontWeights.SemiBold);
+            if (!(label + " " + keys.Replace(" ", "")).Contains(query.Replace(" ", ""), StringComparison.OrdinalIgnoreCase)) return;
+            var row = new DockPanel { MinHeight = 32, Margin = new Thickness(0, 1, 0, 1) };
+            var key = new Border { Background = DS.ControlWell, BorderBrush = DS.Hairline, BorderThickness = new Thickness(.75),
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, Child = DS.Text(keys, 11.5, DS.PrimaryText, FontWeights.SemiBold) };
             DockPanel.SetDock(key, Dock.Right);
-            row.Children.Add(key); row.Children.Add(DS.Text(label, 12, DS.SecondaryText)); panel.Children.Add(row);
+            var name = DS.Text(label, 12.5, DS.PrimaryText);
+            name.TextWrapping = TextWrapping.Wrap;
+            row.Children.Add(key); row.Children.Add(name); panel.Children.Add(row);
         }
         Row("Ctrl + O / S / E", Text("打开、保存、导出", "Open, save, export"));
         Row("Ctrl + Shift + O", Text("搜索最近项目", "Search recent projects"));
@@ -370,6 +375,13 @@ internal sealed partial class Editor
         Row("Ctrl + Alt + M / P / S", Text("录制标记、暂停、停止", "Recording marker, pause, stop"));
         Row("F1", Text("分步引导", "Guided tour"));
         Row("Ctrl + /", Text("快捷键速查", "Shortcuts"));
+        if (panel.Children.Count == 0) panel.Children.Add(DS.Text(Text("没有匹配的快捷键", "No shortcuts found"), 13, DS.SecondaryText));
+        return panel;
+    }
+    void Shortcuts()
+    {
+        var panel = ShortcutList();
+        panel.Margin = new Thickness(18);
         var win = Dialog(this, Text("快捷键速查", "Shortcuts"), new ScrollViewer { Content = panel,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(200, SystemParameters.WorkArea.Height - 84) });
         win.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) win.Close(); };

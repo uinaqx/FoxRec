@@ -33,7 +33,7 @@ internal sealed class Imports : IDisposable
     }
 
     internal static bool IsProject(string path) => Path.GetExtension(path).ToLowerInvariant() is ".foxrec" or ".dogscwin";
-    internal static string Library => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoxRec", "Library");
+    internal static string Library => SettingsStore.LibraryFolder;
     internal static string Kind(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" => "image",

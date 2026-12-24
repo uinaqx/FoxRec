@@ -795,6 +795,7 @@ internal sealed partial class Editor
 
     internal void OpenSettings()
     {
+        var previousProvider = SettingsStore.AssistantProvider;
         var sw = new SettingsWindow(IsVisible ? this : null, () =>
         {
             darkStage = SettingsStore.DarkStage;
@@ -802,8 +803,20 @@ internal sealed partial class Editor
             island?.RefreshFromSettings();
             StageBrush(); Chrome();
             if (doc == null) Empty(); else { Inspect(preserveScroll: true); QueueStill(immediate: true); }
-        }, Record);
+        }, Record, () =>
+        {
+            ResetPanes();
+            if (!IsVisible) return;
+            var work = SystemParameters.WorkArea;
+            WindowState = WindowState.Normal;
+            Width = Math.Min(1260, work.Width - 24);
+            Height = Math.Min(800, work.Height - 24);
+            Left = work.X + (work.Width - Width) / 2;
+            Top = work.Y + (work.Height - Height) / 2;
+        });
         sw.ShowDialog();
+        if (previousProvider != SettingsStore.AssistantProvider) provider = SettingsStore.AssistantProvider;
+        if (doc != null) RenderSidePanel();
     }
 
     static void Menu(Button anchor, IEnumerable<(string Name, Action Action)> options)

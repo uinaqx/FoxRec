@@ -585,11 +585,12 @@ internal sealed partial class Editor
         var selected = selectedClips ? SelectedMainRange() : Range;
         PausePlayer(); if (!FlushSave()) return;
         var d = doc.Snapshot();
-        var profile = new ExportProfile(SettingsStore.ExportHevc, SettingsStore.ExportQuality, SettingsStore.HardwareExport);
+        var preset = d.VideoExport?.Valid() ?? SettingsStore.DefaultVideo;
+        var profile = new ExportProfile(preset.Hevc, preset.Quality, SettingsStore.HardwareExport);
         string outputKind = initialKind;
         bool splitChapters = false, includeCaptions = false;
-        int resolutionIndex = initialKind == "frame" ? 0 : 1;
-        int fpsValue = 30, gifFps = 15, gifHeight = 480;
+        int videoHeight = preset.Height, pngHeight = 0;
+        int fpsValue = preset.Fps, gifFps = 15, gifHeight = 480;
         double playhead = Math.Clamp(seek.Value, 0, d.Length);
         var clipIndex = d.Map(playhead).Index;
         double clipStart = d.Begin(clipIndex);
@@ -607,7 +608,14 @@ internal sealed partial class Editor
         };
         List<Chapter> ChapterList() => outputKind is "video" or "audio"
             ? ChapterDelivery.Plan(d, CurrentRange(), outputKind == "audio", fpsValue) : [];
-        int HeightPx() => outputKind == "gif" ? gifHeight : new[] { 0, 1080, 1440, 2160, 720 }[resolutionIndex];
+        int HeightPx() => outputKind switch { "gif" => gifHeight, "frame" => pngHeight, _ => videoHeight };
+        void SaveVideoSettings()
+        {
+            var output = new VideoOutput(videoHeight, fpsValue, profile.Hevc, profile.Quality);
+            if (doc == null || doc.VideoExport == output) return;
+            doc.VideoExport = d.VideoExport = output;
+            ScheduleSave();
+        }
         string Extension() => outputKind switch { "audio" => ".m4a", "frame" => ".png", "gif" => ".gif", "video" => ".mp4", _ => "" };
         string folder = SettingsStore.ExportFolder;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
@@ -750,8 +758,13 @@ internal sealed partial class Editor
             }
             if (outputKind is "video" or "frame")
                 leftHost.Children.Add(DS.Section(Text("分辨率", "Resolution"), [
-                    DS.Segmented([(0, Text("原始", "Source"), (string?)null), (4, "720p", null), (1, "1080p", null), (2, "1440p", null), (3, "4K", null)],
-                        resolutionIndex, v => { resolutionIndex = v; completedPath = null; Rebuild(); }, insideTile: true)
+                    DS.Segmented([(0, Text("原始", "Source"), (string?)null), (720, "720p", null), (1080, "1080p", null), (1440, "1440p", null), (2160, "4K", null)],
+                        HeightPx(), v =>
+                        {
+                            if (outputKind == "frame") pngHeight = v;
+                            else { videoHeight = v; SaveVideoSettings(); }
+                            completedPath = null; Rebuild();
+                        }, insideTile: true)
                 ], boxed: false));
             if (outputKind == "video")
             {
@@ -759,13 +772,13 @@ internal sealed partial class Editor
                 leftHost.Children.Add(DS.Section("", [
                     fpsLbl,
                     DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)],
-                        fpsValue, v => { fpsValue = v; completedPath = null; Rebuild(); }, insideTile: true),
+                        fpsValue, v => { fpsValue = v; SaveVideoSettings(); completedPath = null; Rebuild(); }, insideTile: true),
                     DS.Text(Text("编码", "Video codec"), 12, DS.SecondaryText),
                     DS.Segmented([(false, "H.264", (string?)null), (true, "HEVC", (string?)null)],
-                        profile.Hevc, v => { profile = profile with { Hevc = v }; SettingsStore.ExportHevc = v; completedPath = null; Rebuild(); }, insideTile: true),
+                        profile.Hevc, v => { profile = profile with { Hevc = v }; SaveVideoSettings(); completedPath = null; Rebuild(); }, insideTile: true),
                     DS.Text(Text("画质", "Quality"), 12, DS.SecondaryText),
                     DS.Segmented([(0, Text("体积优先", "Compact"), (string?)null), (1, Text("高质量", "High"), (string?)null), (2, Text("极致", "Maximum"), (string?)null)],
-                        profile.Quality, v => { profile = profile with { Quality = v }; SettingsStore.ExportQuality = v; completedPath = null; Rebuild(); }, insideTile: true),
+                        profile.Quality, v => { profile = profile with { Quality = v }; SaveVideoSettings(); completedPath = null; Rebuild(); }, insideTile: true),
                     DS.ToggleRow(Text("优先硬件编码", "Prefer hardware encoding"), profile.Hardware, v =>
                     { profile = profile with { Hardware = v }; SettingsStore.HardwareExport = v; completedPath = null; }),
                     DS.Text(Text("硬件不可用时自动使用软件编码。", "Falls back to software if unavailable."), 11, DS.TertiaryText)
@@ -813,7 +826,7 @@ internal sealed partial class Editor
             summary.Children.Add(previewBox);
 
             int heightPx = HeightPx();
-            var (outW, outH) = d.Size(heightPx);
+            var (outW, outH) = outputKind == "video" ? profile.Dimensions(d, heightPx) : d.Size(heightPx);
             void Row(string k, string v)
             {
                 var r = new DockPanel { Height = 26 };
@@ -829,6 +842,8 @@ internal sealed partial class Editor
             if (outputKind is "video" or "gif" or "frame")
             {
                 Row(Text("分辨率", "Resolution"), $"{outW} × {outH}");
+                if (outputKind == "video" && (outW, outH) != d.Size(heightPx))
+                    summary.Children.Add(DS.InfoNote("info", Text("H.264 长边上限为 4096 像素。选择 HEVC 可保留请求尺寸。", "H.264 limits the long edge to 4096 px. Choose HEVC for the requested size.")));
                 if (outputKind != "frame") Row(Text("帧率", "Frame rate"), $"{(outputKind == "video" ? fpsValue : gifFps)} fps");
                 if (outputKind == "video") Row(Text("目标码率", "Target bitrate"), $"{profile.VideoRate(outW, outH, fpsValue) / 1e6:0.##} Mbps");
                 if (d.Captions.Count > 0) Row(Text("字幕", "Captions"), d.CaptionStyle.Visible ? Text("烧录到画面", "Burned in") : Text("已隐藏", "Hidden"));
@@ -956,6 +971,7 @@ internal sealed partial class Editor
                         name => ((IProgress<string>)activeEncoder).Report(name));
                 });
                 completedPath = target;
+                SettingsStore.PlayCompletionSound();
                 ShowToast(Text("导出完成", "Export complete"));
             }
             catch (Exception ex)

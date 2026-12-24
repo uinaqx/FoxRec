@@ -147,6 +147,18 @@ internal sealed partial class Editor
                 "https://github.com/uinaqx/FoxRec/releases/tag/windows-0.4.0", "stable release filtering");
         var settings = new SettingsWindow(this, () => { }, () => { });
         settings.Show();
+        foreach (var (tab, control) in new[] {
+            ("general", "settings.section.general"), ("editor", "settings.workspace.reset"), ("recording", "60 FPS"),
+            ("ai", "settings.ai.copy"), ("shortcuts", "settings.section.shortcuts"), ("permissions", "settings.privacy.mic")
+        })
+        {
+            ClickUi(settings, "settings.section." + tab);
+            Assert(Buttons(settings).Any(b => AutomationProperties.GetAutomationId(b) == control), "missing setting " + control);
+            CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "settings-" + tab + ".png"));
+        }
+        Assert(ShortcutList("Ctrl+Shift+E").Children.Count == 1 && ShortcutList("Shift").Children.Count >= 4,
+            "search by keyboard modifier");
+        log("PASS settings navigation, edit defaults, camera and microphone privacy, assistant configuration, shortcut filter");
         ClickUi(settings, "settings.section.about");
         Assert(RecorderIsland.FindButton(settings, "updates.check") != null && RecorderIsland.FindButton(settings, "updates.open") != null, "update controls");
         CaptureUi((FrameworkElement)settings.Content, Path.Combine(output, "windows-about.png"));
@@ -890,6 +902,9 @@ internal sealed partial class Editor
                 CaptureUi((FrameworkElement)dialog!.Content, Path.Combine(output, "export.png"));
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == "HEVC"), "export codec");
                 Assert(Buttons(dialog).Any(b => AutomationProperties.GetAutomationId(b) == Text("极致", "Maximum")), "export quality");
+                ClickUi(dialog, "1440p"); ClickUi(dialog, "30 FPS"); ClickUi(dialog, "HEVC");
+                ClickUi(dialog, Text("极致", "Maximum"));
+                Assert(d.VideoExport == new VideoOutput(1440, 30, true, 2), "export preference changes");
                 ClickUi(dialog, Text("全片", "All"));
                 ClickUi(dialog, Text("按章节", "By chapter"));
                 dialog.UpdateLayout();
@@ -900,6 +915,7 @@ internal sealed partial class Editor
                 CaptureUi((FrameworkElement)dialog.Content, Path.Combine(output, "gif.png"));
                 ClickUi(dialog, "PNG");
                 ClickUi(dialog, "720p");
+                Assert(d.VideoExport == new VideoOutput(1440, 30, true, 2), "PNG changed video preferences");
             }
             catch (Exception e) { dialogFailure = e; }
             finally { dialog?.Close(); }

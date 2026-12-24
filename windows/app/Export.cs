@@ -6,10 +6,32 @@ using System.Threading;
 
 namespace DogSC;
 
+// Saved with the edit, never with device-specific encoder capabilities.
+public sealed record VideoOutput(int Height = 0, int Fps = 60, bool Hevc = false, int Quality = 1)
+{
+    internal VideoOutput Valid() => this with
+    {
+        Height = Height is 720 or 1080 or 1440 or 2160 ? Height : 0,
+        Fps = Fps is 30 or 60 ? Fps : 60,
+        Quality = Quality is >= 0 and <= 2 ? Quality : 1
+    };
+}
+
 internal readonly record struct ExportProfile(bool Hevc, int Quality, bool Hardware = false)
 {
     internal static ExportProfile Default => new(false, 1);
     internal const int AudioRate = 192_000;
+
+    // DogSC ExportSettings.outputDimensions. This is an output adaptation,
+    // so changing the codec back to HEVC keeps the original canvas intact.
+    internal (int Width, int Height) Dimensions(Project project, int height)
+    {
+        var (w, h) = project.Size(height);
+        int edge = Math.Max(w, h);
+        if (Hevc || edge <= 4096) return (w, h);
+        int Fit(int value) => Math.Max(2, 2 * (int)Math.Round(value * 2048d / edge, MidpointRounding.AwayFromZero));
+        return (Fit(w), Fit(h));
+    }
 
     // DogSC RecorderCore/ExportPolicy.swift. The same policy drives the
     // inspector estimate and the bit budget given to x264/x265.
@@ -105,7 +127,7 @@ internal static partial class Media
             progress(audioOnly ? .95 : .03);
             if (!audioOnly)
             {
-                var (w, h) = p.Size(height);
+                var (w, h) = profile.Dimensions(p, height);
                 int bitrate = profile.VideoRate(w, h, fps);
                 bool staticMovie = total > 1 && p.Clips.Count == 1 && CanHold(p, p.Clips[0]);
                 string hardware = profile.Hardware ? HardwareEncoder.Select(profile.Hevc, w, h, fps, ct) : "";

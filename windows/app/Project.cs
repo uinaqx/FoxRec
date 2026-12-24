@@ -125,6 +125,8 @@ public sealed partial class Project
 {
     public int Version { get; set; } = 1;
     public string? Title { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public VideoOutput? VideoExport { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public double Duration { get; set; }
@@ -168,7 +170,9 @@ public sealed partial class Project
     public static Project Create(string folder, bool recorded = false, double? stopClick = null, bool recover = false)
     {
         var meta = Tools.Probe(Path.Combine(folder, "screen.mp4"));
-        var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds };
+        var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds,
+            VideoExport = SettingsStore.DefaultVideo,
+            NormalizeVoice = recorded && SettingsStore.NormalizeRecordings && File.Exists(Path.Combine(folder, "mic.wav")) };
         var manualFile = Path.Combine(folder, "manual-focus.txt");
         bool manualMode = File.Exists(manualFile);
         p.Clips.Add(new(0, p.Duration, 1, new Scene { AutoZoom = !manualMode, FollowCursor = false }));
@@ -230,6 +234,7 @@ public sealed partial class Project
         p.ProjectFileName = Path.GetFileName(full);
         p.Effects = (p.Effects ?? []).Where(e => e != null && e.Scene != null).ToList();
         p.Markers ??= [];
+        p.VideoExport = p.VideoExport?.Valid();
         if (string.IsNullOrWhiteSpace(p.Ratio)) p.Ratio = "Source";
         p.Validate();
         return p;
@@ -238,6 +243,7 @@ public sealed partial class Project
     {
         Version = Version,
         Title = Title,
+        VideoExport = VideoExport,
         Width = Width,
         Height = Height,
         Duration = Duration,
