@@ -56,6 +56,12 @@ internal static partial class Verification
         string source = Directory.CreateDirectory(Path.Combine(folder, "assets.dogscproject")).FullName;
         File.Copy(video, Path.Combine(source, "take.mp4"));
         File.Copy(Path.Combine(example, "system.wav"), Path.Combine(source, "line.wav"));
+        using (var image = new SkiaSharp.SKBitmap(160, 90))
+        {
+            image.Erase(SkiaSharp.SKColors.SeaGreen);
+            using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(Path.Combine(source, "mint.png"), png.ToArray());
+        }
         string path = Path.Combine(source, "project.json");
         const string data = """
         {"version":28,"title":"Project sources","media":{"screen":{"relativePath":"take.mp4"}},
@@ -72,7 +78,9 @@ internal static partial class Verification
             {"sourceID":"11111111-1111-1111-1111-111111111111","sourceStart":0.1,"sourceDuration":0.35,
              "crop":{"x":0.3,"y":0.2,"width":0.5,"height":0.6},"sceneStyle":{"canvas":{"borderWidth":0,"screenFrame":"none"}}},
             {"id":"aaaa0000-0000-0000-0000-000000000003","sourceStart":0,"sourceDuration":0.4,
-             "media":{"path":"take.mp4","usesFrameStyle":true,"screenAppearance":{"screenFrame":"none","cornerRadius":24}}}]},
+             "media":{"path":"take.mp4","usesFrameStyle":true,"screenAppearance":{"screenFrame":"none","cornerRadius":24},
+              "overlayOrigin":{"video":{"_0":{"sourcePath":"unused-old-name.mp4","position":{"x":0.77,"y":0.26},
+                "width":0.42,"contentScale":1.9,"contentPosition":{"x":0.67,"y":0.38},"maskShape":"circle","opacity":0.72}}}}}]},
           "primarySegmentAudioOverrides":[
             "aaaa0000-0000-0000-0000-000000000001",{"systemVolume":0.21,"isSystemMuted":true,"isMicrophoneMuted":false},
             "aaaa0000-0000-0000-0000-000000000002",{"systemVolume":0.4,"isMicrophoneMuted":false,
@@ -82,7 +90,11 @@ internal static partial class Verification
                 {"sourcePath":"take.mp4","timing":{"startTime":0.4,"duration":0.2},"videoOrigin":{"microphone":true},"volume":0.5}]}}},
             "aaaa0000-0000-0000-0000-000000000003",{"videoAudio":{"detached":{"_0":"aaaaaaaa-0000-0000-0000-000000000004"}}}],
           "mediaAssets":[{"path":"line.wav","kind":"audio","name":"Project library"},{"path":"/private/no.wav","kind":"audio"}],
+          "stickerClips":[{"sourcePath":"mint.png","width":0.34,"position":{"x":0.15,"y":0.65},"rotationDegrees":11,
+            "timing":{"startTime":0.12,"duration":0.3},"mainTrackStyle":{"usesFrameStyle":true,
+              "sceneStyle":{"canvas":{"padding":135,"screenFrame":"browserDark","screenFrameBrowserAddress":"inset"}}}}],
           "videoClips":[{"recordingSourceID":"11111111-1111-1111-1111-111111111111","volume":0.3,"sourceStart":0.1,
+             "mainTrackStyle":{"sceneStyle":{"canvas":{"padding":54,"screenFrame":"windowLight","screenFrameTitle":"Talk"}}},
              "timing":{"startTime":0.02,"duration":0.32},"videoAudio":{"linked":{"_0":[
              {"sourcePath":"line.wav","timing":{"startTime":0.1,"duration":0.25},"volume":0.7,"kind":"effect"}]}}}],
           "audioClips":[{"sourcePath":"line.wav","timing":{"startTime":1.15,"duration":0.4},"volume":0.25,"kind":"effect",
@@ -116,6 +128,24 @@ internal static partial class Verification
             Near(desktop.Volume, .2) && Near(desktop.Speed, 1.5) && Near(desktop.Offset, .095) && Near(voice.Start, .1) &&
             Near(voice.Volume, .37) && !voice.Muted && !desktop.Muted, "video-local audio clock");
         var layer = p.Layers.Single(l => l.Kind == "video");
+        Check(layer.MainStyle is { StyleOnly: false, Scene.FrameTitle: "Talk", Scene.Padding: .05, Scene.MicMuted: true } &&
+            layer.MainStyle.SourceId == clip.SourceId, "restored scene for an imported recording overlay");
+        var transfer = Project.Open(p.ProjectFile);
+        var card = transfer.DemoteVisual(3, .5);
+        Check(card is { X: .77, Y: .26, Size: .42, Zoom: 1.9, PanX: .67, PanY: .38, Shape: "circle", Opacity: .72 } &&
+              transfer.AssetById(card.AssetId)?.RecordingId == p.Clips[3].SourceId, "recover video inset placement and mask");
+        var mint = transfer.Layers.Single(l => l.Kind == "image");
+        Check(mint.MainStyle is { StyleOnly: true, Scene.BrowserAddress: "inset" }, "missing stored image style");
+        using (var batch = new Imports(transfer, ct))
+        {
+            var inserted = transfer.PromoteVisual(mint.Id, transfer.Length, batch);
+            Check(transfer.Clips[inserted] is { PlainInsert: false, Scene.Padding: .125, Scene.MockupStyle: "browserDark",
+                Scene.BrowserAddress: "inset" } && transfer.Clips[inserted].SourceId != Guid.Empty, "restore image as framed main media");
+            var again = transfer.DemoteVisual(inserted, .12);
+            Check(again is { X: .15, Y: .65, Size: .34, Rotation: 11, MainStyle.StyleOnly: false },
+                "round trip of the imported sticker lost its overlay presentation");
+            transfer.Validate();
+        }
         Check(layer.Muted && p.AssetById(layer.AssetId)?.RecordingId == clip.SourceId &&
             p.Layers.Any(l => l.Kind == "audio" && Near(l.Start, .02) && Near(l.Volume, .21)) &&
             p.Assets.Any(a => a.Name == "Project library") && File.ReadAllText(path) == data &&

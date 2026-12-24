@@ -11,7 +11,15 @@ using static DogSC.L;
 
 namespace DogSC;
 
-public sealed record MainTrackLink(Guid SourceId, Guid Group, Scene Scene, string AssetFile, bool PrimaryCamera = false);
+public sealed record MainTrackLink(Guid SourceId, Guid Group, Scene Scene, string AssetFile, bool PrimaryCamera = false)
+{
+    // DogSC can save the previous main-track look on an overlay before
+    // Windows has normalized that image, animation or movie as a source.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StyleOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PlainInsert { get; init; }
+}
 
 public sealed partial record Layer
 {
@@ -99,7 +107,7 @@ public sealed partial class Project
         bool still = item.Kind != "video" || item.Frozen;
         Guid source;
         if (asset.RecordingId is Guid recording) source = recording;
-        else if (link != null && link.AssetFile == asset.File && Sources.Any(s => s.Id == link.SourceId))
+        else if (link is { StyleOnly: false } && link.AssetFile == asset.File && Sources.Any(s => s.Id == link.SourceId))
             source = link.SourceId;
         else if (item.Kind == "video")
         {
@@ -109,7 +117,7 @@ public sealed partial class Project
         }
         else source = batch.AddStill(item.Kind == "image" ? LayerFile(item) : null);
 
-        bool restore = link != null && link.SourceId == source;
+        bool restore = link != null && (link.StyleOnly ? asset.RecordingId == null && link.AssetFile == asset.File : link.SourceId == source);
         Guid group = restore ? link!.Group : Guid.NewGuid();
         var scene = restore ? link!.Scene with { } : new Scene { AutoZoom = false, Padding = 0, Shadow = false, Radius = 0 };
         if (item.Kind is "video" or "image") scene.Grade = item.Grade;
@@ -122,7 +130,7 @@ public sealed partial class Project
         double start = item.Kind == "video" && item.Frozen ? 0 : item.Offset;
         var insert = new Clip(start, start + duration * item.Speed, item.Speed, scene)
         {
-            SourceId = source, Group = group, PrimaryCamera = restore && link!.PrimaryCamera,
+            SourceId = source, Group = group, PrimaryCamera = restore && link!.PrimaryCamera, PlainInsert = restore && link!.PlainInsert,
             FreezeFrame = still ? item.Kind == "video" ? item.Offset : 0 : null,
             OverlayOrigin = item with { MainStyle = null }
         };
@@ -185,7 +193,8 @@ public sealed partial class Project
         var overlay = basis with
         {
             Id = Guid.NewGuid(), AssetId = companion?.AssetId ?? asset.Id,
-            MainStyle = new(clip.SourceId, clip.Group, clip.Scene with { }, asset.File, clip.PrimaryCamera), MainGroup = null,
+            MainStyle = new(clip.SourceId, clip.Group, clip.Scene with { }, asset.File, clip.PrimaryCamera)
+                { PlainInsert = clip.PlainInsert }, MainGroup = null,
             Start = start, End = start + clip.Length, Speed = clip.Speed, Frozen = basis.Kind == "video" && clip.Frozen,
             Offset = basis.Kind == "video" ? clip.Sample(clip.Start) : clip.Start, DetachedAudio = detached?.Id,
             Grade = basis.Kind is "video" or "image" ? clip.Scene.Grade : basis.Grade,

@@ -523,9 +523,13 @@ internal sealed class Imports : IDisposable
             AssetId = layer.AssetId == Guid.Empty ? Guid.Empty : Batch(assets, layer.AssetId),
             MainGroup = layer.MainGroup is Guid primary ? Batch(groups, primary) : null,
             AudioOrigin = layer.AudioOrigin is { } sound ? sound with { Group = Batch(audioGroups, sound.Group) } : null,
-            MainStyle = layer.MainStyle is { } look ? new(CopyRecording(look.SourceId), Batch(groups, look.Group),
-                Remap(look.Scene), incoming.AssetById(layer.AssetId)?.RecordingId.HasValue == true ? "screen.mp4" :
-                    FileFor(incoming.AssetById(layer.AssetId)?.File) ?? "") : null,
+            MainStyle = layer.MainStyle is { } look ? look with
+            {
+                SourceId = look.StyleOnly ? Guid.Empty : CopyRecording(look.SourceId),
+                Group = Batch(groups, look.Group), Scene = Remap(look.Scene),
+                AssetFile = incoming.AssetById(layer.AssetId)?.RecordingId.HasValue == true ? "screen.mp4" :
+                    FileFor(incoming.AssetById(layer.AssetId)?.File) ?? ""
+            } : null,
             DetachedAudio = layer.DetachedAudio is Guid audio ? Batch(layerIds, audio) : null
         };
         foreach (var layer in incoming.Layers)

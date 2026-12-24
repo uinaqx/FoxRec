@@ -1,8 +1,10 @@
 # FoxRec 录屏与剪辑
 
-**0.5.0 正式版** · Windows 11 · 简体中文 / English
+**0.5.0 候选版** · Windows 11 · 简体中文 / English
 
-[English guide](README.en.md) · [GitHub 下载页](https://github.com/uinaqx/FoxRec/releases/tag/windows-0.5.0) · [功能对照](PARITY.md) · [测试记录](验收记录.md)
+[English guide](README.en.md) · [GitHub 下载页](https://github.com/uinaqx/FoxRec/releases/latest) · [功能对照](PARITY.md) · [测试记录](验收记录.md)
+
+下载链接指向当前已发布的正式版。以下手册介绍 0.5.0 候选版。
 
 ## 选择版本
 

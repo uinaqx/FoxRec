@@ -159,6 +159,7 @@ internal static partial class Verification
                 "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
             CheckDogTracks(folder, video, example, ct);
             Pass("DogSC per-segment gain and mute, linked and detached sound, clip and source crops, frame overrides, recording overlays and asset bin");
+            Pass("DogSC original video inset and mask, recording frame and sticker main style through promotion and demotion");
             CheckCutAppearance(folder, video);
             Pass("240 ms card geometry and 360 ms camera handoff, short cuts, incoming crop, continuous silhouette, manual pause and 25 matching poses");
             Pass("native I420 and NV12 planes, BT.709 range, SIMD tail, checked stride and capacity");

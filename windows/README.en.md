@@ -2,14 +2,16 @@
 
 Record a screen, window, region or camera. Edit the original take, captions, narration and camera movements together. This Windows edition is based on [DogSC 0.3.1](https://github.com/laogou717/dogsc/tree/532241918aa390b93f94ccc7608ec8f4ce234999).
 
-[Download 0.5.0](https://github.com/uinaqx/FoxRec/releases/tag/windows-0.5.0) · [中文手册](README.md) · [Report a problem](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
+[Download the latest stable release](https://github.com/uinaqx/FoxRec/releases/latest) · [中文手册](README.md) · [Report a problem](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
+
+This guide describes the 0.5.0 release candidate. Downloads point to the latest published build.
 
 ## Choose a download
 
 | Windows 11 PC | Recommended installer | Portable package |
 | --- | --- | --- |
-| Intel or AMD | [x64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-x64-compact-Setup.exe) | [x64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-x64-compact.zip) |
-| Windows on Arm | [ARM64 setup](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-arm64-compact-Setup.exe) | [ARM64 ZIP](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-arm64-compact.zip) |
+| Intel or AMD | [x64 setup](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-Windows-x64-compact-Setup.exe) | [x64 ZIP](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-Windows-x64-compact.zip) |
+| Windows on Arm | [ARM64 setup](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-Windows-arm64-compact-Setup.exe) | [ARM64 ZIP](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-Windows-arm64-compact.zip) |
 
 Setup installs for your Windows account. For a portable installation, extract the entire ZIP, keep the adjacent Demo folder and run `FoxRec.exe` inside `FoxRec-win-x64` or `FoxRec-win-arm64`. Extract an upgrade into a new folder. The ARM64 application, capture engine and media tools run natively. Its small setup launcher uses [Windows 11 x64 emulation](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation). Choose the ARM64 ZIP for a native launch path throughout.
 
@@ -183,4 +185,4 @@ For compatibility recordings, **Recording details** shows how often FoxRec repea
 
 Local preferences, recent paths and the prompter draft are under `%LOCALAPPDATA%\FoxRec`. Clearing recent history keeps project files. Before sharing diagnostics, remove personal information. **Recording details → Copy diagnostics** copies technical counters without paths or device names.
 
-The release includes a [QA archive](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-QA.zip) with English test reports and interface screenshots. Hardware encoders, camera drivers, Bluetooth devices and mixed-DPI desktops vary. For dependency licenses, see [third-party notices](notices/THIRD-PARTY.md).
+The release includes a [QA archive](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-QA.zip) with English test reports and interface screenshots. Hardware encoders, camera drivers, Bluetooth devices and mixed-DPI desktops vary. For dependency licenses, see [third-party notices](notices/THIRD-PARTY.md).

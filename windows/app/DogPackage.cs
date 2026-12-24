@@ -329,13 +329,13 @@ internal static partial class DogPackage
                     Preset = opening.Str("preset") switch { "侧滑" or "sideSlide" => "sideSlide", "聚拢" or "converge" => "converge", _ => "light3D" }
                 }.Normalize();
             }
-            Scene Appearance(JsonElement segment)
+            Scene Appearance(JsonElement segment, JsonElement previous = default, Guid? recording = null)
             {
                 var style = segment.Get("sceneStyle");
                 var screen = style.Get("canvas").Or(canvas);
-                Guid sourceId = RecordingId(segment);
+                Guid sourceId = recording ?? RecordingId(segment);
                 if (!sources.TryGetValue(sourceId, out var source)) throw new InvalidDataException("Unknown recording");
-                var insert = segment.Get("media");
+                var insert = previous.Or(segment.Get("media"));
                 bool inserted = insert.ValueKind == JsonValueKind.Object;
                 bool primary = !inserted && primaryCameras.Contains(sourceId);
                 var card = inserted ? insert.Get("screenAppearance") : source.Get("screenAppearance");
@@ -467,8 +467,21 @@ internal static partial class DogPackage
                         still = insert.Str("stillRole") is "freeze" or "overlayTail";
                     }
                     if (!insert.Flag("usesFrameStyle") && segment.Get("sceneStyle").ValueKind != JsonValueKind.Object)
-                        scene = scene with { Padding = 0, Radius = 0, Shadow = false, MockupStyle = "", BorderWidth = 0,
-                            FrameDetail = null, ContentX = .5, ContentY = .5, ContentScale = 1 };
+                        scene = Unframed(scene);
+                    // Swift's associated value is stored under the case name
+                    // and "_0". Reuse the already-validated primary asset,
+                    // never a second path embedded in the old overlay.
+                    string role = origin?.Kind switch { "image" => "sticker", "html" => "animation", _ => "video" };
+                    var previous = insert.Get("overlayOrigin").Get(role).Get("_0");
+                    if (previous.ValueKind == JsonValueKind.Object && (origin != null || !still))
+                    {
+                        var asset = origin == null ? RecordingOverlay(p, id) : p.AssetById(origin.AssetId)!;
+                        origin = ReadLayer(p, previous, role + "Clips", asset, 0, duration) with
+                        {
+                            Offset = from, Speed = Math.Clamp(segment.Num("playbackRate", 1), .25, 100),
+                            DetachedAudio = origin?.DetachedAudio
+                        };
+                    }
                 }
                 double limit = id == Guid.Empty ? p.Duration : p.Sources.Single(x => x.Id == id).Duration;
                 double end = still ? from + duration : Math.Min(limit, from + duration);
@@ -485,7 +498,24 @@ internal static partial class DogPackage
                         PrimaryCamera = insert.ValueKind != JsonValueKind.Object && primaryCameras.Contains(id) });
             }
             if (p.Clips.Count == 0) throw new InvalidDataException("Empty DogSC timeline");
-            ImportTiming(p, timeline, Media, Motion, notes);
+            MainTrackLink? PreviousLook(JsonElement item, ProjectAsset asset)
+            {
+                Guid? source = asset.RecordingId;
+                if (item.Get("mainTrackStyle") is not { ValueKind: JsonValueKind.Object } look)
+                    return source is Guid recording ? new(recording, Guid.NewGuid(),
+                        new Scene { MicMuted = true, AutoZoom = false }, asset.File) : null;
+                var scene = Appearance(look, source == null ? look : default, source);
+                // Only the visual style is inherited. Do not reopen a mic
+                // that was deliberately excluded from the overlay mix.
+                scene.MicMuted = true;
+                bool plain = source == null && !look.Flag("usesFrameStyle");
+                if (plain && look.Get("sceneStyle").ValueKind != JsonValueKind.Object)
+                    scene = Unframed(scene);
+                return new(source ?? Guid.Empty, Guid.NewGuid(), scene, asset.File,
+                    source.HasValue && primaryCameras.Contains(source.Value))
+                    { StyleOnly = source == null, PlainInsert = plain };
+            }
+            ImportTiming(p, timeline, Media, Motion, PreviousLook, notes);
             batch.Commit();
             p.Validate(); p.Save();
             if (notes.Count > 0) File.WriteAllLines(Path.Combine(folder, "import-notes.txt"), notes);
@@ -526,6 +556,7 @@ internal static partial class DogPackage
     {
         if (mode == "pictureInPicture") return true;
         if (mode is "hidden" or "videoInFront") return false;
+        if (project.Clips.Count == 0) return true;
         var clip = project.Clips[project.Map(at).Index];
         if (!clip.PrimaryCamera || clip.Scene.PrimaryInset) return true;
         if (mode != "automatic") return false;
@@ -543,7 +574,52 @@ internal static partial class DogPackage
             width * aspect * ratio + .002 >= 1 + 2 * Math.Abs(position.Num("y", .5) - .5);
     }
 
-    static void ImportTiming(Project p, JsonElement timeline, Func<string, ProjectAsset> media, Func<string, JsonElement, ProjectAsset?> motionAsset, HashSet<string> notes)
+    static Layer ReadLayer(Project p, JsonElement item, string list, ProjectAsset asset, double a, double b)
+    {
+        var placement = item.Get("contentPosition");
+        bool sticker = list == "stickerClips";
+        string entrance = item.Str("animation", sticker ? "pop" : "none");
+        string? exit = item.Str("exitAnimation") is { Length: > 0 } effect ? effect : null;
+        string camera = item.Str("cameraMode", "original");
+        string mask = item.Str("maskShape");
+        var slot = asset.Kind == "html" ? Slot(item) : null;
+        return new Layer
+        {
+            AssetId = asset.Id, Kind = list == "audioClips" ? "audio" : asset.Kind, Start = a, End = b, Offset = item.Num("sourceStart", item.Num("timeOffset")),
+            Speed = item.Num("playbackRate", 1), Size = item.Num("width", .35), X = item.Get("position").Num("x", .5), Y = item.Get("position").Num("y", .5),
+            Shape = mask is "circle" or "圆形" ? "circle" : "original",
+            Radius = list == "videoClips" && mask is not ("rounded" or "圆角矩形" or "circle" or "圆形")
+                ? 0 : Math.Clamp(item.Num("maskCornerRadius", list == "videoClips" ? .12 : 0) * 2, 0, 1),
+            CornerPixels = sticker ? item.Num("cornerRadius", 18) : null,
+            Rotation = item.Num("rotationDegrees"), BorderWidth = item.Num("borderWidth"), BorderColor = item.Str("borderColor", "#FFFFFF"),
+            ShadowOpacity = item.Num("shadowOpacity", sticker ? .24 : 0), ShadowRadius = item.Num("shadowRadius", 30),
+            ShadowOffsetX = item.Num("shadowOffsetX"), ShadowOffsetY = item.Num("shadowOffsetY", 12),
+            HidesScreen = item.Flag("hidesScreen"), HidesCamera = item.Flag("hidesCamera") || camera == "hidden",
+            SlotOverride = slot,
+            BehindCamera = list == "videoClips" && CameraOnTop(p, item, camera, a) ||
+                (slot ?? asset.CameraSlot)?.AboveGraphics == true,
+            BackdropBlur = item.Num("backdropBlur", sticker ? 20 : 0), BackdropBlurIncludesCamera = item.Flag("backdropBlurIncludesCamera"),
+            Animated = entrance != "none" || exit is not (null or "none"),
+            Entrance = entrance, Exit = exit, AnimationCurve = item.Str("animationCurve", "swift"),
+            EnterDuration = item.Num("enterDuration", .45), ExitDuration = item.Num("exitDuration", .3),
+            Opacity = item.Num("opacity", 1), Muted = item.Flag("isMuted"),
+            PanX = placement.Num("x", .5), PanY = placement.Num("y", .5), Zoom = item.Num("contentScale", 1),
+            FadeIn = item.Num("fadeIn"), FadeOut = item.Num("fadeOut"),
+            AudioRole = list == "videoClips" ? "effect" : Role(item),
+            AudioOrigin = list == "audioClips" ? DetachedOrigin(p, item) : null,
+            Volume = item.Num("volume", 1), Frozen = item.Flag("isFreezeFrame")
+        };
+    }
+
+    static Scene Unframed(Scene scene) => scene with
+    {
+        Padding = 0, Radius = 0, Shadow = false, MockupStyle = "", BorderWidth = 0,
+        FrameDetail = null, ContentX = .5, ContentY = .5, ContentScale = 1
+    };
+
+    static void ImportTiming(Project p, JsonElement timeline, Func<string, ProjectAsset> media,
+        Func<string, JsonElement, ProjectAsset?> motionAsset, Func<JsonElement, ProjectAsset, MainTrackLink?> previousLook,
+        HashSet<string> notes)
     {
         double length = p.Length;
         (double A, double B) Range(JsonElement item)
@@ -600,41 +676,8 @@ internal static partial class DogPackage
                 var asset = recording ? RecordingOverlay(p, item.Id("recordingSourceID")) :
                     list == "animationClips" ? motionAsset(path, item) : media(path);
                 if (asset == null) continue;
-                var placement = item.Get("contentPosition");
-                bool sticker = list == "stickerClips";
-                string entrance = item.Str("animation", sticker ? "pop" : "none");
-                string? exit = item.Str("exitAnimation") is { Length: > 0 } effect ? effect : null;
-                string camera = item.Str("cameraMode", "original");
-                string mask = item.Str("maskShape");
-                var slot = asset.Kind == "html" ? Slot(item) : null;
-                var layer = new Layer
-                {
-                    AssetId = asset.Id, Kind = list == "audioClips" ? "audio" : asset.Kind, Start = a, End = b, Offset = item.Num("sourceStart", item.Num("timeOffset")),
-                    Speed = item.Num("playbackRate", 1), Size = item.Num("width", .35), X = item.Get("position").Num("x", .5), Y = item.Get("position").Num("y", .5),
-                    Shape = mask is "circle" or "圆形" ? "circle" : "original",
-                    Radius = list == "videoClips" && mask is not ("rounded" or "圆角矩形" or "circle" or "圆形")
-                        ? 0 : Math.Clamp(item.Num("maskCornerRadius", list == "videoClips" ? .12 : 0) * 2, 0, 1),
-                    CornerPixels = sticker ? item.Num("cornerRadius", 18) : null,
-                    Rotation = item.Num("rotationDegrees"), BorderWidth = item.Num("borderWidth"), BorderColor = item.Str("borderColor", "#FFFFFF"),
-                    ShadowOpacity = item.Num("shadowOpacity", sticker ? .24 : 0), ShadowRadius = item.Num("shadowRadius", 30),
-                    ShadowOffsetX = item.Num("shadowOffsetX"), ShadowOffsetY = item.Num("shadowOffsetY", 12),
-                    HidesScreen = item.Flag("hidesScreen"), HidesCamera = item.Flag("hidesCamera") || camera == "hidden",
-                    SlotOverride = slot,
-                    BehindCamera = list == "videoClips" && CameraOnTop(p, item, camera, a) ||
-                        (slot ?? asset.CameraSlot)?.AboveGraphics == true,
-                    BackdropBlur = item.Num("backdropBlur", sticker ? 20 : 0), BackdropBlurIncludesCamera = item.Flag("backdropBlurIncludesCamera"),
-                    Animated = entrance != "none" || exit is not (null or "none"),
-                    Entrance = entrance, Exit = exit, AnimationCurve = item.Str("animationCurve", "swift"),
-                    EnterDuration = item.Num("enterDuration", .45), ExitDuration = item.Num("exitDuration", .3),
-                    Opacity = item.Num("opacity", 1), Muted = item.Flag("isMuted"),
-                    PanX = placement.Num("x", .5), PanY = placement.Num("y", .5), Zoom = item.Num("contentScale", 1),
-                    FadeIn = item.Num("fadeIn"), FadeOut = item.Num("fadeOut"),
-                    AudioRole = list == "videoClips" ? "effect" : Role(item),
-                    AudioOrigin = list == "audioClips" ? DetachedOrigin(p, item) : null,
-                    MainStyle = asset.RecordingId is { } recordingId ? new(recordingId, Guid.NewGuid(),
-                        new Scene { MicMuted = true, AutoZoom = false }, asset.File) : null,
-                    Volume = item.Num("volume", 1), Frozen = item.Flag("isFreezeFrame")
-                };
+                var layer = ReadLayer(p, item, list, asset, a, b);
+                if (list != "audioClips") layer = layer with { MainStyle = previousLook(item, asset) };
                 p.Layers.Add(layer);
                 if (list == "videoClips" && !layer.Frozen && ImportAttachment(p, item, a, b - a, layer.Offset, layer.Speed, null, null,
                     layer.Muted ? 0 : layer.Volume, media, notes)) layer.Muted = true;
