@@ -139,7 +139,9 @@ def verify(folder, seconds, tools=None, rapid=False, rate=30):
     check(len(metadata) == 1, "expected only screen, no audio")
     stream = metadata[0]
     check((stream["width"], stream["height"], stats["targetFps"], stream["codec_name"]) ==
-          (640, 360, rate, "h264"), "stream format")
+          (640, 360, rate, "h264"),
+          f"expected 640x360 H.264 at target {rate}, got {stream['width']}x{stream['height']} "
+          f"{stream['codec_name']} at target {stats['targetFps']}")
     adaptive = rate == 60 and stats["source"] == "wgc"
     # Use the actual timestamps even when Media Foundation fills gaps.
     variable = stats.get("writer") == "media-foundation"

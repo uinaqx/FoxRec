@@ -149,7 +149,7 @@ jobs:
   audio:
     needs: audio-build
     env:
-      FOXREC_QA_60: ${{ inputs.source_timing && '1' || '' }}
+      FOXREC_QA_60: ${{ inputs.source_timing && '1' || '0' }}
     name: ${{ inputs.rapid_changes && 'Rapid changes' || '60 minute' }} x64 Windows binary with synthetic microphone and loopback in Wine
     runs-on: ubuntu-24.04
     timeout-minutes: 85

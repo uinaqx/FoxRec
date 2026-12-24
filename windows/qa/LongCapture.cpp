@@ -97,10 +97,16 @@ int wmain(int argc, wchar_t** argv) {
     }
     // The high-rate chart belongs only on disposable, non-user desktops.
     // Normal runs retain all pause tests and the five-second color cycle.
-    const bool rapid = GetEnvironmentVariableW(L"FOXREC_QA_RAPID_CHART", nullptr, 0) != 0 &&
+    // A length query can return one for a present but empty variable
+    // (the terminating NUL). Match the actual value used by the verifier.
+    auto enabled = [](const wchar_t* name) {
+        wchar_t value[2]{};
+        return GetEnvironmentVariableW(name, value, 2) == 1 && value[0] == L'1';
+    };
+    const bool rapid = enabled(L"FOXREC_QA_RAPID_CHART") &&
         GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) != 0;
     if (rapid) colorPeriod = scale / 8;
-    const bool highRate = GetEnvironmentVariableW(L"FOXREC_QA_60", nullptr, 0) != 0;
+    const bool highRate = enabled(L"FOXREC_QA_60");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
