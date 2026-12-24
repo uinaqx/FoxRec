@@ -87,6 +87,15 @@ def verify(folder, fps, seconds, tools):
           f"{missed} presented IDs absent, retained {100*unique/len(presented):.3f}%")
     check(0 < stats["submitted"] <= stats["samples"] and 0 < stats["updated"] <= stats["samples"],
           "invalid recording statistics")
+    if "held" in stats:
+        check(stats["held"] == stats["samples"] - stats["updated"] and
+              0 <= stats["lateArrivals"] <= stats["updated"] and 0 <= stats["longestHold"] <= stats["held"],
+              "incorrect WGC update counters")
+    if "writerDropped" in stats:
+        check(stats["writerDropped"] == stats["samples"] - stats["submitted"] and
+              stats["missed"] + stats["samples"] == round(span * fps), "inconsistent delivery counters")
+        check(stats["resourceSamples"] > 0 and 0 <= stats["cpuPeak"] <= 100 and
+              0 <= stats["systemCpuPeak"] <= 100 and stats["peakMiB"] > 0, "bad load statistics")
     fresh = [0.0] + [t for i, t in enumerate(times) if i > 0 and ids[i] > ids[i - 1]] + [span]
     gaps = [b - a for a, b in zip(fresh, fresh[1:])]
     lag = sorted(abs(t - frame / fps) for t, frame in zip(times, ids))

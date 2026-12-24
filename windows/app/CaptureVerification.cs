@@ -171,6 +171,8 @@ internal sealed partial class Editor
                 await Until(() => File.Exists(Path.Combine(output, ".ready")), "waiting for first frame");
                 await Task.Delay(650);
                 Require(bar.Statistics is { Available: true, Frames: > 0, MicSamples: 0, SystemSamples: 0 }, "live frame and disabled audio reporting");
+                Require(bar.Statistics is { SourceUpdates: > 0, Missed: >= 0, Dropped: >= 0 } &&
+                    bar.Statistics.IsWgc == !mode.StartsWith("gdi", StringComparison.Ordinal), "live source and sampling counters");
                 bar.SetStopTimer(12);
                 Require(bar.StopTime is > 12 and < 17, "active time limit");
                 var commands = WindowsTray.WhileRecording(bar).ToList();

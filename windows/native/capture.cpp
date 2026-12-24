@@ -264,6 +264,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     FrameWait wait;
     Take take;
     CaptureTiming timing;
+    CaptureResources resources;
     take.prepareAudio(mask, parent);
     long long frames = 0, samples = 0, nextDue = 0, lastFlush = 0;
     if (session) startGraphics();
@@ -382,8 +383,9 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         movie.write(std::move(surface), pts, nextDue - pts);
         timing.writeTime(clock100() - beforeWrite, fps);
         ++samples;
+        liveStatus.screen(compatibility, compatibility ? samples : delivered, timing.missed, movie.dropped());
         liveStatus.frame();
-        if (!frames) signalReady(take.epoch, w, h);
+        if (!frames) { signalReady(take.epoch, w, h); resources.sample(); }
         frames = frame + 1;
 
         CURSORINFO ci{sizeof(ci)};
@@ -395,6 +397,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
         csv << elapsed / 1e7 << ',' << (visible ? layout.x(sx) : 0) << ',' << (visible ? layout.y(sy) : 0)
             << ',' << (visible ? buttons : 0) << ',' << visible << ',' << cursorName(ci.hCursor) << '\n';
         if (elapsed - lastFlush > 10000000) {
+            resources.sample();
             lastFlush = elapsed;
             csv.flush();
             if (!csv) throw std::runtime_error("Unable to save pointer data. Check disk space.");
@@ -413,7 +416,7 @@ void record(Target t, int fps, int mask, HANDLE parent, bool compatibility) {
     // A delayed service reply must not hold the last video fragment open.
     take.stop();
     csv.close();
-    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks, timing);
+    movie.close(samples, nextDue, fps, compatibility, delivered, resized, superseded, checks, timing, resources);
     handler.revoke();
     staging = nullptr;
     closeGraphics();

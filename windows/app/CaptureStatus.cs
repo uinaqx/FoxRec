@@ -3,16 +3,18 @@ using System.IO.MemoryMappedFiles;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using static DogSC.L;
 
 namespace DogSC;
 
-// The native writer only publishes eight 32-bit counters. Reading these
+// The native writer only publishes numeric counters. Reading these
 // values never opens another WASAPI session or reads a recording file.
 internal sealed class CaptureStatus : IDisposable
 {
-    internal string Name { get; } = @"Local\FoxRec-status-" + Guid.NewGuid().ToString("N");
+    internal string Name { get; } = @"Local\FoxRec-status-v2-" + Guid.NewGuid().ToString("N");
     readonly MemoryMappedFile mapping;
     readonly MemoryMappedViewAccessor view;
     internal bool Available => view.ReadInt32(0) == 0x46525831;
@@ -20,9 +22,15 @@ internal sealed class CaptureStatus : IDisposable
     internal int FreeMiB => Available && view.ReadInt32(28) > 0 ? view.ReadInt32(24) : -1;
     internal int SystemSamples => Available ? view.ReadInt32(16) : 0;
     internal int MicSamples => Available ? view.ReadInt32(20) : 0;
-    int prevFrames;
+    internal bool IsWgc => view.ReadInt32(32) == 1;
+    internal int SourceUpdates => Math.Max(0, view.ReadInt32(36));
+    internal int Missed => Math.Max(0, view.ReadInt32(40));
+    internal int Dropped => Math.Max(0, view.ReadInt32(44));
+    int prevFrames, prevUpdates, prevMissed, prevDropped;
     double previous;
-    double? rate;
+    double? rate, updateRate;
+    readonly CaptureHealth health = new();
+    readonly Button warning;
     Meter? system, mic;
     internal readonly TextBlock Report = DS.Text("", 11, DS.SecondaryText);
     internal bool Visible
@@ -32,13 +40,37 @@ internal sealed class CaptureStatus : IDisposable
     }
     public CaptureStatus()
     {
-        mapping = MemoryMappedFile.CreateNew(Name, 32);
+        mapping = MemoryMappedFile.CreateNew(Name, 64);
         try { view = mapping.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read); }
         catch { mapping.Dispose(); throw; }
         Report.Margin = new Thickness(18, 0, 18, 9);
         Report.HorizontalAlignment = HorizontalAlignment.Center;
+        Report.TextWrapping = TextWrapping.Wrap;
+        Report.MaxWidth = 370;
+        Report.TextAlignment = TextAlignment.Center;
         Report.Visibility = Visibility.Collapsed;
         AutomationProperties.SetAutomationId(Report, "recorder.stats");
+        warning = SwiftViews.Hit(Text("录屏出现丢帧", "Video frames missed"), "recorder.recording.quality",
+            DS.Text("⚠", 16, DS.AmberBorder, FontWeights.SemiBold), ShowWarning);
+        warning.Width = 24; warning.Height = 28;
+        warning.Visibility = Visibility.Collapsed;
+    }
+    void ShowWarning(Button sender)
+    {
+        if (health.Current is not { } issue) return;
+        var menu = new ContextMenu { PlacementTarget = sender, Placement = PlacementMode.Top };
+        menu.Items.Add(new MenuItem { Header = DS.Text(issue.Title, 13, DS.PrimaryText, FontWeights.SemiBold), Focusable = false });
+        foreach (string line in issue.Lines)
+        {
+            var message = DS.Text(line, 12, DS.SecondaryText);
+            message.MaxWidth = 330; message.TextWrapping = TextWrapping.Wrap;
+            menu.Items.Add(new MenuItem { Header = message, Focusable = false });
+        }
+        menu.Opened += (_, _) =>
+        {
+            if (PresentationSource.FromVisual(menu) is HwndSource window) Desktop.SetWindowDisplayAffinity(window.Handle, 0x11);
+        };
+        menu.IsOpen = true;
     }
     public void Dispose() { view.Dispose(); mapping.Dispose(); }
 
@@ -76,6 +108,7 @@ internal sealed class CaptureStatus : IDisposable
 
     internal void Attach(StackPanel controls, int mask)
     {
+        controls.Children.Add(warning);
         if ((mask & 3) == 0) return;
         var rows = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1, 0, 9, 0) };
         if ((mask & 2) != 0) mic = new Meter(rows, true);
@@ -88,11 +121,24 @@ internal sealed class CaptureStatus : IDisposable
         if (!Available) return;
         system?.Update(SystemSamples, view.ReadInt32(8), paused);
         mic?.Update(MicSamples, view.ReadInt32(12), paused);
-        if (seconds - previous >= 1)
+        if (paused || seconds < previous || seconds - previous >= 1)
         {
-            int samples = Frames;
-            rate = Math.Max(0, samples - prevFrames) / (seconds - previous);
-            previous = seconds; prevFrames = samples;
+            int samples = Frames, updated = SourceUpdates, missed = Missed, dropped = Dropped;
+            double duration = seconds - previous;
+            if (!paused && duration >= 1 && samples >= prevFrames && missed >= prevMissed && dropped >= prevDropped)
+            {
+                rate = Math.Max(0, samples - prevFrames - (dropped - prevDropped)) / duration;
+                updateRate = IsWgc ? Math.Max(0, updated - prevUpdates) / duration : null;
+                health.Observe(duration, samples - prevFrames, missed - prevMissed, dropped - prevDropped, missed + dropped);
+                warning.Visibility = health.Current == null ? Visibility.Collapsed : Visibility.Visible;
+                if (health.Current is { } issue)
+                {
+                    warning.ToolTip = string.Join(Environment.NewLine, issue.Lines);
+                    AutomationProperties.SetHelpText(warning, (string)warning.ToolTip);
+                }
+            }
+            else { health.Pause(); rate = updateRate = null; }
+            previous = seconds; prevFrames = samples; prevUpdates = updated; prevMissed = missed; prevDropped = dropped;
         }
         if (!Visible) return;
         int space = FreeMiB;
@@ -100,6 +146,13 @@ internal sealed class CaptureStatus : IDisposable
         string capacity = space < 0 ? "" : space >= 1024 ? Text($"  ·  可用 {space / 1024d:0.0} GB", $"  ·  {space / 1024d:0.0} GB free") :
             Text($"  ·  可用 {space} MB", $"  ·  {space} MB free");
         string left = until is double end ? "  ·  " + Text("剩余 ", "Left ") + Editor.Timecode(Math.Max(0, end - seconds))[..^3] : "";
-        Report.Text = fps + capacity + left;
+        string source = updateRate is double fresh ? Text($"  ·  更新 {fresh:0.0}/秒", $"  ·  {fresh:0.0} updates/s") : "";
+        int memory = view.ReadInt32(52);
+        string load = memory > 0 ? $"  ·  CPU {view.ReadInt32(48) / 10d:0.#}%" : "";
+        Report.Text = fps + source + load + capacity + left;
+        Report.ToolTip = Text($"采样 {Frames} 帧，漏采 {Missed} 帧，写入队列丢弃 {Dropped} 帧",
+            $"{Frames} sampled, {Missed} missed, {Dropped} dropped in queue") +
+            (memory > 0 ? Text($"\n采集进程内存 {memory} MiB", $"\nRecorder memory {memory} MiB") : "") +
+            (IsWgc ? Text("\n静止内容的更新率可低于录制帧率。", "\nStatic content can have fewer updates than video frames.") : "");
     }
 }

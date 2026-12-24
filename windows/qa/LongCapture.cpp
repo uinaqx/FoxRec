@@ -129,10 +129,10 @@ int wmain(int argc, wchar_t** argv) {
         if (!window) throw std::runtime_error("Could not create chart");
         UpdateWindow(window);
         draw(window, 0, false);
-        std::wstring statusName = L"Local\\FoxRec-status-qa-" + std::to_wstring(GetCurrentProcessId());
-        status.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 32, statusName.c_str());
+        std::wstring statusName = L"Local\\FoxRec-status-v2-qa-" + std::to_wstring(GetCurrentProcessId());
+        status.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 64, statusName.c_str());
         if (!status.mapping || GetLastError() == ERROR_ALREADY_EXISTS) throw std::runtime_error("Status mapping unavailable");
-        status.slots = static_cast<const volatile LONG*>(MapViewOfFile(status.mapping, FILE_MAP_READ, 0, 0, 32));
+        status.slots = static_cast<const volatile LONG*>(MapViewOfFile(status.mapping, FILE_MAP_READ, 0, 0, 64));
         if (!status.slots) throw std::runtime_error("Status view unavailable");
         LONG systemPeak = 0, micPeak = 0;
         auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + (wgc ? L"\" monitor " : L"\" desktop ") +
@@ -217,6 +217,11 @@ int wmain(int argc, wchar_t** argv) {
         auto m = status.slots;
         if (m[0] != 0x46525831 || m[1] < seconds || m[7] == 0 || m[6] <= 0)
             throw std::runtime_error("No live frame or storage data");
+        if (m[8] != (wgc ? 1 : 2) || m[9] <= 0 || m[9] > m[1] || m[10] < 0 ||
+            m[11] < 0 || m[12] < 0 || m[12] > 1000 || m[13] < 0)
+            throw std::runtime_error("Bad live frame cadence or resource counters");
+        std::cout << "Source updates " << m[9] << ", missed " << m[10] << ", queue drops " << m[11]
+            << ", recorder CPU " << m[12] * .1 << "%, working set " << m[13] << " MiB\n";
         std::cout << "Live frames " << m[1] << ", disk reports " << m[7] <<
             ", system peak " << systemPeak << ", mic peak " << micPeak <<
             ", packets " << m[4] << "/" << m[5] << "\n";

@@ -1,5 +1,6 @@
 #pragma once
 #include "media.h"
+#include "status.h"
 #include "desktop_sample.h"
 #include "raw_stream.h"
 #include "planar.h"
@@ -17,7 +18,7 @@ class SoftwareEncoder {
         std::shared_ptr<BYTE> surface;
         long long pts{};
     };
-    long long submitted{};
+    long long submitted{}, overwritten{};
     int width, height;
     std::mutex mutex;
     std::condition_variable ready;
@@ -162,7 +163,7 @@ public:
             if (frames.size() < 2) {
                 frames.emplace_back();
                 frames.back().bytes.swap(spare);
-            }
+            } else ++overwritten;
             auto& frame = frames.back();
             frame.pts = pts;
             frame.surface = std::move(surface);
@@ -170,6 +171,7 @@ public:
         }
         ready.notify_one();
     }
+    long long dropped() const noexcept { return overwritten; } // capture thread only
     long long close() { finish(true); return submitted; }
     ~SoftwareEncoder() { finish(false); }
 };
@@ -234,8 +236,9 @@ public:
         check_hresult(sample->AddBuffer(image.get()));
         movie->write(sample.get(), pts, duration);
     }
+    long long dropped() const noexcept { return software ? software->dropped() : 0; }
     void close(long long samples, long long ticks, int fps, bool desktop, long long delivered, long long resized, long long superseded,
-               const desktop_sample::Statistics& checks, const CaptureTiming& timing = {}) {
+               const desktop_sample::Statistics& checks, const CaptureTiming& timing = {}, const CaptureResources& load = {}) {
         if (movie) movie->close(samples > 0);
         auto submitted = software && samples ? software->close() : samples;
         if (samples) std::ofstream(folder / L"capture-stats.json")
@@ -249,6 +252,9 @@ public:
             << ",\"lateArrivals\":" << timing.lateArrivals << ",\"held\":" << timing.held
             << ",\"longestHold\":" << timing.longestHold << ",\"missed\":" << timing.missed
             << ",\"slowWrites\":" << timing.slowWrites << ",\"maxWriteMs\":" << timing.maxWrite / 1e4
+            << ",\"writerDropped\":" << dropped() << ",\"resourceSamples\":" << load.count
+            << ",\"cpuPeak\":" << load.cpuPeak / 10. << ",\"systemCpuPeak\":" << load.systemPeak / 10.
+            << ",\"peakMiB\":" << load.memoryPeak
             << ",\"submitted\":" << submitted << ",\"seconds\":" << ticks / 1e7 << "}\n";
     }
 };

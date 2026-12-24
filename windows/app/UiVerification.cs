@@ -284,6 +284,29 @@ internal sealed partial class Editor
             """{"source":"gdi","writer":"ffmpeg","targetFps":30,"samples":300,"submitted":300,"seconds":10,"desktopRetries":7,"desktopChangedOnRetry":3}""");
         var compatibilityReport = new RecordingDetails(counterRoot, ProjectRecordings(d).First());
         Assert(compatibilityReport.Summary.Contains("GDI") && compatibilityReport.Summary.Contains("7 / 3"), "desktop retry diagnostics");
+        var health = new CaptureHealth();
+        health.Observe(1, 59, 1, 0, 1);
+        Assert(health.Current == null, "isolated missed tick");
+        health.Pause(); health.Observe(1, 60, 0, 1, 2);
+        Assert(health.Current == null, "pause breaks consecutive loss");
+        health.Observe(1, 58, 1, 0, 3);
+        Assert(health.Current is { Recent: 1, Total: 3 }, "consecutive loss");
+        for (int i = 0; i < 4; i++) health.Observe(1, 60, 0, 0, 3);
+        Assert(health.Current != null, "early warning dismissal");
+        health.Observe(1, 60, 0, 0, 3);
+        Assert(health.Current == null, "clear after five healthy periods");
+        health.Observe(1, 60, 1, 2, 6);
+        Assert(health.Current is { Missed: 1, Dropped: 2, Accepted: 58, Total: 6 }, "burst loss");
+        health = new();
+        health.Observe(1, 30, 0, 2, 2);
+        Assert(health.Current is { Recent: 2 }, "high ratio at lower frame rate");
+        File.WriteAllText(Path.Combine(counterRoot, "capture-stats.json"),
+            """{"source":"wgc","writer":"media-foundation","pixelFormat":"nv12","targetFps":60,"seconds":10,"samples":598,"submitted":598,"updated":526,"held":72,"lateArrivals":25,"missed":2,"writerDropped":0,"slowWrites":1,"maxWriteMs":26,"cpuPeak":22,"systemCpuPeak":59,"peakMiB":251,"resourceSamples":9}""");
+        var cadence = new RecordingDetails(counterRoot, ProjectRecordings(d).First());
+        Assert(cadence.Summary.Contains("NV12") && cadence.Summary.Contains("2 / 0") &&
+            cadence.Summary.Contains("25 / 72") && cadence.Summary.Contains("22% / 59%") &&
+            cadence.Summary.Contains("251 MiB"), "capture quality details");
+        log("PASS video warning burst, pause and recovery, independent missed samples, held surfaces and recorder load");
         Exception? detailFailure = null;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {

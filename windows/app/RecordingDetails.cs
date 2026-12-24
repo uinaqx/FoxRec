@@ -62,6 +62,31 @@ internal sealed class RecordingDetails
                 (Text("画面更新 / 尺寸变化", "Source updates / resizes"), $"{Number(video, "updated"):0} / {Number(video, "resizes"):0}"),
                 (Text("有效时长", "Active time"), $"{duration:0.000} {seconds}")
             ]));
+            var stats = Sections[^1].Rows;
+            bool Counter(string key, out long count)
+            {
+                count = 0;
+                return video.TryGetProperty(key, out var n) && n.ValueKind == JsonValueKind.Number &&
+                    n.TryGetInt64(out count) && count is >= 0 and <= int.MaxValue;
+            }
+            if (Label(video, "pixelFormat") is "nv12" or "rgb32" or "i420")
+                stats.Add((Text("编码器输入", "Encoder input"), Label(video, "pixelFormat").ToUpperInvariant()));
+            if (Counter("missed", out long skipped) && Counter("writerDropped", out long lost) &&
+                Counter("samples", out long samples) && samples - lost == submitted)
+            {
+                stats.Add((Text("漏采 / 写入队列丢弃", "Missed / queue drops"), $"{skipped} / {lost}"));
+                if (backend == "WGC" && Counter("held", out var held) && held <= samples && Counter("lateArrivals", out var waited))
+                {
+                    stats.Add((Text("画面更新率", "Source updates"), $"{Number(video, "updated") / duration:0.00} / s"));
+                    stats.Add((Text("等待到新画面 / 沿用上帧", "Late updates / holds"), $"{waited} / {held}"));
+                }
+                if (Counter("slowWrites", out var slow))
+                    stats.Add((Text("跨帧写入次数 / 最长用时", "Slow submissions / longest"), $"{slow} / {Number(video, "maxWriteMs"):0.##} ms"));
+                if (Number(video, "resourceSamples") > 0)
+                    stats.Add((Text("采集进程 / 系统 CPU 峰值", "Recorder / system CPU peak"), $"{Number(video, "cpuPeak"):0.#}% / {Number(video, "systemCpuPeak"):0.#}%"));
+                if (Counter("peakMiB", out var memory) && memory > 0)
+                    stats.Add((Text("采集进程内存峰值", "Peak recorder memory"), $"{memory} MiB"));
+            }
             if (backend == "GDI" && video.TryGetProperty("desktopRetries", out var count) &&
                 count.ValueKind == JsonValueKind.Number && count.TryGetInt64(out var retries) && retries >= 0 && retries <= Number(video, "samples") &&
                 video.TryGetProperty("desktopChangedOnRetry", out var fresh) && fresh.ValueKind == JsonValueKind.Number &&
@@ -143,7 +168,8 @@ internal sealed partial class Editor
         }
         rows.Children.Add(DS.InfoNote("info", report.Sections.Count == 1
             ? Text("此素材没有录制统计。导入的视频和旧版录制可能仅有媒体信息。", "No capture counters. Imports and older recordings may only have media information.")
-            : Text("画面静止时更新次数会减少。设备静音也会产生零值，不能仅凭这一项判断丢音。", "Static pictures may have few updates. Silent devices can send zeroes even when capture is uninterrupted.")));
+            : Text("静止时会沿用上一帧，更新率不等于写入帧率。漏采指错过的采样时点，写入队列丢弃指编码跟不上时被替换的帧。设备静音也会产生零值。",
+                "Static content can reuse an image. Missed counts sampling deadlines. Queue drops count images replaced before encoding. Silent devices can send zeroes.")));
         var dialog = Dialog(this, Text("录制详情", "Recording details"), root, Math.Min(486, SystemParameters.WorkArea.Width - 24));
         var footer = new DockPanel { Margin = new Thickness(0,12,0,0) };
         var close = DS.PillButton(Text("关闭", "Close"), dialog.Close, variant: "primary", id: "details.close");
