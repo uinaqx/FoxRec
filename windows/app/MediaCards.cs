@@ -59,7 +59,7 @@ internal sealed partial class Editor
         if (frame != null) DisplayPreview(holder, ToPreviewImage(frame));
     }
 
-    async Task<BitmapSource?> DecodeMediaPicture(string path, ProjectAsset a, CancellationToken ct)
+    async Task<BitmapSource?> DecodeMediaPicture(string path, ProjectAsset a, CancellationToken ct, double? at = null)
     {
         await thumbnailSlots.WaitAsync(ct);
         try
@@ -82,7 +82,7 @@ internal sealed partial class Editor
                 double scale = Math.Min(width / (double)Math.Max(1, a.Width), height / (double)Math.Max(1, a.Height));
                 width = Math.Max(2, (int)(scale * a.Width) / 2 * 2);
                 height = Math.Max(2, (int)(scale * a.Height) / 2 * 2);
-                using var preview = new Decoder(path, Math.Min(.8, a.Duration * .3), width, height, 15, ct, alpha: a.Kind == "html", single: true);
+                using var preview = new Decoder(path, at ?? Math.Min(.8, a.Duration * .3), width, height, 15, ct, alpha: a.Kind == "html", single: true);
                 preview.Next();
                 return ToPreviewImage(preview.Frame);
             }, ct);
@@ -140,7 +140,7 @@ internal sealed partial class Editor
         }
         if (overlay)
         {
-            var asset = doc.Assets.FirstOrDefault(a => a.RecordingId == source.Id) ??
+            var asset = doc.Assets.FirstOrDefault(a => a.RecordingId == source.Id && a.Kind == "video") ??
                 new ProjectAsset(Guid.NewGuid(), source.Name, "screen.mp4", "video", source.Duration, source.Width, source.Height, false)
                 { RecordingId = source.Id };
             NewLayer("video", asset);
@@ -152,7 +152,9 @@ internal sealed partial class Editor
             var take = new Clip(0, source.Duration, 1, sourceScene) { SourceId = source.Id, Group = Guid.NewGuid() };
             if (at is double t)
             {
+                double before = doc.Length;
                 Change(() => doc.InsertAt(t, take));
+                if (t > before) KeepTimeScale(before);
                 SetTime(t, true); QueueStill(true);
             }
             else Change(() => doc.Clips.Add(take), doc.Clips.Count);
@@ -162,7 +164,7 @@ internal sealed partial class Editor
     {
         var preview = PreviewHolder("film");
         sourcePictures[source.Id] = preview;
-        var clip = d.Clips.FirstOrDefault(c => c.SourceId == source.Id);
+        var clip = d.Clips.FirstOrDefault(c => !c.IsGap && c.SourceId == source.Id);
         string folder = d.SourceFolder(source.Id);
         string file = Path.Combine(folder, "screen.mp4");
         if (clip != null) RefreshRecordingPicture(d.ForSource(clip), source.Id);
@@ -187,16 +189,17 @@ internal sealed partial class Editor
             ? Text("单击恢复到主轨", "Click to restore to the timeline")
             : Text("单击定位，拖到主轨插入，拖到画布添加画中画", "Click to locate. Drop on the main track to insert or on the canvas to overlay."));
         var card = BrowserCard(source.Name, detail, "media.take." + source.Id.ToString("N"), preview, Locate, () => [
-            (Text("插入到播放头", "Insert at playhead"), () => AddRecording(source, false, seek.Value)),
+            (Text("插入到播放头", "Insert at playhead"), () => AddRecording(source, false, CursorTime)),
             (Text("添加为无声画中画", "Add as silent overlay"), () => AddRecording(source, true)),
             (Text("将完整录屏追加到主轨", "Append full recording"), () => AddRecording(source, false)),
             (Text("录制详情", "Recording details"), () => ShowRecordingDetails(source.Id)),
+            (Text("原片快速导出…", "Quick original MP4…"), () => SaveTake(source)),
             (Text("重命名录制…", "Rename recording…"), Rename),
             (Text("收藏录屏画面", "Save screen video to library"), SaveVideo),
             (Text("在文件夹中显示", "Show in folder"), () => FileLocations.OpenFolder(folder))
         ], drag: DragRecording, dragId: source.Id, favorite: SaveVideo, help: help,
             monitor: () => PreviewSource(file, "video", source.Name + Text(" · 录屏原画", " · Screen only"),
-                Text("插入主轨", "Insert"), () => AddRecording(source, false, seek.Value)));
+                Text("插入主轨", "Insert"), () => AddRecording(source, false, CursorTime)));
         if (clip != null)
         {
             var input = d.ForSource(clip);

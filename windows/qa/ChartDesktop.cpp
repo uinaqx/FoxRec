@@ -29,13 +29,14 @@ static bool matches(const wchar_t* key, const wchar_t* value) {
 
 int wmain(int argc, wchar_t** argv) {
     bool extended = argc == 5 || argc == 6;
+    bool journey = argc == 4 && fs::path(argv[3]).filename() == L"HostedJourney.ps1";
     const std::wstring duration = argc == 6 ? argv[5] : L"3600";
     if (duration != L"3600" && duration != L"600" && !(duration == L"180" && matches(L"FOXREC_QA_RAPID_CHART", L"1"))) return 2;
-    if ((!extended && argc != 3) || !matches(L"GITHUB_ACTIONS", L"true") ||
+    if ((!extended && !journey && argc != 3) || !matches(L"GITHUB_ACTIONS", L"true") ||
         !matches(L"RUNNER_ENVIRONMENT", L"github-hosted")) return 2;
-    const fs::path app = extended ? fs::absolute(argv[1]) : fs::absolute(argv[1]) / L"FoxRec.exe";
+    const fs::path app = extended || journey ? fs::absolute(argv[1]) : fs::absolute(argv[1]) / L"FoxRec.exe";
     const fs::path root = fs::absolute(argv[2]);
-    if (!fs::is_regular_file(app) || (extended ? fs::exists(root) : !fs::create_directory(root))) return 2;
+    if (!fs::is_regular_file(app) || (extended || journey ? fs::exists(root) : !fs::create_directory(root))) return 2;
     constexpr DWORD access = DESKTOP_READOBJECTS | DESKTOP_SWITCHDESKTOP;
     Desktop original{OpenInputDesktop(0, FALSE, access)};
     wchar_t name[256]{};
@@ -53,6 +54,31 @@ int wmain(int argc, wchar_t** argv) {
         return 4;
     }
     ReturnTo cleanup{original.handle};
+    if (journey) {
+        // The real input desktop must belong to the test application and
+        // its UI Automation client. Do not touch the image's first-run UI.
+        const fs::path script = fs::absolute(argv[3]);
+        wchar_t system[MAX_PATH]{};
+        auto length = GetSystemDirectoryW(system, MAX_PATH);
+        if (!length || length >= MAX_PATH || !fs::is_regular_file(script)) return 2;
+        const fs::path shell = fs::path(system) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
+        auto args = L"\"" + shell.wstring() + L"\" -NoProfile -NonInteractive -Sta -ExecutionPolicy RemoteSigned -File \"" +
+            script.wstring() + L"\" -Exe \"" + app.wstring() + L"\" -Output \"" + root.wstring() + L"\" -ChartDesktop";
+        STARTUPINFOW startup{sizeof(startup)};
+        startup.lpDesktop = surface.data();
+        PROCESS_INFORMATION child{};
+        if (!CreateProcessW(shell.c_str(), args.data(), nullptr, nullptr, TRUE, 0, nullptr,
+                            script.parent_path().c_str(), &startup, &child)) {
+            std::cerr << "Cannot start chart editor journey: " << GetLastError() << "\n";
+            return 5;
+        }
+        CloseHandle(child.hThread);
+        if (WaitForSingleObject(child.hProcess, 250000) != WAIT_OBJECT_0) TerminateProcess(child.hProcess, 1);
+        DWORD status{};
+        if (!GetExitCodeProcess(child.hProcess, &status)) status = 1;
+        CloseHandle(child.hProcess);
+        return status == 0 && fs::is_regular_file(root / L"test.txt") ? 0 : 1;
+    }
     if (extended) {
         // The extended checker creates its own directory. Keep the test
         // desktop active until the recorder has flushed the final frame.
@@ -76,7 +102,7 @@ int wmain(int argc, wchar_t** argv) {
     bool ok = true;
     // Only display capture needs an unobscured desktop. The independent
     // HWND capture test uses the shell desktop (run by VerifyWindows.ps1).
-    for (auto mode : {L"gdi", L"gdi-hevc", L"wgc"}) {
+    for (auto mode : {L"gdi", L"gdi-hevc", L"gdi-source-60", L"gdi-source-hevc", L"gdi-source-half-60", L"wgc"}) {
         fs::path output = root / mode;
         auto args = L"\"" + app.wstring() + L"\" --verify-capture " + mode + L" \"" + output.wstring() + L"\"";
         STARTUPINFOW startup{sizeof(startup)};

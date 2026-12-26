@@ -38,7 +38,7 @@ internal static class ChapterDelivery
         interval.Validate(p);
         if (fps is not (30 or 60)) throw new ArgumentOutOfRangeException(nameof(fps));
         int rate = audio ? 48000 : fps;
-        long total = Math.Max(1, (long)Math.Round(interval.Duration * rate));
+        long total = audio ? Math.Max(1, (long)Math.Round(interval.Duration * rate)) : interval.FrameCount(p, fps);
         var points = new SortedDictionary<long, string>();
         foreach (var marker in p.VisibleMarkers())
         {

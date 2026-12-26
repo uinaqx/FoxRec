@@ -135,7 +135,20 @@ internal static class AudioMix
         return result;
     }
 
-    internal static void Render(Project p, string output, string work, double duration, CancellationToken ct, double start = 0)
+    // For a single filter graph, let FFmpeg mix the tracks alongside the
+    // composited video. This runs the same resampling, drift correction,
+    // fades and peak limiter without a temporary AAC file or a second mux.
+    internal static List<string> ForVideo(Project p, string work, double duration, CancellationToken ct, double start)
+    {
+        string file = Path.Combine(work, "mix.m4a");
+        var args = new List<string>();
+        Render(p, file, work, duration, ct, start, args);
+        if (args.Count == 0) args.AddRange(["-i", file, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy"]);
+        return args;
+    }
+
+    internal static void Render(Project p, string output, string work, double duration, CancellationToken ct, double start = 0,
+        List<string>? video = null)
     {
         ct.ThrowIfCancellationRequested();
         var clips = Sections(p, start, start + duration);
@@ -159,9 +172,12 @@ internal static class AudioMix
             }
             string name = $"audio{parts.Count:D6}.wav";
             string file = Path.Combine(work, name);
-            var args = new List<string> { "-nostdin", "-v", "error", "-y", "-filter_complex_threads", "2" };
+            bool single = first == 0 && stop == clips.Count;
+            bool alongside = single && video != null;
+            var args = alongside ? video! : new List<string> { "-nostdin", "-v", "error", "-y" };
+            args.AddRange(["-filter_complex_threads", "2"]);
             var graph = new List<string>();
-            int inputs = 0;
+            int inputs = alongside ? 1 : 0; // index zero belongs to the raw video pipe
             int AddInput(string path, double at, double length)
             {
                 args.AddRange(["-ss", N(Math.Max(0, at)), "-t", N(Math.Max(.001, length)), "-i", path]);
@@ -194,7 +210,6 @@ internal static class AudioMix
                 begin += c.Length;
             }
             graph.Add($"{refs}concat=n={stop-first}:v=0:a=2[system][mic]");
-            bool single = first == 0 && stop == clips.Count;
             long batchSamples = Math.Max(1, single ? Samples(duration) : Samples(end) - Samples(head));
             string beds = "[system]", voices = "[mic]";
             int count = 1, voiceCount = 1, overlay = 0;
@@ -234,14 +249,20 @@ internal static class AudioMix
             graph.Add($"[under][voice]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.96:latency=1,apad,atrim=end_sample={batchSamples}[mix]");
             string filter = Path.Combine(work, "mix.txt");
             File.WriteAllText(filter, string.Join(";\n", graph));
+            if (alongside) args.AddRange(["-map", "0:v:0"]);
             args.AddRange(["-filter_complex_script", filter, "-map", "[mix]", "-ac", "2", "-ar", "48000"]);
+            if (alongside)
+            {
+                args.AddRange(["-c:a", "aac", "-b:a", ExportProfile.AudioRate.ToString()]);
+                return;
+            }
             // The common case needs no intermediate WAV and no second
             // process to concatenate a single file.
             if (single && !pcm)
                 args.AddRange(["-c:a", "aac", "-b:a", ExportProfile.AudioRate.ToString(), "-movflags", "+faststart"]);
             else args.AddRange(["-c:a", "pcm_s16le", "-rf64", "auto"]);
             args.Add(single ? output : file);
-            Run(args, ct);
+            ExportActivity.EncodeAudio(args, ct);
             if (single) return;
             parts.Add($"file '{name}'");
             first = stop; head = end;
@@ -256,6 +277,6 @@ internal static class AudioMix
         if (output.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
             encode.AddRange(["-c:a", "pcm_s16le", "-rf64", "auto"]);
         else encode.AddRange(["-c:a", "aac", "-b:a", ExportProfile.AudioRate.ToString(), "-movflags", "+faststart"]);
-        encode.Add(output); Run(encode, ct);
+        encode.Add(output); ExportActivity.EncodeAudio(encode, ct);
     }
 }

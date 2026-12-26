@@ -31,7 +31,12 @@ internal sealed partial class Editor
         skimPicture.Margin = still.Margin;
         var surface = new Grid();
         surface.Children.Add(still);
+        ConnectCanvasTransition(surface);
+        surface.Children.Add(emptyMonitor);
         surface.Children.Add(skimPicture);
+        surface.Children.Add(StatisticsPanel());
+        PrepareValuePill(surface);
+        AttachRestingCover(surface);
         skimTimer.Tick += (_, _) => RenderSkim();
         PreviewMouseDown += (_, _) => EndSkim();
         Deactivated += (_, _) => EndSkim();
@@ -56,7 +61,7 @@ internal sealed partial class Editor
         if (IsVisible) RefreshLayerOutline();
     }
 
-    bool MaySkim => skimEnabled && doc != null && !playing && !recording && operation == null &&
+    bool MaySkim => skimEnabled && !previewSleeping && doc != null && !playing && !recording && operation == null &&
         !isTimelineDragging && sourcePreview == null && cropSurface == null && pendingUndo == null;
 
     void HoverTimeline(double x)
@@ -66,6 +71,12 @@ internal sealed partial class Editor
             EndSkim();
             hoverGuide.Visibility = Visibility.Collapsed;
             if (!isTimelineDragging) HideDragHud();
+            if (doc != null && x > TrackWidth() && !isTimelineDragging && (ruler.IsMouseOver || openTime.IsMouseOver))
+            {
+                hoverGuide.Height = Math.Max(60, filmTracks.ActualHeight);
+                hoverGuideShift.X = x; hoverGuide.Visibility = Visibility.Visible;
+                ShowDragHud(x, 2, Timecode(OutputAt(x)));
+            }
             return;
         }
         bool skim = MaySkim;
@@ -112,7 +123,7 @@ internal sealed partial class Editor
             {
                 try
                 {
-                    if (Media.TryRenderScrubTo(current, at, Math.Min(360, height), ref skimScratch) && skimScratch != null)
+                    if (Media.TryRenderScrubTo(current, at, 360, ref skimScratch) && skimScratch != null)
                         ShowSkim(skimScratch, at);
                     else skimPicture.Visibility = Visibility.Collapsed;
                 }
@@ -140,17 +151,23 @@ internal sealed partial class Editor
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var ink = enabled ? DS.Highlight : DS.SecondaryText;
-        panel.Children.Add(views.Icon(icon, 13, ink));
-        var text = DS.Text(label, 11.5, ink, enabled ? FontWeights.SemiBold : FontWeights.Medium);
-        text.Margin = new Thickness(4, 0, 0, 0);
-        panel.Children.Add(text);
+        panel.Children.Add(views.Icon(icon, 16, ink));
+        if (!timelineIconsOnly)
+        {
+            var text = DS.Text(label, 12.5, ink, FontWeights.Medium);
+            text.Margin = new Thickness(6, 0, 0, 0);
+            panel.Children.Add(text);
+        }
         var button = SwiftViews.Hit(label, id, new Border
         {
-            Background = enabled ? SwiftViews.ColorBrush("#14C4633F") : DS.ControlWell,
-            CornerRadius = new CornerRadius(12), Height = 26, Padding = new Thickness(8, 0, 8, 0), Child = panel
+            Background = Brushes.Transparent, Height = 28, MinWidth = 28,
+            Padding = timelineIconsOnly ? new Thickness(6, 0, 6, 0) : new Thickness(9, 0, 9, 0), Child = panel
         }, _ => toggle());
         AutomationProperties.SetItemStatus(button, enabled ? Text("已开启", "On") : Text("已关闭", "Off"));
-        button.Margin = new Thickness(0, 0, 5, 0);
+        if (id == "timeline.snap")
+            button.ToolTip = enabled ? Text("已开启吸附 · 开始拖动后按住 Ctrl 可暂时关闭", "Snapping on · Hold Ctrl after starting a drag to bypass") :
+                Text("已关闭吸附 · 点击可对齐附近的边缘和标记", "Snapping off · Click to align with nearby edges and markers");
+        button.Margin = new Thickness(0, 0, 2, 0);
         return button;
     }
 
@@ -199,11 +216,12 @@ internal sealed partial class Editor
                 return;
             }
             double start = doc.Begin(index);
-            if (!Inside(t, start, start + clip.Length)) return;
+            if (!clip.CanCut(source, SourceFrame(clip))) return;
             double seam = left ? start : t;
-            Change(() => doc.Clips[index] = left ? clip with { Start = source } : clip with { End = source });
-            SetTime(seam, true);
-            QueueStill(true);
+            double previousLength = doc.Length;
+            Change(() => doc.Clips[index] = left ? clip with { Start = source } : clip with { End = source }, playhead: seam);
+            KeepTimeScale(previousLength);
+            RevealTimelinePosition(seam);
         }
     }
 }

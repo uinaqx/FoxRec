@@ -24,6 +24,8 @@ internal sealed partial class CameraMonitor : IDisposable
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(65) };
     readonly Image image = new() { Stretch = Stretch.Uniform };
     Window? window;
+    Grid? aperture;
+    double scale = 1;
     WriteableBitmap? bitmap;
     int serial;
     CameraProfile profile = new();
@@ -64,7 +66,7 @@ internal sealed partial class CameraMonitor : IDisposable
         if (bitmap == null || w != bitmap.PixelWidth || h != bitmap.PixelHeight)
         {
             image.Source = bitmap = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
-            if (window != null) window.Height = Math.Clamp(window.Width * h / w, 110, 320);
+            if (window != null) FitOverlay();
         }
         Display();
         Frame?.Invoke();
@@ -97,14 +99,49 @@ internal sealed partial class CameraMonitor : IDisposable
         bitmap.WritePixels(new Int32Rect(0, 0, w, h), styled.GetPixels(), styled.ByteCount, styled.RowBytes);
     }
     public void Hide() => window?.Close();
+    internal static (string Value, string Label, string? Icon)[] Shapes() =>
+    [
+        ("circle", Text("圆形", "Circle"), "shapeCircle"),
+        ("roundedSquare", Text("圆角方形", "Rounded square"), "shapeRounded"),
+        ("sourceAspect", Text("画面比例", "Source aspect"), "shapeWide")
+    ];
+    internal static (double Width, double Height, double Radius) Bubble(string shape, double aspect, double scale)
+    {
+        if (shape == "circle") return (240 * scale, 240 * scale, 120 * scale);
+        if (shape != "sourceAspect") return (240 * scale, 240 * scale, 42 * scale);
+        aspect = Math.Clamp(aspect, .25, 4);
+        double w = 288 * Math.Min(1, aspect), h = 288 / Math.Max(1, aspect);
+        return (w * scale, h * scale, Math.Min(28, Math.Min(w, h) * .16) * scale);
+    }
+    internal void FitOverlay()
+    {
+        if (window == null || aperture == null) return;
+        var aspect = InputWidth > 0 && InputHeight > 0 ? InputWidth / (double)InputHeight : 16 / 9d;
+        var (w, h, radius) = Bubble(SettingsStore.CameraShape, aspect, scale);
+        double dw = w + 24 - window.Width, dh = h + 24 - window.Height;
+        if (window.IsLoaded)
+        {
+            double nextX = window.Left - dw / 2, nextY = window.Top - dh / 2;
+            window.Left = Math.Clamp(nextX, SystemParameters.VirtualScreenLeft,
+                Math.Max(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - w - 24));
+            window.Top = Math.Clamp(nextY, SystemParameters.VirtualScreenTop,
+                Math.Max(SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - h - 24));
+        }
+        window.Width = w + 24; window.Height = h + 24;
+        aperture.Width = w; aperture.Height = h;
+        aperture.Clip = new RectangleGeometry(new Rect(0, 0, w, h), radius, radius);
+    }
     public bool Show(Desktop.Source target)
     {
         if (window != null) { window.Activate(); return true; }
         // Keep the view blank until Windows confirms capture exclusion.
-        var host = new Grid { Background = SwiftViews.ColorBrush("#222221"), Visibility = Visibility.Hidden };
+        var host = new Grid { Visibility = Visibility.Hidden };
+        aperture = new Grid { Background = SwiftViews.ColorBrush("#222221") };
+        image.Stretch = Stretch.UniformToFill;
         var prompt = DS.Text(Text("等待摄像头…", "Waiting for camera…"), 12, Brushes.White);
         prompt.HorizontalAlignment = HorizontalAlignment.Center;
-        host.Children.Add(prompt); host.Children.Add(image);
+        aperture.Children.Add(prompt); aperture.Children.Add(image);
+        host.Children.Add(aperture);
         var close = SwiftViews.Hit(Text("隐藏预览", "Hide preview"), "camera.close", new Border
         {
             Width = 25, Height = 25, CornerRadius = new CornerRadius(14), Background = SwiftViews.ColorBrush("#94000000"),
@@ -115,8 +152,14 @@ internal sealed partial class CameraMonitor : IDisposable
         var win = window = new Window
         {
             Title = Text("摄像头预览", "Camera preview"), ShowInTaskbar = false, WindowStyle = WindowStyle.None,
-            ResizeMode = ResizeMode.NoResize, Topmost = true, ShowActivated = false, Width = 250, Height = 150,
-            Background = Brushes.Black, Content = host, FontFamily = App.InterfaceFont, Cursor = Cursors.SizeAll
+            ResizeMode = ResizeMode.NoResize, Topmost = true, ShowActivated = false, Width = 264, Height = 264,
+            AllowsTransparency = true, Background = Brushes.Transparent, Content = host, FontFamily = App.InterfaceFont, Cursor = Cursors.SizeAll
+        };
+        FitOverlay();
+        win.MouseWheel += (_, e) =>
+        {
+            scale = Math.Clamp(scale * Math.Pow(1.08, e.Delta / 120d), .55, 1.6);
+            FitOverlay(); e.Handled = true;
         };
         bool excluded = false;
         win.SourceInitialized += (_, _) =>
@@ -132,7 +175,9 @@ internal sealed partial class CameraMonitor : IDisposable
         win.Closed += (_, _) =>
         {
             timer.Stop();
-            host.Children.Remove(image);
+            aperture?.Children.Remove(image);
+            aperture = null;
+            image.Stretch = Stretch.Uniform;
             window = null; image.Source = bitmap = null; serial = 0;
         };
         win.Show();

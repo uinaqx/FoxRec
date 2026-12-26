@@ -29,10 +29,12 @@ internal sealed partial class Editor
     void NewLayer(string kind, ProjectAsset? asset = null)
     {
         if (doc == null || operation != null) return;
-        double a = Math.Min(seek.Value, Math.Max(0, doc.Length - .1));
+        double a = future ?? Math.Min(seek.Value, Math.Max(0, doc.Length - .1));
+        bool beyond = future != null;
+        double oldLength = doc.Length;
         double duration = asset is { Duration: > 0 } ? asset.Duration : 3;
         if (Range is { } r) { a = r.Start; duration = Math.Min(duration, r.End - r.Start); }
-        else if (asset == null || duration <= 0 || kind == "image") duration = Math.Min(duration, doc.Length - a);
+        else if (!beyond && (asset == null || duration <= 0 || kind == "image")) duration = Math.Min(duration, doc.Length - a);
         var item = new Layer
         {
             Kind = kind, AssetId = asset?.Id ?? Guid.Empty, Start = a, End = a + duration,
@@ -43,14 +45,17 @@ internal sealed partial class Editor
             BehindCamera = asset?.CameraSlot?.AboveGraphics == true,
             Animated = kind == "title", Text = kind == "title" ? Text("双击编辑文字", "Double-click to edit") : ""
         };
+        SettingsStore.Creation.Apply(item);
         ClearSecondarySelection(); selectedLayer = item.Id;
         Change(() =>
         {
             if (asset?.RecordingId != null && doc.AssetById(asset.Id) == null) doc.Assets.Add(asset);
-            if (item.End > doc.Length + .001) doc.Freeze(doc.Length, item.End - doc.Length);
+            if (beyond) doc.ExtendTo(item.End);
+            else if (item.End > doc.Length + .001) doc.Freeze(doc.Length, item.End - doc.Length);
             item.End = Math.Min(doc.Length, item.End);
             doc.Layers.Add(item);
         }, retime: false);
+        if (beyond) KeepTimeScale(oldLength);
         SelectLayer(item, true);
         if (kind == "title") EditLayerText(item);
     }
@@ -93,6 +98,13 @@ internal sealed partial class Editor
         var d = doc;
         var asset = d.AssetById(l.AssetId);
         inspector.Children.Add(DS.InspectorHeader(LayerTitle(l.Kind), l.Frozen ? Text("定格", "Hold") : null));
+        if (l.AudioOrigin is { } origin && doc.Clips.Any(c => c.SoundBinding?.Group == origin.Group))
+        {
+            inspector.Children.Add(DS.PillButton(Text("重新关联到原视频", "Reattach to video"), () => LinkSound(origin.Group),
+                "link", id: "audio.reattach"));
+            inspector.Children.Add(DS.InfoNote("info", Text("重新关联会恢复音画同步，保留修剪、音量和淡入淡出。",
+                "Reattaching restores sync and keeps trims, volume and fades.")));
+        }
         var hint = DS.Text($"{Timecode(l.Start)} – {Timecode(l.End)}", 11, DS.TertiaryText);
         hint.Margin = new Thickness(3, 0, 0, 8); inspector.Children.Add(hint);
         if (asset != null)
@@ -105,6 +117,14 @@ internal sealed partial class Editor
         }
         if (l.CanMoveToMain)
             inspector.Children.Add(DS.PillButton(Text("移至主轨", "Move to main track"), () => Promote(l), "layers", id: "visual.toMain"));
+        if (l.Kind == "video")
+        {
+            var zoom = DS.PillButton(Text("添加视频缩放运镜", "Zoom overlay video"),
+                () => AddEffect(EffectKind.Motion, videoZoom: true), "search", id: "video.zoom");
+            zoom.ToolTip = Text("缩放播放头处最上层的叠加视频，保留内部取景。", "Zoom the front video at the playhead while preserving its framing.");
+            zoom.IsEnabled = d.FrontVideo(seek.Value)?.Id == l.Id;
+            inspector.Children.Add(zoom);
+        }
         if (d.LinkedSound(l) && !l.Frozen)
             inspector.Children.Add(DS.Section(Text("录屏原声", "Recording audio"), [
                 DS.BarSlider(Text("音量", "Gain"), l.Volume, 0, 2, .01, n => $"{n:P0}", n => Edit(() => l.Volume = n)),
@@ -166,7 +186,8 @@ internal sealed partial class Editor
             {
                 position.Add(DS.BarSlider(Text("旋转", "Rotation"), pose.Rotation, -180, 180, 1, n => $"{n:0}°",
                     n => Edit(() => Update(p => p with { Rotation = n })), onPreview: n => PreviewScene(() => Update(p => p with { Rotation = n }))));
-                position.Add(DS.ToggleRow(Text("放在摄像头下方", "Behind camera"), l.BehindCamera, on => Edit(() => l.BehindCamera = on)));
+                position.Add(DS.ToggleRow(l.Kind == "video" ? Text("摄像头在视频上方", "Camera above video") :
+                    Text("放在摄像头下方", "Behind camera"), l.BehindCamera, on => Edit(() => l.BehindCamera = on)));
             }
             else
             {

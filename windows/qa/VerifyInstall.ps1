@@ -69,6 +69,33 @@ Confirm-Check (Get-Content -Raw "$env:RUNNER_TEMP/studio-check/studio.txt").Trim
 Remove-TestApp
 if (Test-Path -LiteralPath $app) { Get-ChildItem -Recurse -LiteralPath $app; throw 'Leftover files after clean uninstall' }
 Confirm-Check 'PASS clean uninstall'
+# Exercise the update our current users will actually take. Keep a full
+# working copy of the old example, including linked media, outside setup.
+$previous = Join-Path $env:RUNNER_TEMP "FoxRec-Windows-$Arch-0.4.0.exe"
+$previousHash = if ($Arch -eq 'x64') {
+    '96eeb7d207e3c8951e3632f47a6048241cdb01f322bc72113621bc24e61001b4'
+} else {
+    'd5aec6358c8da80eca06ebe4f01d99513afb5462de71456ae1c7294f6acbf94d'
+}
+curl.exe -fsSL --retry 4 --max-time 240 "https://github.com/uinaqx/FoxRec/releases/download/windows-0.4.0/FoxRec-Windows-$Arch-compact-Setup.exe" -o $previous
+if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne $previousHash) { throw 'Previous stable installer integrity check failed' }
+Start-Setup $previous
+if ((Get-ItemProperty -LiteralPath $reg).DisplayVersion -ne '0.4.0') { throw 'Missing stable installation' }
+$oldFolder = Join-Path $env:RUNNER_TEMP '0.4.0 旧工程'
+Copy-Item -LiteralPath "$app/Demo" -Destination $oldFolder -Recurse
+$oldProject = Join-Path $oldFolder 'project.foxrec'
+$oldHash = (Get-FileHash -LiteralPath $oldProject).Hash
+Start-Setup $setup
+Check-Payload
+$converted = Join-Path $env:RUNNER_TEMP '0.4.0 兼容性.mp4'
+$run = Start-Process "$app/FoxRec.exe" -PassThru -Wait -ArgumentList @('--export', ('"{0}"' -f $oldProject), ('"{0}"' -f $converted), '720', '30', 'h264', 'standard')
+if ($run.ExitCode -or (Get-Item -LiteralPath $converted).Length -lt 10000) { throw 'Could not export previous stable project' }
+$frames = & "$app/tools/ffprobe.exe" -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 $converted
+if ($LASTEXITCODE -or [int]$frames -ne 205) { throw "Unexpected previous stable frame count $frames" }
+& "$app/tools/ffmpeg.exe" -nostdin -v error -xerror -i $converted -map 0:v -map 0:a -f null -
+if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $oldProject).Hash -ne $oldHash) { throw 'Old project changed or output failed to decode' }
+Remove-TestApp
+Confirm-Check "PASS upgraded 0.4.0 to $expectedVersion on $Arch and decoded 205 frames plus audio from an unchanged 0.4.0 project"
 if ($Arch -eq 'x64') {
     $preview = Join-Path $env:RUNNER_TEMP 'FoxRec-preview.exe'
     curl.exe --retry 3 -fsSL 'https://github.com/uinaqx/FoxRec/releases/download/windows-0.3.1-preview/FoxRec-Windows-x64-compact-Setup.exe' -o $preview

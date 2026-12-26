@@ -64,6 +64,15 @@ internal static class CaptureDevices
         if (process.ExitCode != 0) throw new IOException(Text("无法读取设备列表", "Device list unavailable"));
         return Parse(lines);
     }
+    internal static string ApplicationAudioHint => Text(
+        "所选应用包含窗口所属进程和子进程，可能包括其他标签页。显示器和区域录制仍使用所选输出设备的全部声音。",
+        "App audio includes the window process and its children, possibly other tabs. Display and area recordings use the whole output device.");
+    internal static uint ApplicationId(Desktop.Source source, int mask, bool onlyApp)
+    {
+        if (!onlyApp || source.Kind != "window" || (mask & 1) == 0) return 0;
+        if (source.ProcessId == 0) throw new InvalidOperationException(Text("请重新选择窗口后录制应用声音。", "Reselect the window to capture app audio."));
+        return source.ProcessId;
+    }
     public static FrameworkElement Settings() => DS.Section(Text("录制设备", "Recording devices"), [Picker(1, 2, 4)]);
     public static FrameworkElement Picker(params int[] bits)
     {
@@ -136,8 +145,19 @@ internal static class CaptureDevices
     static long AudioBytes(int inputs) =>
         ((inputs & 1) + ((inputs >> 1) & 1)) * 48000L * 4 * 60;
 
+    internal static (int W, int H) ScreenSize(int w, int h, bool half)
+    {
+        static int Even(int pixels, bool reduced) => Math.Max(2, pixels / (reduced ? 4 : 2) * 2);
+        return (Even(w, half), Even(h, half));
+    }
+    internal static string ScreenLabel(int w, int h)
+    {
+        var size = ScreenSize(w, h, SettingsStore.HalfCapture);
+        return SettingsStore.HalfCapture ? $"{w}×{h} → {size.W}×{size.H}" : $"{w} × {h}";
+    }
     internal static long BytesPerMinute(int w, int h, int fps, bool window, int inputs)
     {
+        (w, h) = ScreenSize(w, h, SettingsStore.HalfCapture);
         long bytes = VideoBytes(w, h, fps, SettingsStore.CaptureHevc, window && SettingsStore.CompactWindow) + AudioBytes(inputs);
         if ((inputs & 4) != 0) bytes += CameraBytes(SettingsStore.Studio.Height, 30, false);
         return bytes;

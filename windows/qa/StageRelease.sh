@@ -21,7 +21,8 @@ with ZipFile("FoxRec-QA.zip", "a") as qa:
     for locale in ("zh", "en"):
         if qa.read(f"UI/{locale}/locale.txt").decode().strip() != locale:
             raise SystemExit("Wrong screenshot locale")
-        for name in ("completion", "studio", "prompter", "sound", "editor-overview", "editor-share", "editor-dark", "editor-color", "editor-motion-curve"):
+        for name in ("completion", "studio", "prompter", "sound", "editor-overview", "editor-share", "editor-dark",
+                     "editor-color", "editor-motion-curve", "editor-wheel", "editor-wallpapers", "editor-frame", "editor-finder", "editor-original"):
             if not qa.read(f"UI/{locale}/snap-{name}.png").startswith(b"\x89PNG\r\n\x1a\n"):
                 raise SystemExit(f"Invalid screenshot {locale}/{name}")
     if any(name.startswith("UI/") and not name.endswith((".png", "locale.txt", "/")) for name in qa.namelist()):
@@ -39,11 +40,27 @@ with ZipFile("FoxRec-QA.zip", "a") as qa:
             files = sorted(path.glob("*.txt"))
             expected = {"commit", "functional-media-verification", "functional-ui-editor",
                         "functional-editing-workflow", "motion-motion", "motion-ui-editor", "studio-check-studio"}
-            expected.update(f"chart-{mode}-test" for mode in ("gdi", "gdi-hevc", "wgc", "window", "window-1080-60"))
+            expected.update(f"chart-{mode}-test" for mode in ("gdi", "gdi-hevc", "gdi-source-60", "gdi-source-hevc", "gdi-source-half-60",
+                                                            "wgc", "window", "window-1080-60", "window-1080-source-60", "window-1080-source-half-60", "window-4k-source-half-60"))
             if model == "base":
                 expected.add("journey-test")
             if {file.stem for file in files} != expected:
                 raise SystemExit(f"Incomplete reports for {path}")
+            checks = {"functional-ui-editor": ["PASS recorder gear and menu", "PASS direct canvas wheel",
+                                               "PASS free placement", "100000 snap edges", "4096x end", "PASS WPF workflow",
+                                               "PASS first and last single-frame cuts", "PASS zoom across cuts as one bar",
+                                               "PASS recorder center retained over 30 source changes"],
+                      "functional-editing-workflow": ["PASS single-take placement", "linked and detached sound",
+                                                      "VFR and fixed-rate video match every PCM sample", "two-frame export"]}
+            if model == "base":
+                checks["journey-test"] = ["PASS direct settings", "PASS real desktop mouse", "drag to reframe from overview",
+                                          "horizontal wheel", "Ctrl stretch, trim", "snap off and on", "tail extension and undo",
+                                          "cross-cut zoom drag", "reopen and export"]
+            for name, markers in checks.items():
+                text = (path / (name + ".txt")).read_text(encoding="utf-8-sig")
+                for marker in markers:
+                    if marker not in text:
+                        raise SystemExit(f"Missing {marker} in {path}/{name}")
             for item in files:
                 qa.writestr(ZipInfo(item.as_posix()), item.read_bytes(), compress_type=ZIP_DEFLATED)
 PYTHON

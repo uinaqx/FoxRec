@@ -82,5 +82,22 @@ internal static partial class Verification
             Check(worker.WaitForExit(5000), "media worker survived the editor job");
         }
         finally { Tools.Kill(worker); }
+        // Start the same blocked encoder under its own inactivity guard.
+        // Explicit pulses keep it alive, then silence must kill the worker.
+        using var waiting = Tools.Start("ffmpeg", ["-nostdin", "-v", "error", "-f", "rawvideo",
+            "-video_size", "16x16", "-pix_fmt", "bgra", "-i", "pipe:0", "-f", "null", "-"], input: true);
+        try
+        {
+            using var activity = new ExportActivity(waiting, null, 850);
+            for (int i = 0; i < 5; ++i)
+            {
+                activity.Pulse();
+                Check(!waiting.WaitForExit(220), "active export was stopped");
+            }
+            Check(waiting.WaitForExit(8000) && activity.Expired, "stalled writer was not stopped");
+            try { activity.ThrowIfExpired(default); throw new Exception("no timeout error"); }
+            catch (System.IO.IOException) { }
+        }
+        finally { Tools.Kill(waiting); }
     }
 }

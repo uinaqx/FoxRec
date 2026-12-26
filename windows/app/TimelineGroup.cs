@@ -54,11 +54,12 @@ internal sealed partial class Editor
         }
         foreach (var clip in clipViews) Add(clip.Card);
         foreach (var lane in laneLayouts)
-            foreach (var bar in lane.Bars) Add(bar.Pill);
+            if (lane.Lane is BufferedLane { Buffered: true } buffered) buffered.AddBounds(filmTracks, result);
+            else foreach (var bar in lane.Bars) Add(bar.Pill);
         return result;
     }
 
-    void DrawGroup(List<Hit>? hits = null, double shift = 0)
+    void DrawGroup(List<Hit>? hits = null)
     {
         groupArt.Children.Clear();
         if (group.Count == 0) return;
@@ -71,7 +72,7 @@ internal sealed partial class Editor
                 CornerRadius = new CornerRadius(5), BorderBrush = DS.Highlight,
                 BorderThickness = new Thickness(1.5), Background = SwiftViews.ColorBrush("#1EC4633F")
             };
-            Canvas.SetLeft(outline, hit.Bounds.Left + shift);
+            Canvas.SetLeft(outline, hit.Bounds.Left);
             Canvas.SetTop(outline, hit.Bounds.Top);
             groupArt.Children.Add(outline);
         }
@@ -91,6 +92,41 @@ internal sealed partial class Editor
         Point from = new();
         bool moving = false, dragged = false;
         double delta = 0;
+        ExportInterval limits = default;
+        double[]? snapEdges = null;
+        var translation = new TranslateTransform();
+        void EndMove()
+        {
+            snapEdges = null;
+            groupArt.RenderTransform = Transform.Identity;
+            translation.X = 0;
+        }
+        void UpdateMove(Point at)
+        {
+            if (doc == null || hits == null) return;
+            if (!dragged && Math.Abs(at.X - from.X) < 2.5) return;
+            if (!dragged)
+            {
+                limits = GroupExtent(doc, group);
+                DrawGroup(hits);
+                groupArt.RenderTransform = translation;
+                dragged = true;
+            }
+            double pixels = TrackWidth() / seek.Maximum;
+            double position = limits.Start + (at.X - from.X) / pixels;
+            double length = limits.End - limits.Start;
+            HideSnapGuide();
+            if (ShouldSnap)
+            {
+                snapEdges ??= doc.CutTimes().Concat(doc.MarkerTimes()).Append(seek.Value).Order().ToArray();
+                position = PrimaryPlacement.SnapEdges(snapEdges, position, length, MainSnapRadius(pixels), out var guide);
+                if (guide.HasValue) ShowSnapGuide(guide.Value * pixels);
+            }
+            delta = Math.Clamp(position - limits.Start, -limits.Start, Math.Max(0, 1e7 - limits.End));
+            translation.X = delta * pixels;
+            ShowDragHud(at.X, 2, $"{Timecode(limits.Start + delta)} – {Timecode(limits.End + delta)}");
+        }
+        void ContinueMove() => UpdateMove(Mouse.GetPosition(filmTracks));
         filmTracks.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (doc == null || operation != null || isTimelineDragging || rangeTool || blade) return;
@@ -101,10 +137,24 @@ internal sealed partial class Editor
             {
                 if (node is Button) return;
                 if (node is FrameworkElement { Tag: Target key }) { clicked = key; break; }
+                if (node is BufferedLane { Buffered: true } track && track.At(e.GetPosition(track)) is { } target)
+                {
+                    clicked = target;
+                    break;
+                }
                 if (node is Canvas { Tag: "marquee" }) background = true;
             }
             if (clicked is Target part && ctrl)
             {
+                if (part.Track == Part.Clip && Keyboard.Modifiers == ModifierKeys.Control)
+                {
+                    int i = doc.Clips.FindIndex(c => c.Lineage == part.Id);
+                    if (i >= 0 && i < clipViews.Count && !doc.Clips[i].Frozen)
+                    {
+                        var body = clipViews[i].Card;
+                        if (e.GetPosition(body).X >= body.ActualWidth - Math.Min(9, body.ActualWidth * .25)) return;
+                    }
+                }
                 e.Handled = true; PausePlayer();
                 if (group.Count == 0)
                 {
@@ -118,6 +168,7 @@ internal sealed partial class Editor
                 DrawGroup(); RefreshClipSelectionVisuals(); Inspect();
                 return;
             }
+            if (clicked is { Track: Part.Clip } primary && group.Contains(primary) && SelectedPrimary() != null) return;
             moving = clicked.HasValue && group.Contains(clicked.Value) && CanMoveGroup();
             if (!moving && clicked != null)
             {
@@ -139,6 +190,7 @@ internal sealed partial class Editor
             isTimelineDragging = BeginTimelineDrag(filmTracks, () =>
             {
                 hits = null;
+                EndMove();
                 group.Clear(); group.UnionWith(previous);
                 marquee.Visibility = Visibility.Collapsed;
             });
@@ -148,24 +200,15 @@ internal sealed partial class Editor
         {
             if (!filmTracks.IsMouseCaptured || hits == null || doc == null) return;
             var at = e.GetPosition(filmTracks);
-            if (!dragged && (at - from).Length < 4) return;
-            dragged = true;
             if (moving)
             {
-                double distance = (at.X - from.X) * doc.Length / TrackWidth();
-                var limits = GroupExtent(doc, group);
-                if (ShouldSnap)
-                {
-                    var target = doc.CutTimes().Concat(doc.MarkerTimes()).Append(seek.Value)
-                        .SelectMany(t => new[] { t - limits.Start, t - limits.End }).MinBy(d => Math.Abs(d - distance));
-                    if (Math.Abs(target - distance) * TrackWidth() / doc.Length < 7) distance = target;
-                }
-                delta = Math.Clamp(distance, -limits.Start, Math.Max(0, doc.Length - limits.End));
-                DrawGroup(hits, delta * TrackWidth() / doc.Length);
-                ShowDragHud(at.X, 2, $"{delta:+0.00;-0.00;0.00} s");
+                UpdateMove(at);
+                if (dragged) FollowDrag(ContinueMove);
             }
             else
             {
+                if (!dragged && (at - from).Length < 4) return;
+                dragged = true;
                 var box = new Rect(from, at);
                 marquee.Width = Math.Max(1, box.Width); marquee.Height = Math.Max(1, box.Height);
                 Canvas.SetLeft(marquee, box.Left); Canvas.SetTop(marquee, box.Top);
@@ -183,6 +226,7 @@ internal sealed partial class Editor
         filmTracks.PreviewMouseLeftButtonUp += (_, e) =>
         {
             if (hits == null || !filmTracks.IsMouseCaptured || doc == null) return;
+            if (moving) { UpdateMove(e.GetPosition(filmTracks)); EndMove(); }
             hits = null; ReleaseTimelineDrag(filmTracks);
             isTimelineDragging = false; marquee.Visibility = Visibility.Collapsed; HideDragHud();
             if (moving && dragged) MoveGroup(delta);
@@ -194,7 +238,7 @@ internal sealed partial class Editor
         };
     }
 
-    bool CanMoveGroup() => group.Count > 0 && group.All(t => t.Track is Part.Caption or Part.Layer);
+    bool CanMoveGroup() => group.Count > 0 && (group.All(t => t.Track is Part.Caption or Part.Layer) || SelectedPrimary() != null);
     static ExportInterval GroupExtent(Project p, HashSet<Target> selected)
     {
         double lo = p.Length, hi = 0;
@@ -218,22 +262,32 @@ internal sealed partial class Editor
     void MoveGroup(double seconds)
     {
         if (doc is not { } p || !CanMoveGroup()) return;
+        if (SelectedPrimary() is { } primary)
+        {
+            var move = new PrimaryPlacement(p, primary.First, primary.Last, CursorTime);
+            move.Move(move.Start + seconds);
+            ApplyPlacement(move);
+            return;
+        }
         var limits = GroupExtent(p, group);
-        double shift = Math.Clamp(seconds, -limits.Start, Math.Max(0, p.Length - limits.End));
+        double shift = Math.Clamp(seconds, -limits.Start, Math.Max(0, 1e7 - limits.End));
         if (Math.Abs(shift) < .000001) return;
+        double previousLength = p.Length;
         Change(() =>
         {
+            p.ExtendTo(limits.End + shift);
             p.Captions = p.Captions.Select(c => Selected(Part.Caption, c.Id) ?
                 c with { Start = Math.Max(0, c.Start + shift), End = c.End + shift, Edited = true } : c).OrderBy(c => c.Start).ToList();
             foreach (var layer in p.Layers.Where(l => Selected(Part.Layer, l.Id)))
             { layer.Start = Math.Max(0, layer.Start + shift); layer.End += shift; }
         }, retime: false);
+        KeepTimeScale(previousLength);
     }
 
     void DeleteGroup()
     {
         if (doc is not { } d || group.Count == 0) return;
-        if (d.Clips.All(c => Selected(Part.Clip, c.Lineage)))
+        if (d.Clips.All(c => c.IsGap || Selected(Part.Clip, c.Lineage)))
         { ShowToast(Text("请至少保留一段主轨素材", "Keep at least one main clip.")); return; }
         Change(() =>
         {
@@ -264,22 +318,26 @@ internal sealed partial class Editor
         if (old.Layers.Any(l => selected.Contains(new(Part.Layer, l.Id)) && l.AssetId != Guid.Empty && d.AssetById(l.AssetId) == null) ||
             old.Clips.Any(c => selected.Contains(new(Part.Clip, c.Lineage)) && c.SourceId != Guid.Empty && d.Source(c) == null))
         { ShowToast(Text("已找不到原素材，请重新复制", "Source missing. Copy the selection again.")); return; }
-        double at = seek.Value;
-        if (d.Length - at < .001 && !selected.Any(s => s.Track == Part.Clip))
-        {
-            ShowToast(Text("请将播放头移至片尾之前。", "Move the playhead before the end.")); return;
-        }
-        double offset = at - GroupExtent(old, selected).Start;
+        double at = CursorTime;
+        var bounds = GroupExtent(old, selected);
+        double offset = at - bounds.Start;
+        double oldLength = d.Length;
         ClearSecondarySelection();
         Change(() =>
         {
             var before = d.Snapshot();
             double position = at;
             var copiedTakes = new HashSet<Guid>();
+            var bindings = new Dictionary<Guid, Guid>();
             var companions = new List<(int Index, Layer[] Children)>();
             foreach (var clip in old.Clips.Where(c => selected.Contains(new(Part.Clip, c.Lineage))))
             {
                 int index = d.PasteClip(position, clip, old.Effects);
+                if (clip.SoundBinding is { } binding && d.Clips[index].SoundBinding is { } replacement)
+                {
+                    if (!bindings.TryAdd(binding.Group, replacement.Group))
+                        d.Clips[index] = d.Clips[index] with { SoundBinding = replacement with { Group = bindings[binding.Group] } };
+                }
                 group.Add(new(Part.Clip, d.Clips[index].Lineage));
                 if (clip.OverlayOrigin != null)
                     companions.Add((index, old.VisualCompanions(clip, old.Begin(old.Clips.IndexOf(clip)))));
@@ -287,6 +345,8 @@ internal sealed partial class Editor
             }
             d.ReconcileTiming(before);
             foreach (var (slot, children) in companions) d.PasteCompanions(slot, children);
+            if (!selected.Any(s => s.Track == Part.Clip) && selected.Any(s => s.Track is Part.Layer or Part.Caption))
+                d.ExtendTo(at + bounds.End - bounds.Start);
             var owned = companions.SelectMany(x => x.Children).Select(l => l.Id).ToHashSet();
             foreach (var cue in old.Captions.Where(c => selected.Contains(new(Part.Caption, c.Id))))
             {
@@ -302,10 +362,13 @@ internal sealed partial class Editor
             foreach (var layer in layers)
             {
                 var copy = layer with { Id = ids[layer.Id], MainGroup = null, Start = Math.Max(0, layer.Start + offset),
+                    AudioOrigin = layer.AudioOrigin is { } origin && bindings.TryGetValue(origin.Group, out var nextBinding)
+                        ? origin with { Group = nextBinding } : null,
                     End = Math.Min(d.Length, layer.End + offset), DetachedAudio = layer.DetachedAudio is Guid linked &&
                         ids.TryGetValue(linked, out var partner) ? partner : null };
                 d.Layers.Add(copy); group.Add(new(Part.Layer, copy.Id));
             }
+            var copiedLinks = new Dictionary<Guid, Guid>();
             foreach (var effect in old.Effects.Where(e => selected.Contains(new(Part.Effect, e.Id)) && !copiedTakes.Contains(e.Group)))
             {
                 var span = GroupExtent(old, [new(Part.Effect, effect.Id)]);
@@ -315,9 +378,15 @@ internal sealed partial class Editor
                 var target = d.Clips[index];
                 var copy = effect with { Id = Guid.NewGuid(), Group = target.Group, Start = source,
                     End = Math.Min(target.End, source + span.Duration * target.Speed), Scene = effect.Scene with { } };
+                if (effect.LayoutLink is Guid pair)
+                {
+                    if (!copiedLinks.TryGetValue(pair, out var next)) copiedLinks[pair] = next = Guid.NewGuid();
+                    copy.LayoutLink = next;
+                }
                 d.Effects.Add(copy); group.Add(new(Part.Effect, copy.Id));
             }
         }, retime: false);
+        if (at >= oldLength) { KeepTimeScale(oldLength); JumpTo(at); }
     }
 
     void GroupInspector()

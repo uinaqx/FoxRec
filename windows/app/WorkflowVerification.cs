@@ -10,6 +10,37 @@ namespace DogSC;
 
 internal static partial class Verification
 {
+    static void VerifyReadAhead(string screen, CancellationToken ct)
+    {
+        // Use two independent pipes. Keep both buffers in rotation through
+        // long runs, short exact cuts, switching back to synchronous reads,
+        // a deliberately short tail and an in-flight cancellation.
+        using var serial = new Decoder(screen, .05, 768, 432, 60, ct, limit: 90);
+        using var parallel = new Decoder(screen, .05, 768, 432, 60, ct, limit: 90);
+        var surfaces = new HashSet<IntPtr>();
+        for (int i = 0; i < 90; ++i)
+        {
+            if (i is 26 or 58)
+            {
+                Check(parallel.CrossGap(4d / 60, 60), "read-ahead cut");
+                for (int n = 0; n < 4; ++n) Check(serial.Next(), "reference gap");
+                i += 4;
+            }
+            Check(serial.Next() && parallel.Next(i is < 40 or >= 46), "unexpected decode end");
+            surfaces.Add(parallel.Frame.GetPixels());
+            Check(serial.Frame.GetPixelSpan().SequenceEqual(parallel.Frame.GetPixelSpan()), $"read-ahead pixels {i}");
+        }
+        Check(surfaces.Count == 2 && !parallel.Next(true) && !parallel.Next() && !serial.Next() &&
+            serial.Frame.GetPixelSpan().SequenceEqual(parallel.Frame.GetPixelSpan()), "invalid read-ahead tail or allocation");
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var stopped = new Decoder(screen, 0, 1280, 720, 60, cancel.Token);
+        Check(stopped.Next(true), "could not start cancellable decoder");
+        cancel.Cancel();
+        try { stopped.Next(); throw new InvalidOperationException("read-ahead ignored cancellation"); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        stopped.Dispose();
+    }
+
     static void VerifyPrimaryCamera(string folder, CancellationToken ct)
     {
         using (var source = new SKBitmap(8, 8))
@@ -54,6 +85,7 @@ internal static partial class Verification
         using var reset = Media.RenderStillBitmap(p, .2, 180, ct);
         Check(reset.GetPixel(50, 90).Red > 170 && reset.GetPixel(50, 90).Green < 42 &&
             reset.GetPixel(250, 90).Blue > 145 && File.ReadAllBytes(path).SequenceEqual(original), "reset changed original camera video");
+        VerifyVideoInset(folder, dir, ct);
     }
 
     static void VerifyCameraTransitions(string folder, CancellationToken ct)
@@ -120,6 +152,52 @@ internal static partial class Verification
         }
         try
         {
+            VerifyPixelPipe();
+            Pass(CheckDocks());
+            string video = Path.Combine(folder, "素材 test.mp4");
+            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
+                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
+            CheckDogTracks(folder, video, example, ct);
+            Pass("DogSC per-segment gain and mute, linked and detached sound, clip and source crops, frame overrides, recording overlays and asset bin");
+            Pass("DogSC original video inset and mask, recording frame and sticker main style through promotion and demotion");
+            CheckCutAppearance(folder, video);
+            Pass("240 ms card geometry and 360 ms camera handoff, short cuts, incoming crop, continuous silhouette, manual pause and 25 matching poses");
+            Pass("native I420 and NV12 planes, BT.709 range, SIMD tail, checked stride and capacity");
+            Pass(VerifyContinuousCorners());
+            VerifyReadAhead(Path.Combine(example, "screen.mp4"), ct);
+            Pass("two alternating read-ahead buffers, 82 exact frames, two 4-frame cuts, mode changes, EOF and cancellation");
+            Pass(VerifyStationaryScreen(folder, ct));
+            VerifyJitteredRecording(folder, ct);
+            VerifyFrameAudit(folder, ct);
+            Pass("decoded frame audit on jittered MP4, CFR duplicates, VFR holds, single frames, corrupt clocks, privacy and cancellation");
+            Pass("overlay catch-up retained all 60 requested frames through 120 skipped ticks in one decoder, plus reverse and fractional seeks");
+            Pass("40 warm frame steps match cold decodes byte for byte, including backward, off-grid, keyframe and end of track, with a separate 2x cut check");
+            Pass("60 FPS jitter, all 180 preview frames, six reverse seeks and all 150 ranged MP4 frames in order");
+            Pass("6.567 ms final picture preserved in preview, direct seek, fixed and variable MP4 without extending OUT");
+            VerifyVariable(folder, ct);
+            Pass("VFR H.264 and HEVC, one-frame flash, duplicate cut, 12 seconds in one picture, captions, privacy boundaries, single pixel, mismatched track rejection and cancellation");
+            Check(new VideoOutput(999, 13, false, 42).Valid() == new VideoOutput(), "invalid export defaults");
+            var largeCanvas = new Project { Width = 7680, Height = 4320 };
+            Check(ExportProfile.Default.Dimensions(largeCanvas, 0) == (4096, 2304) &&
+                new ExportProfile(true, 1).Dimensions(largeCanvas, 0) == (7680, 4320) &&
+                largeCanvas.Size(0) == (7680, 4320), "H.264 output adaptation changed requested size");
+            largeCanvas.Ratio = "9:16"; largeCanvas.Height = 7680;
+            Check(ExportProfile.Default.Dimensions(largeCanvas, 0) == (2304, 4096), "vertical H.264 output adaptation");
+            var cropped = new Project { Width = 1920, Height = 1080, Clips = [new(0, 1, 1,
+                new() { CropLeft = .25, CropRight = .25, CropTop = .1, CropBottom = .1 })] };
+            Check(cropped.Size(0) == (960, 864), "native crop bounds");
+            cropped.Ratio = "16:9";
+            Check(cropped.Size(0) == (960, 540), "requested aspect enlarged the source");
+            cropped.Clips.Add(new(1, 2, 1, new()));
+            Check(cropped.Size(0) == (1920, 1080), "clip crop changed a multi-layout canvas");
+            var options = new AssistantOptions(Model: "user-model.2", Effort: "high");
+            string[] codex = options.Arguments("codex", "plan.txt"), claude = options.Arguments("claude", "plan.txt");
+            Check(codex.Contains("read-only") && codex.Contains("user-model.2") && codex[^1] == "-" &&
+                codex.Contains("model_reasoning_effort=\"high\"") && claude.Contains("--effort") && claude.Contains("high") &&
+                claude.Contains("--tools") && claude.Contains("") &&
+                !(options with { Model = "--alias", Effort = "full" }).Arguments("claude", "").Contains("--model") &&
+                !options.Arguments("agy", "").Contains("--model"), "invalid assistant CLI arguments");
+            Pass("output defaults and landscape/portrait 4096 limit, offline assistant model and effort options");
             VerifyPromptScript();
             Pass("script layout, caret, off-script speech, retakes, duplicate cues, Mandarin and English alignment");
             SKBitmap view;
@@ -134,9 +212,10 @@ internal static partial class Verification
             Pass("shared immutable frame survives cache eviction without copying pixels");
 
             Pass(CheckPeaks(folder, ct));
+            Pass("waveform contour on light and dark stages, display gain, compact bounds, viewport seams and audio fades");
             Pass(VerifyRetouch(cameraReference));
             VerifyPrimaryCamera(folder, ct);
-            Pass("camera-only mirror, smoothing and brightness, save and reopen, export, reset and untouched source");
+            Pass("camera-only mirror, smoothing, brightness, DogSC mask and camera order, continuous video inset, reset, export and untouched source");
             VerifyColor(folder, ct);
             Pass("color controls, alpha, unmodified bypass, independent image and screen grades and all frames around timed effect boundaries");
             VerifyRecentProjects(folder, ct);
@@ -146,6 +225,9 @@ internal static partial class Verification
             Pass(CheckCameraSampling(folder, ct));
             CheckSolidCards(folder, ct);
             Pass("black and solid cards, original-clock cut proposals, ripple of voice, captions and markers, reopen and full export");
+            Pass("single-take placement, 30 empty frames with camera and sound, direct zoom and 90 checked frames at 60 FPS");
+            CheckEdgeFrames(folder, ct);
+            Pass("60 FPS first and last frame survive cutting, save and reopen, complete export and two-frame export");
             Pass("MCP pages for 50000 captions, bounded replies, IDs and metadata only, manual caption protection and reviewable edits");
             Pass("MCP reviewed PNG and M4A, import selection, scoped words, pauses, waveform permissions, captions and media validation");
             if (Environment.GetEnvironmentVariable("FOXREC_TEST_PUBLIC_MEDIA") == "1")
@@ -159,11 +241,18 @@ internal static partial class Verification
             var p = Project.Create(folder);
             p.Clips = [new(0, 4, 1, new Scene { AutoZoom = false })];
             p.Ratio = "16:9"; p.AudioLead = original.AudioLead;
+            VerifyFrameCache(p);
+            Pass("one reusable shadow for each moving background, including alpha over Aurora and animated grid");
+            Pass("72 cached versus direct pixel renders plus 72 translucent, independent frame radii, title, shadow, bezel, wallpaper reload, color and animation");
+            Pass("72 opaque projected renders, perspective, corners and rotated crop match uncached pixels");
+            VerifyScreenMotion(p);
+            Pass("independent zoom and 3D, projection, parallax, transitions, indexed hit tests and freeze");
+            VerifyLinkedTiming(p);
+            Pass("linked camera and screen layouts, independent split IDs, 170 frames of camera, screen and zoom continuity");
             Pass(CheckVersions(p, folder));
-            string video = Path.Combine(folder, "素材 test.mp4");
-            Tools.Run(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=1.5", "-f", "lavfi",
-                "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", video], ct);
+            Pass(VerifyOriginal(p, Guid.Empty, Path.Combine(folder, "原画含音轨.mp4"), true, ct));
             CheckTransfers(p, folder, video, ct);
+            Pass("separate system and microphone WAVs with bit-exact mix, sync points, independent trim, split, reattach and archive");
             Pass("main and overlay round trips, detached and linked audio, editable HTML, keyframes, speech sync and project merging");
             CheckChapterExport(p, folder, ct);
             Pass("frame-aligned MP4 chapters, M4A CLI, clipped bilingual SRT, Unicode, duplicate names and atomic cancellation");
@@ -183,6 +272,7 @@ internal static partial class Verification
             CheckLayerMotion(p);
             Pass("source-locked privacy mask through crop, tilt and zoom, keyframes, transitions and continuous suppression");
             VerifyDelivery(p, folder, ct);
+            Pass("VFR and fixed-rate video match every PCM sample of the audio-only range");
             Pass("selected MP4 across a speed change, GIF, PNG, encoder choice, safe overwrite and six mid/last-frame cancellations");
             VerifyMicSync(p, folder, ct);
             Pass("microphone sync anchors, offset interpolation, range mix and exact sample count");
@@ -404,11 +494,14 @@ internal static partial class Verification
                 """);
             const string manifest = """
                 {"version":28,"title":"DogSC 多段工程","cameraContentCrop":{"x":0,"y":0.1,"width":1,"height":0.8},
+                "exportSettings":{"frameRate":30,"resolution":"1440p","videoCodec":"hevc","quality":"maximum"},
                 "media":{"screen":{"relativePath":"take.mp4"},
                 "camera":{"relativePath":"take.mp4","sourceStartTime":0.1,"startOffset":0.15,
                     "syncAnchors":[{"sourceTime":0.5,"offset":0.05},{"sourceTime":1.2,"offset":0.02}]},
                 "microphone":{"relativePath":"take.mp4","startOffset":0.08,"syncAnchors":[{"sourceTime":0.7,"offset":0.02}]},"pointerEvents":{"relativePath":"points.jsonl"}},
-                "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54},
+                "canvas":{"aspectRatio":"9:16","screenFrame":"browserDark","screenFrameBrowserAddress":"example","padding":54,
+                    "screenFrameTitle":"window","insetOpacity":0.42,"screenFrameToolbarScale":1.27,
+                    "screenFrameContentCornerRadius":24,"screenFrameOuterCornerRadius":59},
                 "openingSequence":{"isEnabled":true,"preset":"侧滑","duration":2.4,"stagger":0.34,"motionCurve":"gentle",
                     "includedElements":["摄像头","屏幕"],"elementOrder":["摄像头","屏幕","贴图"]},
                 "motion":{"defaultZoomEasing":"五次平滑","screenSpringMass":4.2,"screenSpringDamping":51},
@@ -417,18 +510,35 @@ internal static partial class Verification
                 {"sourceStart":0.8,"sourceDuration":0.6,"playbackRate":2}]},"subtitleCues":[{"timing":{"startTime":0.1,"duration":0.4},"text":"演示","secondaryText":"Demo"}],
                 "subtitleStyle":{"fontScale":0.035,"bottomMargin":0.07,"backgroundOpacity":0.9,"showsSecondary":false,
                   "textColor":"#FFCC11","font":"mono","fontFamily":"Consolas","bold":true,"entrance":"rise"},
-                "cameraMotionClips":[{"timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
+                "cameraMotionClips":[{"groupID":"2fb32c23-7ac4-4841-9a7f-eba3a9f8d6d0","timing":{"startTime":0.1,"duration":0.45,"leadInDuration":0.2,"returnDuration":0.1},
                   "target":{"layout":{"kind":"fullscreen"},"size":0.7,"position":{"x":0.3,"y":0.4},"opacity":0.8}}],
+                "screenMotionClips":[{"groupID":"2fb32c23-7ac4-4841-9a7f-eba3a9f8d6d0","timing":{"startTime":0.1,"duration":0.35,"leadInDuration":0.1,"returnDuration":0.05},
+                  "target":{"position":{"x":0.65,"y":0.32},"scale":0.8,"rotationX":-14,"rotationY":8,"rotationZ":7.5,"perspective":1.2},
+                  "origin":"automatic","dynamicTilt":true}],
                 "zoomClips":[{"startTime":0.1,"endTime":0.45,"scale":1.6,"paceMode":"缓缓推进","easing":"自定义曲线",
-                  "customCurve":{"x1":0.1,"x2":0.4,"y1":0.6,"y2":0.7}}]}}
+                  "customCurve":{"x1":0.1,"x2":0.4,"y1":0.6,"y2":0.7}},
+                  {"startTime":0.12,"endTime":0.48,"scale":2,"origin":"automatic","target":"overlayVideo","focus":{"x":0.4,"y":0.35}}]}}
                 """;
             var manifestPath = Path.Combine(dog.FullName, "project.json");
             File.WriteAllText(manifestPath, manifest);
             var converted = DogPackage.Import(manifestPath, Path.Combine(folder, "converted"), ct);
+            var importedExport = new VideoOutput(1440, 30, true, 2);
+            Check(converted.Effects.Single(e => e.IsScreenMotion).Scene is
+                { Zoom: .8, TiltY: -14, Tilt: 8, Roll: 7.5, Perspective: 1.2, DynamicTilt: true, FollowCursor: true },
+                "DogSC screen motion state");
+            Check(converted.Partner(converted.Effects.Single(e => e.IsScreenMotion))?.Kind == EffectKind.Camera,
+                "DogSC linked layout did not survive import");
+            Check(converted.Effects.Single(e => e.IsVideoZoom).Scene is { Zoom: 2, FollowCursor: false, FocusY: .35 } &&
+                converted.Effects[0].End > .44 && converted.SceneAt(converted.Clips[0], .15).Zoom == 1.6,
+                "DogSC independent overlay zoom changed the screen track");
+            Check(converted.VideoExport == importedExport && converted.Snapshot().VideoExport == importedExport &&
+                Project.Open(converted.ProjectFile).VideoExport == importedExport, "DogSC export settings did not round-trip");
             Check(converted.Clips.Count == 2 && Math.Abs(converted.Length - .9) < 1e-6 &&
                 converted.CameraContentCrop == new CameraCrop(0, .1, 1, .8) &&
                 converted.Captions.Single().Text == "演示\nDemo" && converted.Effects[0].Scene.PushIn &&
                 converted.Ratio == "9:16" && converted.Clips[0].Scene.MockupStyle == "browserDark" &&
+                converted.Clips[0].Scene is { FrameTitle: "window", BrowserAddress: "example", BorderOpacity: .42,
+                    FrameDetail: { Toolbar: 1.27, ContentRadius: 24, OuterRadius: 59 } } &&
                 converted.MarkerTimes().Single() == .25 && new PointerTrack(converted.Folder).At(.3).P.Buttons == 1 &&
                 File.Exists(Path.Combine(converted.Folder, "mic.wav")) && File.Exists(Path.Combine(converted.Folder, "camera.mp4")) &&
                 File.ReadAllText(manifestPath) == manifest, "DogSC conversion");
@@ -547,6 +657,7 @@ internal static partial class Verification
             film.Sources[^1].Markers.Add(.4);
             Check(Math.Abs(film.MarkerTimes().Last() - 1.5) < .001, "source markers");
             Check(film.Clips.Count == 2 && File.Exists(film.Track(film.Clips[1], "system.wav")), "video audio extraction");
+            Pass(VerifyOriginal(film, film.Clips[1].SourceId, Path.Combine(folder, "second-original.mp4"), false, ct));
             film.Clips[1] = film.Clips[1] with { Speed = 1.5 };
             film.Freeze(1.1, .4);
             File.Copy(video, Path.Combine(folder, "camera.mp4"));

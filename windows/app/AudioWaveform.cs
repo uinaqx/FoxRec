@@ -14,7 +14,7 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
-    readonly Dictionary<string, Task<float[]?>> waveformJobs = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Task<PeakIndex?>> waveformJobs = new(StringComparer.OrdinalIgnoreCase);
 
     static float[] ReadAudioPeaks(string path, double duration, CancellationToken ct)
     {
@@ -48,12 +48,34 @@ internal sealed partial class Editor
         finally { Tools.Kill(process); }
     }
 
-    async Task<float[]?> DecodePeaks(string path, double duration, CancellationToken ct)
+    async Task<PeakIndex?> DecodePeaks(string path, double duration, CancellationToken ct)
     {
-        await thumbnailSlots.WaitAsync(ct);
-        try { return await Task.Run(() => ReadAudioPeaks(path, duration, ct), ct); }
+        try
+        {
+            await thumbnailSlots.WaitAsync(ct);
+            try
+            {
+                return await Task.Run(() =>
+                {
+                    if (Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase) &&
+                        PeakIndex.Read(path, ct, 65536) is { } pcm) return pcm;
+                    return PeakIndex.FromLevels(ReadAudioPeaks(path, duration, ct), duration);
+                }, ct);
+            }
+            finally { thumbnailSlots.Release(); }
+        }
         catch (Exception e) when (e is not OutOfMemoryException) { return null; }
-        finally { thumbnailSlots.Release(); }
+    }
+
+    Task<PeakIndex?>? LayerPeaks(Project d, Layer layer)
+    {
+        if (d.AssetById(layer.AssetId) is not { Duration: > 0, HasAudio: true } asset ||
+            d.LayerFile(layer) is not string path || !File.Exists(path)) return null;
+        if (waveformJobs.TryGetValue(path, out var task)) return task;
+        if (waveformJobs.Count >= 192)
+            foreach (var key in waveformJobs.Where(p => p.Value.IsCompleted).Take(32).Select(p => p.Key).ToArray())
+                waveformJobs.Remove(key);
+        return waveformJobs[path] = DecodePeaks(path, asset.Duration, pictureJobs.Token);
     }
 
     async void DrawAudioPeaks(System.Windows.Shapes.Path wavePath, Project d, Layer layer, int width)
@@ -61,29 +83,17 @@ internal sealed partial class Editor
         var token = pictureJobs.Token;
         try
         {
-            if (d.AssetById(layer.AssetId) is not { Duration: > 0 } asset || d.LayerFile(layer) is not string path || !File.Exists(path)) return;
-            if (!waveformJobs.TryGetValue(path, out var task))
-            {
-                if (waveformJobs.Count >= 192)
-                    foreach (var key in waveformJobs.Where(p => p.Value.IsCompleted).Take(32).Select(p => p.Key).ToArray())
-                        waveformJobs.Remove(key);
-                waveformJobs[path] = task = DecodePeaks(path, asset.Duration, token);
-            }
+            if (LayerPeaks(d, layer) is not { } task) return;
             if (await task is not { } peaks || token.IsCancellationRequested || !ReferenceEquals(d, doc)) return;
             int bars = Math.Clamp(width / 3, 3, 900);
             var geometry = new StreamGeometry();
             using (var g = geometry.Open())
             {
                 double length = layer.End - layer.Start;
-                double skew = layer.Speed / asset.Duration * peaks.Length;
-                double head = layer.Offset / asset.Duration * peaks.Length;
                 for (int i = 0; i < bars; i++)
                 {
                     double t = length * i / bars;
-                    int first = (int)Math.Clamp(head + t * skew, 0, peaks.Length);
-                    int end = (int)Math.Clamp(Math.Ceiling(head + (t + length / bars) * skew), 0, peaks.Length);
-                    double peak = 0;
-                    for (int j = first; j < end; ++j) peak = Math.Max(peak, peaks[j]);
+                    double peak = peaks.Peak(layer.Offset + t * layer.Speed, layer.Offset + (t + length / bars) * layer.Speed);
                     double gain = layer.Muted ? 0 : layer.Volume;
                     if (layer.FadeIn > 0) gain *= Math.Min(1, t / layer.FadeIn);
                     if (layer.FadeOut > 0) gain *= Math.Min(1, (length - t) / layer.FadeOut);

@@ -35,6 +35,8 @@ jobs:
           dotnet-version: 10.0.405
       - name: Check WPF icon references
         run: ./windows/qa/CheckIcons.ps1
+      - name: Validate pinned DogSC inventory and Windows source links
+        run: python -B windows/qa/CheckSourceMap.py
       - name: Verify native machine and SDK
         run: |
           Get-ComputerInfo -Property WindowsProductName,OsVersion,OsBuildNumber,CsProcessors
@@ -49,6 +51,9 @@ jobs:
           $dist = if ($arch -eq 'arm64') { 'windows/dist/arm64/compact' } else { 'windows/dist/compact' }
           $dir = (Resolve-Path "$dist/FoxRec-win-$arch").Path
           "FOXREC_APP=$dir" | Out-File $env:GITHUB_ENV -Append
+      - name: Check selected-application loopback and window owner validation
+        timeout-minutes: 3
+        run: ./windows/qa/CheckApplicationAudio.ps1
       - name: Test editor, audio, preview and export
         env:
           FOXREC_TEST_PUBLIC_MEDIA: "1"
@@ -67,6 +72,7 @@ jobs:
         timeout-minutes: 8
         run: ./windows/qa/CheckCharts.ps1
       - name: Drive the standard app via desktop UI Automation
+        if: ${{ !cancelled() && env.FOXREC_APP != '' }}
         timeout-minutes: 5
         shell: powershell
         run: ./windows/qa/HostedJourney.ps1 -Exe "$env:FOXREC_APP/FoxRec.exe" -Output "$env:RUNNER_TEMP/journey"
@@ -81,7 +87,7 @@ jobs:
       - name: Diagnostic reports
         if: failure()
         run: |
-          foreach ($f in 'chart/*/capture.log','chart/*/encoder.log','functional/*/*.log') {
+          foreach ($f in 'chart/*/capture.log','chart/*/encoder.log','window-check/*/capture.log','window-check/*/encoder.log','functional/*/*.log') {
             Get-ChildItem -Path "$env:RUNNER_TEMP/$f" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name; Get-Content -Tail 15 $_ }
           }
           if (Test-Path "$env:LOCALAPPDATA/FoxRec/crash.log") { Get-Content -Tail 60 "$env:LOCALAPPDATA/FoxRec/crash.log" }

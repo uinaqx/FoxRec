@@ -107,7 +107,7 @@ public sealed partial class Project
     public bool DuckMusic { get; set; }
     public bool NormalizeVoice { get; set; }
     public VoiceProcessing? Voice { get; set; }
-    internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", CameraProfile.Filename, "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json", "mic-stats.json", "system-stats.json"];
+    internal static readonly string[] RawFiles = ["screen.mp4", "system.wav", "mic.wav", "camera.mp4", CameraProfile.Filename, "pointer.csv", "camera.offset", "markers.txt", "manual-focus.txt", "capture-stats.json", "capture-cadence.csv", "mic-stats.json", "system-stats.json"];
 
     public string SourceFolder(Guid id) => id == Guid.Empty ? Folder : Path.Combine(Folder, "Sources", id.ToString("N"));
     public string Track(Clip clip, string file) => Path.Combine(SourceFolder(clip.SourceId), file);
@@ -119,9 +119,16 @@ public sealed partial class Project
     public string? LayerFile(Layer layer)
     {
         var asset = AssetById(layer.AssetId);
-        if (asset?.RecordingId is Guid id) return Path.Combine(SourceFolder(id), "screen.mp4");
+        if (asset?.RecordingId is Guid id)
+            return ValidRecordingAsset(asset) ? Path.Combine(SourceFolder(id), asset.File) : null;
         return Asset(asset?.Kind == "html" ? asset.Rendered : asset?.File);
     }
+    static bool ValidRecordingAsset(ProjectAsset asset) => asset switch
+    {
+        { Kind: "video", File: "screen.mp4", HasAudio: false } => true,
+        { Kind: "audio", File: "system.wav" or "mic.wav", HasAudio: true, InBin: false } => true,
+        _ => false
+    };
     public Project ForSource(Clip c)
     {
         if (Source(c) is not { } record) return this;
@@ -186,7 +193,7 @@ public sealed partial class Project
                 c.SourceId != Guid.Empty && Source(c) == null || c.End > Limit(c) + .001 ||
                 c.FreezeFrame is double at && (at < 0 || at > (Source(c)?.Duration ?? Duration) + .001)) ||
             Assets.Any(a => a == null || !IsLocalFile(a.File) || a.Id == Guid.Empty || a.Rendered != null && !IsLocalFile(a.Rendered) || a.Kind is not ("image" or "video" or "audio" or "html")) ||
-            Assets.Any(a => a.RecordingId is Guid id && (a.Kind != "video" || a.File != "screen.mp4" || a.HasAudio ||
+            Assets.Any(a => a.RecordingId is Guid id && (!ValidRecordingAsset(a) ||
                 id != Guid.Empty && !Sources.Any(s => s.Id == id))) ||
             Assets.Select(a => a.Id).Distinct().Count() != Assets.Count)
             throw new InvalidDataException(L.Text("项目或原始素材无效", "Invalid project or source media"));
@@ -215,7 +222,10 @@ public sealed partial class Project
         if (Clips.Any(c => c.OverlayOrigin is { } origin && (origin.Kind is not ("image" or "video" or "html") ||
                 origin.MainStyle != null || !origin.ValidMotion() || AssetById(origin.AssetId)?.Kind != origin.Kind)))
             throw new InvalidDataException("Invalid main track visual");
-        if (Layers.Any(l => l == null || l.MainStyle is { } look && (look.Scene == null ||
+        if (Layers.Any(l => l == null || l.AudioOrigin is { } origin &&
+            (l.Kind != "audio" || origin.Group == Guid.Empty || !double.IsFinite(origin.VideoZero) ||
+             origin.VideoSecondsPerSecond is <= 0 or > 1e6 || origin.Rate is < .25 or > 100) ||
+            l.MainStyle is { } look && (look.Scene == null ||
                 look.SourceId != Guid.Empty && !Sources.Any(source => source.Id == look.SourceId)) || l.Kind is not ("image" or "video" or "audio" or "title" or "blur" or "spotlight" or "pixelate" or "html") ||
             l.SlotOverride is { Valid: false } || !l.ValidMotion() || l.Start < 0 || l.End <= l.Start || l.Offset < 0 || l.Speed is <= 0 or > 256 ||
             (l.Kind is "image" or "video" or "audio" or "html" && AssetById(l.AssetId) == null)))
@@ -224,6 +234,8 @@ public sealed partial class Project
 
     public void Restore(Project state)
     {
+        VideoExport = state.VideoExport;
+        SmoothCuts = state.SmoothCuts;
         Opening = state.Opening; Clips = state.Clips; Effects = state.Effects; Ratio = state.Ratio; AudioLead = state.AudioLead; Title = state.Title;
         CameraContentCrop = state.CameraContentCrop;
         Assets = state.Assets; Layers = state.Layers; Captions = state.Captions; Sources = state.Sources; Markers = state.Markers; MarkerLabels = state.MarkerLabels;
@@ -237,23 +249,26 @@ public sealed partial class Project
         foreach (var c in Clips) { head += c.Length; yield return head; }
     }
 
-    public IEnumerable<double> MarkerTimes()
-    {
-        double begin = 0;
-        foreach (var clip in Clips)
-        {
-            if (!clip.Frozen)
-                foreach (double t in Source(clip)?.Markers ?? Markers)
-                    if (t >= clip.Start && t < clip.End) yield return begin + (t - clip.Start) / clip.Speed;
-            begin += clip.Length;
-        }
-    }
+    public IEnumerable<double> MarkerTimes() => VisibleMarkers(labels: false).Select(m => m.Time);
 
     public int InsertAt(double time, Clip insert)
     {
+        if (time > Length) ExtendTo(time);
         time = Math.Clamp(time, 0, Length);
         var (i, source) = Map(time);
         var clip = Clips[i];
+        if (clip.IsGap && !insert.IsGap && clip.End - source > .00001)
+        {
+            // Dragging into empty space fills it first. Only the portion
+            // that does not fit moves subsequent material.
+            Clips.RemoveAt(i);
+            if (source - clip.Start > .00001) Clips.Insert(i++, clip with { End = source });
+            Clips.Insert(i, insert);
+            double resume = source + insert.Length * clip.Speed;
+            if (clip.End - resume > .00001)
+                Clips.Insert(i + 1, clip with { Start = resume, Scene = GapScene() });
+            return i;
+        }
         if (source - clip.Start > .00001 && clip.End - source > .00001)
         {
             Clips[i] = clip with { End = source };
@@ -272,8 +287,10 @@ public sealed partial class Project
         var s = SceneAt(c, t);
         using var composer = new Composer(this);
         var pose = composer.InspectCamera(Begin(i) + (t - c.Start) / c.Speed);
+        var card = composer.ScreenAt(c, t, s);
         var still = s with
         {
+            FrozenScreen = card == ScreenPose.Rest ? null : card,
             Zoom = 1 / pose.Span, Crop = 0, Tilt = pose.Tilt, TiltY = pose.TiltY,
             FocusX = pose.Left + pose.Span / 2, FocusY = pose.Top + pose.Span / 2,
             FollowCursor = false, AutoZoom = false, PushIn = false, Intro = false, CameraIntro = false,
@@ -288,7 +305,8 @@ public sealed partial class Project
     public int PasteClip(double time, Clip original, IEnumerable<EffectSpan> effects)
     {
         Guid group = Guid.NewGuid();
-        var clone = original with { Group = group, Lineage = Guid.NewGuid(), Scene = original.Scene with { } };
+        var clone = original with { Group = group, Lineage = Guid.NewGuid(), Scene = original.Scene with { },
+            SoundBinding = original.SoundBinding is { } audio ? audio with { Group = Guid.NewGuid() } : null };
         foreach (var e in effects.Where(e => e.Group == original.Group && e.End > original.Start && e.Start < original.End).ToArray())
             Effects.Add(e with { Group = group, Id = Guid.NewGuid(), Scene = e.Scene with { } });
         return InsertAt(time, clone);
@@ -310,7 +328,7 @@ public sealed partial class Project
             if (right < c.Length - .00001) kept.Add(c with { Start = c.Start + right * c.Speed, Scene = c.Scene with { } });
             head += c.Length;
         }
-        if (kept.Count == 0) return false;
+        if (kept.Count == 0 || kept.All(c => c.IsGap)) return false;
         Clips = kept; return true;
     }
 
@@ -319,10 +337,18 @@ public sealed partial class Project
     // gets extended across the other child's source interval.
     internal void CompleteEdit()
     {
+        if (Effects.Any(effect => effect.LayoutLink != null))
+            foreach (var links in Effects.Where(e => e.LayoutLink != null).GroupBy(e => (e.Group, e.LayoutLink)))
+                if (links.Count() != 2 || links.Count(e => e.IsScreenMotion) != 1 || links.Count(e => e.Kind == EffectKind.Camera) != 1)
+                    foreach (var item in links) item.LayoutLink = null;
         var seen = new HashSet<Guid>();
         for (int i = 0; i < Clips.Count; ++i)
         {
             var clip = Clips[i];
+            if (clip.IsGap)
+                Clips[i] = clip = clip with { Scene = GapScene(), PrimaryCamera = false, FreezeFrame = 0, PlainInsert = true, OverlayOrigin = null };
+            if (clip.AudioInLayers && (!clip.Scene.MicMuted || !clip.Scene.SystemMuted))
+                Clips[i] = clip = clip with { Scene = clip.Scene with { MicMuted = true, SystemMuted = true } };
             if (clip.Lineage != Guid.Empty && seen.Add(clip.Lineage)) continue;
             var key = Guid.NewGuid();
             Clips[i] = clip with { Lineage = key }; seen.Add(key);
@@ -337,13 +363,20 @@ public sealed partial class Project
         public double Map(double time) => Target + (time - From) * Rate;
     }
 
-    public void ReconcileTiming(Project old)
+    public void ReconcileTiming(Project old, bool keepBlankTime = false)
     {
         if (old.Captions.Count == 0 && old.Layers.Count == 0) return;
         if (Clips.Count == old.Clips.Count && Clips.Zip(old.Clips).All(pair =>
             pair.First.Lineage == pair.Second.Lineage && pair.First.Start == pair.Second.Start &&
             pair.First.End == pair.Second.End && pair.First.Speed == pair.Second.Speed)) return;
         var mapping = new List<Slice>();
+        // Placing new media over an empty region keeps overlay titles,
+        // captions and independent sound that were already on the gap.
+        if (!keepBlankTime && old.Clips.Any(c => c.IsGap))
+        {
+            var material = old.Clips.Where(c => !c.IsGap).Select(c => c.Lineage).ToHashSet();
+            keepBlankTime = Clips.Any(c => !c.IsGap && !material.Contains(c.Lineage));
+        }
         double oldHead = 0;
         var prior = old.Clips.Select(c => { double at = oldHead; oldHead += c.Length; return (c, at); }).ToLookup(p => p.c.Lineage);
         double newHead = 0;
@@ -351,6 +384,7 @@ public sealed partial class Project
         {
             foreach (var (was, at) in prior[c.Lineage].OrderBy(p => p.c.Start))
             {
+                if (keepBlankTime && was.IsGap) continue;
                 double lo = Math.Max(was.Start, c.Start), hi = Math.Min(was.End, c.End);
                 if (lo >= hi) continue;
                 var segment = new Slice(at + (lo - was.Start) / was.Speed, at + (hi - was.Start) / was.Speed,
@@ -361,6 +395,12 @@ public sealed partial class Project
                 else mapping.Add(segment);
             }
             newHead += c.Length;
+        }
+        if (keepBlankTime)
+        {
+            foreach (var (was, at) in prior.SelectMany(group => group))
+                if (was.IsGap) mapping.Add(new(at, at + was.Length, at, 1));
+            mapping.Sort((a, b) => a.Target.CompareTo(b.Target));
         }
         var captions = new List<Caption>();
         var layers = new List<Layer>();
@@ -381,12 +421,17 @@ public sealed partial class Project
             var lane = new List<Layer>();
             foreach (var l in old.Layers)
             {
+                if (l.AudioOrigin != null) continue;
                 double a = Math.Max(slice.From, l.Start), b = Math.Min(slice.To, l.End);
                 if (b - a < .0001) continue;
                 remapped[l.Id] = Once(l.Id);
                 lane.Add(l with
                 {
                     Id = remapped[l.Id], Start = Math.Max(0, slice.Map(a)), End = slice.Map(b),
+                    // A companion's fades run on its owner's clock. A
+                    // standalone narration has user-set output seconds.
+                    FadeIn = l.MainGroup.HasValue ? Math.Max(0, l.FadeIn - (a - l.Start)) * slice.Rate : l.FadeIn,
+                    FadeOut = l.MainGroup.HasValue ? Math.Max(0, l.FadeOut - (l.End - b)) * slice.Rate : l.FadeOut,
                     Offset = l.Sample(a), Speed = Math.Clamp(l.Speed / slice.Rate, 1d / 256, 256)
                 });
             }
@@ -394,6 +439,15 @@ public sealed partial class Project
                 if (l.DetachedAudio is Guid audio) l.DetachedAudio = remapped.TryGetValue(audio, out Guid key) ? key : null;
             layers.AddRange(lane);
         }
+        // Detached stems own their placement until the user reattaches.
+        // Trimming or moving the picture must not split or cut off a free stem.
+        double latest = 0;
+        foreach (var sound in old.Layers.Where(l => l.AudioOrigin != null))
+        {
+            layers.Add(sound with { });
+            latest = Math.Max(latest, sound.End);
+        }
+        if (latest > 0) ExtendTo(latest);
         Captions = captions.OrderBy(c => c.Start).ToList(); Layers = layers;
     }
 

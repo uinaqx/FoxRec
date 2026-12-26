@@ -1,5 +1,5 @@
 // Only this process's animated HWND is captured. No screen, mic or camera.
-// DynamicCapture.exe <FoxRec.Capture.exe> <new folder> <30|60> <seconds>
+// DynamicCapture.exe <FoxRec.Capture.exe> <new folder> <30|60> <seconds> [--source|--4k-half]
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
@@ -16,7 +16,7 @@
 #include <string>
 
 namespace fs = std::filesystem;
-static constexpr int width = 1920, height = 1080;
+static int width = 1920, height = 1080, scale = 1;
 static constexpr long long ticks = 10000000;
 static long long now() {
     LARGE_INTEGER t, f;
@@ -50,7 +50,7 @@ struct Presentation {
         d.Windowed = TRUE;
         if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 nullptr, 0, D3D11_SDK_VERSION, &d, swap.GetAddressOf(), device.GetAddressOf(), nullptr, context.GetAddressOf())) ||
-            FAILED(swap->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) throw std::runtime_error("Cannot create 1080p swap chain");
+            FAILED(swap->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) throw std::runtime_error("Cannot create chart swap chain");
         BITMAPINFO info{};
         info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         info.bmiHeader.biWidth = width;
@@ -86,11 +86,11 @@ static LRESULT CALLBACK chartProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
 static void draw(Presentation& scene, int frame, int fps) {
     auto canvas = scene.canvas;
     auto rect = [&](int x, int y, int w, int h, COLORREF color) {
-        RECT r{x, y, x + w, y + h};
+        RECT r{x * scale, y * scale, (x + w) * scale, (y + h) * scale};
         SetDCBrushColor(canvas, color);
         FillRect(canvas, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     };
-    rect(0, 0, width, height, RGB(21, 32, 52));
+    rect(0, 0, 1920, 1080, RGB(21, 32, 52));
     // A scrolling list and a moving chart exercise content updates. A
     // single Present submits all changes, including the Gray code strip.
     for (int i = 0; i < 34; ++i) {
@@ -100,7 +100,7 @@ static void draw(Presentation& scene, int frame, int fps) {
         rect(40, y, 820, 32, line % 2 ? RGB(32, 61, 83) : RGB(29, 45, 67));
         rect(244, y + 11, 200 + (line * 127) % 390, 9, line % 4 ? RGB(91, 207, 186) : RGB(237, 158, 102));
         auto label = L"Line " + std::to_wstring(line);
-        TextOutW(canvas, 65, y + 6, label.data(), static_cast<int>(label.size()));
+        TextOutW(canvas, 65 * scale, (y + 6) * scale, label.data(), static_cast<int>(label.size()));
     }
     for (int i = 0; i < 49; ++i) {
         int h = 450 + static_cast<int>(330 * std::sin(i * .25 + frame * 4. / fps));
@@ -117,7 +117,9 @@ static void draw(Presentation& scene, int frame, int fps) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 5) return 2;
+    bool half = argc == 6 && std::wstring_view(argv[5]) == L"--4k-half";
+    if (argc != 5 && !half && !(argc == 6 && std::wstring_view(argv[5]) == L"--source")) return 2;
+    if (half) { scale = 2; width *= scale; height *= scale; }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     PROCESS_INFORMATION pi{};
     fs::path folder;
@@ -149,11 +151,14 @@ int wmain(int argc, wchar_t** argv) {
             DwmFlush();
             Sleep(10);
         }
-        if (GetPixel(scene.canvas, 60, 540) != RGB(16,16,16) || GetPixel(scene.canvas, 1860, 540) != RGB(238,238,238))
+        if (GetPixel(scene.canvas, 60 * scale, 540 * scale) != RGB(16,16,16) ||
+            GetPixel(scene.canvas, 1860 * scale, 540 * scale) != RGB(238,238,238))
             throw std::runtime_error("Missing edge cells before recording");
         auto cmd = L"\"" + app.wstring() + L"\" \"" + folder.wstring() + L"\" window " +
             std::to_wstring(reinterpret_cast<uintptr_t>(window)) + L" 0 0 0 0 " + std::to_wstring(fps) +
             L" 0 " + std::to_wstring(GetCurrentProcessId());
+        if (argc == 6) cmd += L" \"\" \"\" \"\" h264 0 \"\" \"\" 0 source";
+        if (half) cmd += L"-half";
         STARTUPINFOW launch{sizeof(launch)};
         if (!CreateProcessW(app.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
                 app.parent_path().c_str(), &launch, &pi)) throw std::runtime_error("Cannot launch recorder");
@@ -168,7 +173,12 @@ int wmain(int argc, wchar_t** argv) {
         while (true) {
             MSG m{};
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
-            if (!IsWindowVisible(window) || IsIconic(window) || WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT)
+            if (WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT) {
+                DWORD status = 1;
+                GetExitCodeProcess(pi.hProcess, &status);
+                throw std::runtime_error("Capture process exited before stop with code " + std::to_string(status));
+            }
+            if (!IsWindowVisible(window) || IsIconic(window))
                 throw std::runtime_error("Interrupted moving chart");
             if (!epoch) {
                 if (now() - started > 25 * ticks) throw std::runtime_error("Startup timeout");

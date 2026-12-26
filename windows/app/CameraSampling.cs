@@ -17,7 +17,8 @@ internal readonly record struct CameraDemand(int Width, int Height)
         double x = width / 2d, y = 0;
         void Include(Scene scene)
         {
-            double w = scene.CameraFullscreen ? width : width * Math.Clamp(scene.CameraSize, .02, .95);
+            double size = scene.CameraSize * Math.Clamp(scene.CameraScaleDuringZoom, 1, 2);
+            double w = scene.CameraFullscreen ? width : width * Math.Clamp(size, .02, .95);
             double h = scene.CameraFullscreen ? height : scene.CameraShape switch
             {
                 "circle" or "square" => w,
@@ -25,9 +26,15 @@ internal readonly record struct CameraDemand(int Width, int Height)
                 "wide" => w * 9 / 16,
                 _ => 0 // original aspect follows the cropped source
             };
+            if (!scene.CameraFullscreen && scene.CameraDocked)
+            {
+                h = Math.Min(width, height) * Math.Clamp(size, 72d / 1080, 1.2);
+                // Original aspect is determined by the decoded height.
+                w = scene.CameraShape == "rounded" ? 0 : h * CameraLayout.DockAspect(scene.CameraShape, 1);
+            }
             double zoom = Math.Clamp(scene.CameraZoom, 1, 4);
             x = Math.Max(x, w * zoom / visibleX);
-            y = Math.Max(y, Math.Min(h, height) * zoom / visibleY);
+            y = Math.Max(y, Math.Min(h, height * (scene.CameraDocked ? 1.2 : 1)) * zoom / visibleY);
         }
         Include(clip.Scene);
         // Decode at one stable size through the entire transition. A change
@@ -67,7 +74,14 @@ internal static partial class Media
             double fps = step == 0 ? 30 : Math.Clamp(1 / step, .1, 480);
             bool restart = reader == null || !string.Equals(file, path, StringComparison.OrdinalIgnoreCase) ||
                 reader.Frame.Width != width || reader.Frame.Height != height ||
-                Math.Abs(time - last - step) > .000001 || stride != step || step > 10;
+                stride != step || step > 10;
+            if (!restart && Math.Abs(time - last - step) > .000001)
+            {
+                if (step > 0 && Math.Abs(1 / fps - step) < .0000001 &&
+                    reader!.CrossGap(time - decodedAt - step, fps))
+                    decodedAt = time - step;
+                else restart = true;
+            }
             if (restart)
             {
                 Dispose();

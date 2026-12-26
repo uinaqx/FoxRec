@@ -29,6 +29,11 @@ public sealed record Scene
     public double ContentY { get; set; } = .5;
     public double BackgroundBlur { get; set; }
     public double FrameScale { get; set; } = 1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FrameAppearance? FrameDetail { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BrowserAddress { get; set; }
+    public double BorderOpacity { get; set; } = 220d / 255;
     public string FrameTitle { get; set; } = "";
     public double BorderWidth { get; set; }
     public string BorderColor { get; set; } = "#FFFFFF";
@@ -48,8 +53,21 @@ public sealed record Scene
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ZoomCurve? ZoomEasing { get; set; }
     public string MotionMode { get; set; } = "zoom";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ZoomOverlay { get; set; }
     public double Tilt { get; set; }
     public double TiltY { get; set; }
+    // Pre-0.5 edits used one lens for zoom and tilt. Preserve those edits
+    // until a user creates an independent screen motion or opts into it.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool MovesCard { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Roll { get; set; }
+    public double Perspective { get; set; } = .65;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DynamicTilt { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScreenPose? FrozenScreen { get; set; }
     public bool PushIn { get; set; }
     public double FocusRadius { get; set; } = .2;
     public double FocusStrength { get; set; } = .5;
@@ -79,10 +97,19 @@ public sealed record Scene
     public double StickerSize { get; set; } = .22;
     public string? Sticker { get; set; }
     public bool CameraFullscreen { get; set; }
+    // Camera-only takes from earlier versions were always fullscreen even
+    // though CameraFullscreen was reserved for the separate camera track.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PrimaryInset { get; set; }
     public double CameraBorder { get; set; }
     public double CameraShadow { get; set; }
     public bool CameraHidden { get; set; }
     public double CameraSize { get; set; } = .22;
+    // Existing projects use a width fraction and normalized centre. The
+    // DogSC model uses short-side height and position along the free space.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CameraDocked { get; set; }
+    public double CameraScaleDuringZoom { get; set; } = 1;
     public double CameraOpacity { get; set; } = 1;
     public double CameraEnterDuration { get; set; }
     public double CameraExitDuration { get; set; }
@@ -116,15 +143,28 @@ public sealed record Clip(double Start, double End, double Speed, Scene Scene)
     public bool PrimaryCamera { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Layer? OverlayOrigin { get; init; }
-    [JsonIgnore] public bool Frozen => FreezeFrame.HasValue;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PlainInsert { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsGap { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SoundBinding? SoundBinding { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExternalMix { get; init; }
+    [JsonIgnore] internal bool AudioInLayers => SoundBinding != null || ExternalMix;
+    [JsonIgnore] public bool Frozen => IsGap || FreezeFrame.HasValue;
     public double Sample(double source) => FreezeFrame ?? source;
     [JsonIgnore] public double Length => (End - Start) / Speed;
+    internal bool CanCut(double source, double frame) => frame > .000001 &&
+        source - Start >= frame - .000001 && End - source >= frame - .000001;
     public override string ToString() => $"{Start:0.00} – {End:0.00} s    ·    {Speed:0.##}×";
 }
 public sealed partial class Project
 {
     public int Version { get; set; } = 1;
     public string? Title { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public VideoOutput? VideoExport { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public double Duration { get; set; }
@@ -132,6 +172,8 @@ public sealed partial class Project
     public string Ratio { get; set; } = "Source";
     // null keeps the per-clip entrance used by earlier Windows projects.
     public OpeningSequence? Opening { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SmoothCuts { get; set; }
     internal OpeningSequence OpeningStyle()
     {
         if (Opening != null) return Opening;
@@ -143,6 +185,7 @@ public sealed partial class Project
     public List<EffectSpan> Effects { get; set; } = [];
     public Scene SceneAt(Clip clip, double source)
     {
+        if (clip.IsGap) return GapScene();
         var scene = clip.Scene;
         foreach (var e in Effects) if (clip.Group == e.Group && source >= e.Start && source < e.End) scene = e.Apply(scene);
         return scene;
@@ -152,7 +195,7 @@ public sealed partial class Project
         for (int i = Effects.Count - 1; i >= 0; --i)
         {
             var e = Effects[i];
-            if (e.Group == group && e.Kind == kind && t >= e.Start && t < e.End) return e;
+            if (e.Group == group && e.Kind == kind && !e.IsIndependentMotion && t >= e.Start && t < e.End) return e;
         }
         return null;
     }
@@ -168,10 +211,19 @@ public sealed partial class Project
     public static Project Create(string folder, bool recorded = false, double? stopClick = null, bool recover = false)
     {
         var meta = Tools.Probe(Path.Combine(folder, "screen.mp4"));
-        var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds };
+        var p = new Project { Folder = folder, Width = meta.W, Height = meta.H, Duration = meta.Seconds,
+            VideoExport = SettingsStore.DefaultVideo, SmoothCuts = recorded,
+            NormalizeVoice = recorded && SettingsStore.NormalizeRecordings && File.Exists(Path.Combine(folder, "mic.wav")) };
         var manualFile = Path.Combine(folder, "manual-focus.txt");
         bool manualMode = File.Exists(manualFile);
-        p.Clips.Add(new(0, p.Duration, 1, new Scene { AutoZoom = !manualMode, FollowCursor = false }));
+        var appearance = new Scene { AutoZoom = !manualMode, FollowCursor = false };
+        if (recorded)
+            appearance = appearance with
+            {
+                CameraDocked = true, CameraScaleDuringZoom = .7, CameraSize = .29, CameraX = .96, CameraY = .47,
+                CameraShape = "square", CameraRoundness = .5, CameraShadow = .25, CameraBorder = 3, CameraIntro = false
+            };
+        p.Clips.Add(new(0, p.Duration, 1, appearance));
         if (manualMode)
         {
             double zoom = SettingsStore.ManualFocusZoom;
@@ -230,6 +282,7 @@ public sealed partial class Project
         p.ProjectFileName = Path.GetFileName(full);
         p.Effects = (p.Effects ?? []).Where(e => e != null && e.Scene != null).ToList();
         p.Markers ??= [];
+        p.VideoExport = p.VideoExport?.Valid();
         if (string.IsNullOrWhiteSpace(p.Ratio)) p.Ratio = "Source";
         p.Validate();
         return p;
@@ -238,12 +291,14 @@ public sealed partial class Project
     {
         Version = Version,
         Title = Title,
+        VideoExport = VideoExport,
         Width = Width,
         Height = Height,
         Duration = Duration,
         AudioLead = AudioLead,
         CameraContentCrop = CameraContentCrop,
         Ratio = Ratio,
+        SmoothCuts = SmoothCuts,
         Opening = Opening == null ? null : Opening with { Order = [..Opening.Order], Included = [..Opening.Included] },
         Folder = Folder,
         ProjectFileName = ProjectFileName,
@@ -282,20 +337,37 @@ public sealed partial class Project
         for (int j = 0; j < end; j++) total += Clips[j].Length;
         return total;
     }
-    public void Split(double t)
+    public void Split(double t, double frame = .033)
     {
         var (i, s) = Map(t); var c = Clips[i];
-        if (s - c.Start < .033 || c.End - s < .033) return;
+        if (!c.CanCut(s, frame)) return;
         Clips[i] = c with { End = s }; Clips.Insert(i + 1, c with { Start = s, Scene = c.Scene with { } });
     }
     public (int W, int H) Size(int height)
     {
-        double ratio = Width / (double)Height;
+        // A common project crop defines the native canvas. Clip-specific
+        // crops are edits inside a stable canvas, never resolution switches.
+        double nativeW = Math.Max(2, Width), nativeH = Math.Max(2, Height);
+        // Empty time has no camera aperture of its own. Inserting a lead-in
+        // or extending a title must not reset the whole movie's aspect ratio.
+        if (Clips.Find(static c => !c.IsGap) is { } first)
+        {
+            var crop = Composer.SourceCrop(first.Scene);
+            if ((crop.Width < 1 || crop.Height < 1) &&
+                Clips.All(c => c.IsGap || Composer.SourceCrop(c.Scene) == crop) &&
+                Effects.All(e => e.Kind != EffectKind.Canvas || Composer.SourceCrop(e.Scene) == crop))
+            {
+                nativeW = Math.Max(2, nativeW * crop.Width);
+                nativeH = Math.Max(2, nativeH * crop.Height);
+            }
+        }
+        double ratio = nativeW / nativeH;
         string[] parts = Ratio.Split(':');
         if (parts.Length == 2 && double.TryParse(parts[0], CultureInfo.InvariantCulture, out double x) && double.TryParse(parts[1], CultureInfo.InvariantCulture, out double y)
             && x is > 0 and <= 100000 && y is > 0 and <= 100000) ratio = Math.Clamp(x / y, .1, 10);
-        static int Even(double value) => Math.Max(2, 2 * (int)Math.Round(value * .5));
-        double h = height > 0 ? height / Math.Min(1, ratio) : Height;
+        static int Even(double value) => Math.Max(2, 2 * (int)Math.Round(value * .5, MidpointRounding.AwayFromZero));
+        double h = height > 0 ? height / Math.Min(1, ratio) : Math.Min(nativeH, nativeW / ratio);
+        if (height is 1080 or 1440 or 2160 && Ratio == "Source") h = height * 16d / 9 / Math.Max(1, ratio);
         // Keep ultrawide, tall and custom ratios inside the selected long edge.
         if (height >= 1080 || height > 0 && (ratio > 3 || ratio < .33)) h = Math.Min(h, (height * 16d / 9) / Math.Max(1, ratio));
         h = Math.Min(h, 8192 / Math.Max(1, ratio));

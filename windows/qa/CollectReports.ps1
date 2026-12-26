@@ -8,7 +8,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:GITHUB_SHA) { throw 'Use a clean hosted test runner' }
 $folder = (New-Item -Type Directory -Path "results/$Arch-$Model" -Force).FullName
 $items = @('functional/media/verification','functional/ui/editor','functional/editing/workflow','motion/motion','motion-ui/editor','studio-check/studio',
-                  'chart/gdi/test','chart/gdi-hevc/test','chart/wgc/test','chart/window/test','chart/window-1080-60/test')
+                  'chart/gdi/test','chart/gdi-hevc/test','chart/gdi-source-60/test','chart/gdi-source-hevc/test','chart/gdi-source-half-60/test',
+                  'chart/wgc/test','chart/window/test','chart/window-1080-60/test','chart/window-1080-source-60/test','chart/window-1080-source-half-60/test','chart/window-4k-source-half-60/test')
 if ($Model -eq 'base') { $items += 'journey/test' }
 foreach ($item in $items) {
     $name = $item.Replace('/','-')

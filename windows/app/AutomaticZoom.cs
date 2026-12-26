@@ -69,7 +69,7 @@ public sealed partial class PointerTrack
                 merged[^1] = merged[^1] with { End = item.End };
             else merged.Add(item);
         }
-        var busy = existing.Where(s => s.Kind == EffectKind.Motion && s.Group == clip.Group)
+        var busy = existing.Where(s => s.Kind == EffectKind.Motion && !s.IsIndependentMotion && s.Group == clip.Group)
             .OrderBy(s => s.Start).ToArray();
         var result = new List<EffectSpan>();
         int blocker = 0;

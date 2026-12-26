@@ -7,7 +7,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest><AssemblyName>FoxRec</AssemblyName>
     <ApplicationIcon>FoxRec.ico</ApplicationIcon>
     <Product>FoxRec</Product>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <SatelliteResourceLanguages>zh-Hans;zh-Hant;en</SatelliteResourceLanguages>
     <Description>FoxRec - Windows 11 screen recorder and motion editor adapted from DogSC</Description>
   </PropertyGroup>
@@ -20,6 +20,7 @@
     <EmbeddedResource Include="../models/yunet-320.onnx" LogicalName="FoxRec.YuNet" />
     <PackageReference Include="PuppeteerSharp" Version="25.19.0"/>
     <Content Include="../native/out/$(NativeSubfolder)FoxRec.Capture.exe" Link="FoxRec.Capture.exe" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../native/out/$(NativeSubfolder)FoxRec.Pixels.dll" Link="FoxRec.Pixels.dll" CopyToOutputDirectory="PreserveNewest"/>
     <Content Condition="'$(IncludeVendor)' != 'false'" Include="../vendor/$(NativeSubfolder)*.exe;../vendor/$(NativeSubfolder)*.dll;../vendor/$(NativeSubfolder)*.onnx;../vendor/$(NativeSubfolder)*-tokens.txt;../vendor/$(NativeSubfolder)*.fst;../vendor/$(NativeSubfolder)melo-lexicon.txt" Link="tools/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../Resources/en.lproj/Localizable.strings" Link="en.strings" CopyToOutputDirectory="PreserveNewest"/>
     <EmbeddedResource Include="../source-ui/Views.json" LogicalName="DogSC.Views.json" />
@@ -27,5 +28,6 @@
     <EmbeddedResource Include="MotionRuntime.js" LogicalName="FoxRec.MotionRuntime.js" />
     <Resource Include="MotionPreview/*.png"/>
     <Resource Include="FoxRec.png" Link="Icon.png"/>
+    <EmbeddedResource Include="../../Resources/Support/AppreciationCode.jpg" LogicalName="DogSC.Support.jpg"/>
   </ItemGroup>
 </Project>

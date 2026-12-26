@@ -19,19 +19,30 @@ public sealed partial class Project
     // follow the original take through ripple cuts, copies and speed changes.
     public List<MarkerLabel> MarkerLabels { get; set; } = [];
 
-    internal IEnumerable<PresentedMarker> VisibleMarkers()
+    internal IEnumerable<PresentedMarker> VisibleMarkers(bool labels = true)
     {
         double start = 0;
-        var names = MarkerLabels.ToLookup(v => (v.SourceId, v.Time));
+        var names = labels && MarkerLabels.Count > 0 ? MarkerLabels.ToLookup(v => (v.SourceId, v.Time)) : null;
+        var tables = new Dictionary<Guid, double[]>();
         foreach (var clip in Clips)
         {
             if (!clip.Frozen)
-                foreach (double time in (Source(clip)?.Markers ?? Markers).Order())
+            {
+                if (!tables.TryGetValue(clip.SourceId, out var times))
+                    tables[clip.SourceId] = times = (Source(clip)?.Markers ?? Markers).Order().ToArray();
+                int lo = 0, hi = times.Length;
+                while (lo < hi)
                 {
-                    if (time < clip.Start || time >= clip.End) continue;
-                    yield return new(clip.SourceId, time, start + (time - clip.Start) / clip.Speed,
-                        names[(clip.SourceId, time)].LastOrDefault()?.Name ?? "");
+                    int mid = (lo + hi) / 2;
+                    if (times[mid] < clip.Start) lo = mid + 1; else hi = mid;
                 }
+                for (int i = lo; i < times.Length && times[i] < clip.End; i++)
+                {
+                    double time = times[i];
+                    yield return new(clip.SourceId, time, start + (time - clip.Start) / clip.Speed,
+                        names?[(clip.SourceId, time)].LastOrDefault()?.Name ?? "");
+                }
+            }
             start += clip.Length;
         }
     }

@@ -7,7 +7,7 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
-    sealed record DragSession(UIElement Owner, Project Project, double Playhead, Action Restore);
+    sealed record DragSession(UIElement Owner, Project Project, double Playhead, double StartX, Action Restore);
     DragSession? timelineDrag;
     bool ShouldSnap => snapEnabled && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
 
@@ -16,7 +16,7 @@ internal sealed partial class Editor
     bool BeginTimelineDrag(UIElement handle, Action restore)
     {
         if (doc == null || operation != null || timelineDrag != null) { restore(); return false; }
-        var active = timelineDrag = new(handle, doc, seek.Value, restore);
+        var active = timelineDrag = new(handle, doc, seek.Value, Mouse.GetPosition(timelineScroll).X, restore);
         handle.LostMouseCapture += LostTimelineMouse;
         if (handle.CaptureMouse()) return timelineDrag == active;
         CancelTimelineDrag();
@@ -32,6 +32,7 @@ internal sealed partial class Editor
     void ReleaseTimelineDrag(UIElement owner)
     {
         if (timelineDrag?.Owner != owner) return;
+        StopEdgePan();
         timelineDrag = null;
         owner.LostMouseCapture -= LostTimelineMouse;
         if (owner.IsMouseCaptured) owner.ReleaseMouseCapture();

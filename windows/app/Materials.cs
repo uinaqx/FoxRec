@@ -20,6 +20,7 @@ internal static class Materials
         var views = SwiftViews.Shared;
         string? key = scene.Material;
         double alpha = Math.Clamp(scene.MaterialOpacity, 0, 1), scale = Math.Clamp(scene.MaterialScale, .5, 5);
+        if (key is not null && key.StartsWith("wash-", StringComparison.Ordinal) && Wallpaper.Draw(canvas, w, h, key)) return;
         if (key == "auroraFluid")
         {
             using var baseGradient = SKShader.CreateLinearGradient(new(0, h), new(w, 0), [new(6, 22, 51), new(4, 7, 19)], null, SKShaderTileMode.Clamp);
@@ -127,22 +128,8 @@ internal sealed partial class Editor
 
         if (materialKey == "壁纸")
         {
-            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Web", "Wallpaper");
-            var files = Directory.Exists(root) ? Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
-                .Where(p => Path.GetExtension(p).ToLowerInvariant() is ".jpg" or ".png").OrderBy(p => p).Take(9) : [];
-            foreach (string path in files)
-            {
-                if (!materialThumbs.TryGetValue(path, out var pic))
-                {
-                    try { var img = new BitmapImage(); img.BeginInit(); img.CacheOption = BitmapCacheOption.OnLoad; img.DecodePixelWidth = 180; img.UriSource = new Uri(path); img.EndInit(); img.Freeze(); pic = img; materialThumbs[path] = pic; }
-                    catch (IOException) { continue; } catch (NotSupportedException) { continue; }
-                }
-                string asset = "wallpaper-" + Path.GetFileName(Path.GetDirectoryName(path)) + "-" + Path.GetFileName(path);
-                Tile(Path.GetFileNameWithoutExtension(path), pic, scene.BackgroundImage == asset, false, () =>
-                {
-                    try { File.Copy(path, Path.Combine(doc!.Folder, asset), true); edit(() => { scene.BackgroundImage = asset; scene.Material = null; }); } catch (Exception ex) { Error(ex); }
-                });
-            }
+            wrap.Children.Remove(grid);
+            wrap.Children.Add(WallpaperShelf(scene, edit));
         }
         else if (materialKey is "网格" or "动效")
         {
@@ -157,7 +144,7 @@ internal sealed partial class Editor
                 }
                 Tile(SwiftViews.Local(item.Label), pic, scene.Material == item.Name, dyn, () => edit(() => { scene.Material = item.Name; scene.BackgroundImage = null; }));
             }
-            if (scene.Material != null)
+            if (scene.Material != null && !scene.Material.StartsWith("wash-", StringComparison.Ordinal))
             {
                 var scaleSlider = DS.BarSlider(L.Text("图案大小", "Pattern scale"), scene.MaterialScale, .5, 5, .05, v => v.ToString("0.##") + "×", v => CommitScene(() => scene.MaterialScale = v), insideTile: true, onPreview: v => PreviewScene(() => scene.MaterialScale = v));
                 scaleSlider.Margin = new Thickness(0, 10, 0, 8);

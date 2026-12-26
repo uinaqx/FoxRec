@@ -24,25 +24,42 @@ internal sealed class RecorderIsland : Window
     readonly Func<Window, bool> open;
     readonly Action showLibrary;
     readonly Func<Window, bool>? recent;
-    readonly Action? importVideo, importDog, sample;
+    readonly Action? importVideo, importDog, sample, practice;
     readonly Action openSettings;
     static readonly string[] modes = [.. views.Modes, "camera", "mirror"];
     string mode;
     Popup? popover;
+    internal FrameworkElement? QuickSettings => popover is { IsOpen: true } ? popover.Child as FrameworkElement : null;
+    bool openingSettings;
     GuidedTour? guide;
-    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null, Func<Window, bool>? recent = null)
+    public RecorderIsland(Func<RecorderIsland, string, int, int, bool> begin, Func<Window, bool> open, Action showLibrary, Action openSettings, Action? importVideo = null, Action? importDog = null, Action? sample = null, Func<Window, bool>? recent = null, Action? practice = null)
     {
         this.recent = recent;
+        this.practice = practice;
         this.importVideo = importVideo; this.importDog = importDog; this.sample = sample;
         this.begin = begin; this.open = open; this.showLibrary = showLibrary; this.openSettings = openSettings;
         mode = SettingsStore.ReadPreference(modeFile, views.Modes[0]);
         if (!modes.Contains(mode)) mode = views.Modes[0];
         Configure(this); Title = "FoxRec";
         Loaded += (_, _) => Locate(this);
+        // Windows rounds the native window position to physical pixels.
+        // Adding a delta to that rounded value on every animation frame
+        // gradually walks the bar away from its starting position.
+        double center = double.NaN, placedLeft = double.NaN;
+        SizeChanged += (_, e) =>
+        {
+            if (!IsLoaded || e.PreviousSize.Width <= 0 || !e.WidthChanged || !double.IsFinite(Left)) return;
+            // Rebase after moving the bar by hand or changing displays.
+            if (!double.IsFinite(placedLeft) || Math.Abs(Left - placedLeft) > 1)
+                center = Left + e.PreviousSize.Width / 2;
+            placedLeft = center - e.NewSize.Width / 2;
+            Left = placedLeft;
+        };
         Closed += (_, _) => Dismiss();
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.F1) { Dismiss(); StartGuide(); e.Handled = true; }
+            if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) { ShowSettings(); e.Handled = true; }
+            else if (e.Key == Key.F1) { Dismiss(); StartGuide(); e.Handled = true; }
             else if (e.Key == Key.Escape)
             {
                 if (guide?.Open == true) guide.Stop();
@@ -57,17 +74,17 @@ internal sealed class RecorderIsland : Window
     {
         UpdateLayout();
         if (FindButton(this, "recorder.source") is not Button source ||
-            FindButton(this, "microphone") is not Button inputs || FindButton(this, "destination") is not Button save) return;
+            FindButton(this, "microphone") is not Button inputs || FindButton(this, "recorder.settings") is not Button save) return;
         (guide ??= new(this)).Start([
             new(source, "film", Text("选择录制范围", "Choose what to capture"),
                 Text("单击这里或滚动鼠标，在显示器、窗口、区域、仅摄像头和投屏窗口之间切换。",
                     "Click or scroll here for a display, window, region, camera or mirrored mobile window."), PlacementMode.Top),
             new(inputs, "microphone", Text("选择声音与摄像头", "Choose inputs"),
-                Text("每个输入都能单独开启和选设备。系统声音会录下所选输出设备播放的全部声音。",
-                    "Choose each device independently. System audio includes everything playing on the selected output."), PlacementMode.Top),
+                Text("每个输入都能单独开启和选设备。录窗口时，系统声音可只选当前应用。",
+                    "Choose each device independently. For a window, you can record just its application's audio."), PlacementMode.Top),
             new(save, "folder", Text("设置保存位置", "Set the project folder"),
-                Text("打开设置选择保存位置和帧率，也可试用示例副本。点红色按钮开始录制，按 F1 重看引导。",
-                    "Choose a project folder, adjust frame rate or try a sample. The red button starts recording. F1 replays this tour."), PlacementMode.Top)
+                Text("点齿轮设置保存位置和帧率。点「…」打开项目或练习拖动和运镜，点红色按钮录制。按 F1 重看引导。",
+                    "Use the gear for the project folder and frame rate. Click … to open a project or practice moving and zooming. Click red to record. F1 replays this tour."), PlacementMode.Top)
         ], remember ? () => SettingsStore.FinishTour(true) : null);
     }
     internal GuidedTour? ActiveGuide => guide;
@@ -92,7 +109,7 @@ internal sealed class RecorderIsland : Window
         surface.SizeChanged += (_, _) => { double r = Math.Min(surface.ActualWidth, surface.ActualHeight) / 2; if (r > 0) surface.CornerRadius = new CornerRadius(r); };
         return surface;
     }
-    void Render()
+    FrameworkElement Toolbar()
     {
         string sourceName = mode == "mirror" ? "投屏窗口" : "仅摄像头";
         ViewNode ExtraSource(ViewNode n)
@@ -106,18 +123,52 @@ internal sealed class RecorderIsland : Window
             };
         }
         var setup = mode is "camera" or "mirror" ? ExtraSource(views.Setup["display"][mode == "camera" ? Inputs | 4 : Inputs]) : views.Setup[mode][Inputs];
-        Content = Shell(views.Draw(setup, new() { Invoke = Act, Drag = DragMove }));
+        // Keep the source ellipsis menu and give Settings a separate, permanent hit target.
+        ViewNode WithSettings(ViewNode node) => node.Id == "destination"
+            ? new ViewNode { Kind = "row", Children = [
+                new ViewNode { Kind = "button", Id = "recorder.settings", Label = Text("设置", "Settings"),
+                    Numbers = new() { ["width"] = 40, ["height"] = 44 },
+                    Children = [new ViewNode { Kind = "ink", Value = "secondary", Children = [views.Icons["settings"]] }] }, node] }
+            : node with { Children = node.Children.Select(WithSettings).ToArray() };
+        var toolbar = views.Draw(WithSettings(setup), new() { Invoke = Act, Drag = DragMove });
+        if (FindButton(toolbar, "recorder.settings") is { } gear)
+        {
+            AutomationProperties.SetAcceleratorKey(gear, "Ctrl+,");
+            gear.ToolTip = Text("设置   Ctrl+,", "Settings   Ctrl+,");
+        }
+        return toolbar;
+    }
+    void Render()
+    {
+        double oldWidth = IsLoaded && Content is Border previous ? previous.ActualWidth : 0;
+        var shell = Shell(Toolbar());
+        SurfaceMotion.FitIsland(shell, oldWidth);
+        Content = shell;
     }
     void Dismiss() { guide?.Stop(); if (popover != null) popover.IsOpen = false; popover = null; }
+    void ShowSettings()
+    {
+        Dismiss();
+        if (openingSettings) return;
+        // A native popup releases mouse capture and activation after its click returns.
+        openingSettings = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, (Action)(() =>
+        {
+            try { if (IsVisible) openSettings(); }
+            finally { openingSettings = false; }
+        }));
+    }
     void Act(string id, Button anchor, int step)
     {
         Dismiss();
+        if (id == "recorder.settings") { ShowSettings(); return; }
         if (id == "recorder.source")
         {
             mode = modes[(Array.IndexOf(modes, mode) + step + modes.Length) % modes.Length];
             SettingsStore.WritePreference(modeFile, mode);
             Render();
             var wheel = FindButton((DependencyObject)Content, "recorder.source"); wheel?.Focus();
+            if (wheel?.Content is FrameworkElement title) SurfaceMotion.Reveal(title, step, vertical: true);
             return;
         }
         if (id == "recorder.start")
@@ -125,7 +176,36 @@ internal sealed class RecorderIsland : Window
             if (begin(this, mode, Fps, mode == "camera" ? Inputs | 4 : Inputs)) Close();
             return;
         }
+        var viewport = new ScrollViewer
+        {
+            MaxHeight = Math.Max(150, SystemParameters.WorkArea.Height - Math.Max(80, ActualHeight) - 54),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Focusable = false
+        };
+        var shell = SwiftViews.Surface(viewport, 16);
+        shell.BorderBrush = SwiftViews.ColorBrush("#1E000000"); shell.BorderThickness = new Thickness(0.75);
+        shell.Effect = DS.SoftShadow(16, 4, .14); shell.Margin = new Thickness(10, 8, 10, 10);
+        var menu = popover = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Top, VerticalOffset = -2, StaysOpen = false, AllowsTransparency = true, Child = shell };
+        shell.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); anchor.Focus(); }
+            else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; ShowSettings(); }
+        };
+        FillOptions(id, anchor, viewport);
+        menu.IsOpen = true;
+    }
+    void FillOptions(string id, Button anchor, ScrollViewer viewport)
+    {
         var panel = new StackPanel { Width = 268, Margin = new Thickness(14, 12, 14, 12) };
+        void Update(string selected)
+        {
+            double position = viewport.VerticalOffset;
+            bool restoreFocus = viewport.IsKeyboardFocusWithin;
+            FillOptions(id, anchor, viewport);
+            viewport.UpdateLayout();
+            viewport.ScrollToVerticalOffset(position);
+            if (restoreFocus && FindButton(viewport, selected) is { } active) active.Focus();
+        }
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 10) };
         string iconName = id switch { "microphone" => "microphone", "camera" => "camera", "system-audio" => "speaker", _ => "settings" };
         var ic = views.Icon(iconName, 15, DS.PrimaryText); ic.Margin = new Thickness(0, 0, 7, 0);
@@ -143,14 +223,36 @@ internal sealed class RecorderIsland : Window
                 {
                     int cur = Inputs;
                     Inputs = enabled ? cur | bit : cur & ~bit;
-                    Dismiss(); Render();
+                    // Replacing the window content would detach the open popup.
+                    var replacement = Toolbar();
+                    replacement.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    if (FindButton(replacement, id) is { } fresh)
+                    {
+                        var face = fresh.Content; fresh.Content = null;
+                        anchor.Content = face;
+                    }
                 })
             };
             if (bit == 4 && mode == "camera") panel.Children.Add(DS.Text(Text("当前使用摄像头作为主画面", "Camera is the main video source"), 12));
             else panel.Children.Add(card);
-            var picker = CaptureDevices.Picker(bit);
-            picker.Margin = new Thickness(0, 8, 0, 0);
-            panel.Children.Add(picker);
+            bool windowAudio = bit == 1 && mode is "window" or "mirror";
+            if (windowAudio)
+            {
+                var scope = DS.Segmented([(false, Text("全部系统声音", "All system audio"), (string?)null),
+                    (true, Text("所选窗口应用", "Selected app"), null)], SettingsStore.WindowAudioOnly, v =>
+                {
+                    SettingsStore.WindowAudioOnly = v;
+                    Update(v ? Text("所选窗口应用", "Selected app") : Text("全部系统声音", "All system audio"));
+                });
+                scope.Margin = new Thickness(0, 8, 0, 0);
+                panel.Children.Add(scope);
+            }
+            if (!windowAudio || !SettingsStore.WindowAudioOnly)
+            {
+                var picker = CaptureDevices.Picker(bit);
+                picker.Margin = new Thickness(0, 8, 0, 0);
+                panel.Children.Add(picker);
+            }
             if (bit == 4)
             {
                 var studio = DS.PillButton(Text("取景与画面设置…", "Camera studio…"), () =>
@@ -165,7 +267,8 @@ internal sealed class RecorderIsland : Window
             {
                 "microphone" => Text("独立保存为 mic.wav，可在编辑器调节音量", "Saved as mic.wav; adjustable in editor"),
                 "camera" => Text("独立保存为 camera.mp4，支持画中画布局", "Saved as camera.mp4 for PiP layout"),
-                _ => Text("通过 WASAPI 环回录制系统声音", "Captures desktop audio via WASAPI loopback")
+                _ when windowAudio && SettingsStore.WindowAudioOnly => CaptureDevices.ApplicationAudioHint,
+                _ => Text("录制所选输出设备播放的所有声音。", "Captures all audio playing on the chosen output.")
             }, 11, DS.TertiaryText);
             hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new Thickness(2, 8, 2, 0);
             if (mode != "camera" || bit != 4) panel.Children.Add(hint);
@@ -174,16 +277,35 @@ internal sealed class RecorderIsland : Window
         {
             var fpsSeg = DS.Segmented([(30, "30 FPS", (string?)null), (60, "60 FPS", (string?)null)], Fps, v =>
             {
-                Fps = v; Dismiss();
+                Fps = v; Update(v + " FPS");
             });
             fpsSeg.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(fpsSeg);
+            if (mode != "camera")
+            {
+                bool desktop = mode is not ("window" or "mirror") && SettingsStore.CompatibilityCapture;
+                var cadence = DS.ToggleRow(desktop ? Text("合并静止帧", "Merge still frames") : Text("跟随源画面", "Source timing"),
+                    SettingsStore.SourceTiming, v => SettingsStore.SourceTiming = v);
+                cadence.Margin = new Thickness(6, 0, 6, 6);
+                cadence.ToolTip = desktop
+                    ? Text("按桌面采样时刻合并相同画面。静止时保留少量恢复帧。",
+                        "Merges identical desktop samples and keeps occasional recovery frames.")
+                    : Text("合并相同帧，按源画面时刻保存。导出时再选择固定帧率。",
+                    "Combines identical frames and uses source timing. Choose a fixed rate at export.");
+                panel.Children.Add(cadence);
+                var half = DS.ToggleRow(Text("录屏宽高减半", "Half-size recording"), SettingsStore.HalfCapture,
+                    v => SettingsStore.HalfCapture = v);
+                half.ToolTip = Text("保留完整选区，将 3840 × 2160 录为 1920 × 1080。录制后无法还原原始清晰度。",
+                    "Keeps the entire area. Records 3840 × 2160 as 1920 × 1080. Original detail cannot be restored later.");
+                half.Margin = new Thickness(6, 0, 6, 6);
+                panel.Children.Add(half);
+            }
             var countdown = DS.ToggleRow(Text("3 秒倒计时", "3-second countdown"), SettingsStore.Countdown, enabled => SettingsStore.Countdown = enabled);
             countdown.Margin = new Thickness(6, 0, 6, 8);
             panel.Children.Add(countdown);
             var motionSeg = DS.Segmented([(false, Text("自动运镜", "Auto motion"), (string?)null), (true, Text("手动模式", "Manual"), (string?)null)], SettingsStore.ManualMotionMode, v =>
             {
-                SettingsStore.ManualMotionMode = v; Dismiss();
+                SettingsStore.ManualMotionMode = v; Update(v ? Text("手动模式", "Manual") : Text("自动运镜", "Auto motion"));
             });
             motionSeg.Margin = new Thickness(0, 0, 0, SettingsStore.ManualMotionMode ? 4 : 10);
             if (mode != "camera") panel.Children.Add(motionSeg);
@@ -198,13 +320,14 @@ internal sealed class RecorderIsland : Window
                 var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var g = views.Icon(icon, 14, DS.SecondaryText); g.Margin = new Thickness(0, 0, 9, 0);
                 row.Children.Add(g); row.Children.Add(DS.Text(name, 13, DS.PrimaryText, FontWeights.Medium));
-                var b = SwiftViews.Hit(name, "popover." + name, new Border { Height = 32, Padding = new Thickness(8, 0, 8, 0), Child = row }, _ => { Dismiss(); action(); });
+                var b = SwiftViews.Hit(name, icon == "settings" ? "popover.settings" : "popover." + name, new Border { Height = 32, Padding = new Thickness(8, 0, 8, 0), Child = row }, _ => { Dismiss(); action(); });
                 b.HorizontalContentAlignment = HorizontalAlignment.Left;
                 panel.Children.Add(b);
             }
             AddItem("folder", Text("打开项目…", "Open project…"), () => { if (open(this)) Close(); });
             if (importVideo != null) AddItem("plus", Text("从视频新建项目…", "New from video…"), () => { showLibrary(); Close(); importVideo(); });
             if (importDog != null) AddItem("download", Text("导入 DogSC 工程…", "Import DogSC project…"), () => { showLibrary(); Close(); importDog(); });
+            if (practice != null) AddItem("zoom", Text("练习拖动和运镜", "Practice moving and zooming"), () => { showLibrary(); Close(); practice(); });
             if (sample != null) AddItem("play", Text("打开示例副本", "Try a sample project"), () => { showLibrary(); Close(); sample(); });
             AddItem("pencil", Text("准备提词稿…", "Prepare script…"), () =>
             {
@@ -217,17 +340,13 @@ internal sealed class RecorderIsland : Window
                 else if (recent(this)) Close();
             });
             AddItem("folder", Text("打开录制目录", "Open recordings folder"), () => FileLocations.OpenFolder(SettingsStore.ProjectsFolder));
-            AddItem("settings", Text("设置…", "Settings…"), () => openSettings());
+            AddItem("settings", Text("设置…", "Settings…"), ShowSettings);
             AddItem("info", Text("录制分步引导   F1", "Recorder tour   F1"), () => StartGuide());
             AddItem("globe", English ? "简体中文" : "English", () => { Toggle(); Render(); });
             panel.Children.Add(new Border { Height = 1, Background = DS.Hairline, Margin = new Thickness(4, 4, 4, 4) });
             AddItem("close", Text("关闭", "Close"), Close);
         }
-        var shell = SwiftViews.Surface(panel, 16);
-        shell.BorderBrush = SwiftViews.ColorBrush("#1E000000"); shell.BorderThickness = new Thickness(0.75);
-        shell.Effect = DS.SoftShadow(16, 4, .14); shell.Margin = new Thickness(10, 8, 10, 10);
-        popover = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Top, VerticalOffset = -2, StaysOpen = false, AllowsTransparency = true, Child = shell };
-        popover.IsOpen = true;
+        viewport.Content = panel;
     }
     internal static Button? FindButton(DependencyObject? root, string id)
     {
@@ -250,14 +369,15 @@ internal sealed partial class Editor
         if (island != null) { island.Activate(); return; }
         if (!FlushSave()) return;
         FloatingMemo.Current?.Close();
-        PausePlayer(); if (IsVisible) Hide();
+        PausePlayer(); if (IsVisible) { RememberPlacement(); Hide(); }
         island = new RecorderIsland(StartTake, owner =>
         {
             var file = new Microsoft.Win32.OpenFileDialog { Filter = "FoxRec (*.foxrec;*.dogscwin)|*.foxrec;*.dogscwin" };
             if (file.ShowDialog(owner) != true) return false;
             try { if (ReadOrRecover(owner, file.FileName) is not { } p) return false; Show(); Load(p); Activate(); return true; }
             catch (Exception ex) { MessageBox.Show(owner, ex.Message, "FoxRec"); return false; }
-        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC, ExamplePath() == null ? null : OpenExample, BrowseRecent);
+        }, () => { Show(); Chrome(); if (doc == null) Empty(); else Refresh(); Activate(); }, OpenSettings, ImportNewVideo, PickDogSC,
+            ExamplePath() == null ? null : OpenExample, BrowseRecent, ExamplePath() == null ? null : OpenPractice);
         island.Closed += (_, _) => { island = null; if (!recording && !IsVisible) { if (doc == null) Close(); else { Show(); Activate(); } } };
         var current = island;
         current.Show();

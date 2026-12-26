@@ -6,10 +6,32 @@ using System.Threading;
 
 namespace DogSC;
 
-internal readonly record struct ExportProfile(bool Hevc, int Quality, bool Hardware = false)
+// Saved with the edit, never with device-specific encoder capabilities.
+public sealed record VideoOutput(int Height = 0, int Fps = 60, bool Hevc = false, int Quality = 1, bool Variable = false)
+{
+    internal VideoOutput Valid() => this with
+    {
+        Height = Height is 720 or 1080 or 1440 or 2160 ? Height : 0,
+        Fps = Fps is 30 or 60 ? Fps : 60,
+        Quality = Quality is >= 0 and <= 2 ? Quality : 1
+    };
+}
+
+internal readonly record struct ExportProfile(bool Hevc, int Quality, bool Hardware = false, bool Variable = false)
 {
     internal static ExportProfile Default => new(false, 1);
     internal const int AudioRate = 192_000;
+
+    // DogSC ExportSettings.outputDimensions. This is an output adaptation,
+    // so changing the codec back to HEVC keeps the original canvas intact.
+    internal (int Width, int Height) Dimensions(Project project, int height)
+    {
+        var (w, h) = project.Size(height);
+        int edge = Math.Max(w, h);
+        if (Hevc || edge <= 4096) return (w, h);
+        int Fit(int value) => Math.Max(2, 2 * (int)Math.Round(value * 2048d / edge, MidpointRounding.AwayFromZero));
+        return (Fit(w), Fit(h));
+    }
 
     // DogSC RecorderCore/ExportPolicy.swift. The same policy drives the
     // inspector estimate and the bit budget given to x264/x265.
@@ -97,44 +119,62 @@ internal static partial class Media
         var work = Directory.CreateTempSubdirectory("FoxRec-");
         try
         {
-            string audio = audioOnly ? temp : Path.Combine(work.FullName, "mix.m4a");
-            int total = Math.Max(1, (int)Math.Round(interval.Duration * fps));
-            double duration = audioOnly ? interval.Duration : total / (double)fps;
-            AudioMix.Render(p, audio, work.FullName, duration, ct, interval.Start);
+            int total = audioOnly ? 0 : interval.FrameCount(p, fps);
+            double duration = audioOnly ? interval.Duration : Math.Min(interval.Duration, total / (double)fps);
+            if (audioOnly) AudioMix.Render(p, temp, work.FullName, duration, ct, interval.Start);
             ct.ThrowIfCancellationRequested();
             progress(audioOnly ? .95 : .03);
             if (!audioOnly)
             {
-                var (w, h) = p.Size(height);
+                var audio = AudioMix.ForVideo(p, work.FullName, duration, ct, interval.Start);
+                var (w, h) = profile.Dimensions(p, height);
                 int bitrate = profile.VideoRate(w, h, fps);
-                bool staticMovie = total > 1 && p.Clips.Count == 1 && CanHold(p, p.Clips[0]);
-                var filter = "scale=out_color_matrix=bt709";
-                if (staticMovie) filter += $",tpad=stop_mode=clone:stop={total - 1}";
+                bool staticMovie = p.Clips.Count == 1 && HoldRange(p, p.Clips[0], interval.Start, total, fps);
                 string hardware = profile.Hardware ? HardwareEncoder.Select(profile.Hevc, w, h, fps, ct) : "";
                 void Encode(string device)
                 {
                     bool accelerated = device.Length > 0;
                     string codec = accelerated ? device : profile.Hevc ? "libx265" : "libx264";
                     reportEncoder?.Invoke(codec);
-                    var args = RawInput(w, h, fps);
-                    args.AddRange(["-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy", "-c:v", codec]);
+                    var pixels = PixelPipe.Create(w, h, accelerated);
+                    VariableVideo? variable = profile.Variable
+                        ? new(pixels ?? throw new IOException(L.Text("合并相同帧需要完整的 FoxRec 像素组件。",
+                            "VFR export requires the FoxRec pixel library.")), fps) : null;
+                    List<string> args = variable == null ? RawInput(w, h, fps, pixels) :
+                        ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "matroska",
+                            "-probesize", "32", "-analyzeduration", "1", "-colorspace", "bt709", "-color_range", "tv", "-i", "pipe:0"];
+                    args.AddRange(audio);
+                    args.AddRange(["-c:v", codec]);
                     if (accelerated) args.AddRange(HardwareEncoder.Options(device));
                     else
                     {
-                        args.AddRange(["-threads", Math.Clamp(Environment.ProcessorCount, 2, 12).ToString(), "-preset", "veryfast"]);
+                        args.AddRange(["-threads:v", Math.Clamp(Environment.ProcessorCount, 2, 12).ToString(), "-preset", "veryfast"]);
                         if (profile.Hevc) args.AddRange(["-x265-params", "pools=4:frame-threads=2:log-level=error"]);
+                        // Every picture in this stream is the same. Keep the
+                        // normal transform, CABAC and key-frame interval but
+                        // skip scene detection and temporal lookahead.
+                        else if (staticMovie) args.AddRange(["-x264-params",
+                            "bframes=0:scenecut=0:rc-lookahead=0:mbtree=0:weightp=0"]);
                     }
+                    var filters = new List<string>();
+                    if (pixels == null) filters.Add("scale=out_color_matrix=bt709");
+                    bool pad = staticMovie && variable == null;
+                    if (pad) filters.Add($"tpad=stop_mode=clone:stop={total - 1}");
+                    if (variable != null) args.AddRange(["-fps_mode:v", "passthrough", "-enc_time_base:v", $"1:{fps}",
+                        "-video_track_timescale", "60000", "-bf:v", "0"]);
+                    if (filters.Count > 0) args.AddRange(["-vf", string.Join(",", filters)]);
                     args.AddRange(["-b:v", bitrate.ToString(), "-pix_fmt", accelerated ? "nv12" : "yuv420p",
-                        "-vf", filter, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
+                        "-colorspace", "bt709", "-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709"]);
                     if (profile.Hevc) args.AddRange(["-tag:v", "hvc1"]);
                     args.AddRange(["-movflags", "+faststart", temp]);
-                    EncodePipe(p, args, w, h, interval.Start, staticMovie ? 1 : total, fps, ct, staticMovie ? _ => { } : progress);
+                    EncodePipe(p, args, w, h, interval.Start, pad ? 1 : total, fps, ct, pad ? _ => { } : progress, pixels, variable);
+                    variable?.Verify(temp, ct);
                 }
                 try { Encode(hardware); }
                 catch (IOException) when (hardware.Length > 0 && !ct.IsCancellationRequested)
                 {
                     // The driver can reject a real stream even after the probe.
-                    // Restart only the temporary video, retaining the same mix.
+                    // Reuse the exact same audio graph or multi-batch mix.
                     progress(.03);
                     Encode("");
                 }

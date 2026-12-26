@@ -245,7 +245,7 @@ internal sealed partial class Editor
             Math.Clamp(value + .03, Math.Min(.5, size / 2), Math.Max(.5, 1 - size / 2));
         var copy = source.CopyForSnapshot() with
         {
-            Id = Guid.NewGuid(), DetachedAudio = null, MainGroup = null,
+            Id = Guid.NewGuid(), DetachedAudio = null, MainGroup = null, AudioOrigin = null,
             X = Shift(source.X, source.Size), Y = Shift(source.Y, source.Height),
             Keys = source.Keys?.Select(k => k with { X = Shift(k.X, k.Size), Y = Shift(k.Y, k.Height) }).ToArray()
         };

@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('wgc','gdi')][string]$Mode,
     [switch]$WithEncoder,
-    [switch]$Rapid
+    [switch]$Rapid,
+    [switch]$SourceTiming
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -13,8 +14,13 @@ $dir = "$env:RUNNER_TEMP/soak"
 $app = "$env:CAPTURE_BIN/FoxRec.Capture.exe"
 $seconds = if ($Rapid) { 180 } elseif ($WithEncoder) { 600 } else { 3600 }
 $options = @()
+if ($Mode -eq 'gdi' -and $env:FOXREC_QA_DESKTOP_TIMING -eq '1') { $options += '--desktop-timing' }
+if ($SourceTiming) {
+    $env:FOXREC_QA_60 = '1'
+    $options += '--fps60'
+}
 if ($Rapid) {
-    if ($Mode -ne 'gdi' -or $WithEncoder) { throw 'Rapid changes are a separate GDI test.' }
+    if ($WithEncoder) { throw 'Rapid changes are a separate test.' }
     $env:FOXREC_QA_RAPID_CHART = '1'
     $options += '--rapid'
 }

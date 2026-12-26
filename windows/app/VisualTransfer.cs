@@ -11,7 +11,15 @@ using static DogSC.L;
 
 namespace DogSC;
 
-public sealed record MainTrackLink(Guid SourceId, Guid Group, Scene Scene, string AssetFile, bool PrimaryCamera = false);
+public sealed record MainTrackLink(Guid SourceId, Guid Group, Scene Scene, string AssetFile, bool PrimaryCamera = false)
+{
+    // DogSC can save the previous main-track look on an overlay before
+    // Windows has normalized that image, animation or movie as a source.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StyleOnly { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PlainInsert { get; init; }
+}
 
 public sealed partial record Layer
 {
@@ -36,14 +44,18 @@ public sealed partial class Project
 
     internal Layer[] VisualCompanions(Clip clip, double at)
     {
-        if (clip.OverlayOrigin == null) return [];
         var result = new List<Layer>();
         foreach (var layer in Layers)
         {
-            if (layer.MainGroup != clip.Group && clip.OverlayOrigin.DetachedAudio != layer.Id) continue;
+            if (layer.MainGroup != clip.Group && clip.OverlayOrigin?.DetachedAudio != layer.Id) continue;
             double a = Math.Max(at, layer.Start), b = Math.Min(at + clip.Length, layer.End);
             if (b <= a) continue;
-            result.Add(layer with { Start = a - at, End = b - at, Offset = layer.Sample(a) });
+            result.Add(layer with
+            {
+                Start = a - at, End = b - at, Offset = layer.Sample(a),
+                FadeIn = Math.Max(0, layer.FadeIn - (a - layer.Start)),
+                FadeOut = Math.Max(0, layer.FadeOut - (layer.End - b))
+            });
         }
         return [..result];
     }
@@ -51,11 +63,11 @@ public sealed partial class Project
     internal void PasteCompanions(int index, Layer[] companions)
     {
         var clip = Clips[index];
-        if (clip.OverlayOrigin is not { } origin) return;
         double at = Begin(index);
         var ids = companions.ToDictionary(l => l.Id, _ => Guid.NewGuid());
         Guid? Remap(Guid? id) => id is Guid key && ids.TryGetValue(key, out var mapped) ? mapped : null;
-        Clips[index] = clip with { OverlayOrigin = origin with { Id = Guid.NewGuid(), DetachedAudio = Remap(origin.DetachedAudio) } };
+        if (clip.OverlayOrigin is { } origin)
+            Clips[index] = clip with { OverlayOrigin = origin with { Id = Guid.NewGuid(), DetachedAudio = Remap(origin.DetachedAudio) } };
         foreach (var layer in companions)
             Layers.Add(layer with
             {
@@ -95,7 +107,7 @@ public sealed partial class Project
         bool still = item.Kind != "video" || item.Frozen;
         Guid source;
         if (asset.RecordingId is Guid recording) source = recording;
-        else if (link != null && link.AssetFile == asset.File && Sources.Any(s => s.Id == link.SourceId))
+        else if (link is { StyleOnly: false } && link.AssetFile == asset.File && Sources.Any(s => s.Id == link.SourceId))
             source = link.SourceId;
         else if (item.Kind == "video")
         {
@@ -105,7 +117,7 @@ public sealed partial class Project
         }
         else source = batch.AddStill(item.Kind == "image" ? LayerFile(item) : null);
 
-        bool restore = link != null && link.SourceId == source;
+        bool restore = link != null && (link.StyleOnly ? asset.RecordingId == null && link.AssetFile == asset.File : link.SourceId == source);
         Guid group = restore ? link!.Group : Guid.NewGuid();
         var scene = restore ? link!.Scene with { } : new Scene { AutoZoom = false, Padding = 0, Shadow = false, Radius = 0 };
         if (item.Kind is "video" or "image") scene.Grade = item.Grade;
@@ -118,7 +130,7 @@ public sealed partial class Project
         double start = item.Kind == "video" && item.Frozen ? 0 : item.Offset;
         var insert = new Clip(start, start + duration * item.Speed, item.Speed, scene)
         {
-            SourceId = source, Group = group, PrimaryCamera = restore && link!.PrimaryCamera,
+            SourceId = source, Group = group, PrimaryCamera = restore && link!.PrimaryCamera, PlainInsert = restore && link!.PlainInsert,
             FreezeFrame = still ? item.Kind == "video" ? item.Offset : 0 : null,
             OverlayOrigin = item with { MainStyle = null }
         };
@@ -160,7 +172,7 @@ public sealed partial class Project
         if (asset == null)
         {
             var take = Source(clip);
-            asset = Assets.FirstOrDefault(a => a.RecordingId == clip.SourceId);
+            asset = Assets.FirstOrDefault(a => a.RecordingId == clip.SourceId && a.Kind == "video");
             if (asset == null)
             {
                 asset = new ProjectAsset(Guid.NewGuid(), take?.Name ?? DisplayTitle, "screen.mp4", "video",
@@ -171,11 +183,18 @@ public sealed partial class Project
         var basis = saved ?? new Layer { Kind = "video", AssetId = asset.Id, X = .76, Y = .73, Size = .38 };
         bool linked = asset.RecordingId != null;
         var detached = TakeDetached(saved);
-        var companion = Layers.FirstOrDefault(l => l.MainGroup == clip.Group && l.Start < at + clip.Length && l.End > at);
+        // A promoted asset can reuse its own embedded sound. A recording
+        // with edited DogSC audio may instead own several unrelated files.
+        // None of those files can stand in for the video or its framing.
+        var companion = saved == null ? null : Layers.FirstOrDefault(l => l.MainGroup == clip.Group &&
+            l.AssetId == saved.AssetId && l.Start < at + clip.Length && l.End > at);
+        var tracks = VisualCompanions(clip, at).Where(l => l.Kind == "audio" &&
+            l.MainGroup == clip.Group && l.Id != companion?.Id).ToArray();
         var overlay = basis with
         {
             Id = Guid.NewGuid(), AssetId = companion?.AssetId ?? asset.Id,
-            MainStyle = new(clip.SourceId, clip.Group, clip.Scene with { }, asset.File, clip.PrimaryCamera), MainGroup = null,
+            MainStyle = new(clip.SourceId, clip.Group, clip.Scene with { }, asset.File, clip.PrimaryCamera)
+                { PlainInsert = clip.PlainInsert }, MainGroup = null,
             Start = start, End = start + clip.Length, Speed = clip.Speed, Frozen = basis.Kind == "video" && clip.Frozen,
             Offset = basis.Kind == "video" ? clip.Sample(clip.Start) : clip.Start, DetachedAudio = detached?.Id,
             Grade = basis.Kind is "video" or "image" ? clip.Scene.Grade : basis.Grade,
@@ -188,6 +207,9 @@ public sealed partial class Project
         Clips.RemoveAt(index);
         ReconcileTiming(old);
         Layers.Add(overlay);
+        foreach (var track in tracks)
+            Layers.Add(track with { Id = Guid.NewGuid(), MainGroup = null, Start = start + track.Start,
+                End = start + track.End, DetachedAudio = null });
         PlaceDetached(detached, start - at);
         CompleteEdit();
         return overlay;
@@ -228,8 +250,10 @@ internal sealed partial class Editor
             stop.Token.ThrowIfCancellationRequested();
             if (doc != current) return;
             operation = null;
+            double previous = current.Length;
             ClearSecondarySelection();
             Change(() => current.Restore(next), index, retime: false);
+            if (at > previous) KeepTimeScale(previous);
             if (ReferenceEquals(current.Clips, next.Clips)) batch.Commit();
         }
         catch (OperationCanceledException) { }
@@ -240,7 +264,7 @@ internal sealed partial class Editor
     void Demote(int index, double? at = null)
     {
         if (doc == null || operation != null || index < 0 || index >= doc.Clips.Count) return;
-        if (doc.Length + .000001 < doc.Clips[index].Length * 2 || doc.Clips.Count == 1)
+        if (doc.Clips[index].IsGap || !doc.CanRemove(index) || doc.Length + .000001 < doc.Clips[index].Length * 2)
         {
             ShowToast(Text("剩余主轨不够长，请先缩短片段或追加视频。", "Trim this clip or add footage to the main track first."));
             return;

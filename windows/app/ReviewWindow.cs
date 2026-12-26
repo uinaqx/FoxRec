@@ -12,6 +12,7 @@ namespace DogSC;
 
 internal sealed partial class Editor
 {
+    FrameworkElement? reviewDisplay;
     // Keep a single video clock, mix, decoder pool and WriteableBitmap.
     // A dedicated window only presents the image on the editor's monitor.
     void FullScreenReview()
@@ -21,6 +22,7 @@ internal sealed partial class Editor
         var view = new Image { Stretch = Stretch.Uniform };
         view.SetBinding(Image.SourceProperty, new Binding("Source") { Source = still, Mode = BindingMode.OneWay });
         grid.Children.Add(view);
+        grid.Children.Add(StatisticsPanel(mirror: true));
         var popup = new Window
         {
             Owner = this, ShowInTaskbar = false, Title = Text("全屏预览", "Full-screen preview"),
@@ -45,6 +47,9 @@ internal sealed partial class Editor
         row.Children.Add(Tool("previousFrame", Text("上一帧", "Previous frame"), _ => StepFrame(-1)));
         row.Children.Add(action);
         row.Children.Add(Tool("nextFrame", Text("下一帧", "Next frame"), _ => StepFrame(1)));
+        var repeat = Tool("refresh", Text("循环播放选区或当前片段", "Loop range or clip") + " · Ctrl+L", _ => ToggleLoop());
+        AutomationProperties.SetAutomationId(repeat, "preview.loop.full");
+        row.Children.Add(repeat);
         var scrub = new Slider { Style = (Style)FindResource("TimelineScale"), Minimum = 0, Maximum = doc.Length,
             IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
         AutomationProperties.SetName(scrub, Text("预览进度", "Preview position")); row.Children.Add(scrub);
@@ -65,6 +70,7 @@ internal sealed partial class Editor
                 action.Content = views.Icon(playing ? "pause" : "play", 15.5, DS.SecondaryText);
                 moved = DateTime.UtcNow;
             }
+            repeat.Opacity = reviewLoop == null ? .6 : 1;
             bool hide = playing && !controls.IsMouseOver && DateTime.UtcNow - moved > TimeSpan.FromSeconds(2.2);
             controls.Visibility = hide ? Visibility.Hidden : Visibility.Visible;
             grid.Cursor = hide ? Cursors.None : Cursors.Arrow;
@@ -84,6 +90,11 @@ internal sealed partial class Editor
         popup.PreviewKeyDown += (_, e) =>
         {
             if (e.Key is Key.Escape or Key.F11) popup.Close();
+            else if (e.Key == Key.F && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            { if (!e.IsRepeat) TogglePreviewStats(); }
+            else if (e.Key == Key.C && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            { if (!e.IsRepeat) CopyCurrentFrame(); }
+            else if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.Control) { if (!e.IsRepeat) ToggleLoop(); }
             else if (e.Key == Key.Space) { if (!e.IsRepeat) Play(); }
             else if (e.Key is Key.Left or Key.Right) StepFrame(e.Key == Key.Left ? -1 : 1);
             else if (e.Key is Key.Home or Key.End) JumpTo(e.Key == Key.Home ? 0 : scrub.Maximum);
@@ -98,11 +109,12 @@ internal sealed partial class Editor
             if (e.ClickCount >= 2) popup.Close(); else Play();
             e.Handled = true;
         };
-        popup.Loaded += (_, _) => { popup.WindowState = WindowState.Maximized; Sync(); timer.Start(); };
+        popup.Loaded += (_, _) => { popup.WindowState = WindowState.Maximized; reviewDisplay = view; Sync(); timer.Start(); };
         try { popup.ShowDialog(); }
         finally
         {
             timer.Stop();
+            reviewDisplay = null;
             BindingOperations.ClearBinding(view, Image.SourceProperty);
             Focus();
         }

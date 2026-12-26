@@ -97,9 +97,17 @@ int wmain(int argc, wchar_t** argv) {
     }
     // The high-rate chart belongs only on disposable, non-user desktops.
     // Normal runs retain all pause tests and the five-second color cycle.
-    const bool rapid = GetEnvironmentVariableW(L"FOXREC_QA_RAPID_CHART", nullptr, 0) != 0 &&
+    // A length query can return one for a present but empty variable
+    // (the terminating NUL). Match the actual value used by the verifier.
+    auto enabled = [](const wchar_t* name) {
+        wchar_t value[2]{};
+        return GetEnvironmentVariableW(name, value, 2) == 1 && value[0] == L'1';
+    };
+    const bool rapid = enabled(L"FOXREC_QA_RAPID_CHART") &&
         GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) != 0;
     if (rapid) colorPeriod = scale / 8;
+    const bool highRate = enabled(L"FOXREC_QA_60");
+    const bool timed = wgc ? highRate : enabled(L"FOXREC_QA_DESKTOP_TIMING");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND window = nullptr;
     PROCESS_INFORMATION process{};
@@ -129,16 +137,17 @@ int wmain(int argc, wchar_t** argv) {
         if (!window) throw std::runtime_error("Could not create chart");
         UpdateWindow(window);
         draw(window, 0, false);
-        std::wstring statusName = L"Local\\FoxRec-status-qa-" + std::to_wstring(GetCurrentProcessId());
-        status.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 32, statusName.c_str());
+        std::wstring statusName = L"Local\\FoxRec-status-v2-qa-" + std::to_wstring(GetCurrentProcessId());
+        status.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 64, statusName.c_str());
         if (!status.mapping || GetLastError() == ERROR_ALREADY_EXISTS) throw std::runtime_error("Status mapping unavailable");
-        status.slots = static_cast<const volatile LONG*>(MapViewOfFile(status.mapping, FILE_MAP_READ, 0, 0, 32));
+        status.slots = static_cast<const volatile LONG*>(MapViewOfFile(status.mapping, FILE_MAP_READ, 0, 0, 64));
         if (!status.slots) throw std::runtime_error("Status view unavailable");
         LONG systemPeak = 0, micPeak = 0;
         auto command = L"\"" + app.wstring() + L"\" \"" + dest.wstring() + (wgc ? L"\" monitor " : L"\" desktop ") +
             std::to_wstring(reinterpret_cast<uintptr_t>(display)) + L" " + std::to_wstring(x) + L" " +
-            std::to_wstring(y) + L" 640 360 30 " + (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId()) +
-            L" \"\" \"\" \"\" h264 0 \"\" " + statusName;
+            std::to_wstring(y) + L" 640 360 " + (highRate ? L"60 " : L"30 ") +
+            (useAudio ? L"3 " : L"0 ") + std::to_wstring(GetCurrentProcessId()) +
+            L" \"\" \"\" \"\" h264 0 \"\" " + statusName + (timed ? L" 720 source" : L"");
         STARTUPINFOW start{sizeof(start)};
         if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                 nullptr, app.parent_path().c_str(), &start, &process)) throw std::runtime_error("Could not launch recorder");
@@ -192,7 +201,12 @@ int wmain(int argc, wchar_t** argv) {
             auto elapsed = now - epoch - paused;
             if (elapsed / (scale / 8) != frame) {
                 frame = elapsed / (scale / 8);
-                draw(window, elapsed, false);
+                // Even when its color is steady, the chart normally moves a
+                // progress marker every 125 ms. Deliberately leave it untouched
+                // for two seconds twice a minute to exercise recovery samples.
+                // Neither a 5 s color edge nor a pause can land in this span.
+                bool still = timed && !rapid && frame % 240 >= 16 && frame % 240 < 32;
+                if (!still) draw(window, elapsed, false);
                 if (frame % 480 == 0) std::cout << elapsed / scale << " s / " << seconds << " s" << std::endl;
                 if (frame % 80 == 0 || elapsed >= seconds * scale)
                     log << elapsed / 1e7 << ',' << (now - epoch) / 1e7 << ',' << paused / 1e7 << ',' << pauses << std::endl;
@@ -217,6 +231,13 @@ int wmain(int argc, wchar_t** argv) {
         auto m = status.slots;
         if (m[0] != 0x46525831 || m[1] < seconds || m[7] == 0 || m[6] <= 0)
             throw std::runtime_error("No live frame or storage data");
+        if (m[8] != (wgc ? 1 : 2) || m[9] <= 0 || m[9] > m[1] || m[10] < 0 ||
+            m[11] < 0 || m[12] < 0 || m[12] > 1000 || m[13] < 0)
+            throw std::runtime_error("Bad live frame cadence or resource counters");
+        if (m[15] != (timed ? 1 : 0) || m[14] <= 0 || m[14] > m[1])
+            throw std::runtime_error("Unexpected live timing mode or sample count");
+        std::cout << "Source updates " << m[9] << ", missed " << m[10] << ", queue drops " << m[11]
+            << ", recorder CPU " << m[12] * .1 << "%, working set " << m[13] << " MiB\n";
         std::cout << "Live frames " << m[1] << ", disk reports " << m[7] <<
             ", system peak " << systemPeak << ", mic peak " << micPeak <<
             ", packets " << m[4] << "/" << m[5] << "\n";

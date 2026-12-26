@@ -34,8 +34,17 @@ foreach ($locale in 'zh','en') {
     foreach ($state in 'completion','studio','prompter','recorder-island','settings','sound') {
         if ((Get-Item "$screens/snap-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
     }
-    foreach ($state in 'overview','dark','motion-curve','color','small-200dpi','opening','assistant','share','sticker') {
+    foreach ($state in 'overview','dark','motion-curve','wheel','color','small-200dpi','opening','assistant','share','sticker','wallpapers','frame','finder','original') {
         if ((Get-Item "$screens/snap-editor-$state.png").Length -lt 5000) { throw "Missing UI $locale/$state" }
+    }
+    $layouts = @{ 'wide'='1600x950'; 'overview'='1280x760'; 'small-200dpi'='1680x1200'; 'frame'='1400x872'; 'wheel'='1400x872' }
+    foreach ($state in $layouts.Keys) {
+        $bitmap = [System.Drawing.Bitmap]::new("$screens/snap-editor-$state.png")
+        try {
+            $geometry = "$($bitmap.Width)x$($bitmap.Height)"
+            if ($geometry -ne $layouts[$state]) { throw "Unexpected $locale/$state layout $geometry" }
+            Write-Host "PASS $locale/$state $geometry"
+        } finally { $bitmap.Dispose() }
     }
     foreach ($state in 'studio','prompter','settings','settings-recording','recorder-island','sound') {
         $bitmap = [System.Drawing.Bitmap]::new("$screens/snap-$state.png")

@@ -161,8 +161,8 @@ internal sealed partial class Editor
     void NewCaption()
     {
         if (doc == null || operation != null) return;
-        double start = Math.Min(seek.Value, Math.Max(0, doc.Length - .1));
-        double end = Math.Min(doc.Length, start + 2.5);
+        double start = future ?? Math.Min(seek.Value, Math.Max(0, doc.Length - .1));
+        double end = future != null ? start + 2.5 : Math.Min(doc.Length, start + 2.5);
         if (Range is { } r) { start = r.Start; end = r.End; }
         else
         {
@@ -192,16 +192,19 @@ internal sealed partial class Editor
         var save = DS.PillButton(Text("应用", "Apply"), () =>
         {
             if (!Subtitles.TryTime(start.Text, out double a) || !Subtitles.TryTime(end.Text, out double b) ||
-                a >= doc.Length || b <= a || b > doc.Length + .001 || string.IsNullOrWhiteSpace(text.Text))
+                b <= a || b > 1e7 || string.IsNullOrWhiteSpace(text.Text))
             { feedback.Text = Text("请填写内容，并检查起止时间。", "Enter caption text and valid times."); return; }
-            var updated = cue with { Text = text.Text.Trim().ReplaceLineEndings("\n"), Start = a, End = Math.Min(doc.Length, b), Edited = true };
+            double oldLength = doc.Length;
+            var updated = cue with { Text = text.Text.Trim().ReplaceLineEndings("\n"), Start = a, End = b, Edited = true };
             ClearSecondarySelection(); selectedCue = updated.Id;
             Change(() =>
             {
                 if (!adding) doc.Captions.RemoveAll(c => c.Id == cue.Id);
+                doc.ExtendTo(b);
                 doc.Captions.Add(updated); doc.Captions.Sort((x, y) => x.Start.CompareTo(y.Start));
                 doc.CaptionStyle.Visible = true;
-            });
+            }, retime: false);
+            KeepTimeScale(oldLength);
             win.DialogResult = true; OpenSide("captions"); SelectCue(updated);
         }, "check", "primary", "caption.apply");
         panel.Children.Add(save);

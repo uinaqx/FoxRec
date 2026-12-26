@@ -92,6 +92,7 @@ internal static partial class Verification
                 "-ac","2",Path.Combine(dir, file)], ct);
         string before = Path.Combine(dir, "primary.wav"), after = Path.Combine(dir, "overlay.wav");
         AudioMix.Render(p, before, dir, .8, ct);
+        CheckSeparatedRecording(p.Snapshot(), dir, before, ct);
         var take = p.DemoteVisual(0, 0);
         Check(p.LinkedSound(take) && p.LayerFile(take) == p.Media && AudioMix.NeedsMix(p), "take audio sources not linked");
         AudioMix.Render(p, after, dir, .8, ct);
@@ -103,5 +104,60 @@ internal static partial class Verification
         int takeIndex = p.PromoteVisual(take.Id, 0, second);
         Check(p.Clips[takeIndex].SourceId == Guid.Empty && p.Clips[takeIndex].Scene.MicVolume == .75 &&
             p.Layers.Count == 0 && Math.Abs(p.Length - 4) < .000001, "restore recording");
+    }
+    static void CheckSeparatedRecording(Project p, string dir, string before, CancellationToken ct)
+    {
+        var fresh = p.Snapshot();
+        var system = p.DetachSound(0) ?? throw new Exception("No sound to detach");
+        var owner = system.AudioOrigin!.Group;
+        Check(!p.CanDetachSound(0) && p.Layers.Count == 3 && p.Clips[0].SoundBinding?.Group == owner &&
+            p.Layers.All(l => l.AudioOrigin?.Group == owner && l.MainGroup == null && File.Exists(p.LayerFile(l))) &&
+            p.Layers.Count(l => l.AudioRole == "voice") == 2 && p.Layers.Any(l => Math.Abs(l.Speed - 1.1) < .00001) &&
+            p.LayerFile(system) == Path.Combine(dir, "system.wav") && p.Layers.Any(l => p.LayerFile(l) == Path.Combine(dir, "mic.wav")),
+            "separate recording WAVs with piecewise microphone timing");
+        p.Validate();
+        string free = Path.Combine(dir, "detached.wav");
+        AudioMix.Render(p, free, dir, .8, ct);
+        Check(File.ReadAllBytes(before).AsSpan().SequenceEqual(File.ReadAllBytes(free)), "detaching changed recorded audio");
+        var saved = p.Snapshot();
+        system.Start += 1; system.End += 1;
+        Check(p.ReattachSound(owner) == 0 && p.Layers.Count == 0 && !p.Clips[0].AudioInLayers &&
+            p.Clips[0].Scene == fresh.Clips[0].Scene, "native stems not restored after an independent move");
+        p = saved.Snapshot();
+        var changed = p.Layers.First(l => l.Id == system.Id);
+        changed.Volume = .27; changed.FadeIn = .08; changed.FadeOut = .04;
+        changed.Start += .2; changed.Offset += .2;
+        var earlier = p.Snapshot();
+        p.Split(.5); p.CompleteEdit();
+        p.Clips[0] = p.Clips[0] with { Speed = 2 };
+        p.ReconcileTiming(earlier);
+        Check(p.Layers.Count == 3 && p.Layers.Single(l => l.Id == system.Id).Start == changed.Start,
+            "detached sound moved with a picture-only cut");
+        Check(p.ReattachSound(owner) == 0 && p.Clips.Take(2).All(c => c.ExternalMix && c.SoundBinding == null) &&
+            p.Layers.All(l => l.MainGroup.HasValue && l.AudioOrigin == null), "reattach across split descendants");
+        var halves = p.Layers.Where(l => l.AssetId == changed.AssetId).OrderBy(l => l.Start).ToList();
+        Check(halves.Count == 2 && halves.All(l => l.Volume == .27) && Math.Abs(halves[0].Start - .1) < .000001 &&
+            Math.Abs(halves[0].FadeIn - .04) < .000001 && halves[0].Speed == 2 && halves[1].Speed == 1 &&
+            Math.Abs(halves[1].FadeOut - .04) < .000001 && Math.Abs(halves[1].Start - .25) < .000001,
+            "reattach lost source trim, gain, fade or rate");
+        p.Validate();
+        Check(p.DetachSound(0) != null && p.Layers.Any(l => l.MainGroup.HasValue && l.Start >= .25),
+            "detaching an edited clip stole its neighbour's sound");
+        p = saved.Snapshot();
+        var archive = Path.Combine(dir, "Stem export");
+        Media.ExportRaw(p, archive, ct, _ => { });
+        var reopened = Project.Open(Path.Combine(archive, "project.foxrec"));
+        Check(reopened.Layers.All(l => File.Exists(reopened.LayerFile(l))) &&
+            reopened.Clips[0].SoundBinding?.Group == owner, "detached archive");
+        using var add = new Imports(fresh, ct);
+        add.AppendProject(reopened.ProjectFile);
+        var merged = fresh.Layers.Single(l => l.AudioRole == "music");
+        Check(merged.AudioOrigin != null && merged.AudioOrigin.Group != owner && fresh.AssetById(merged.AssetId)?.RecordingId != Guid.Empty &&
+            File.Exists(fresh.LayerFile(merged)) && fresh.LayerFile(merged) != p.LayerFile(system) &&
+            fresh.ReattachSound(merged.AudioOrigin.Group) == 2, "merged recording stole the original sound link");
+        var reference = saved.AssetById(system.AssetId)!;
+        saved.Assets[saved.Assets.IndexOf(reference)] = reference with { File = "pointer.csv" };
+        Check(saved.LayerFile(system) == null, "non-audio take file accepted as a stem");
+        try { saved.Validate(); throw new Exception("Invalid stem persisted"); } catch (InvalidDataException) { }
     }
 }

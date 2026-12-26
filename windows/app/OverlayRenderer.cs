@@ -15,6 +15,7 @@ internal sealed partial class Composer
         internal double Time;
     }
     readonly Dictionary<Guid, StreamState> streams = [];
+    internal int LayerDecoderStarts { get; private set; }
     void DisposeLayers()
     {
         ClearCaptionBoxes();
@@ -120,7 +121,13 @@ internal sealed partial class Composer
         if (streams.TryGetValue(item.Id, out var previous))
         {
             if (Math.Abs(source - previous.Time) < .00001) return previous.Decoder.Frame;
-            if (Math.Abs(source - previous.Time - step) < .00002 && Math.Abs(previous.Step - step) < .00002)
+            // Preview can intentionally omit a late composite. The overlay's
+            // own pipe has not advanced during that time. Consume a bounded,
+            // frame-aligned gap instead of starting FFmpeg again on every
+            // recovery tick. Keep exact seeking for a rate or phase change.
+            double gap = source - previous.Time - step;
+            if (step > 0 && Math.Abs(previous.Step - step) < .0000001 &&
+                (Math.Abs(gap) < .000001 || previous.Decoder.CrossGap(gap, 1 / step)))
             {
                 previous.Decoder.Next(); previous.Time = source;
                 return previous.Decoder.Frame;
@@ -138,6 +145,7 @@ internal sealed partial class Composer
             if (CachedLayersOnly || fast) { LayersReady = false; return null; }
         }
         var decoder = new Decoder(path, source, sw, sh, step > 0 ? 1 / step : 30, ct, alpha: item.Kind == "html", single: step == 0);
+        ++LayerDecoderStarts;
         streams.Add(item.Id, new(decoder, step) { Time = source });
         if (!decoder.Next()) throw new IOException(L.Text($"无法解码 {asset.Name}", $"Cannot decode {asset.Name}"));
         if (fps == 0) RememberLayerFrame(key, decoder.Frame);
@@ -219,8 +227,18 @@ internal sealed partial class Composer
         project.Opening is { Enabled: true } opening && opening.Included.Contains("stickers")
         ? Entrance("stickers", time) : null;
 
+    internal static float LayerRadius(Layer layer, SKRect rect, float unit, float originalWidth)
+    {
+        float limit = Math.Min(rect.Width, rect.Height) * .5f;
+        if (layer.Shape == "circle") return limit;
+        if (layer.CornerPixels is double px)
+            return (float)Math.Clamp(px * unit * (originalWidth > 0 ? rect.Width / originalWidth : 1), 0, limit);
+        return limit * (float)Math.Clamp(layer.Radius, 0, 1);
+    }
+
     readonly Dictionary<Guid, CameraRetouch> overlayRetouch = new();
-    void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct)
+    void DrawLayers(SKCanvas canvas, SKBitmap output, double time, bool behind, int fps, bool fast, CancellationToken ct,
+        Clip clip, double source)
     {
         if (project.Layers.Count == 0) return;
         float w = output.Width, h = output.Height;
@@ -234,13 +252,15 @@ internal sealed partial class Composer
             }
             var asset = project.AssetById(layer.AssetId);
             var measured = MeasureLayer(layer, asset, time, w, h, StickerOpening(layer, time));
+            float originalWidth = measured.Box.Width;
+            if (layer.Kind == "video") measured = ZoomVideo(measured, layer, asset, clip, source, time, w, h);
             float alpha = (float)(measured.Opacity * measured.Reveal);
             var rect = measured.Box;
             float width = rect.Width, height = rect.Height;
-            float radius = Math.Min(width, height) * .5f * (layer.Shape == "circle" ? 1 : (float)Math.Clamp(layer.Radius, 0, 1));
             float unit = Math.Min(w, h) / 1080;
-            if (layer.CornerPixels is double px && layer.Shape != "circle") radius = (float)Math.Clamp(px * unit, 0, Math.Min(width, height) * .5);
-            using var path = new SKPath(); path.AddRoundRect(rect, radius, radius);
+            float radius = LayerRadius(layer, rect, unit, originalWidth);
+            // Preserve the coverage of existing privacy masks and CSS art.
+            using var path = ContinuousCorners.Create(rect, radius, layer.Kind != "video");
             if (layer.Kind is "spotlight" or "blur" or "pixelate") { Mask(canvas, output, rect, path, layer, alpha); continue; }
             using var restore = new SKAutoCanvasRestore(canvas);
             if (measured.Rotation != 0) canvas.RotateDegrees((float)measured.Rotation, rect.MidX, rect.MidY);
@@ -275,7 +295,8 @@ internal sealed partial class Composer
                 continue;
             }
             if (asset == null) continue;
-            SKBitmap? image = layer.Kind is "video" or "html" ? VideoLayer(layer, asset, time, (int)Math.Min(w, width * 1.5), fps, fast, ct)
+            int demand = layer.Kind == "video" && Group(clip.Group)?.VideoZoom.Length > 0 ? output.Width : (int)Math.Min(w, width * 1.5);
+            SKBitmap? image = layer.Kind is "video" or "html" ? VideoLayer(layer, asset, time, demand, fps, fast, ct)
                 : CachedRawImage(project.Asset(asset.File));
             if (image == null) continue;
             if (layer.ShadowOpacity > 0 && alpha > 0)
@@ -283,8 +304,10 @@ internal sealed partial class Composer
                 using var blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(.2f, (float)layer.ShadowRadius * unit));
                 using var shadow = new SKPaint { MaskFilter = blur, Color = SKColors.Black.WithAlpha((byte)(255 * alpha *
                     Math.Clamp(layer.ShadowOpacity, 0, 1))), IsAntialias = true };
-                var under = rect; under.Offset((float)layer.ShadowOffsetX * unit, (float)layer.ShadowOffsetY * unit);
-                canvas.DrawRoundRect(under, radius, radius, shadow);
+                canvas.Save();
+                canvas.Translate((float)layer.ShadowOffsetX * unit, (float)layer.ShadowOffsetY * unit);
+                canvas.DrawPath(path, shadow);
+                canvas.Restore();
             }
             using var imagePaint = new SKPaint { FilterQuality = paint.FilterQuality, Color = SKColors.White.WithAlpha((byte)(alpha * 255)), IsAntialias = true };
             canvas.Save();

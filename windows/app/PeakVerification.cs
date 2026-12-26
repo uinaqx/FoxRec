@@ -60,6 +60,38 @@ internal static partial class Verification
             Check(!cache.Ready && cache.PreviewReady && partial != null, "progressive strip preview");
         });
         Check(first > 0 && cache.Ready && cache.HasFrames && cache.Revision > first, "complete strip did not replace preview");
+        Check(PeakIndex.Gain([0, 5, 7]) == 1 && PeakIndex.Gain([8, 8, 8, 255]) == 12 &&
+            Math.Abs(PeakIndex.Gain([32, 76, 128, 255]) - .9 * 255 / 128) < 1e-6, "waveform display gain");
+        byte[] Paint(Clip item, bool full, int offset = 0, int width = 1800, bool dark = false, StripSound[]? audio = null)
+        {
+            using var bitmap = new SkiaSharp.SKBitmap(width, 44, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul);
+            cache.RenderStripInto(bitmap, item, full, width, 44, offset, 1800, project, dark, 0, audio);
+            return bitmap.Bytes;
+        }
+        static byte Ink(byte[] pixels, int x, int y) => pixels[(y * 1800 + x) * 4];
+        var compact = Paint(clip, false);
+        var full = Paint(clip, true);
+        var unlit = Paint(clip, true, dark: true);
+        Check(Ink(compact, 19, 38) < Ink(compact, 140, 38) && Ink(compact, 19, 33) == Ink(compact, 140, 33),
+            "compact waveform escaped the lower 26% band");
+        Check(Ink(full, 19, 20) < Ink(full, 140, 20) && Ink(unlit, 19, 20) > Ink(unlit, 140, 20) &&
+            Ink(full, 140, 21) == Ink(full, 140, 2), "theme or silence line in waveform");
+        var scrolled = Paint(clip, true, 17, 150);
+        for (int y = 0; y < 44; ++y)
+            Check(scrolled.AsSpan(y * 600, 600).SequenceEqual(full.AsSpan((1800 * y + 17) * 4, 600)),
+                "waveform changed at viewport seam");
+        var mute = clip with { Scene = clip.Scene with { SystemMuted = true } };
+        var silent = Paint(mute, true);
+        var part = new Layer { Kind = "audio", Offset = .5, Start = .5, End = 1, Speed = 2, Volume = .8 };
+        var sound = new StripSound(part, peaks);
+        Check(sound.Level(.71, .73) is > .79 and < .81 && sound.Level(.5, .51) == 0 &&
+            new StripSound(part with { Muted = true }, peaks).Level(.71, .73) == 0 &&
+            new StripSound(part with { FadeIn = .5 }, peaks).Level(.71, .73) is > .3 and < .4 &&
+            new StripSound(part with { FadeOut = .5 }, peaks).Level(.71, .73) is > .4 and < .5,
+            "companion timing, mute, fades or gain");
+        var mixed = Paint(mute, true, audio: [sound]);
+        Check(Ink(silent, 19, 21) == Ink(silent, 140, 21) && Ink(mixed, 15, 21) < Ink(silent, 15, 21),
+            "assigned audio missing over a muted main track");
         return FormattableString.Invariant($"90 s RF64 peak index {peaks.Bytes} bytes, {ms:F1} ms, single-sample transients, mute, hold, bounds and progressive thumbnails");
     }
 }

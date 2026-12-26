@@ -13,6 +13,11 @@ if not defined vs exit /b 2
 call "%vs%\VC\Auxiliary\Build\%tools%" >nul || exit /b 1
 if not exist "%output%" mkdir "%output%"
 pushd "%output%" || exit /b 1
+cl /nologo /std:c++20 /EHsc /O2 /MT /LD /utf-8 "%~dp0pixels.cpp" /Fe:FoxRec.Pixels.dll
+if errorlevel 1 (
+    popd
+    exit /b 1
+)
 cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE "%~dp0capture.cpp" "%~dp0tracks.cpp" /Fe:FoxRec.Capture.exe /link windowsapp.lib d3d11.lib dwmapi.lib mfplat.lib mf.lib mfreadwrite.lib mfuuid.lib ole32.lib user32.lib gdi32.lib oleaut32.lib propsys.lib avrt.lib
 set "result=%errorlevel%"
 popd

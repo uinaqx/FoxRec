@@ -11,6 +11,40 @@ namespace DogSC;
 
 internal static class AreaGeometry
 {
+    public static int Pixel(double position, double extent, int pixels) =>
+        (int)Math.Clamp(Math.Round(position * (pixels / Math.Max(1, extent))), 0, pixels);
+    // Positions and dimensions here are physical pixels relative to one
+    // monitor. Do not round in DIPs, including at 125% and 150% scale.
+    public static Box Center(Box current, int w, int h, int maxW, int maxH)
+    {
+        w &= ~1; h &= ~1;
+        int x = current.R > current.L ? current.L + current.R : maxW;
+        int y = current.B > current.T ? current.T + current.B : maxH;
+        return Fit((x - w) / 2, (y - h) / 2, w, h, maxW, maxH);
+    }
+    public static Box Preset(Box current, int maxW, int maxH, double aspect)
+    {
+        double area = (current.R - current.L) * (double)(current.B - current.T);
+        double w = area > 0 ? Math.Sqrt(area * aspect) : Math.Min(maxW * .72, maxH * .78 * aspect);
+        w = Math.Min(Math.Clamp(w, Math.Min(maxW, 64 * Math.Max(1, aspect)), maxW), maxH * aspect);
+        return Center(current, (int)Math.Round(w), (int)Math.Round(w / aspect), maxW, maxH);
+    }
+    public static Box Resize(Box original, int ax, int ay, int x, int y, bool sideX, bool sideY, double aspect, int maxW, int maxH)
+    {
+        int w = Math.Abs(x - ax), h = Math.Abs(y - ay);
+        if (aspect > 0)
+        {
+            int limitW = sideY ? maxW : x < ax ? ax : maxW - ax;
+            int limitH = sideX ? maxH : y < ay ? ay : maxH - ay;
+            double desired = sideX ? w : sideY ? h * aspect : Math.Max(w, h * aspect);
+            desired = Math.Min(desired, Math.Min(limitW, limitH * aspect));
+            w = (int)Math.Round(desired); h = (int)Math.Round(desired / aspect);
+        }
+        w &= ~1; h &= ~1;
+        int left = sideY ? (original.R + original.L - w) / 2 : x < ax ? ax - w : ax;
+        int top = sideX ? (original.B + original.T - h) / 2 : y < ay ? ay - h : ay;
+        return Fit(left, top, w, h, maxW, maxH);
+    }
     public static Box Fit(int x, int y, int w, int h, int maxW, int maxH, int rw = 0, int rh = 0)
     {
         w = Math.Clamp(w, 0, maxW) & ~1;
@@ -26,7 +60,7 @@ internal static class AreaGeometry
     }
 }
 
-internal sealed class AreaSelection : Window
+internal sealed partial class AreaSelection : Window
 {
     readonly Canvas surface = new() { Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) };
     readonly Path shade = new() { Fill = SwiftViews.ColorBrush("#85000000"), IsHitTestVisible = false };
@@ -37,7 +71,7 @@ internal sealed class AreaSelection : Window
     readonly Ellipse[] grips = new Ellipse[8];
     readonly int maxW, maxH, fps;
     Box box, original;
-    int anchorX, anchorY, horizontal, vertical, rw, rh;
+    int anchorX, anchorY, horizontal, vertical;
     bool moving, drawing;
     double sx => maxW / Math.Max(1, surface.ActualWidth);
     double sy => maxH / Math.Max(1, surface.ActualHeight);
@@ -50,6 +84,8 @@ internal sealed class AreaSelection : Window
     {
         this.inputs = inputs;
         Owner = owner;
+        FontFamily = App.InterfaceFont;
+        surface.Focusable = true;
         this.fps = fps;
         var r = display.Bounds;
         maxW = r.R - r.L; maxH = r.B - r.T;
@@ -72,33 +108,15 @@ internal sealed class AreaSelection : Window
             grips[i] = new Ellipse { Width = 10, Height = 10, Fill = Brushes.White, Stroke = DS.SecondaryText, StrokeThickness = .8, IsHitTestVisible = false };
             surface.Children.Add(grips[i]);
         }
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        label.Margin = new Thickness(6, 0, 10, 0);
-        controls.Children.Add(label);
-        var aspect = new ComboBox { Width = 94, ItemsSource = new[] { Text("自由", "Free"), "16:9", "9:16", "4:3", "1:1" }, SelectedIndex = 0 };
-        aspect.SelectionChanged += (_, _) =>
-        {
-            (rw, rh) = aspect.SelectedIndex switch { 1 => (16, 9), 2 => (9, 16), 3 => (4, 3), 4 => (1, 1), _ => (0, 0) };
-            var fitted = AreaGeometry.Fit(box.L, box.T, width, height, maxW, maxH, rw, rh);
-            if (fitted.R - fitted.L < 16 || fitted.B - fitted.T < 16)
-                fitted = AreaGeometry.Fit(0, 0, maxW, maxH, maxW, maxH, rw, rh);
-            box = fitted; Draw();
-        };
-        controls.Children.Add(aspect);
-        controls.Children.Add(DS.PillButton(Text("取消", "Cancel"), () => Close(), id: "area.cancel"));
-        controls.Children.Add(DS.PillButton(Text("开始录制", "Record"), Confirm, "record", id: "area.confirm"));
-        toolbar = new Border
-        {
-            Background = SwiftViews.ColorBrush("#EF252525"), CornerRadius = new CornerRadius(18), Child = controls,
-            Padding = new Thickness(7, 4, 7, 4), Cursor = Cursors.Arrow
-        };
+        toolbar = BuildControls();
         surface.Children.Add(toolbar);
         SourceInitialized += (_, _) => Desktop.Place(this, r);
-        Loaded += (_, _) => { Desktop.Place(this, r); Draw(); };
-        surface.SizeChanged += (_, _) => Draw();
+        Loaded += (_, _) => { Desktop.Place(this, r); surface.Focus(); Draw(); };
+        surface.SizeChanged += (_, _) => Draw(false);
         surface.MouseLeftButtonDown += (_, e) =>
         {
             if (toolbar.IsMouseOver) return;
+            surface.Focus();
             var (x, y) = Pixel(e);
             Hit(x, y);
             moving = valid && horizontal == 0 && vertical == 0 && Inside(x, y);
@@ -121,8 +139,8 @@ internal sealed class AreaSelection : Window
                 int ay = drawing ? anchorY : vertical < 0 ? original.B : original.T;
                 if (!drawing && horizontal == 0) x = original.R;
                 if (!drawing && vertical == 0) y = original.B;
-                var fitted = AreaGeometry.Fit(0, 0, Math.Abs(x - ax), Math.Abs(y - ay), maxW, maxH, rw, rh);
-                box = AreaGeometry.Fit(x < ax ? ax - fitted.R : ax, y < ay ? ay - fitted.B : ay, fitted.R, fitted.B, maxW, maxH);
+                box = AreaGeometry.Resize(original, ax, ay, x, y,
+                    !drawing && vertical == 0, !drawing && horizontal == 0, lockedAspect, maxW, maxH);
             }
             Draw();
         };
@@ -130,9 +148,21 @@ internal sealed class AreaSelection : Window
         surface.LostMouseCapture += (_, _) => { drawing = moving = false; Draw(); };
         PreviewKeyDown += (_, e) =>
         {
-            if (aspect.IsDropDownOpen) return;
             if (e.Key == Key.Escape) { Close(); e.Handled = true; }
-            else if (e.Key == Key.Enter) { Confirm(); e.Handled = true; }
+            else if (Keyboard.FocusedElement is TextBox edit)
+            {
+                if (e.Key == Key.Enter) { if (ApplyDimensions()) surface.Focus(); e.Handled = true; }
+                else if (e.Key is Key.Up or Key.Down)
+                {
+                    int step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 2;
+                    if (int.TryParse(edit.Text, out int value))
+                        edit.Text = Math.Clamp(value + (e.Key == Key.Up ? step : -step), 16, edit == widthInput ? maxW : maxH).ToString();
+                    e.Handled = true;
+                }
+            }
+            else if (Keyboard.FocusedElement is Button && e.Key is Key.Enter or Key.Space) return;
+            else if (e.Key is Key.Enter or Key.Space && !e.IsRepeat && !surface.IsMouseCaptured)
+            { Confirm(); e.Handled = true; }
             else if (valid && e.Key is Key.Up or Key.Down or Key.Right or Key.Left)
             {
                 int step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1;
@@ -142,7 +172,7 @@ internal sealed class AreaSelection : Window
             }
         };
     }
-    void Confirm() { if (valid) DialogResult = true; }
+    void Confirm() { if (pendingDimensions && !ApplyDimensions()) return; if (valid) DialogResult = true; }
     internal Box? Select() => ShowDialog() == true ? box : null;
     bool Inside(int x, int y) => x >= box.L && x <= box.R && y >= box.T && y <= box.B;
     void Hit(int x, int y)
@@ -162,21 +192,23 @@ internal sealed class AreaSelection : Window
     (int X, int Y) Pixel(MouseEventArgs e)
     {
         var p = e.GetPosition(surface);
-        return ((int)Math.Clamp(Math.Round(p.X * sx), 0, maxW), (int)Math.Clamp(Math.Round(p.Y * sy), 0, maxH));
+        return (AreaGeometry.Pixel(p.X, surface.ActualWidth, maxW), AreaGeometry.Pixel(p.Y, surface.ActualHeight, maxH));
     }
     static void Place(UIElement element, double x, double y) { Canvas.SetLeft(element, x); Canvas.SetTop(element, y); }
-    void Draw()
+    void Draw(bool refresh = true)
     {
         double w = surface.ActualWidth, h = surface.ActualHeight;
         if (w < 1 || h < 1) return;
         var rect = new Rect(box.L / sx, box.T / sy, width / sx, height / sy);
         shade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, w, h)), new RectangleGeometry(rect));
-        prompt.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
+        prompt.Visibility = surface.IsMouseCaptured ? Visibility.Collapsed : Visibility.Visible;
+        prompt.Text = valid ? Text("按空格开始录制，按 Esc 取消", "Press Space to record or Esc to cancel")
+            : Text("拖动框选区域，按 Esc 取消", "Drag to select an area. Press Esc to cancel.");
         prompt.Measure(new Size(w, h));
         Place(prompt, (w - prompt.DesiredSize.Width) / 2, 42);
         Place(outline, rect.Left, rect.Top);
         outline.Width = rect.Width; outline.Height = rect.Height;
-        toolbar.Visibility = valid && !surface.IsMouseCaptured ? Visibility.Visible : Visibility.Collapsed;
+        toolbar.Visibility = !surface.IsMouseCaptured ? Visibility.Visible : Visibility.Collapsed;
         int k = 0;
         for (int i = 0; i <= 2; i++)
             for (int j = 0; j <= 2; j++)
@@ -186,11 +218,16 @@ internal sealed class AreaSelection : Window
                     dot.Visibility = valid ? Visibility.Visible : Visibility.Collapsed;
                     Place(dot, rect.X + i * rect.Width / 2 - 5, rect.Y + j * rect.Height / 2 - 5);
                 }
-        if (!valid) return;
-        label.Text = $"{width} × {height}   ·   ≈ {CaptureDevices.Estimate(width, height, fps, false, inputs)}";
+        if (surface.IsMouseCaptured) return;
+        if (refresh) ShowDimensions();
+        toolbar.MaxWidth = Math.Max(1, w - 8);
         toolbar.Measure(new Size(w, h));
         var size = toolbar.DesiredSize;
-        double top = rect.Bottom + size.Height + 12 <= h ? rect.Bottom + 10 : rect.Top > size.Height + 12 ? rect.Top - size.Height - 10 : h - size.Height - 12;
-        Place(toolbar, Math.Clamp(rect.X + (rect.Width - size.Width) / 2, 4, Math.Max(4, w - size.Width - 4)), Math.Max(0, top));
+        double top = !valid ? h - size.Height - 42 :
+            rect.Bottom + size.Height + 12 <= h ? rect.Bottom + 10 :
+            rect.Top > size.Height + 12 ? rect.Top - size.Height - 10 : h - size.Height - 12;
+        double center = valid ? rect.X + rect.Width / 2 : w / 2;
+        Place(toolbar, Math.Clamp(center - size.Width / 2, 4, Math.Max(4, w - size.Width - 4)), Math.Max(0, top));
+        if (top < 72 && top + size.Height > 32) Place(prompt, (w - prompt.DesiredSize.Width) / 2, Math.Max(0, h - 48));
     }
 }

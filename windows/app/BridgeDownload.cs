@@ -103,7 +103,7 @@ internal static class BridgeDownload
             AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectCallback = Connect,
             ConnectTimeout = TimeSpan.FromSeconds(10), MaxResponseHeadersLength = 32
         });
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("FoxRec/0.4.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("FoxRec/" + typeof(App).Assembly.GetName().Version?.ToString(3));
         using var response = await client.GetAsync(Address(job.Value("url")), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength is > Maximum)
             throw new InvalidDataException(Text("需要小于 24 MiB 且无跳转的素材直链。", "Use a direct download of up to 24 MiB without redirects."));

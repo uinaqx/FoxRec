@@ -28,6 +28,11 @@ internal static class Desktop
     [DllImport("user32")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32")] static extern IntPtr GetShellWindow();
+    [DllImport("user32")] static extern bool EnumChildWindows(IntPtr parent, WindowCallback fn, IntPtr p);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr GetProp(IntPtr hwnd, string name);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr RemoveProp(IntPtr hwnd, string name);
+    [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
     [DllImport("dwmapi", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmWindowBounds(IntPtr hwnd, int attr, out Rect bounds, int size);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd, out Rect r);
@@ -39,6 +44,32 @@ internal static class Desktop
     [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32")] public static extern short GetAsyncKeyState(int vKey);
     public sealed record Source(string Name, string Kind, IntPtr Handle, Rect Bounds, uint ProcessId = 0) { public override string ToString() => Name; }
+
+    // Normally the recorder restores its own windows, including when the
+    // editor exits first. Repair an interrupted helper without ever showing
+    // an item that was hidden before the user started recording.
+    internal static void RestorePresentation(int helperId)
+    {
+        const string marker = "FoxRec.Presentation.Owner.v1";
+        var desktop = GetShellWindow();
+        if (desktop == IntPtr.Zero || GetWindowThreadProcessId(desktop, out uint shell) == 0) return;
+        bool Restore(IntPtr hwnd, IntPtr arg)
+        {
+            if (GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid == shell &&
+                GetProp(hwnd, marker).ToInt64() == helperId && ShowWindowAsync(hwnd, 8))
+                RemoveProp(hwnd, marker);
+            return true;
+        }
+        EnumWindows((hwnd, _) =>
+        {
+            if (GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid == shell)
+            {
+                Restore(hwnd, IntPtr.Zero);
+                EnumChildWindows(hwnd, Restore, IntPtr.Zero);
+            }
+            return true;
+        }, IntPtr.Zero);
+    }
 
     // All coordinates are physical pixels. A window may span two displays
     // without falling off screen, or cross a gap in an L-shaped desktop.
@@ -137,6 +168,8 @@ internal sealed class RecordingBar : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly TextBlock clock = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, Foreground = DS.PrimaryText };
     readonly System.Windows.Shapes.Ellipse statusDot = new() { Fill = DS.Recording, Width = 8, Height = 8, Margin = new Thickness(0, 0, 9, 0) };
+    readonly StackPanel pausedBars = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 9, 0),
+        VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     readonly TextBlock markerBadge = new() { FontSize = 9, FontWeight = FontWeights.Bold, Foreground = DS.PrimaryText, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 4, 0), Visibility = Visibility.Collapsed };
     readonly Button pauseBtn;
     readonly bool manualMotion;
@@ -152,8 +185,10 @@ internal sealed class RecordingBar : Window
     readonly string? micTrack;
     readonly Desktop.Source target;
     readonly CameraMonitor? preview;
+    readonly int presentation;
     readonly CaptureStatus? stats;
-    internal CaptureStatus? Statistics => stats;
+    internal CaptureStatus? Statistics => finished ? null : stats;
+    internal int? CaptureExitCode { get; private set; }
     bool spaceWarned;
     double? stopAt;
     bool finished, isPaused, stopPending, acknowledgedPause, affinityOk;
@@ -172,7 +207,7 @@ internal sealed class RecordingBar : Window
     public Action? RestartRequested;
 
     public RecordingBar(string dir, Desktop.Source source, Desktop.Rect? crop, int fps, int mask,
-        bool? compatibility = null, bool? hevc = null, bool? manual = null)
+        bool? compatibility = null, bool? hevc = null, bool? manual = null, bool? sourceTiming = null, bool? halfSize = null)
     {
         target = source;
         folder = dir; Directory.CreateDirectory(dir);
@@ -194,6 +229,11 @@ internal sealed class RecordingBar : Window
         controls.Children.Add(panel);
         Content = RecorderIsland.Shell(controls);
         panel.Children.Add(statusDot);
+        var amber = SwiftViews.ColorBrush("#E59C2E");
+        pausedBars.Children.Add(new Border { Background = amber, Width = 3, Height = 10, CornerRadius = new CornerRadius(1) });
+        pausedBars.Children.Add(new Border { Background = amber, Width = 3, Height = 10, CornerRadius = new CornerRadius(1), Margin = new Thickness(2, 0, 0, 0) });
+        System.Windows.Automation.AutomationProperties.SetName(pausedBars, L.Text("已暂停", "Paused"));
+        panel.Children.Add(pausedBars);
         clock.MinWidth = 56; clock.FontSize = 15; clock.Margin = new Thickness(0, 0, 8, 0); panel.Children.Add(clock);
         try { stats = new CaptureStatus(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Warn(e.Message); }
@@ -273,6 +313,7 @@ internal sealed class RecordingBar : Window
         foreach (var v in new[] { dir, backend, source.Handle.ToInt64().ToString(), r.L.ToString(), r.T.ToString(), (r.R - r.L).ToString(), (r.B - r.T).ToString(), fps.ToString(), mask.ToString(), Environment.ProcessId.ToString(),
             SettingsStore.Device(1), SettingsStore.Device(2), SettingsStore.Device(4),
             (hevc ?? SettingsStore.CaptureHevc) ? "hevc" : "h264", SettingsStore.CompactWindow ? "1" : "0" }) psi.ArgumentList.Add(v);
+        uint audioApp = CaptureDevices.ApplicationId(source, mask, SettingsStore.WindowAudioOnly);
         if ((mask & 4) != 0)
         {
             try { SettingsStore.Studio.Save(dir, source.Kind == "camera"); }
@@ -282,7 +323,15 @@ internal sealed class RecordingBar : Window
         }
         psi.ArgumentList.Add(preview?.Name ?? "");
         psi.ArgumentList.Add(stats?.Name ?? "");
-        if ((mask & 4) != 0) psi.ArgumentList.Add(SettingsStore.Studio.Height.ToString());
+        psi.ArgumentList.Add((mask & 4) != 0 ? SettingsStore.Studio.Height.ToString() : "0");
+        string timing = backend is "monitor" or "window" or "desktop" && (sourceTiming ?? SettingsStore.SourceTiming) ? "source" : "fixed";
+        if (!SettingsStore.GpuCaptureColor) timing += "-cpu";
+        if (backend != "camera" && (halfSize ?? SettingsStore.HalfCapture)) timing += "-half";
+        psi.ArgumentList.Add(timing);
+        presentation = source.Kind == "monitor"
+            ? (SettingsStore.HideDesktopIcons ? 1 : 0) | (SettingsStore.HideTaskbar ? 2 : 0) : 0;
+        psi.ArgumentList.Add(presentation.ToString());
+        if (audioApp != 0) psi.ArgumentList.Add(audioApp.ToString(System.Globalization.CultureInfo.InvariantCulture));
         try { capture = Process.Start(psi) ?? throw new IOException("Capture process unavailable"); }
         catch { preview?.Dispose(); stats?.Dispose(); throw; }
         if (preview != null && SettingsStore.ShowCameraPreview)
@@ -370,6 +419,14 @@ internal sealed class RecordingBar : Window
                 else if (!preview.Show(target)) Warn(L.Text("无法排除摄像头预览。", "Cannot exclude camera preview."));
             };
             menu.Items.Add(toggle);
+            var shapeMenu = new MenuItem { Header = L.Text("预览形状", "Preview shape") };
+            foreach (var shape in CameraMonitor.Shapes())
+            {
+                var choice = new MenuItem { Header = shape.Label, IsChecked = SettingsStore.CameraShape == shape.Value };
+                choice.Click += (_, _) => { SettingsStore.CameraShape = shape.Value; preview.FitOverlay(); };
+                shapeMenu.Items.Add(choice);
+            }
+            menu.Items.Add(shapeMenu);
         }
         menu.Opened += (_, _) =>
         {
@@ -405,7 +462,8 @@ internal sealed class RecordingBar : Window
             try { File.WriteAllText(pFile, ""); }
             catch (Exception e) { Warn(e.Message); return; }
             isPaused = true; pauseStartedTicks = Stopwatch.GetTimestamp();
-            statusDot.Fill = SwiftViews.ColorBrush("#F5AD47");
+            statusDot.Visibility = Visibility.Collapsed;
+            pausedBars.Visibility = Visibility.Visible;
             clock.Foreground = DS.SecondaryText;
             pauseBtn.Content = SwiftViews.Shared.Icon("play", 15, DS.PrimaryText);
             pauseBtn.ToolTip = L.Text("继续录制", "Resume recording");
@@ -417,7 +475,10 @@ internal sealed class RecordingBar : Window
             catch (Exception e) { Warn(e.Message); return; }
             pausedSeconds += (Stopwatch.GetTimestamp() - pauseStartedTicks) / (double)Stopwatch.Frequency;
             isPaused = false;
+            pausedBars.Visibility = Visibility.Collapsed;
+            statusDot.Visibility = Visibility.Visible;
             statusDot.Fill = DS.Recording;
+            SurfaceMotion.Record(statusDot);
             clock.Foreground = DS.PrimaryText;
             pauseBtn.Content = SwiftViews.Shared.Icon("pause", 15, DS.PrimaryText);
             pauseBtn.ToolTip = L.Text("暂停录制", "Pause recording");
@@ -560,6 +621,8 @@ internal sealed class RecordingBar : Window
         micNotice.Dismiss();
         notes?.Close();
         stopRequestedTicks = Stopwatch.GetTimestamp();
+        pausedBars.Visibility = Visibility.Collapsed;
+        statusDot.Visibility = Visibility.Visible;
         statusDot.Fill = DS.SecondaryText;
         pauseBtn.IsEnabled = false;
         try { File.WriteAllText(sFile, ""); }
@@ -570,6 +633,8 @@ internal sealed class RecordingBar : Window
     {
         if (capture.HasExited)
         {
+            CaptureExitCode = capture.ExitCode;
+            if (presentation != 0) Desktop.RestorePresentation(capture.Id);
             FinishManualFocusSpan();
             focusPollTimer?.Stop();
             timer.Stop(); finished = true;
@@ -603,7 +668,11 @@ internal sealed class RecordingBar : Window
             return;
         }
         var path = Path.Combine(folder, "epoch.txt");
-        if (epoch == 0 && File.Exists(path)) { try { long.TryParse(File.ReadAllText(path), out epoch); } catch (IOException) { } }
+        if (epoch == 0 && File.Exists(path))
+        {
+            try { if (long.TryParse(File.ReadAllText(path), out epoch) && epoch > 0 && !stopPending) SurfaceMotion.Record(statusDot); }
+            catch (IOException) { }
+        }
         if (epoch == 0 && Stopwatch.GetElapsedTime(startup).TotalSeconds > 24)
         {
             Warn(L.Text("录制初始化超时，请检查设备与系统权限。", "Capture timed out. Check your device and Windows permissions."));

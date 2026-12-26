@@ -2,6 +2,16 @@ name: Windows extended recording
 on:
   workflow_dispatch:
     inputs:
+      source_timing:
+        description: Record at 60 FPS (uses source timing on WGC)
+        type: boolean
+        required: false
+        default: false
+      desktop_timing:
+        description: Test merged desktop samples with GDI or virtual audio, at the selected 30 or 60 FPS
+        type: boolean
+        required: false
+        default: false
       virtual_audio:
         description: Run the Windows x64 recorder on an isolated Wine desktop with two synthetic audio endpoints
         type: boolean
@@ -30,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.recovery_only && '["wgc"]' || inputs.rapid_changes && '["gdi"]' || '["wgc","gdi"]') }}
+        mode: ${{ fromJSON(inputs.recovery_only && '["wgc"]' || (inputs.desktop_timing || (inputs.rapid_changes && !inputs.source_timing)) && '["gdi"]' || '["wgc","gdi"]') }}
         arch: [x64, arm64]
         include:
           - arch: x64
@@ -66,10 +76,12 @@ jobs:
           ./AudioClockTests.exe
           if ($LASTEXITCODE) { throw 'Clock check failed' }
           ./FrameLayoutTests.exe
-          if ($LASTEXITCODE) { throw 'Geometry check failed' }
+          if ($LASTEXITCODE) { throw 'Frame layout tests failed' }
+          ./Gpu420Tests.exe
+          if ($LASTEXITCODE) { throw 'GPU pixel tests failed' }
           ./RawStreamTests.exe "$env:RUNNER_TEMP/frames.mkv"
           if ($LASTEXITCODE) { throw 'Color check failed' }
-      - name: Verify recorded frame IDs across four missing scheduler ticks
+      - name: Verify source changes, camera sync, rounding and missed scheduler ticks
         if: matrix.mode == 'wgc'
         shell: pwsh
         run: |
@@ -84,15 +96,18 @@ jobs:
         env:
           ENCODING_LOAD: ${{ inputs.encoding_load }}
           RAPID_CHANGES: ${{ inputs.rapid_changes }}
+          SOURCE_TIMING: ${{ inputs.source_timing }}
+          FOXREC_QA_DESKTOP_TIMING: ${{ inputs.desktop_timing && '1' || '0' }}
         run: |
-          ./windows/qa/CheckExtended.ps1 -Mode '${{ matrix.mode }}' -WithEncoder:($env:ENCODING_LOAD -eq 'true') -Rapid:($env:RAPID_CHANGES -eq 'true')
+          ./windows/qa/CheckExtended.ps1 -Mode '${{ matrix.mode }}' -WithEncoder:($env:ENCODING_LOAD -eq 'true') -Rapid:($env:RAPID_CHANGES -eq 'true') -SourceTiming:($env:SOURCE_TIMING -eq 'true')
       - name: Verify window closure and capture-process interruption
         if: ${{ !cancelled() && matrix.mode == 'wgc' }}
         shell: pwsh
         run: |
           $env:Path = "$env:CAPTURE_BIN/tools;$env:Path"
           $runs = ${{ inputs.recovery_only && 8 || 1 }}
-          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery" -Repetitions $runs
+          $source = '${{ inputs.source_timing }}' -eq 'true'
+          ./windows/qa/CheckRecovery.ps1 -Recorder "$env:CAPTURE_BIN/FoxRec.Capture.exe" -Output "$env:RUNNER_TEMP/recovery" -Repetitions $runs -SourceTiming:$source
       - name: Diagnostics
         if: failure()
         shell: pwsh
@@ -139,6 +154,9 @@ jobs:
 
   audio:
     needs: audio-build
+    env:
+      FOXREC_QA_60: ${{ inputs.source_timing && '1' || '0' }}
+      FOXREC_QA_DESKTOP_TIMING: ${{ inputs.desktop_timing && '1' || '0' }}
     name: ${{ inputs.rapid_changes && 'Rapid changes' || '60 minute' }} x64 Windows binary with synthetic microphone and loopback in Wine
     runs-on: ubuntu-24.04
     timeout-minutes: 85
