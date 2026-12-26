@@ -307,12 +307,26 @@ internal sealed partial class Editor
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Assert(settingsOpens == 2 && tutorial.IsVisible, "gear settings command");
         log("PASS recorder gear and menu, consecutive frame rate and motion changes with the same popup");
-        double center = tutorial.Left + tutorial.ActualWidth / 2;
-        for (int step = 0; step < 5; ++step) ClickUi(tutorial, "recorder.source");
-        if (SurfaceMotion.Enabled) await Task.Delay(270);
-        tutorial.UpdateLayout();
-        Assert(Math.Abs(tutorial.Left + tutorial.ActualWidth / 2 - center) < 3 &&
-            RecorderIsland.FindButton(tutorial, "recorder.start") != null, "recorder moved during source changes");
+        foreach (int shift in new[] { 0, 41 })
+        {
+            if (shift != 0) tutorial.Left += shift;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            double center = tutorial.Left + tutorial.ActualWidth / 2;
+            foreach (int delay in new[] { 0, 47, 0 })
+            {
+                for (int step = 0; step < 5; ++step)
+                {
+                    ClickUi(tutorial, "recorder.source");
+                    if (delay > 0) await Task.Delay(delay);
+                }
+                if (SurfaceMotion.Enabled) await Task.Delay(270);
+                tutorial.UpdateLayout();
+                double drift = tutorial.Left + tutorial.ActualWidth / 2 - center;
+                Assert(Math.Abs(drift) < 3 && RecorderIsland.FindButton(tutorial, "recorder.start") != null,
+                    $"recorder moved during source changes by {drift:0.###} DIP (shift {shift}, interval {delay})");
+            }
+        }
+        log("PASS recorder center retained over 30 source changes with and without repositioning");
         tutorial.Close();
         GuideEditor();
         if (guide is not { Open: true, Surface: { } help }) throw new Exception("Editor tour did not open");

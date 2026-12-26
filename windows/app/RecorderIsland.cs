@@ -42,10 +42,18 @@ internal sealed class RecorderIsland : Window
         if (!modes.Contains(mode)) mode = views.Modes[0];
         Configure(this); Title = "FoxRec";
         Loaded += (_, _) => Locate(this);
+        // Windows rounds the native window position to physical pixels.
+        // Adding a delta to that rounded value on every animation frame
+        // gradually walks the bar away from its starting position.
+        double center = double.NaN, placedLeft = double.NaN;
         SizeChanged += (_, e) =>
         {
-            if (IsLoaded && e.PreviousSize.Width > 0 && e.WidthChanged && double.IsFinite(Left))
-                Left += (e.PreviousSize.Width - e.NewSize.Width) / 2;
+            if (!IsLoaded || e.PreviousSize.Width <= 0 || !e.WidthChanged || !double.IsFinite(Left)) return;
+            // Rebase after moving the bar by hand or changing displays.
+            if (!double.IsFinite(placedLeft) || Math.Abs(Left - placedLeft) > 1)
+                center = Left + e.PreviousSize.Width / 2;
+            placedLeft = center - e.NewSize.Width / 2;
+            Left = placedLeft;
         };
         Closed += (_, _) => Dismiss();
         PreviewKeyDown += (_, e) =>
