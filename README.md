@@ -6,15 +6,13 @@
 
 <p align="center">
   录下操作，剪掉多余片段，再加上运镜、字幕和旁白<br>
-  Windows 11 · x64 / ARM64 · 简体中文 / English · 0.5.0 候选版
+  Windows 11 · x64 / ARM64 · 简体中文 / English · 0.5.0
 </p>
 
-<p align="center">以下下载链接指向最新正式版。0.5.0 仍在验证中。</p>
-
 <p align="center">
-  <a href="https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-Windows-x64-compact-Setup.exe"><strong>下载 x64 安装版</strong></a> ·
-  <a href="https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-Windows-arm64-compact-Setup.exe"><strong>下载 ARM64 安装版</strong></a> ·
-  <a href="https://github.com/uinaqx/FoxRec/releases/latest">便携版、示例和校验值</a>
+  <a href="https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-x64-compact-Setup.exe"><strong>下载 x64 安装版</strong></a> ·
+  <a href="https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-Windows-arm64-compact-Setup.exe"><strong>下载 ARM64 安装版</strong></a> ·
+  <a href="https://github.com/uinaqx/FoxRec/releases/tag/windows-0.5.0">便携版、示例和校验值</a>
 </p>
 
 <p align="center"><img src="docs/images/foxrec-recorder.png" width="410" alt="显示器、麦克风、摄像头、系统声音与录制开关"></p>
@@ -23,7 +21,7 @@
 
 FoxRec 从神烦老狗的开源项目 [DogSC 0.3.1](https://github.com/laogou717/dogsc/tree/532241918aa390b93f94ccc7608ec8f4ce234999) 移植而来。Windows 端使用 WPF、C++/WinRT 和 SkiaSharp，保留了原版录制浮条、三栏编辑器、独立运镜轨和可编辑工程。录制完成后可以继续修改光标、镜头、摄像头位置和分轨声音。
 
-## 在 0.5.0 候选版中先试这三件事
+## 从 0.4 升级后先试这三件事
 
 在录制条选「…」→「练习拖动和运镜」，会新建一个只有一条视频的练习工程。
 
@@ -48,7 +46,7 @@ FoxRec 从神烦老狗的开源项目 [DogSC 0.3.1](https://github.com/laogou717
 3. 选中一条字幕修改文字，或在「运镜」中拖动焦点、调整倍率和曲线。`F11` 可全屏预览，`F1` 可重看操作引导。
 4. 按 `Ctrl+E` 导出。第一次可以选 H.264、1080p 和 30 FPS。只需要一段时，先用 `I` 和 `O` 设置范围。
 
-[使用手册](windows/README.md) · [English guide](windows/README.en.md) · [观看 1080p 示例](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-demo.mp4) · [4K 60 FPS 示例](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-demo-4K60.mp4) · [问题反馈](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
+[使用手册](windows/README.md) · [English guide](windows/README.en.md) · [观看 1080p 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-demo.mp4) · [4K 60 FPS 示例](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-demo-4K60.mp4) · [问题反馈](https://github.com/uinaqx/FoxRec/issues/new?template=01-windows.yml)
 
 ## 从录制到交付
 
@@ -79,12 +77,12 @@ FoxRec 从神烦老狗的开源项目 [DogSC 0.3.1](https://github.com/laogou717
 
 ## 性能和验证
 
-[三分钟动态窗口对照](https://github.com/uinaqx/FoxRec/actions/runs/51604800891)逐帧解码 1080p 测试窗的画面编号。在这次 60 FPS 测试里，0.4.0 和新版源时间模式每秒获得的不同画面分别为 **53.57 → 59.76**（x64）和 **54.23 → 57.25**（ARM64）。两份新版源时间录屏都没有相邻重复编号。桌面刷新、系统交付和编码负载仍可能导致漏采，软件不能补回没有收到的画面。
+[三分钟动态窗口对照](https://github.com/uinaqx/FoxRec/actions/runs/51617178079)逐帧解码 1080p 测试窗的画面编号。目标 60 FPS 时，0.4.0 和 0.5.0 跟随源画面模式每秒获得的不同画面分别为 **54.18 → 59.56**（x64）和 **53.40 → 55.54**（ARM64）。两份跟随源画面录屏均无相邻重复编号，仍分别有 78 和 799 个源编号未采到。桌面刷新、窗口交付和编码负载都会影响结果。
 
-[同机剪辑对照](https://github.com/uinaqx/FoxRec/actions/runs/51612872082)将两个版本交替执行三次。24 次逐帧前后查看的中位耗时减少约 64% 至 69%，205 帧示例的 1080p 导出耗时减少约 9% 至 12%。详细配置、运行版本、其他场景和验证范围见[验收记录](windows/验收记录.md)。
+[同机剪辑对照](https://github.com/uinaqx/FoxRec/actions/runs/51892070242)交替执行两个版本，各测三次。逐帧前后查看 24 次的中位耗时在 x64 和 ARM64 上分别减少 64.99% 和 68.06%，教程预览分别减少 53.51% 和 61.86%，教程导出分别减少 33.09% 和 42.91%。其他场景、未提速项目与测试条件见[验收记录](windows/验收记录.md)。
 
 - [DogSC 功能对照](windows/PARITY.md)与[源码索引](windows/对照索引.md)按 97 组操作覆盖原项目 416 个 Swift 文件。Windows 控件、渲染、外设与系统权限存在平台差异。手机和平板需通过已有的投屏窗口或 USB 采集设备接入。
-- [下载最新正式版测试报告和中英文界面截图](https://github.com/uinaqx/FoxRec/releases/latest/download/FoxRec-QA.zip)。安装程序和可执行文件没有 Authenticode 签名。请从本仓库下载，并核对 [SHA-256](https://github.com/uinaqx/FoxRec/releases/latest/download/SHA256SUMS.txt)。
+- [下载 0.5.0 测试报告和中英文界面截图](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/FoxRec-QA.zip)。安装程序和可执行文件没有 Authenticode 签名。请从本仓库下载，并核对 [SHA-256](https://github.com/uinaqx/FoxRec/releases/download/windows-0.5.0/SHA256SUMS.txt)。
 - 使用「原片快速导出」前请确认整段原始素材都可以公开。该功能直接复制原始视频，**包含剪掉的片段，不应用隐私遮罩或其他编辑**。
 
 ## 从源码构建

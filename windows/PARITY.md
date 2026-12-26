@@ -2,7 +2,7 @@
 
 本轮以 [DogSC v0.3.1（构建 24，5322419）](https://github.com/laogou717/dogsc/tree/532241918aa390b93f94ccc7608ec8f4ce234999) 为参照。对照范围包括上游说明、公开界面、录制交互、工程模型和渲染算法。Windows 端保留 FoxRec 品牌，使用 Win32、WPF 和 Windows 媒体接口。界面检查看实际控件、状态和画面输出。没有对两套操作系统做全界面的逐像素相等认证。
 
-[源码对照索引](https://github.com/uinaqx/FoxRec/blob/codex/foxrec-windows-0.5.0/windows/对照索引.md)把上游 `Sources` 的 416 个 Swift 文件归入 97 组，列出 Windows 对应实现和测试。可以按功能名搜索，也可从索引进入上游目录复查。索引验证文件覆盖范围。实际通过的用例、性能和设备边界见[验收记录](验收记录.md)。
+[源码对照索引](https://github.com/uinaqx/FoxRec/blob/windows-0.5.0/windows/对照索引.md)把上游 `Sources` 的 416 个 Swift 文件归入 97 组，列出 Windows 对应实现和测试。可以按功能名搜索，也可从索引进入上游目录复查。索引验证文件覆盖范围。实际通过的用例、性能和设备边界见[验收记录](验收记录.md)。
 
 ## 本版补齐的操作
 
